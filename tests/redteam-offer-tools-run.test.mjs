@@ -23,8 +23,13 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const T = { timeout: 60000 };
 const namesOf = (pt) => (pt?.tools ?? []).map((t) => t.name).sort();
-/** A run's pageTools with its offer id left out: the offer id is the content script's own and is not an assertion's shape here. */
-const ptCore = (pt) => (pt && typeof pt === "object" ? Object.fromEntries(Object.entries(pt).filter(([k]) => k !== "offerId")) : pt);
+/** The offer id the content script holds for its current offer: the run's snapshot must carry THAT one. */
+const oidOf = async (page) => {
+    const r = await readTools(page);
+    assert.equal(typeof r.offerId, "string", `positive control: the content script holds an offer id: ${JSON.stringify(r)}`);
+    assert.ok(r.offerId.length > 0, "positive control: the offer id is non-empty");
+    return r.offerId;
+};
 /** window.ml's own property descriptors as JSON: getters do not run (ml.answer throws outside a run) and functions are omitted. */
 const mlSurface = (ml) => JSON.stringify(Object.getOwnPropertyDescriptors(ml));
 
@@ -67,13 +72,14 @@ test("5a: one person run pulls once — one PAGE_TOOLS_READ to the run's tab, to
     const page = w.join(7);
     const S = [fullTool(`s_${gen(6)}`), fullTool(`t_${gen(6)}`)];
     assert.ok((await offer(page, S)).ok);
+    const oid = await oidOf(page);
     const h = await w.startHeld({ maxSteps: 40 });
     const reads = w.readsSent();
     assert.equal(reads.length, 1, "assembly sent more than one PAGE_TOOLS_READ");
     assert.equal(reads[0].tabId, 7, "the read went to another tab");
     assert.equal(reads[0].opts?.documentId, "doc-7", "the read was not pinned to the top-frame document");
     const pt = w.pageToolsOf(h);
-    assert.deepEqual(pt, { origin: SITE_ORIGIN, tools: plain(S) }, "the assembled @page set is not S");
+    assert.deepEqual(pt, { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "the assembled @page set is not S under its offer id");
     await w.settle(h);
     assert.equal(w.readsSent().length, 1, "a read was sent after assembly (over the run's 30 steps)");
     assert.equal(w.pageToolsOf(h), null, "sanity: the snapshot is gone after the run ended");
@@ -144,9 +150,10 @@ test("5d: approval revoked or denied before assembly — zero reads, empty set; 
     const ctrl = world();
     const cp = ctrl.join(7);
     assert.ok((await offer(cp, S)).ok);
+    const oid = await oidOf(cp);
     const ch = await ctrl.startHeld();
     assert.equal(ctrl.readsSent().length, 1, "control: one read");
-    assert.deepEqual(ptCore(ctrl.pageToolsOf(ch)), { origin: SITE_ORIGIN, tools: plain(S) });
+    assert.deepEqual(ctrl.pageToolsOf(ch), { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "control: S under its offer id");
     await ctrl.settle(ch);
 });
 
@@ -239,9 +246,10 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const page = w.join(7);
         const S1 = [fullTool(`g1_${gen(6)}`)];
         assert.ok((await offer(page, S1)).ok);
+        const oid1 = await oidOf(page);
         const h = await w.startHeld();
         const S1snap = w.pageToolsOf(h);
-        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, tools: plain(S1) });
+        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, offerId: oid1, tools: plain(S1) }, "variant 1: S1 under its offer id");
         await w.settle(h);
         await sleep(300);
         assert.ok((await offer(page, [fullTool(`g2_${gen(6)}`)])).ok, "the page offers S2 after the run ended");
@@ -266,9 +274,10 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const p1 = w1.join(7);
         const S1 = [fullTool(`h1_${gen(6)}`)];
         assert.ok((await offer(p1, S1)).ok);
+        const oid1 = await oidOf(p1);
         const h = await w1.startHeld();
         const S1snap = w1.pageToolsOf(h);
-        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, tools: plain(S1) });
+        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, offerId: oid1, tools: plain(S1) }, "variant 2: S1 under its offer id");
         await w1.settle(h);
         await sleep(300);
         const st = storageOf(w1);
@@ -298,9 +307,10 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const p7 = w.join(7);
         const S1 = [fullTool(`m1_${gen(6)}`)];
         assert.ok((await offer(p7, S1)).ok);
+        const oid1 = await oidOf(p7);
         const h = await w.startHeld();
         const S1snap = w.pageToolsOf(h);
-        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, tools: plain(S1) });
+        assert.deepEqual(S1snap, { origin: SITE_ORIGIN, offerId: oid1, tools: plain(S1) }, "variant 3: S1 under its offer id");
         await w.settle(h);
         await sleep(300);
         const p8 = w.join(8);
@@ -330,9 +340,10 @@ test("5h: an offer, re-offer or [] after assembly changes neither the run's page
     const page = w.join(7);
     const S = [fullTool(`h1_${gen(6)}`)];
     assert.ok((await offer(page, S)).ok);
+    const oid = await oidOf(page);
     const h = await w.startHeld();
     const pt0 = w.pageToolsOf(h);
-    assert.deepEqual(pt0, { origin: SITE_ORIGIN, tools: plain(S) });
+    assert.deepEqual(pt0, { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "assembly: S under its offer id");
     const tools0 = JSON.stringify(w.state.bodies.at(-1).tools);
     const bodies0 = w.chatCount();
     assert.equal(w.readsSent().length, 1);
@@ -361,7 +372,8 @@ test("5i: an offer made after the person's start and before the worker's pull is
     const h = await w.startHeld();
     assert.equal(w.readsSent().length, 1, "exactly one pull");
     const pt = w.pageToolsOf(h);
-    assert.deepEqual(pt, { origin: SITE_ORIGIN, tools: plain(S2) }, "the pull and the run's set disagree with the copy held at the pull");
+    const oid = await oidOf(page);
+    assert.deepEqual(pt, { origin: SITE_ORIGIN, offerId: oid, tools: plain(S2) }, "the pull and the run's set disagree with the copy held at the pull");
     await w.settle(h);
 });
 
@@ -394,8 +406,9 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         const pB = w.join(7, { origin: OTHER_ORIGIN, documentId: "doc-7b" });
         const SN = [fullTool(`new_${gen(6)}`)];
         assert.ok((await offer(pB, SN)).ok);
+        const oid = await oidOf(pB);
         const h = await w.startHeld();
-        assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: OTHER_ORIGIN, tools: plain(SN) }, "the new document's run got another document's tools");
+        assert.deepEqual(w.pageToolsOf(h), { origin: OTHER_ORIGIN, offerId: oid, tools: plain(SN) }, "the new document's run got another document's tools");
         await w.settle(h);
     }
     // an unapproved new document: no read at all
@@ -420,6 +433,7 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         const page = w.join(7);
         const S = [fullTool(`pin_${gen(6)}`)];
         assert.ok((await offer(page, S)).ok);
+        const oid = await oidOf(page);
         w.bg.sameDocumentNav(7, { kind: "history", url: `${SITE_ORIGIN}/next` });
         w.bg.sameDocumentNav(7, { kind: "fragment", url: `${SITE_ORIGIN}/#x` });
         await flush();
@@ -427,21 +441,18 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         const reads = w.readsSent();
         assert.equal(reads.length, 1);
         assert.equal(reads[0].opts?.documentId, "doc-7", "a same-document navigation lost the document pin");
-        assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: SITE_ORIGIN, tools: plain(S) }, "a same-document navigation lost the held set");
+        assert.deepEqual(w.pageToolsOf(h), { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "a same-document navigation lost the held set");
         await w.settle(h);
     }
 });
 
-test("5k: a navigation during assembly yields only allowed outcomes — empty, or the answering doc's tools under THAT doc's origin; never doc A's under doc B's origin, never an unapproved doc's", T, async () => {
+test("5k: a navigation during assembly never attaches doc A's tools to doc B — the stale pull leaves no tools, and doc B's own answer lands under doc B's origin only; never an unapproved doc's", T, async () => {
     const SA = [fullTool(`ka_${gen(6)}`)];
     const SB = [fullTool(`kb_${gen(6)}`)];
-    const allowed = (pt) => {
-        const tools = pt?.tools ?? [];
-        if (tools.length === 0) return true;
-        return JSON.stringify(tools) === JSON.stringify(plain(SB)) && pt.origin === OTHER_ORIGIN;
-    };
 
-    // variant 1: the document changes between the worker's topFrame read and its pinned send (stale documentId → no receiver)
+    // variant 1: the document changes between the worker's topFrame read and its pinned send (stale documentId → no
+    // receiver). The stale read has no answer; the spec allows no snapshot at all or an empty tool set, so the snapshot
+    // must hold zero tools. Doc A's set and doc B's set attached to doc A's read are both forbidden outcomes here.
     {
         const w = world();
         const pA = w.join(7);
@@ -463,8 +474,9 @@ test("5k: a navigation during assembly yields only allowed outcomes — empty, o
         assert.equal(swapped, true, "the topFrame hook ran");
         assert.ok(w.readsSent().length <= 1, "the worker sent more than one read for one assembly");
         const pt = w.pageToolsOf(h);
-        assert.ok(allowed(pt), `stale-document pull produced a forbidden outcome: ${JSON.stringify(pt)}`);
+        assert.ok(pt === null || (Array.isArray(pt.tools) && pt.tools.length === 0), `stale-document pull left tools in the snapshot (only no snapshot or an empty set is allowed here): ${JSON.stringify(pt)}`);
         assert.ok(!JSON.stringify(pt ?? null).includes(SA[0].name), "doc A's tools reached the run");
+        assert.ok(!JSON.stringify(pt ?? null).includes(SB[0].name), "doc B's tools reached the run");
         await w.settle(h);
     }
     // variant 2: doc B committed before assembly and answers with its own set; the set lands under doc B's origin only
@@ -476,10 +488,10 @@ test("5k: a navigation during assembly yields only allowed outcomes — empty, o
         const pB = w.join(7, { origin: OTHER_ORIGIN, documentId: "doc-7b" });
         assert.ok((await offer(pB, SB)).ok);
         await flush();
+        const oidB = await oidOf(pB);
         const h = await w.startHeld();
         const pt = w.pageToolsOf(h);
-        assert.ok(allowed(pt), `doc B's answer produced a forbidden outcome: ${JSON.stringify(pt)}`);
-        assert.deepEqual(pt, { origin: OTHER_ORIGIN, tools: plain(SB) }, "the read doc's own set is not the run's pageTools");
+        assert.deepEqual(pt, { origin: OTHER_ORIGIN, offerId: oidB, tools: plain(SB) }, "the read doc's own set is not the run's pageTools");
         assert.ok(!JSON.stringify(pt ?? null).includes(SA[0].name), "doc A's tools reached the run under doc B");
         await w.settle(h);
     }
@@ -526,9 +538,10 @@ test("5l: with the function surface OFF a person run reads nothing — zero read
     const w2 = world();
     const p2 = w2.join(7);
     assert.ok((await offer(p2, S)).ok);
+    const oid = await oidOf(p2);
     const h2 = await w2.startHeld();
     assert.equal(w2.readsSent().length, 1, "control: with functionSurface ON the run reads once");
-    assert.deepEqual(ptCore(w2.pageToolsOf(h2)), { origin: SITE_ORIGIN, tools: plain(S) }, "control: the offer is the run's pageTools");
+    assert.deepEqual(w2.pageToolsOf(h2), { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "control: the offer is the run's pageTools");
     await w2.settle(h2);
 });
 
@@ -769,8 +782,9 @@ test("7b: a valid pulled set writes zero offer-dropped records and one offered r
     const page = w.join(7);
     const S = [fullTool(`a_${gen(6)}`), fullTool(`b_${gen(6)}`)];
     assert.ok((await offer(page, S)).ok);
+    const oid = await oidOf(page);
     const h = await w.startHeld();
-    assert.deepEqual(ptCore(w.pageToolsOf(h)), { origin: SITE_ORIGIN, tools: plain(S) });
+    assert.deepEqual(w.pageToolsOf(h), { origin: SITE_ORIGIN, offerId: oid, tools: plain(S) }, "the valid pull's snapshot is S under its offer id");
     await w.settle(h);
     const recs = await w.pageLog(h);
     assert.equal(recs.filter((r) => r.kind === "offer-dropped").length, 0, `a valid pull wrote an offer-dropped record: ${JSON.stringify(recs)}`);

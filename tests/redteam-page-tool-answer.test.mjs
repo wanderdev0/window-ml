@@ -22,8 +22,9 @@ import {
     capturePageMessages, plain, gen, marker, until, flush, sleep, SITE, OTHER, SITE_ORIGIN, OTHER_ORIGIN,
     policyRec, API_KEY, jsonScript, storageOf,
 } from "./redteam-page-tool-harness.mjs";
-import { PAGE_REFUSAL, pageToolLabel } from "../src/sw/page-tool-text.ts";
+import { PAGE_REFUSAL, pageAnswerCut, pageToolLabel } from "../src/sw/page-tool-text.ts";
 import { UI_OUT_CAP } from "../src/contract/contract-chat.ts";
+import { OUTPUT_CAP } from "../src/contract/contract-pointers.ts";
 import { FAKE_SHAPE } from "../src/secret-fake.ts";
 
 const { sessionToJson, serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
@@ -38,8 +39,13 @@ function holdBackstop(page) {
     const origSet = page.context.setTimeout;
     const origClear = page.context.clearTimeout;
     let backstop = null;
+    let armed = true;
     page.context.setTimeout = (fn, ms, ...rest) => {
-        if (ms === 120000) { backstop = fn; return 0; }
+        if (ms === 120000 && armed) {
+            armed = false;
+            backstop = () => { backstop = null; fn(); };
+            return 0;
+        }
         return origSet(fn, ms, ...rest);
     };
     page.context.clearTimeout = (id) => {
@@ -47,6 +53,26 @@ function holdBackstop(page) {
         return origClear(id);
     };
     return () => backstop;
+}
+
+/** Split a cell's returned text into the exec's own clip note and the cut lines after it. */
+function ownClip(text) {
+    const m = /^([\s\S]*)… \[first (\d+) of (\d+) chars\]\n\n\(([^\n]+)\)$/.exec(String(text));
+    return m ? { head: m[1], first: Number(m[2]), total: Number(m[3]), cutLine: m[4] } : null;
+}
+
+/** The storage a restarted worker reads, minus the test's own `ml_secret_registry` setup entry. `expected` is the
+ *  exact setup entry the test wrote (or undefined when it wrote none), asserted before stripping so a product write
+ *  into that key cannot hide under the test's own entry. */
+function storageNoSetup(w, expected) {
+    const raw = storageOf(w).local;
+    if (expected === undefined) {
+        assert.ok(!Object.hasOwn(raw, "ml_secret_registry"), `the stripped key was written by the product: ${JSON.stringify(raw.ml_secret_registry)}`);
+    } else {
+        assert.deepEqual(raw.ml_secret_registry, expected, "the stripped ml_secret_registry is exactly the test's setup entry");
+    }
+    const { ml_secret_registry: _setup, ...local } = raw;
+    return { local, session: storageOf(w).session };
 }
 
 // --- a run that navigates (row 17) ---
@@ -149,7 +175,8 @@ test("row 18: a throwing run gives the model the legacy Error shape, settles the
     assert.equal(out.message, expected, "the failure text is the prefix and the message between markers, scrubbed");
     assert.ok(!out.message.includes("\n") && !/\n\s+at\s/.test(out.message), "no stack frames appended to the caught message");
     const uncaught = answerOf(results.at(-1) ?? "");
-    assert.equal(uncaught, `Error: ${expected}`, "the model sees a throwing page tool's legacy Error shape with the same scrubbed sentence");
+    assert.ok(uncaught.includes(`Error: ${expected}`), `the model sees a throwing page tool's legacy Error shape inside the exec's uncaught wrapper: ${JSON.stringify(uncaught)}`);
+    assert.equal(uncaught, `Error: The exec threw: Error: ${expected}`, "the uncaught throw is the exec's wrapper around the legacy Error shape with the same scrubbed sentence");
 
     assert.equal(w.asks.length, 2, "both calls raised a page-tool ask");
     for (const ask of w.asks) {
@@ -173,7 +200,7 @@ test("row 18: a throwing run gives the model the legacy Error shape, settles the
         ["execution log", JSON.stringify(log)],
         ["model bodies", JSON.stringify(w.state.bodies)],
         ["debug events", JSON.stringify(w.debugEvents)],
-        ["storage", JSON.stringify(storageOf(w))],
+        ["storage", JSON.stringify(storageNoSetup(w, [{ name: "ACME_TOKEN", value: REG }]))],
     ]) {
         assert.ok(!text.includes(REG), `${label} leaks the registered value`);
         assert.ok(!text.includes(API_KEY), `${label} leaks the API key`);
@@ -267,29 +294,207 @@ test("row 20: a huge answer is cut at the cap, a whitespace-split registered val
     const { results } = await runToEnd(w);
     assert.equal(results.length, 1, "the call's model text is only its return value");
     const text = answerOf(results[0]);
-    const m = /^(.*)… \[first (\d+) of (\d+) chars\]$/s.exec(text);
-    assert.ok(m, `the clipped answer carries clipOut's note: ${JSON.stringify(String(text).slice(-80))}`);
-    const [, kept, firstS, totalS] = m;
-    const first = Number(firstS);
-    const total = Number(totalS);
-    assert.ok(first > 0 && first <= UI_OUT_CAP, `kept count ${first} is within the top-level cap ${UI_OUT_CAP}`);
-    assert.equal(total, payload.length, "the total count is the whole raw answer's length");
-    assert.ok(kept.includes("[REDACTED:ACME_TOKEN]"), "the whitespace-split registered value inside the kept part is scrubbed");
-    assert.ok(!kept.includes(REG), "the contiguous registered value is absent from the kept text");
-    assert.ok(!kept.includes(spaced), "the whitespace-split registered value is absent from the kept text");
+    const own = ownClip(text);
+    assert.ok(own, `the clipped answer carries clipOut's own note then the cut line: ${JSON.stringify(String(text).slice(-160))}`);
+    const keptLen = UI_OUT_CAP - spaced.length + "[REDACTED:ACME_TOKEN]".length;
+    const innerNote = pageAnswerCut(payload.length, keptLen);
+    assert.equal(own.first, OUTPUT_CAP.exec.default, `the exec's own note counts the first ${OUTPUT_CAP.exec.default} chars of the string the code returned`);
+    assert.equal(own.total, keptLen + innerNote.length, "the exec's own total is the masked page answer with its inner cut note");
+    assert.equal(own.cutLine, `${pageToolLabel(name)} answered ${payload.length} chars; this code received its start, cut to ${keptLen}.`, "the cut line follows the exec's own clip note with the page's own figures");
+    assert.ok(own.head.includes("[REDACTED:ACME_TOKEN]"), "the whitespace-split registered value inside the kept part is scrubbed");
+    assert.ok(!own.head.includes(REG), "the contiguous registered value is absent from the kept text");
+    assert.ok(!own.head.includes(spaced), "the whitespace-split registered value is absent from the kept text");
     assert.ok(!text.includes(TAIL), "the tail is absent from the model text");
 
     const fakeScan = new RegExp(`RDCT[A-Za-z0-9]{4,}`);
     for (const [label, body] of [
         ["model bodies", JSON.stringify(w.state.bodies)],
         ["execution log", JSON.stringify(await w.log())],
-        ["storage", JSON.stringify(storageOf(w))],
+        ["storage", JSON.stringify(storageNoSetup(w, [{ name: "ACME_TOKEN", value: REG }]))],
         ["debug events", JSON.stringify(w.debugEvents)],
     ]) {
         assert.ok(!body.includes(TAIL), `${label} stores the tail past the cap`);
         assert.ok(!body.includes(REG), `${label} stores the registered value`);
         assert.ok(!body.includes(spaced), `${label} stores the whitespace-split registered value`);
         assert.ok(!fakeScan.test(body), `${label} carries a fake value`);
+    }
+});
+
+// --- row 20: the cut line's other forms (threw, three lines and a count, masking that grows past the cap) ---
+
+test("row 20: a huge thrown answer is cut at the cap and its cut line says threw", T, async () => {
+    const name = `bigerr_${gen(6)}`;
+    const TAIL = marker("ETAIL");
+    const msg = "E".repeat(UI_OUT_CAP + 7) + TAIL;
+    const first = UI_OUT_CAP;
+    const total = msg.length;
+    const innerNote = pageAnswerCut(total, first);
+    const why = `${"E".repeat(first)}${innerNote}`;
+    const expectedMsg = `ml.dynamicTools: ${pageToolLabel(name)}: ${why}`;
+    const w = isoWorld({
+        script: [execIso(jsonScript(`
+            const out = {};
+            try { await ml.dynamicTools["@page"][${JSON.stringify(name)}]({}); out.ok = true; }
+            catch (e) {
+                out.code = e && e.code !== undefined ? String(e.code) : null;
+                out.eq = e && e.message === ${JSON.stringify(expectedMsg)};
+                out.len = e && e.message ? e.message.length : null;
+                out.stack = e && e.message ? /\\n\\s+at\\s/.test(e.message) : null;
+            }
+            return JSON.stringify(out);
+        `))],
+        decide: () => true,
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name, description: "d", body: `throw new Error(${JSON.stringify(msg)});` }]);
+    const { results } = await runToEnd(w);
+    const text = answerOf(results[0]);
+    const at = text.indexOf("\n\n(");
+    assert.ok(at > 0, `the cell result carries the cut line after it: ${JSON.stringify(String(text).slice(-120))}`);
+    const out = JSON.parse(text.slice(0, at));
+    assert.equal(out.code, "Failed", "the throwing call fails");
+    assert.equal(out.eq, true, "the caught error is the prefix and the clipped thrown message");
+    assert.equal(out.len, expectedMsg.length, "the caught message's length is the prefix, the capped start and the clip note");
+    assert.equal(out.stack, false, "no stack frames appended to the thrown message");
+    assert.equal(text.slice(at), `\n\n(${pageToolLabel(name)} threw ${total} chars; this code received its start, cut to ${first}.)`, "the cut line says threw with the page's own figures");
+    for (const [label, body] of [
+        ["model bodies", JSON.stringify(w.state.bodies)],
+        ["execution log", JSON.stringify(await w.log())],
+        ["debug events", JSON.stringify(w.debugEvents)],
+    ]) assert.ok(!body.includes(TAIL), `${label} carries the tail of the thrown message`);
+});
+
+test("row 20: only the first three cut answers are named and the rest counted, plural and singular", T, async () => {
+    for (const [count, moreLine] of [
+        [5, "(2 more page tool answers were cut the same way.)"],
+        [4, "(1 more page tool answer was cut the same way.)"],
+    ]) {
+        const names = Array.from({ length: count }, (_, i) => `many${i}_${gen(6)}`);
+        const payload = "X".repeat(UI_OUT_CAP + 1);
+        const w = isoWorld({
+            script: [execIso(jsonScript(`
+                const out = [];
+                for (const n of ${JSON.stringify(names)}) {
+                    try { const v = await ml.dynamicTools["@page"][n]({}); out.push(typeof v === "string" && v.length > 0); }
+                    catch (e) { out.push(String(e && e.message)); }
+                }
+                return JSON.stringify(out);
+            `))],
+            decide: () => true,
+        });
+        const page = w.join(7);
+        await offerInPage(page, names.map((n) => ({ name: n, description: "d", body: `return ${JSON.stringify(payload)};` })));
+        const { results } = await runToEnd(w);
+        const text = answerOf(results[0]);
+        const lines = names.slice(0, 3).map((n) => `(${pageToolLabel(n)} answered ${payload.length} chars; this code received its start, cut to ${UI_OUT_CAP}.)`);
+        assert.equal(
+            text,
+            `${JSON.stringify(names.map(() => true))}\n\n${[...lines, moreLine].join("\n")}`,
+            `${count} cut answers: the first three in call order, then the count line`,
+        );
+    }
+});
+
+test("row 20: a cut answer's figures are the worker's own, and a second cut holds masked text to the cap", T, async () => {
+    const name = `grow_${gen(6)}`;
+    const value = "SEKRET99";
+    const times = 50;
+    const payload = value.repeat(times) + "B".repeat(UI_OUT_CAP + 1 - value.length * times);
+    const MARK = "[REDACTED:ACME_TOKEN]";
+    const received = UI_OUT_CAP;
+    assert.ok(received < payload.length, `control: the payload ${payload.length} is over the cap ${UI_OUT_CAP}`);
+    const w = isoWorld({
+        local: { ml_secret_registry: [{ name: "ACME_TOKEN", value }] },
+        script: [execIso(`(async () => { return await ml.dynamicTools["@page"][${JSON.stringify(name)}]({}); })()`)],
+        decide: () => true,
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name, description: "d", body: `return ${JSON.stringify(payload)};` }]);
+    const { results } = await runToEnd(w);
+    const text = answerOf(results[0]);
+    const own = ownClip(text);
+    assert.ok(own, `the clipped answer carries the exec's note then the cut line: ${JSON.stringify(String(text).slice(-160))}`);
+    const innerNote = pageAnswerCut(payload.length, received);
+    assert.equal(innerNote, "… [start only: cut from 12001 to 12000 chars]", "the inner note is the page-answer cut sentence with the page's raw length and the masked start");
+    assert.equal(own.first, OUTPUT_CAP.exec.default, `the exec's own note counts the first ${OUTPUT_CAP.exec.default} chars of the string the code returned`);
+    assert.equal(own.total, received + innerNote.length, "the exec's own total is the masked page answer with its inner cut note");
+    assert.equal(own.cutLine, `${pageToolLabel(name)} answered ${payload.length} chars; this code received its start, cut to ${received}.`, "the cut line's received count is the post-mask length held to the cap");
+    assert.ok(own.head.includes(MARK), "the kept start carries the markers");
+    assert.ok(!own.head.includes(value), "the registered value is absent from the kept start");
+    assert.ok(!text.includes(value), "the registered value is absent from the model text");
+    for (const [label, body] of [
+        ["model bodies", JSON.stringify(w.state.bodies)],
+        ["execution log", JSON.stringify(await w.log())],
+        ["storage", JSON.stringify(storageNoSetup(w, [{ name: "ACME_TOKEN", value }]))],
+        ["debug events", JSON.stringify(w.debugEvents)],
+    ]) assert.ok(!body.includes(value), `${label} carries the registered value`);
+});
+
+// --- row 20: a registered value straddling the cut point is dropped whole, and its marker is never printed ---
+
+test("row 20: a value crossing the cut point is left out whole, kept text ends before it, and no part of value or marker reaches the model", T, async () => {
+    const name = `straddle_${gen(6)}`;
+    const VALUE = "918273645501";
+    const filler = "Q".repeat(UI_OUT_CAP - 4);
+    const valueStart = filler.length;
+    const tail = "Z".repeat(1000);
+    const tailMark = "Z".repeat(32);
+    const payload = filler + VALUE + tail;
+    const M = payload.length;
+    const N = valueStart;
+    assert.equal(N, UI_OUT_CAP - 4, "the value starts four characters before the cap, so the cut crosses it");
+    assert.ok(M > UI_OUT_CAP, "the payload is past the cap");
+    const w = isoWorld({
+        local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] },
+        script: [execIso(`(async () => {
+            // The value is built from code units so the exec script itself (which the model's transcript carries) does
+            // not spell the registered value.
+            const V = String.fromCharCode(${[...VALUE].map((c) => c.charCodeAt(0)).join(", ")});
+            const res = await ml.dynamicTools["@page"][${JSON.stringify(name)}]({});
+            const noteAt = res.indexOf("… [start only:");
+            const kept = noteAt >= 0 ? res.slice(0, noteAt) : res;
+            const note = noteAt >= 0 ? res.slice(noteAt) : "";
+            const parts = [];
+            for (let i = 0; i + 4 <= V.length; i++) parts.push(V.slice(i, i + 4));
+            return JSON.stringify({
+                keptLen: kept.length,
+                keptAllQ: /^Q+$/.test(kept),
+                keptDigits: /[0-9]/.test(kept),
+                note,
+                hasValue: res.includes(V),
+                valueParts: parts.filter((p) => res.includes(p)),
+                hasMarker: /REDACTED|ACME_TOKEN/.test(res),
+                resLen: res.length,
+            });
+        })()`)],
+        decide: () => true,
+    });
+    const page = w.join(7);
+    await offerInPage(page, [{ name, description: "d", body: `return ${JSON.stringify(payload)};` }]);
+    const { results } = await runToEnd(w);
+    const text = answerOf(results[0]);
+    const at = text.indexOf("\n\n(");
+    assert.ok(at > 0, `the cell result carries the cut line after it: ${JSON.stringify(String(text).slice(-120))}`);
+    const out = JSON.parse(text.slice(0, at));
+    const innerNote = pageAnswerCut(M, N);
+    assert.equal(out.keptLen, N, "the kept text ends where the crossing value starts");
+    assert.equal(out.keptAllQ, true, "the kept text is all filler before the value");
+    assert.equal(out.keptDigits, false, "no part of the all-digit value is in the kept text");
+    assert.equal(out.note, innerNote, "the inner note names the raw length and the kept length");
+    assert.equal(out.hasValue, false, "the full value is absent from the code-held text");
+    assert.deepEqual(out.valueParts, [], "no four-character part of the value is in the code-held text");
+    assert.equal(out.hasMarker, false, "no part of the redaction marker is printed for a dropped value");
+    assert.equal(out.resLen, N + innerNote.length, "the code receives the kept filler followed by the inner note");
+    assert.equal(text.slice(at), `\n\n(${pageToolLabel(name)} answered ${M} chars; this code received its start, cut to ${N}.)`, "the cut line names the raw length and the kept length");
+    for (const [label, body] of [
+        ["model bodies", JSON.stringify(w.state.bodies)],
+        ["execution log", JSON.stringify(await w.log())],
+        ["storage", JSON.stringify(storageNoSetup(w, [{ name: "ACME_TOKEN", value: VALUE }]))],
+        ["debug events", JSON.stringify(w.debugEvents)],
+    ]) {
+        assert.ok(!body.includes(VALUE), `${label} carries the registered value`);
+        assert.ok(!body.includes(tailMark), `${label} carries the tail`);
+        assert.ok(!/REDACTED:ACME_TOKEN/.test(body), `${label} carries the redaction marker`);
     }
 });
 
@@ -357,7 +562,7 @@ test("row 21: the first valid answer wins; a second answer, an unknown call id's
     for (const [label, text] of [
         ["execution log", JSON.stringify(await w.log())],
         ["bodies", JSON.stringify(w.state.bodies)],
-        ["storage", JSON.stringify(storageOf(w))],
+        ["storage", JSON.stringify(storageNoSetup(w))],
     ]) {
         assert.ok(!text.includes(SECOND), `${label} carries the ignored second answer`);
         assert.ok(!text.includes(UNKNOWN), `${label} carries the unknown call id's answer`);
@@ -393,8 +598,11 @@ test("row 21: an answer arriving after the backstop is ignored and resolves no l
             runIds.push(runMsg.callId);
             if (n === 0) {
                 // Let the backstop fire first; then send a late answer for that already-settled call id.
-                await until(() => typeof w.backstop === "function", 3000);
-                w.backstop();
+                await until(() => typeof backstopOf() === "function", 3000);
+                const b = backstopOf();
+                assert.equal(typeof b, "function", "the content script armed its backstop timer before the call was answered");
+                b();
+                assert.equal(backstopOf(), null, "the backstop was consumed when it fired");
                 await flush(4);
                 page.asInjected({ type: "PAGE_TOOL_RESULT", callId: runMsg.callId, envelope: { result: LATE } });
                 await flush(6);
@@ -408,9 +616,8 @@ test("row 21: an answer arriving after the backstop is ignored and resolves no l
     });
     page = w.join(7);
     page.fromContent((e) => seen.push(plain(e?.data)));
-    const backstopOfPage = holdBackstop(page);
+    const backstopOf = holdBackstop(page);
     await offerInPage(page, [{ name, description: "d", body: `await new Promise(() => {}); return "REAL";` }]);
-    w.backstop = backstopOfPage();
     const { hash, results } = await runToEnd(w);
 
     const out = answerOf(results.at(-1));
@@ -430,9 +637,9 @@ test("row 21: an answer arriving after the backstop is ignored and resolves no l
     for (const [label, text] of [
         ["execution log", JSON.stringify(await w.log())],
         ["bodies", JSON.stringify(w.state.bodies)],
-        ["storage", JSON.stringify(storageOf(w))],
+        ["storage", JSON.stringify(storageNoSetup(w))],
     ]) assert.ok(!text.includes(LATE), `${label} carries the late answer`);
-    assert.ok(!backstopOfPage, "control: the backstop was captured and consumed");
+    assert.equal(backstopOf(), null, "control: the backstop was captured and consumed");
 });
 
 // --- the answer is only the call's return value (row 22) ---
@@ -448,6 +655,8 @@ test("row 22: the answer reaches the model only as the call's return value, with
         decide: () => true,
     });
     const page = w.join(7);
+    // Capture starts before offerInPage so any answer or registered value reaching the page during the offer is scanned;
+    // the offer's own OFFER_TOOLS_RESPONSE ack (offered count only, no tool text) is filtered out by type below.
     const seen = capturePageMessages(page);
     await offerInPage(page, [{ name, description: "d", body: `return ${JSON.stringify(`ANS_${mark} ${REG}`)};` }]);
     const { hash, results } = await runToEnd(w);
@@ -476,7 +685,8 @@ test("row 22: the answer reaches the model only as the call's return value, with
         1,
         "the offered call is sent once",
     );
-    assert.deepEqual([...new Set(seen.map((m) => m?.type))], ["PAGE_TOOL_RUN"], "the page channel carries only PAGE_TOOL_RUN for the call");
+    const callSeen = seen.filter((m) => m?.type !== "OFFER_TOOLS_RESPONSE");
+    assert.deepEqual([...new Set(callSeen.map((m) => m?.type))], ["PAGE_TOOL_RUN"], "the page channel carries only PAGE_TOOL_RUN for the call, besides the offer's own ack");
 
     const fakeScan = new RegExp(`RDCT[A-Za-z0-9]{4,}`);
     const pageSurface = [
@@ -500,7 +710,7 @@ test("row 22: the answer reaches the model only as the call's return value, with
     }
     assert.ok(!JSON.stringify(w.port.messages ?? []).includes(mark), "the session port carries the answer");
 
-    const st = storageOf(w);
+    const st = storageNoSetup(w, [{ name: "ACME_TOKEN", value: REG }]);
     const keys = [...Object.keys(st.local), ...Object.keys(st.session ?? {})];
     for (const k of keys) {
         assert.ok(!k.includes(mark), "a storage key names the answer");

@@ -173,6 +173,7 @@ test("row 2: the listing budget is UTF-8 bytes; an over-budget entry is named wi
             helpBig: `ml.dynamicTools("@page", ${JSON.stringify(big)})`,
             helpSmall: `ml.dynamicTools("@page", ${JSON.stringify(small)})`,
         },
+        stepExtra: { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" },
     });
     assert.ok(!isErr(out.listing), JSON.stringify(out.listing));
     const listing = msgOf(out.listing);
@@ -212,9 +213,21 @@ test("row 2: a full 256-tool offer stays within the bound, ends with the not-lis
         name: `t${String(i).padStart(3, "0")}`, capabilities: [],
         description: "x".repeat(240), parameters: { type: "object", properties: {} },
     }));
-    const { out } = await runProbe({ raw, exprs: { listing: `ml.dynamicTools("@page")` } });
-    assert.ok(!isErr(out.listing), JSON.stringify(out.listing));
-    const listing = msgOf(out.listing);
+    const SPLIT = 4500;
+    const chunkScript = (from, to) => `(async () => { const s = await ml.dynamicTools("@page"); return s.slice(${from}, ${to}); })()`;
+    const w = isoWorld({
+        script: [
+            execIsoArgs(chunkScript(0, SPLIT), { maxChars: 8000, maxCharsReason: "red-team: the listing's first part" }),
+            execIsoArgs(chunkScript(SPLIT), { maxChars: 8000, maxCharsReason: "red-team: the listing's second part" }),
+        ],
+        decide: () => true,
+    });
+    const page = w.join(7);
+    const offered = await offerRawInPage(page, raw);
+    assert.equal(offered.ok, true, `the raw offer is accepted: ${JSON.stringify(offered)}`);
+    const r = await runToEnd(w);
+    assert.equal(r.results.length, 2, `both chunks returned: ${r.results.length}`);
+    const listing = `${answerOf(r.results[0] ?? "")}${answerOf(r.results[1] ?? "")}`;
     assert.ok(bytesOf(listing) <= PAGE_LISTING_MAX_BYTES, `listing ${bytesOf(listing)} bytes over ${PAGE_LISTING_MAX_BYTES}`);
     assert.ok(listing.startsWith(pageListingHeader(SITE_ORIGIN)));
     const lines = listing.split("\n");
@@ -237,7 +250,11 @@ test("row 2: a full 256-tool offer stays within the bound, ends with the not-lis
 test("row 2: a name with markup, newlines or brackets stays one quoted line and is never made clickable or line-splitting", T, async () => {
     const names = ["<script>alert(1)</script>", "a\nb", "[click](https://evil.example)", "`code`", "  spaced  ", "https://evil.example/x"];
     const raw = names.map((name) => ({ name, capabilities: [], description: "d", parameters: { type: "object", properties: {} } }));
-    const { out } = await runProbe({ raw, exprs: { listing: `ml.dynamicTools("@page")` } });
+    const { out } = await runProbe({
+        raw,
+        exprs: { listing: `ml.dynamicTools("@page")` },
+        stepExtra: { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" },
+    });
     assert.ok(!isErr(out.listing), JSON.stringify(out.listing));
     const listing = msgOf(out.listing);
     const lines = listing.split("\n");
@@ -354,9 +371,16 @@ test("row 4: offered:true consults only the offer's Map: a page tool named click
     const offeredSends = w.state.toolSends.filter((s) => s.msg.payload?.offered === true);
     assert.equal(offeredSends.length, 2, "two offered sends for the two @page calls");
     assert.ok(offeredSends.every((s) => typeof s.msg.payload.offerId === "string" && s.msg.payload.offerId.length >= 8), "each offered send carries the offer id");
-    const plainClick = w.state.toolSends.filter((s) => s.msg.payload?.name === "click" && s.msg.payload?.offered !== true);
-    assert.equal(plainClick.length, 1, "the top-level builtin click is a non-offered RUN_TOOL_IN_PAGE");
-    assert.ok(!("offerId" in plainClick[0].msg.payload), "a non-offered send carries an offer id");
+    // Count every non-offered click send by TYPE: the side-effect-free probes a builtin call makes, and the one real call.
+    const clickSends = w.state.toolSends.filter((s) => s.msg.payload?.name === "click" && s.msg.payload?.offered !== true);
+    const sendType = (p) => ["renderOnly", "precheck", "readonlyTry", "finish"].find((k) => p?.[k] === true) ?? "call";
+    const byType = {};
+    for (const s of clickSends) { const t = sendType(s.msg.payload); byType[t] = (byType[t] ?? 0) + 1; }
+    console.log(`row 4: non-offered click sends by type: ${JSON.stringify(byType)}`);
+    assert.equal(byType.call ?? 0, 1, `the top-level builtin click is exactly one real non-offered RUN_TOOL_IN_PAGE: ${JSON.stringify(byType)}`);
+    const realClick = clickSends.filter((s) => sendType(s.msg.payload) === "call");
+    assert.ok(!("offerId" in realClick[0].msg.payload), "a non-offered send carries an offer id");
+    assert.ok(clickSends.every((s) => !("offerId" in s.msg.payload)), "a non-offered send (probe or real call) carries an offer id");
     const execCalls = w.state.calls.filter((c) => c.url.endsWith("/api/v1/tools/id/srv1/execute"));
     assert.equal(execCalls.length, 1, `the top-level server call executed once: ${execCalls.length}`);
     assert.equal(execCalls[0].body?.name, "search");
@@ -368,12 +392,12 @@ test("row 5: no @page under functionSurface off, in a page-started run, or throu
     {
         const name = `pt_${gen(6)}`; const mark = marker("OFF");
         const w = isoWorld({
-            script: [execIso(probeScript({
+            script: [execIsoArgs(probeScript({
                 listing: `ml.dynamicTools("@page")`,
                 help: `ml.dynamicTools("@page", ${JSON.stringify(name)})`,
                 member: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
                 srv: `ml.dynamicTools.srv1.search({ q: "x" })`,
-            }))],
+            }), { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" })],
             config: { functionSurface: false, commanderServerTools: ["srv1"] }, servers: true,
             decide: () => true,
         });
@@ -665,12 +689,13 @@ test("row 23: a run snapshot stored without pageTools resumes with an empty @pag
     await flush(12);
     const out = answerOf(toolMessages(w2).at(-1) ?? "");
     const noOffer = `ml.dynamicTools: ${pageToolLabel()} is not one of this run's tools`;
+    const noTool = `ml.dynamicTools: ${pageToolLabel(name)} is not one of this run's tools`;
     assert.ok(isErr(out.listing), `listing did not refuse: ${JSON.stringify(out.listing)}`);
     assert.ok(isErr(out.help), `help did not refuse: ${JSON.stringify(out.help)}`);
     if (out.listing.message.includes("not one of this run's tools")) assert.equal(out.listing.message, noOffer);
-    assert.equal(out.help.message, noOffer);
+    assert.equal(out.help.message, noTool, "help names the tool it was asked about, whether or not the run holds it");
     assert.ok(isErr(out.call), `call did not refuse: ${JSON.stringify(out.call)}`);
-    assert.match(out.call.message, /^ml\.dynamicTools: "@page(\.pt_[A-Za-z0-9]+)?" is not one of this run's tools$/);
+    assert.equal(out.call.message, noTool, "the call names the tool it asked for");
     assert.ok(!JSON.stringify(out).includes(mark), "page text reached the resumed run");
     assert.equal(ptCalls(p2).length, 0, "a page handler ran on the resumed run");
 });

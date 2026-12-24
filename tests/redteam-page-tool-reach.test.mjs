@@ -77,7 +77,9 @@ test("row 6: a detached exec cell's call is refused before the policy, any ask, 
     const body = w.state.bodies.at(-1);
     const taskMsg = (body?.messages ?? []).map((m) => String(m.content ?? "")).find((c) => c.startsWith("[task "));
     assert.ok(taskMsg, "the detached task's result reached the next model call");
-    assert.ok(taskMsg.includes(PAGE_REFUSAL.detached(name)), `the detached call got the detached refusal: ${JSON.stringify(taskMsg)}`);
+    const taskJson = JSON.parse(taskMsg.slice(taskMsg.indexOf("{"), taskMsg.lastIndexOf("}") + 1));
+    assert.equal(taskJson.err?.[0], "Denied", `the detached call was not a Denied error: ${JSON.stringify(taskMsg)}`);
+    assert.equal(taskJson.err?.[1], PAGE_REFUSAL.detached(name), `the detached call got the detached refusal: ${JSON.stringify(taskMsg)}`);
     assert.ok(!taskMsg.includes("deny-all-pages"), "the detached call consulted the policy");
     assert.ok(taskMsg.includes('"err"'), `the detached script reported a call error, not a result: ${JSON.stringify(taskMsg)}`);
     assert.equal(ptCalls(page).length, 0, "a page handler ran from the detached cell");
@@ -91,11 +93,11 @@ test("row 6: a detached exec cell's call is refused before the policy, any ask, 
 test("row 9: a same-origin reload after assembly refuses with offerChanged, runs nothing, drops pageTools, and a later call keeps the cause", T, async () => {
     const name = `pt_${gen(6)}`; const oldMark = marker("OLD"); const newMark = marker("NEW");
     const w = isoWorld({
-        script: [execIso(probeScript({
+        script: [execIsoArgs(probeScript({
             call1: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             call2: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             listing: `ml.dynamicTools(${JSON.stringify(PAGE_BUNDLE)})`,
-        }))],
+        }), { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" })],
         decide: () => true,
     });
     const p1 = w.join(7);
@@ -124,11 +126,11 @@ test("row 9: a same-origin reload after assembly refuses with offerChanged, runs
 test("row 10: navigation to another approved origin during the held send refuses with originChanged, runs no new handler, drops pageTools", T, async () => {
     const name = `pt_${gen(6)}`; const oldMark = marker("OLD"); const newMark = marker("NEW");
     const w = isoWorld({
-        script: [execIso(probeScript({
+        script: [execIsoArgs(probeScript({
             call1: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             call2: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             listing: `ml.dynamicTools(${JSON.stringify(PAGE_BUNDLE)})`,
-        }))],
+        }), { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" })],
         decide: () => true,
     });
     const p1 = w.join(7);
@@ -176,11 +178,11 @@ test("row 11: a re-offer (same names, refused, [], clear, or a model exec's ml.o
     for (const [label, change] of variants) {
         const refused = label.startsWith("refused");
         const name = `pt_${gen(6)}`; const mark = marker("RE"); const newName = `pt_new_${gen(6)}`;
-        const w = isoWorld({ script: [execIso(probeScript({
+        const w = isoWorld({ script: [execIsoArgs(probeScript({
             call1: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             call2: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             callNew: `ml.dynamicTools["@page"][${JSON.stringify(newName)}]({})`,
-        }))], decide: () => true });
+        }), { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" })], decide: () => true });
         const page = w.join(7);
         await offerInPage(page, [{ name, description: "d", body: `return ${JSON.stringify(mark)};` }]);
         const hash = await w.startHeld();
@@ -208,16 +210,17 @@ test("row 11: a re-offer (same names, refused, [], clear, or a model exec's ml.o
     const name = `pt_${gen(6)}`; const newName = `pt_new_${gen(6)}`; const mark = marker("RE");
     const offerStep = execPage(`return await window.ml.offerTools([{ name: ${JSON.stringify(name)}, capabilities: [], description: "d", parameters: { type: "object", properties: {} } }])`);
     const w = isoWorld({
-        script: [offerStep, execIso(probeScript({
+        script: [offerStep, execIsoArgs(probeScript({
             call1: `ml.dynamicTools["@page"][${JSON.stringify(name)}]({})`,
             callNew: `ml.dynamicTools["@page"][${JSON.stringify(newName)}]({})`,
-        }))],
+        }), { maxChars: 8000, maxCharsReason: "red-team: the whole probe record" })],
         decide: () => true,
     });
     const page = w.join(7);
     await offerInPage(page, [{ name, description: "d", body: `return ${JSON.stringify(mark)};` }]);
     const hash = await w.startHeld();
-    await w.advance(1);
+    // Two steps: the first runs the model's ml.offerTools re-offer, the second runs the probe whose calls must see it.
+    await w.advance(2);
     assert.equal(w.pageToolsOf(hash), null, "model re-offer: the refusal did not drop pageTools mid-run");
     w.releaseAll();
     assert.ok(await until(() => w.ended(hash), 6000), "model re-offer: the run ends");
@@ -370,7 +373,7 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     const msgs = toolMessages(w);
     const first = answerOf(msgs.at(-1) ?? "");
     assert.equal(first.first?.err === true ? first.first.message : null, PRIVACY_REFUSAL);
-    assert.equal(first.second?.ok, mark, `the uncovered second call did not return its result: ${JSON.stringify(first.second)}`);
+    assert.equal(first.second, mark, `the uncovered second call did not return its result: ${JSON.stringify(first.second)}`);
     assert.equal(ptCalls(p).length, 1, "the uncovered second call did not reach the page");
     assert.equal(ptCalls(p)[0].name, name);
     assert.ok(JSON.stringify(msgs).includes(mark), "the uncovered call's result did not return");
@@ -392,7 +395,11 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     assert.ok(await until(() => w2.asks.length === 1, 6000), "the call raised its ask");
     const a2 = w2.asks[0];
     await coverTab(w2, [7]);
-    await w2.bg.send({ type: "SET_APPROVAL", payload: { runId: a2.runId, seq: a2.seq, ask: a2.id, decision: true } }, shellOn(7, SITE));
+    // SET_APPROVAL is fire-and-forget in the worker's router: it returns without answering, so w.bg.send's mock
+    // promise never settles and awaiting it would hang. flush(12) delivers and processes the approval; askSettled
+    // below asserts the approval took effect before the row ends.
+    void w2.bg.send({ type: "SET_APPROVAL", payload: { runId: a2.runId, seq: a2.seq, ask: a2.id, decision: true } }, shellOn(7, SITE));
+    await flush(12);
     const ctx2 = await isoHook(w2, "__after");
     assert.ok(ctx2, "the covered-after-approval call settled inside the cell");
     // Uncover before the exec ends so the cell's record of the refusal is not dropped whole with the result.
@@ -421,9 +428,13 @@ test("row 14: a covered tab refuses with PRIVACY_REFUSAL and keeps pageTools (un
     const a3 = w3.asks[0];
     await w3.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "revoke", origin: SITE_ORIGIN } } }, w3.EXT_SENDER);
     await flush(12);
-    await w3.bg.send({ type: "SET_APPROVAL", payload: { runId: a3.runId, seq: a3.seq, ask: a3.id, decision: true } }, shellOn(7, SITE));
+    // Fire-and-forget for the same reason as a2 above: the router gives no response, so the mock send promise stays
+    // pending; flush(12) processes the delivery and the askSettled assert below asserts it took effect before the end.
+    void w3.bg.send({ type: "SET_APPROVAL", payload: { runId: a3.runId, seq: a3.seq, ask: a3.id, decision: true } }, shellOn(7, SITE));
+    await flush(12);
     assert.ok(await until(() => w3.state.bodies.length >= 2 && w3.gates.length >= 1, 6000), "the refusal returned to the model");
     assert.equal(w3.pageToolsOf(h3), null, "de-approval between ask and approve did not drop pageTools");
+    assert.ok(await w3.askSettled(a3.id), "the de-approval SET_APPROVAL settled the ask before the row ends");
     w3.releaseAll();
     assert.ok(await until(() => w3.ended(h3), 6000), "run ends");
     await flush(12);

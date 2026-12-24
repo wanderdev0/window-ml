@@ -208,7 +208,7 @@ export function probeScript(exprs) {
 /** Whether a probeScript() record is an error. */
 export const isErr = (v) => !!(v && typeof v === "object" && v.err === true);
 /** The value or error message of a probeScript() record. */
-export const msgOf = (v) => (v && typeof v === "object" && "err" in v ? (v.err ? v.message : v.ok) : v);
+export const msgOf = (v) => (v && typeof v === "object" && ("err" in v || "ok" in v) ? (v.err ? v.message : v.ok) : v);
 /** The exec's answer from a run's tool result: still the raw text, as toolMessages carries it. */
 export const answerAt = (w, i = -1) => answerOf(toolMessages(w).at(i) ?? "");
 
