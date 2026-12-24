@@ -8,6 +8,9 @@ import assert from "node:assert/strict";
 import { createRequire, registerHooks } from "node:module";
 import { webcrypto } from "node:crypto";
 
+import { encryptFile } from "../src/backup/backup-format.ts";
+import { adoptKeyring, idbKeyringStore, loadKeyring, setupKeyring } from "../src/backup/backup-keyring.ts";
+
 import { T, REFUSED, WORKER, fire, mouse, keydown, press, assertMade, until, turns, ui, gated, nested, decked, unheld, settled, pressRows, approval, settings, decides, section } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
@@ -332,8 +335,7 @@ async function dump(factory) {
 }
 
 /** The settings tab that holds the archive folder and Backup and restore, with a database and private files of its own. */
-async function storageTab({ answer, picker = false } = {}) {
-    const factory = new IDBFactory();
+async function storageTab({ answer, picker = false, factory = new IDBFactory() } = {}) {
     const u = await ui({ answer, indexedDB: factory, sync: { sessionArchive: true } });
     u.factory = factory;
     Object.defineProperty(u.win, "crypto", { configurable: true, value: webcrypto });
@@ -397,8 +399,10 @@ pressRows([
 const folder = (over) => ({ state: "connected", name: "arch", form: "plain", lastSync: 1, keyring: { set: false }, pending: 0, ...over });
 const folderAnswer = (report, survey = {}) => (m) => (m.type !== "ARCHIVE_FOLDER" ? undefined
     : { data: m.payload.action === "survey" ? { ...folder(), ...survey } : report });
-const archiveTab = async (report, survey, picker = true) => {
-    const u = await storageTab({ answer: folderAnswer(report, survey), picker });
+/** `holding(factory)` fills the browser's database before the section reads it, and returns the report that says so. */
+const archiveTab = async (report, survey, picker = true, holding) => {
+    const factory = new IDBFactory();
+    const u = await storageTab({ answer: folderAnswer(holding ? await holding(factory) : report, survey), picker, factory });
     await u.el(".arch");
     return u;
 };
@@ -457,11 +461,12 @@ for (const by of KINDS) {
 
 /**
  * A control whose press writes this browser's database from the frame: it asks the worker first, and a refusal writes
- * nothing. `arrange` builds the world and returns it with the control.
+ * nothing. Pressed again with the worker letting it, it writes: the control of the refusal. `arrange` builds the world and
+ * returns it with the control.
  */
 function ownWriteRow(name, arrange) {
     test(`${name}: the worker is asked, and nothing is written when it refuses`, T, async () => {
-        const { u, control } = await arrange();
+        const { u, control, undo } = await arrange(), given = u.answer;
         u.answer = ((prior) => (m) => (m.type === "MAY_DECIDE" ? WORKER.refuses() : prior(m)))(u.answer);
         const before = await dump(u.factory);
         try {
@@ -479,7 +484,13 @@ function ownWriteRow(name, arrange) {
             assertMade(u.win, asked(), "pointer", ev);
             await turns();
             assert.equal(await dump(u.factory), before, `written although refused (${REFUSED})`);
+            u.answer = given;
+            press(u.win, await control(), "pointer");
+            let now = before;
+            for (let i = 0; i < 500 && now === before; i++) { await new Promise((r) => setTimeout(r, 10)); now = await dump(u.factory); }
+            assert.notEqual(now, before, `control: with the worker letting it, it is written; the section says "${u.$(".arch-msg")?.textContent}"`);
         } finally {
+            undo?.();
             await settled(u);
             u.win.close();
         }
@@ -520,8 +531,8 @@ ownWriteRow("backup, Change passphrase", async () => {
     for (const [i, field] of fields().entries()) await u.type(field, i === 0 ? PHRASE : `${PHRASE} again`);
     return { u, control: () => change_ };
 });
-ownWriteRow("archive folder, Stop using this folder", async () => {
-    const u = await archiveTab(folder());
+/** Put a picked folder in the browser's database. */
+async function keepFolder(u) {
     await new Promise((resolve, reject) => {
         const open = u.factory.open("ml-archive-folder", 1);
         open.onupgradeneeded = () => open.result.createObjectStore("h");
@@ -532,13 +543,56 @@ ownWriteRow("archive folder, Stop using this folder", async () => {
             t.oncomplete = () => { open.result.close(); resolve(); };
         };
     });
+}
+ownWriteRow("archive folder, Stop using this folder", async () => {
+    const u = await archiveTab(folder());
+    await keepFolder(u);
     return { u, control: () => u.button("Stop using this folder", ".arch") };
 });
 ownWriteRow("archive folder, Forget this key", async () => {
-    const u = await archiveTab(folder({ keyring: { set: true, keyId: "k-now", retired: [{ keyId: "k-old", retiredAt: 1 }] } }));
-    (await u.button("Forget", ".arch")).click();
-    await u.button("Forget this key", ".arch");
-    return { u, control: () => u.button("Forget this key", ".arch") };
+    const other = await otherInstall();
+    const u = await archiveTab(null, undefined, true, async (factory) => {
+        const own = idbKeyringStore(factory);
+        const { keyId } = await setupKeyring(own, "this install's passphrase", CHEAP);
+        await adoptKeyring(own, other.file, { passphrase: PHRASE });
+        return folder({ keyring: { set: true, keyId: other.keyId, retired: [{ keyId, retiredAt: 1 }] } });
+    });
+    // Its confirmation closes when it is answered, so each press opens it.
+    return { u, control: async () => { (await u.button("Forget", ".arch")).click(); return u.button("Forget this key", ".arch"); } };
+});
+
+/** A cheap derivation: these rows are not about its cost. */
+const CHEAP = { argon: { m: 64, t: 1, p: 1 } };
+/** Another install's key and a file sealed under it, which `PHRASE` opens. */
+async function otherInstall() {
+    const store = idbKeyringStore(new IDBFactory());
+    const { keyId } = await setupKeyring(store, PHRASE, CHEAP);
+    return { keyId, file: await encryptFile(new TextEncoder().encode("SQLite format 3\0 and some pages"), await loadKeyring(store), { kind: "backup" }) };
+}
+ownWriteRow("backup restored, Use this backup's key", async () => {
+    const { file } = await otherInstall();
+    const u = await storageTab({ answer: backupAnswer((p) => (p.secret ? { data: OFFER } : { error: "locked", reason: "needs-key" })) });
+    choosing(u, new File([file], "b.wmlbak"));
+    (await u.button("Restore from a file")).click();
+    await u.button("Unlock");
+    await u.type(await until(() => u.$$("input[type=password]").at(-1), "the passphrase field"), PHRASE);
+    (await u.button("Unlock")).click();
+    await u.el(".bk-preview-root");
+    (await u.button("Restore", ".bk-preview-root .bk-actions")).click();
+    return { u, control: () => u.button("Use this backup's key on this install") };
+});
+ownWriteRow("archive folder, Use this folder's key", async () => {
+    const { file, keyId } = await otherInstall();
+    const u = await archiveTab(folder({ form: "encrypted", skipped: [{ month: "2026-01", reason: "needs-key", keyId }] }));
+    await keepFolder(u);
+    // The stored handle is a copy, which keeps no methods: every object answers for it while the row runs.
+    const methods = { queryPermission: async () => "granted", getFileHandle: async () => ({ getFile: async () => new File([file], "2026-01.wmlbak") }) };
+    for (const [name, value] of Object.entries(methods)) Object.defineProperty(Object.prototype, name, { configurable: true, writable: true, value });
+    const undo = () => { for (const name of Object.keys(methods)) delete Object.prototype[name]; };
+    try {
+        await u.type(await u.el(".arch-skips input"), PHRASE);
+        return { u, undo, control: () => u.button("Use this folder's key", ".arch-skips .arch-actions") };
+    } catch (e) { undo(); throw e; }
 });
 
 // --- the run log's Clear ---

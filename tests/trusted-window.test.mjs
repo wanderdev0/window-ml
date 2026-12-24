@@ -508,20 +508,25 @@ test("a setting the tab refuses is taken from the chat page, which draws the sam
 test("a start card the tab refuses: the same page in a new tab holds no remembered input, and its card is taken", T, async () => {
     const asks = [], page = (id) => ({ tab: { id, url: SITE.url }, frameId: 0, url: SITE.url, origin: new URL(SITE.url).origin });
     const origin = new URL(SITE.url).origin;
-    const { bg } = await typed({ onEvent: (e) => { if (e.kind === "agent-start-ask") asks.push(plain(e.ask)); }, local: { ml_site_schema: 2, ml_site_always: [origin], ml_site_agents: { [origin]: "ask" } } });
+    const { bg, asked } = await typed({ onEvent: (e) => { if (e.kind === "agent-start-ask") asks.push(plain(e.ask)); }, local: { ml_site_schema: 2, ml_site_always: [origin], ml_site_agents: { [origin]: "ask" } } });
     const start = async (id, runId) => {
         const n = asks.length;
-        void bg.send({ type: "START_RUN", payload: { runId, task: "t", systemPrompt: "S", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, page(id));
+        const run = bg.send({ type: "START_RUN", payload: { runId, task: `task of ${runId}`, systemPrompt: "S", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, page(id));
         assert.ok(await until(() => asks.length > n), `control: tab ${id} shows its start card`);
-        return { type: "SET_START_APPROVAL", payload: { requestId: asks.at(-1).requestId, decision: "deny" }, made: null };
+        return { run, answer: { type: "SET_START_APPROVAL", payload: { requestId: asks.at(-1).requestId, decision: "allow" }, made: null } };
     };
     const old = await start(SITE.id, "r-old");
-    assert.deepEqual(plain(await bg.send(old, page(SITE.id))), { error: UNKNOWN_START, refused: UNKNOWN_START });
+    const reached = (runId) => asked.some((ms) => JSON.stringify(ms).includes(`task of ${runId}`));
+    assert.deepEqual(plain(await bg.send(old.answer, page(SITE.id))), { error: UNKNOWN_START, refused: UNKNOWN_START });
     const fresh = await start(SITE.id + 50, "r-new");
     assert.equal(await ask(bg, { ...card, tab: { id: SITE.id + 50, url: SITE.url } }), true, "nothing is remembered of the new tab");
-    const a = plain(await bg.send(fresh, page(SITE.id + 50)));
+    assert.equal(reached("r-new"), false, "control: it waits for its card");
+    const a = plain(await bg.send(fresh.answer, page(SITE.id + 50)));
     assert.equal(a.error, undefined);
     assert.equal(a.data, true, "the ask was resolved");
+    assert.ok(await until(() => reached("r-new")), "the run starts in the new tab: the model is sent its task");
+    assert.equal(plain(await fresh.run).error, undefined);
+    assert.equal(reached("r-old"), false, "and the refused one has not started");
     assert.equal(await ask(bg), UNKNOWN, "and the old tab still refuses");
 });
 
