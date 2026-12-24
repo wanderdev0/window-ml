@@ -1,5 +1,5 @@
 // task-list.gallery.tsx — the background-task page (`#/tasks`) in the component gallery, over the typed fixture feed:
-// empty, one session, every status and stop cost, a gone session with a task that survives it, and a long list.
+// empty, one session, a cell queued behind a running one, every status and stop cost, a gone session with a task that survives it, and a long list.
 // Stop and Stop all are the fixture's stubs, and each call is written to the entry's log.
 
 import { h, render } from "preact";
@@ -16,13 +16,17 @@ const KEYS = { waiting: "laptop:3f9a0c21", chat: "laptop:7b21d4e8", gone: "lapto
 const TITLES: Record<string, string> = { [KEYS.waiting]: "Cheapest AMS → LIS fare", [KEYS.chat]: "Back up the photos" };
 
 /** Which rows a variant draws. */
-type Variant = "empty" | "one session" | "every status" | "gone session" | "long list";
+type Variant = "empty" | "one session" | "queued cell" | "every status" | "gone session" | "long list";
 
 function rowsFor(v: Variant): TaskRow[] {
     const all = demoTaskRows(NOW, KEYS);
     switch (v) {
         case "empty": return [];
         case "one session": return all.filter((r) => r.owner.session === KEYS.waiting);
+        case "queued cell": {
+            const mine = all.filter((r) => r.owner.session === KEYS.waiting), holder = mine.find((r) => r.kind === "python")!;
+            return [{ ...holder, id: "t9", summary: "score = evaluate(model, holdout)", queuedBehind: holder.id, startedMs: NOW - 40_000, owner: { ...holder.owner, step: 5 } }, ...mine];
+        }
         case "every status": return all;
         case "gone session": return all.filter((r) => r.owner.gone);
         case "long list": return manyTaskRows(NOW, 200, 12);
@@ -41,14 +45,14 @@ function indexFor(rows: TaskRow[]): ReadonlyMap<SessionKey, SessionSummary> {
     return m;
 }
 
-/** The tasks page in the component gallery: one entry, a variant per fixture (empty, one session, every status, a gone session, a long list). */
+/** The tasks page in the component gallery: one entry, a variant per fixture (empty, one session, a queued cell, every status, a gone session, a long list). */
 export const gallery: GalleryEntry[] = [{
     id: "tasks-page",
     title: "Background tasks page",
     summary: "The #/tasks page over a fixture feed: a header per session, status and text filters, Stop and Stop all running.",
     groups: ["chat"],
     props: { variant: "every status" },
-    variants: Object.fromEntries((["empty", "one session", "every status", "gone session", "long list"] as Variant[]).map((v) => [v, { variant: v }])),
+    variants: Object.fromEntries((["empty", "one session", "queued cell", "every status", "gone session", "long list"] as Variant[]).map((v) => [v, { variant: v }])),
     notes: "The rows are `task-fixture.ts`. Stop and Stop all call the fixture's stub, which marks the row cancelled; each call is logged. A Stop on a Python task asks first.",
     mount(el, props, api): MountedEntry {
         const before = services();

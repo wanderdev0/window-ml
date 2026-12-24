@@ -5219,6 +5219,12 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-stop { flex: 0 0 auto; }
 /* A background task's row with its detail open: the row wraps so the detail takes the full line below it. */
 .task-row.task-open { flex-wrap: wrap; }
+/* A narrow LIST wraps its rows, wherever it is drawn: the summary takes its own line, and Stop stays in reach. */
+.task-list { container: tasklist / inline-size; }
+@container tasklist (max-width: 560px) {
+    .task-row { flex-wrap: wrap; row-gap: 2px; }
+    .task-sum { flex-basis: 100%; order: 3; }
+}
 /* The disclosure button at a task row's start: a chevron that turns down while the detail is open. */
 .task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; background: none; border: 0; padding: 2px; color: var(--fg-dim); cursor: pointer; }
 .task-disc svg { transition: transform 120ms ease; }
