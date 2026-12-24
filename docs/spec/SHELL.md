@@ -359,7 +359,7 @@ sentence "It ALWAYS asks: no policy allow applies". An allow policy may now answ
 
 1. the call is described;
 2. every `api` target it carries is non-null;
-3. a call that writes to the network also carries an `api` write (coordinator, 2026-12-23), since a call with no `api`
+3. a call that writes to the network also carries an `api` write (coordinator, 2026-12-24), since a call with no `api`
    term names no target to scope;
 4. the allow's evaluation read the `credential` fact.
 

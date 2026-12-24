@@ -1235,10 +1235,10 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                 {policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null}
                 {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
-                {policy.consumer === "sh" && mentionsApi(policy.source) ? <span class="pol-tag pol-unenforced" {...cursorTipOn(API_SCOPE_TIP)}>Decided here, not enforced by the sandbox or the credential</span> : null}
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
                 <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
             </div>
+            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div><span class="pol-tag pol-unenforced" {...cursorTipOn(API_SCOPE_TIP)}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
             {editing
                 ? <div class="pol-edit">

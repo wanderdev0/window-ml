@@ -1081,14 +1081,16 @@ in `tests/sh-credential-policy.test.mjs`.
   1. The call is described.
   2. Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
      "Resources").
-  3. A call that writes to the network also carries an `api` write (coordinator, 2026-12-23): a call with no `api` term
+  3. A call that writes to the network also carries an `api` write (coordinator, 2026-12-24): a call with no `api` term
      names no target to scope.
   4. The allow's evaluation READ the `credential` fact (below).
 
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
 - **What the four conditions leave to the policy.**
   - A credentialed call that writes only outside the network (a file, say) needs no `api` write. The allow reads that
-    write in `c.effects.writes`, and the sandbox's write roots bound it.
+    write in `c.effects.writes`, and the sandbox's write roots bound it. Under today's gh.json these calls are
+    `run download`, `release download`, `repo clone` and `gist clone`. None writes the token: the commands that print or
+    store it (`auth token`, `auth status --show-token`, `auth login`, `auth refresh`, `auth setup-git`) are not described.
   - A credentialed read needs no `api` resource at all.
   - gh's manifest declares no resources yet, so a saved allow can answer gh's reads, and its network writes ask.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and

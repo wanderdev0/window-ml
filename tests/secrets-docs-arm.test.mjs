@@ -150,10 +150,11 @@ test("`system` appends the section's own bytes as its own section, to every comp
     const textA2 = [" Written anywhere else, it stays text. A program", " Written anywhere else, it stays text. `ml.fs` cannot write yet. A program"];
     // Text (b), 2026-12-23: a saved policy can answer a credentialed gh call (POLICIES.md, "A call that sends the person's credential").
     const textB = ["that call asks them unless a policy they saved allows it.", "that call always asks them."];
+    assert.equal(arm.secretsSection().split(textB[0]).length - 1, 1, "text (b) is in exactly once, so the undo below hides no edit of it");
+    assert.ok(!arm.secretsSection().includes(textB[1]), "and the sentence it replaced is gone");
     const sweep1 = arm.secretsSection().replace(textA[0], textA[1]).replace(textA2[0], textA2[1]).replace(textB[0], textB[1]);
     assert.equal(sha(sweep1), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte, once texts (a) and (b) are undone");
     assert.notEqual(sweep1, arm.secretsSection(), "text (a) is in");
-    assert.ok(arm.secretsSection().includes(textB[0]), "and text (b)");
 });
 
 test("the hidden-file refusal as BUILT is byte for byte main's before #2316 for a plain path, and the atmark arm still sees it", async () => {

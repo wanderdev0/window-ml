@@ -157,6 +157,31 @@ test("gh today: its reads can be allowed, and no allow answers a call that write
     }
 });
 
+test("gh today: a download may be allowed into a write root, and the same policy does not cover one outside", () => {
+    const allow = '(c) => c.credential.provider === "github" && c.effects.writes.every((r) => r.kind === "fs" && r.inRoot === true)';
+    const at = (path, inRoot) => call(["run", "download", "5", "-D", path], { paths: [{ arg: 5, given: path, path, inRoot, secret: false, exists: false }] }, SHIPPED_MANIFESTS.gh, "2.60.0");
+    const inside = at("/w/out", true), outside = at("/x/out", false);
+    for (const f of [inside, outside]) assert.ok(f.described && f.effects.some((e) => e.op === "write" && e.res.kind === "fs"), f.why.join("; "));
+    assert.equal(judge(inside, allow).decision, "allow");
+    assert.equal(judge(outside, allow).decision, undefined);
+});
+
+test("gh today: the described calls that write files and not to the network are the downloads and clones, and none that prints or stores the token is described", () => {
+    const writers = [];
+    const net = (c) => c.effects.some((e) => e.network && e.network.direction !== "read");
+    const walk = (c, at) => {
+        if (c.effects.includes("write") && !net(c)) writers.push(at.join(" "));
+        for (const [k, sub] of Object.entries(c.subcommands ?? {})) walk(sub, [...at, k]);
+    };
+    walk(SHIPPED_MANIFESTS.gh.command, []);
+    assert.deepEqual(writers.sort(), ["gist clone", "release download", "repo clone", "run download"], "a new one is a new question: can it write the token?");
+    for (const line of ["auth token", "auth status --show-token", "auth status -t", "auth login", "auth refresh", "auth setup-git"]) {
+        const f = call(line.split(" "), {}, SHIPPED_MANIFESTS.gh, "2.60.0");
+        assert.equal(f.described, false, line);
+        assert.equal(judge(f, BROAD).decision, undefined, line);
+    }
+});
+
 // --- upgrade: policies saved before, and an older host ---
 
 test("upgrade: an allow saved before this change keeps asking over a credentialed call and answers the rest as before", () => {
