@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fetchedTable, wholeSheet } from "../src/table/fetched-table.ts";
+import { FETCH_TABLE_MAX, fetchedTable, wholeSheet } from "../src/table/fetched-table.ts";
 import { asTable, storedColumns, tableFromDelimited, tableOf, tablePreview, MAX_TABLE_ROWS } from "../src/table/table-data.ts";
 import { derivedFetchFields } from "../src/ml/fetch-result.ts";
 
@@ -97,8 +96,7 @@ test("a Sheet is read up to the row cap, and past it refused with its own count"
 
 test("the read cap the refusal names is sw-fetch.ts's: a body at it is stored whole, one byte past it is refused as clipped there", async (t) => {
     const { fetchUrlContent } = await import("../src/sw/sw-fetch.ts");
-    const source = readFileSync(new URL("../src/sw/sw-fetch.ts", import.meta.url), "utf8");
-    const max = Number(/const FETCH_TABLE_MAX = ([\d_]+);/.exec(source)[1].replaceAll("_", ""));
+    const max = FETCH_TABLE_MAX;
     const kept = globalThis.fetch;
     t.after(() => { globalThis.fetch = kept; });
     /** `bytes` of CSV in 1,000-byte lines. */

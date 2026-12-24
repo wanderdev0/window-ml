@@ -3629,6 +3629,7 @@ test("hoist: a page reader's answer that says it is a part gets no such mark in 
     world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows: [[1]], truncated: true });
     const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
     assert.equal("truncated" in r.inputTables[0], false);
+    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] }, "the data, with no mark in it");
     assert.equal("truncated" in seen.py.hoisted[0].answer, false);
 });
 

@@ -7,8 +7,11 @@
 import type { FetchResult, TableCell, TableLike } from "../contract/contract-fetch";
 import { tableFromDelimited, MAX_TABLE_ROWS } from "./table-data";
 
-/** The most bytes of a CSV, Parquet or Arrow body a fetch reads, as the refusal says it (sw-fetch.ts `FETCH_TABLE_MAX`). */
-const READ_CAP = "64 MB";
+/** The most bytes a DELIMITED table body (CSV/TSV, by its media type or extension) is read to (sw-fetch.ts). The page still
+ *  gets only the first `FETCH_URL_MAX` as text; the rest is read so the whole body can go to the value store, where a table
+ *  past the text cap is exactly what a pointer read needs. Past this it is a prefix like any other text, and nothing is
+ *  stored. In decimal megabytes, as the refusal below prints it. */
+export const FETCH_TABLE_MAX = 64_000_000;
 /** Rows parsed for the column names of a stored body read with its own delimiter or header. */
 const HEAD_ROWS = 200;
 
@@ -44,7 +47,7 @@ export function fetchedTable(cached: FetchResult & { table: TableLike }, call: s
     }
     if (!cached.valueKey) {
         const why = cached.truncated && cached.bodyLines === undefined
-            ? `the file was clipped at the ${READ_CAP} a fetch reads of one`
+            ? `the file was clipped at the ${FETCH_TABLE_MAX / 1_000_000} MB a fetch reads of one`
             : "its whole copy was not kept";
         throw new Error(`${call}: it was not read whole, so nothing from it was used: ${why}, and only its first ${own.rows.length.toLocaleString("en-US")} rows are held.`);
     }

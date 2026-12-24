@@ -191,7 +191,7 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
             // EVICTED is not NEVER FETCHED. Telling a model a URL it fetched two steps ago was never
             // fetched sends it hunting for a mistake it did not make.
             : mlFetchCache.wasEvicted(src)
-                ? `ml.table — "${src}" was fetched earlier, but its parsed table has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again (it is already approved), then read it here.`
+                ? `ml.table — "${src}" was fetched earlier, but its parsed table has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again, then read it here.`
                 // NOT "in this run": the cache is the PAGE's, so a URL the run fetched before it navigated is gone too.
                 : `ml.table — "${src}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials:true or rendered:true (those reads are never cached), or it was fetched on a page the run has since left (the cache does not survive a navigation). Fetch it without credentials or rendered, then read it here.`);
     }
@@ -214,8 +214,13 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
     }
     notDelimited("a page table");
     if (typeof src === "string") return pageTable(this, src, raw);
-    return { source: { kind: "dom", label: elPath(src) }, data: this._resolveTable(src, raw) };
+    return { source: { kind: "dom", label: elPath(src) }, data: pageData(this._resolveTable(src, raw)) };
 };
+
+/** A page table's data with the fields a table has and no other: the reader hands over a whole table or refuses, so
+ *  nothing beside the data says otherwise. */
+const pageData = (t: ReturnType<MlApi["_resolveTable"]>): ReturnType<MlApi["_resolveTable"]> =>
+    (t.kind === "rows" ? { kind: "rows", columns: t.columns, rows: t.rows } : { kind: "html", html: t.html });
 
 /**
  * A table of THIS page, read from its DOM: a CSS selector's first match, or `"current"` (the page's one non-empty
@@ -229,10 +234,10 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
  * @throws a sentence naming what is wrong (no match, no table, an empty or ambiguous one)
  */
 export function pageTable(ml: Pick<MlApi, "_resolveTable">, src: string, raw = false): Pick<LoadedTable, "source" | "data"> {
-    if (src !== "current") return { source: { kind: "dom", label: src }, data: ml._resolveTable(src, raw) };
+    if (src !== "current") return { source: { kind: "dom", label: src }, data: pageData(ml._resolveTable(src, raw)) };
     // 0 or >1 → say so, steer to a selector.
     const tables = typeof document !== "undefined" ? nonEmptyTables(document) : [];
-    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, data: ml._resolveTable(tables[0], raw) };
+    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, data: pageData(ml._resolveTable(tables[0], raw)) };
     throw new Error(tables.length === 0
         ? "ml.table('current') — this page is neither a Google Sheet nor has a table with data. Pass a CSS selector."
         : `ml.table('current') — this page has ${tables.length} tables (ambiguous). Pass a CSS selector to pick one.`);

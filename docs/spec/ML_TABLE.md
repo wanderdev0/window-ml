@@ -159,7 +159,9 @@ A cell has two hosts, and they read at different times.
 
 `ml.table` hands over a whole table, or refuses and says why. It never hands over a part marked as one: code that sums
 a part gets a confident wrong number, and a mark beside the data is a mark the code does not read. Every refusal says
-that the source "was not read whole, so nothing from it was used", then its own reason and what to do instead.
+that the source "was not read whole, so nothing from it was used", then its own reason, and what to do instead where
+there is something to do. A file clipped at the fetch's read cap, a body whose whole copy was not kept and a Sheet past
+its rows have no other read to name, so their refusals end at the reason.
 
 | Source | Read whole up to | Past it |
 | --- | --- | --- |
