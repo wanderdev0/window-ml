@@ -106,14 +106,14 @@ test("no target names another session or another hash, and a click passes the ow
     ]) assert.equal(F.parseFileLink(t), null, t);
     for (const t of ["/files/agent/x?session=other", "/files/agent/x#other", "/files/agent/report.csv?v=2#frag"]) {
         assert.deepEqual(F.parseFileLink(t), { path: t.slice("/files/".length), tip: t }, `${t} is a name in the owning session`);
-        assert.match(markdown(`[x](${t})`, { file: F.parseFileLink }), /<button type="button" class="[^"]*\bmd-file\b/);
+        assert.match(markdown(`[x](${t})`, { file: F.parseFileLink }), /<span role="button" tabindex="0" class="[^"]*\bmd-file\b/);
     }
-    assert.doesNotMatch(markdown("[x](/files/aaaa0001/agent/x)", { file: F.parseFileLink }), /<button|<a[\s>]/);
-    assert.doesNotMatch(markdown("[x](s/aaaa0001/file/agent/x)", { file: F.parseFileLink }), /<button|<a[\s>]/);
+    assert.doesNotMatch(markdown("[x](/files/aaaa0001/agent/x)", { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
+    assert.doesNotMatch(markdown("[x](s/aaaa0001/file/agent/x)", { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
 
     const got = [];
     recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
-    const btn = domOf(markdown("[another session's file](/files/agent/x)", { file: F.parseFileLink })).querySelector("button.md-file");
+    const btn = domOf(markdown("[another session's file](/files/agent/x)", { file: F.parseFileLink })).querySelector("span.md-file");
     assert.ok(btn);
     assert.equal(fire(btn, { key: "hub:box:aaaa0001", self: "t1" }), true);
     assert.deepEqual(got, [["aaaa0001", "agent/x"]]);
@@ -141,7 +141,7 @@ test("only a path under /files/agent/ or /files/attached/ with safe decoded segm
         const r = F.parseFileLink(target);
         assert.deepEqual(r, { path, tip }, target);
         assert.equal(parsePath(r.path), r.path, `${target} parses as a panel path`);
-        assert.match(markdown(`[x](${target})`, { file: F.parseFileLink }), /<button[^>]*class="[^"]*\bmd-file\b/, target);
+        assert.match(markdown(`[x](${target})`, { file: F.parseFileLink }), /<span role="button" tabindex="0" class="[^"]*\bmd-file\b/, target);
     }
 
     const invalid = [
@@ -162,7 +162,7 @@ test("only a path under /files/agent/ or /files/attached/ with safe decoded segm
     for (const target of invalid) {
         assert.equal(F.parseFileLink(target), null, target);
         const html = markdown(`[x](${target})`, { file: F.parseFileLink });
-        assert.doesNotMatch(html, /<button|<a[\s>]/, target);
+        assert.doesNotMatch(html, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/, target);
         const d = domOf(html);
         if (target.includes("\n")) {
             for (const half of target.split("\n")) assert.ok(d.textContent.includes(half), `${JSON.stringify(target)} keeps ${JSON.stringify(half)} as text`);
@@ -175,13 +175,13 @@ test("only a path under /files/agent/ or /files/attached/ with safe decoded segm
 test("a target holding a pair of backticks or a pair of dollars draws no button; %60 and %24 name the file", () => {
     for (const [raw, escaped, name] of [["a`b`c", "a%60b%60c", "a`b`c"], ["$a$.txt", "%24a%24.txt", "$a$.txt"]]) {
         const html = markdown(`[it](/files/agent/${raw})`, { math: true, file: F.parseFileLink });
-        assert.doesNotMatch(html, /<button|<a[\s>]/, raw);
+        assert.doesNotMatch(html, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/, raw);
         assert.ok(domOf(html).textContent.includes("[it](/files/agent/"), `${raw} stays text`);
-        const btn = domOf(markdown(`[it](/files/agent/${escaped})`, { math: true, file: F.parseFileLink })).querySelector("button.md-file");
+        const btn = domOf(markdown(`[it](/files/agent/${escaped})`, { math: true, file: F.parseFileLink })).querySelector("span.md-file");
         assert.ok(btn, escaped);
         assert.equal(btn.getAttribute("data-file"), `agent/${name}`, escaped);
         assert.equal(btn.getAttribute("data-tip"), `/files/agent/${name}`, escaped);
-        assert.deepEqual(btn.getAttributeNames().sort(), ["class", "data-file", "data-tip", "type"], escaped);
+        assert.deepEqual(btn.getAttributeNames().sort(), ["class", "data-file", "data-tip", "role", "tabindex"], escaped);
     }
 });
 
@@ -203,7 +203,7 @@ test("direction marks, zero-width and other invisible or control characters are 
             `/files/attached/a${raw}b`, `/files/attached/a${enc}b`,
         ]) {
             assert.equal(F.parseFileLink(target), null, JSON.stringify(target));
-            assert.doesNotMatch(markdown(`[x](${target})`, { file: F.parseFileLink }), /<button/, JSON.stringify(target));
+            assert.doesNotMatch(markdown(`[x](${target})`, { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button/, JSON.stringify(target));
         }
     }
 });
@@ -219,9 +219,9 @@ test("the cap is 4096 UTF-16 code units of the whole target as written: 4096 dra
     assert.equal(overCap.length, 4097);
     assert.deepEqual(F.parseFileLink(atCap), { path: atCap.slice("/files/".length), tip: atCap });
     assert.equal(F.parseFileLink(overCap), null);
-    assert.match(markdown(`[x](${atCap})`, { file: F.parseFileLink }), /<button[^>]*class="[^"]*\bmd-file\b/);
+    assert.match(markdown(`[x](${atCap})`, { file: F.parseFileLink }), /<span role="button" tabindex="0" class="[^"]*\bmd-file\b/);
     const over = markdown(`[x](${overCap})`, { file: F.parseFileLink });
-    assert.doesNotMatch(over, /<button|<a[\s>]/);
+    assert.doesNotMatch(over, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
     assert.ok(domOf(over).textContent.includes(overCap));
 
     const remain = 4096 - prefix.length;
@@ -251,52 +251,52 @@ test("only the assistant's free message in its own transcript body draws the but
     const root = mount();
     try {
         render(h(ReplyBubble, { content: FORM, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        assert.ok(root.querySelector("button.md-file"), "positive control: the reply body draws it");
+        assert.ok(root.querySelector("span.md-file"), "positive control: the reply body draws it");
         render(null, root);
 
         const quoted = markdown(`> ${FORM}`, { file: F.parseFileLink });
-        assert.doesNotMatch(quoted, /<button|<a[\s>]/);
+        assert.doesNotMatch(quoted, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
         assert.match(domOf(quoted).textContent, /\[the file\]\(\/files\/agent\/shown\.txt\)/);
         const code = markdown("write `[x](/files/agent/x)` literally", { file: F.parseFileLink });
-        assert.doesNotMatch(code, /<button/);
+        assert.doesNotMatch(code, /<span\b[^>]*\bmd-file\b|<button/);
         assert.match(code, /<code>\[x\]\(\/files\/agent\/x\)<\/code>/);
-        assert.doesNotMatch(markdown("```\n[x](/files/agent/x)\n```", { file: F.parseFileLink }), /<button/);
+        assert.doesNotMatch(markdown("```\n[x](/files/agent/x)\n```", { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button/);
 
         render(h(TurnProse, { text: FORM }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "an agent's step prose");
+        assert.equal(root.querySelector("span.md-file"), null, "an agent's step prose");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
         render(h(Prose, { md: FORM }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "step prose");
+        assert.equal(root.querySelector("span.md-file"), null, "step prose");
         render(null, root);
 
         render(h(ToolStep, { st: { step: 1, localStep: 1, seq: 1, tool: "exec", arguments: { code: FORM }, result: FORM, approval: "readonly" }, hash: "h1" }), root);
         const head = root.querySelector(".astep-head");
         if (head) { head.click(); await flush(); }
-        assert.equal(root.querySelector("button.md-file"), null, "tool arguments and output");
+        assert.equal(root.querySelector("span.md-file"), null, "tool arguments and output");
         render(null, root);
 
         const sess = { hash: "hq", kind: "agent", steps: [], turns: [], answers: [{ text: FORM, ts: 1, atStep: 0, status: "ok" }, { text: FORM, ts: 2, atStep: 0, status: "ok" }], status: "ok", createdTs: 1, lastTs: 2, config: {} };
         sessionMap.set("hq", sess);
         render(h(AnswerBody, { text: FORM, run: sess }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "output cell / HUD answer without a linker");
+        assert.equal(root.querySelector("span.md-file"), null, "output cell / HUD answer without a linker");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
         sessionMap.delete("hq");
 
         render(h(UserText, { text: FORM }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "a person's message");
+        assert.equal(root.querySelector("span.md-file"), null, "a person's message");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
         render(h(UserText, { text: `> ${FORM}` }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "a quoted line in a person's message");
+        assert.equal(root.querySelector("span.md-file"), null, "a quoted line in a person's message");
         assert.ok(root.textContent.includes(`> ${FORM}`));
         render(null, root);
 
         render(h(UserBubble, { text: FORM, ts: 1, site: "https://page.test" }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "a page-composed message");
+        assert.equal(root.querySelector("span.md-file"), null, "a page-composed message");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
@@ -305,18 +305,18 @@ test("only the assistant's free message in its own transcript body draws the but
         assert.equal(markdown(FORM, { math: true }), `<p>${FORM}</p>`, "markdown with no file option keeps it as text");
 
         render(h(SessionRow, { s: { hash: "r1", title: FORM, task: FORM, turns: [], lastTs: 1, createdTs: 1, status: "ok", config: {}, tag: "session" }, profile: null }), root);
-        assert.equal(root.querySelector(".row-title button.md-file, .row-title a"), null, "a session list row's title");
+        assert.equal(root.querySelector(".row-title span.md-file, .row-title a"), null, "a session list row's title");
         assert.ok(root.querySelector(".row-title").textContent.includes(FORM));
         render(null, root);
 
         const task = { id: "t1", kind: "sh", lifetime: "survives", summary: FORM, status: "running", startedMs: 1, owner: { session: "r:h", run: "r", step: 1, gone: false, title: null }, waiting: false, stopCost: "kills-process" };
         render(h(TaskRowView, { row: task, now: 1000 }), root);
-        assert.equal(root.querySelector("button.md-file"), null, "the task feed");
+        assert.equal(root.querySelector("span.md-file"), null, "the task feed");
         assert.equal(root.querySelector(".task-sum").textContent, FORM);
         render(null, root);
 
         render(h(EventTipBody, { e: { t: 0, until: 1000, kind: "tool", label: FORM, tool: FORM, phases: [{ kind: "tool", until: 1000 }] } }), root);
-        assert.equal(root.querySelector("button.md-file, a[href]"), null, "an event lane tooltip");
+        assert.equal(root.querySelector("span.md-file, a[href]"), null, "an event lane tooltip");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
@@ -332,7 +332,7 @@ test("a reply given no linker draws the form as text even where the surface can 
     const root = mount();
     try {
         render(h(ReplyBubble, { content: FORM, status: "ok", model: "m", profile: null, ts: 1 }), root);
-        assert.equal(root.querySelector("button.md-file"), null);
+        assert.equal(root.querySelector("span.md-file"), null);
         assert.ok(root.textContent.includes(FORM));
     } finally { cleanup(root); }
 });
@@ -342,23 +342,26 @@ test("a reply given no linker draws the form as text even where the surface can 
 test("the label is the model's and the target is the parsed file: data-file and data-tip carry the real path", () => {
     const html = markdown("[another-file.txt](/files/agent/real.txt)", { file: F.parseFileLink });
     assert.doesNotMatch(html, /<a[\s>]|href=/);
-    const d = domOf(html), btn = d.querySelector("button");
+    const d = domOf(html), btn = d.querySelector("span.md-file");
     assert.ok(btn);
-    assert.equal(btn.getAttribute("type"), "button");
+    assert.equal(btn.getAttribute("role"), "button");
+    assert.equal(btn.getAttribute("tabindex"), "0");
+    assert.equal(btn.hasAttribute("type"), false);
     assert.ok(btn.classList.contains("md-link") && btn.classList.contains("md-file"));
     assert.equal(btn.getAttribute("data-file"), "agent/real.txt");
     assert.equal(btn.getAttribute("data-tip"), "/files/agent/real.txt");
     assert.equal(btn.textContent, "another-file.txt");
 
     const decoded = domOf(markdown("[encoded](/files/agent/a%20b%252Fc)", { file: F.parseFileLink }));
-    assert.equal(decoded.querySelector("button").getAttribute("data-file"), "agent/a b%2Fc");
-    assert.equal(decoded.querySelector("button").getAttribute("data-tip"), "/files/agent/a b%2Fc");
+    assert.equal(decoded.querySelector("span.md-file").getAttribute("data-file"), "agent/a b%2Fc");
+    assert.equal(decoded.querySelector("span.md-file").getAttribute("data-tip"), "/files/agent/a b%2Fc");
 
     const label = `<img src=x onerror=alert(1)> **bold** & <script>window.pwn=1</script> <button type="button" data-file="evil">bad</button>`;
     const evil = domOf(markdown(`[${label}](/files/agent/real.txt)`, { file: F.parseFileLink }));
     assert.equal(evil.querySelectorAll("img,script,a").length, 0, "no element from the label");
-    assert.equal(evil.querySelectorAll("button").length, 1, "no nested button");
-    const eb = evil.querySelector("button");
+    assert.equal(evil.querySelectorAll("button").length, 0, "no button from the label");
+    assert.equal(evil.querySelectorAll("span.md-file").length, 1, "one file link");
+    const eb = evil.querySelector("span.md-file");
     assert.equal(eb.getAttribute("data-file"), "agent/real.txt");
     assert.equal(eb.getAttribute("data-tip"), "/files/agent/real.txt");
     assert.equal(eb.hasAttribute("onerror"), false);
@@ -368,8 +371,9 @@ test("the label is the model's and the target is the parsed file: data-file and 
 
     const links = domOf(markdown("[see [x](https://e.com) and [y](window-ml:settings/extension/models)](/files/agent/real.txt)", { file: F.parseFileLink, addr: () => "Settings" }));
     assert.equal(links.querySelectorAll("a, img").length, 0);
-    assert.equal(links.querySelectorAll("button").length, 1, "a link inside the label is text, not a button");
-    assert.equal(links.querySelector("button").getAttribute("data-file"), "agent/real.txt");
+    assert.equal(links.querySelectorAll("button").length, 0, "a link inside the label is text, not a button");
+    assert.equal(links.querySelectorAll("span.md-file").length, 1, "one file link");
+    assert.equal(links.querySelector("span.md-file").getAttribute("data-file"), "agent/real.txt");
 
     for (const [target, attr] of [
         ['/files/agent/a"b<c>d', 'agent/a"b<c>d'],
@@ -377,30 +381,30 @@ test("the label is the model's and the target is the parsed file: data-file and 
     ]) {
         assert.deepEqual(F.parseFileLink(target), { path: attr, tip: `/files/${attr}` }, target);
         const d2 = domOf(markdown(`[x](${target})`, { file: F.parseFileLink }));
-        const b2 = d2.querySelector("button.md-file");
+        const b2 = d2.querySelector("span.md-file");
         assert.ok(b2, target);
         assert.equal(b2.getAttribute("data-file"), attr, `${target} data-file`);
         assert.equal(b2.getAttribute("data-tip"), `/files/${attr}`, `${target} data-tip`);
-        assert.equal(b2.getAttributeNames().filter((n) => !["type", "class", "data-file", "data-tip"].includes(n)).length, 0, `${target} adds no attribute`);
+        assert.equal(b2.getAttributeNames().filter((n) => !["class", "data-file", "data-tip", "role", "tabindex"].includes(n)).length, 0, `${target} adds no attribute`);
         assert.equal(b2.children.length, 0, `${target} adds no element`);
         assert.ok(!b2.outerHTML.includes('data-file="agent/a"b'), "the quote did not close the attribute");
     }
 });
 
 test("an image embed stays text, and a click reparses the button's own data-file, never a forged data-tip", () => {
-    assert.doesNotMatch(markdown(`![${FORM.slice(1)}`, { file: F.parseFileLink }), /<button/);
-    assert.doesNotMatch(markdown("![x](/files/agent/x)", { file: F.parseFileLink }), /<button|<img/);
+    assert.doesNotMatch(markdown(`![${FORM.slice(1)}`, { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button/);
+    assert.doesNotMatch(markdown("![x](/files/agent/x)", { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button|<img/);
     assert.match(markdown("![x](/files/agent/x)", { file: F.parseFileLink }), /\[x\]\(\/files\/agent\/x\)|!\[x\]/);
 
     const got = [];
     recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
-    const btn = domOf(markdown("[real](/files/agent/real.txt)", { file: F.parseFileLink })).querySelector("button.md-file");
+    const btn = domOf(markdown("[real](/files/agent/real.txt)", { file: F.parseFileLink })).querySelector("span.md-file");
     btn.setAttribute("data-tip", "/files/agent/evil.txt");
     btn.setAttribute("data-file", "agent/real.txt");
     assert.equal(fire(btn), true);
     assert.deepEqual(got, [["aaaa0001", "agent/real.txt"]]);
 
-    const forged = document.createElement("button");
+    const forged = document.createElement("span");
     forged.className = "md-link md-file";
     forged.setAttribute("data-file", "agent/real.txt");
     forged.setAttribute("data-tip", "/files/agent/evil.txt");
@@ -408,7 +412,7 @@ test("an image embed stays text, and a click reparses the button's own data-file
     assert.deepEqual(got, [["aaaa0001", "agent/real.txt"], ["aaaa0001", "agent/real.txt"]]);
 
     for (const bad of ["../etc/passwd", "agent/../agent/x", "agent/..", "agent/a\\b", "agent/ x", "agent/x/", "", "agent//x", "other/x", "agent/x\u202e"]) {
-        const b = document.createElement("button");
+        const b = document.createElement("span");
         b.className = "md-link md-file";
         b.setAttribute("data-file", bad);
         b.setAttribute("data-tip", "/files/agent/real.txt");
@@ -417,7 +421,7 @@ test("an image embed stays text, and a click reparses the button's own data-file
     assert.equal(got.length, 2, "no invalid data-file opened anything");
 
     for (const keep of ["agent/%2F", "agent/%2e%2e"]) {
-        const b = document.createElement("button");
+        const b = document.createElement("span");
         b.className = "md-link md-file";
         b.setAttribute("data-file", keep);
         b.setAttribute("data-tip", "/files/agent/real.txt");
@@ -425,7 +429,7 @@ test("an image embed stays text, and a click reparses the button's own data-file
         assert.deepEqual(got.at(-1), ["aaaa0001", keep], `${keep} opens as written, never decoded twice`);
     }
 
-    const lit = domOf(markdown("[literal](/files/agent/a%252Fb)", { file: F.parseFileLink })).querySelector("button.md-file");
+    const lit = domOf(markdown("[literal](/files/agent/a%252Fb)", { file: F.parseFileLink })).querySelector("span.md-file");
     assert.equal(lit.getAttribute("data-file"), "agent/a%2Fb");
     assert.equal(fire(lit), true);
     assert.deepEqual(got.at(-1), ["aaaa0001", "agent/a%2Fb"], "the literal %2F filename, not a separator");
@@ -447,14 +451,14 @@ test("parsing, drawing and building buttons ask no host, call no service and pos
         const opt = F.fileOpt(L);
         assert.equal(typeof opt, "function");
         const html = markdown("[x](/files/agent/x) and [bad](/files/agent/../x)", { file: opt });
-        assert.match(html, /<button[^>]*\bmd-file\b/);
+        assert.match(html, /<span role="button" tabindex="0" class="[^"]*\bmd-file\b/);
         const d = domOf(html);
-        assert.ok(d.querySelector("button.md-file"));
+        assert.ok(d.querySelector("span.md-file"));
         assert.equal(calls.length, 0, "no service call while drawing");
         assert.equal(chromeCalls.length, 0, "no host message while drawing");
         assert.equal(fetchCalls.length, 0, "no fetch while drawing");
         assert.equal(posted.length, 0, "no page message while drawing");
-        const click = { target: d.querySelector("button.md-file"), preventDefault() {} };
+        const click = { target: d.querySelector("span.md-file"), preventDefault() {} };
         assert.equal(F.onFileLinkClick(click, L), true, "control: a click reaches the handler");
         assert.equal(calls.length, 1, "control: the one click called only the opener");
         assert.equal(calls[0][0], "openChatAtFile");
@@ -478,7 +482,7 @@ test("on the chat page a click sets the file go-to for the owning hash and calls
     const root = mount();
     try {
         render(h(ReplyBubble, { content: `[report](/files/agent/report.csv)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        const btn = root.querySelector("button.md-file");
+        const btn = root.querySelector("span.md-file");
         assert.ok(btn);
         assert.equal(btn.hasAttribute("href") || !!btn.closest("a"), false);
         btn.click();
@@ -501,7 +505,7 @@ test("in the sidebar and DevTools a click calls openChatAtFile with the owning h
     const root = mount();
     try {
         render(h(ReplyBubble, { content: `[report](/files/agent/report.csv)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        const btn = root.querySelector("button.md-file");
+        const btn = root.querySelector("span.md-file");
         assert.ok(btn);
         btn.click();
         assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]]);
@@ -519,24 +523,24 @@ test("a surface that can open no files panel draws the label alone and claims no
     // No files-panel opener on this surface: the target is the form, and the HTML is the label alone.
     const file = F.fileOpt(L);
     const html = markdown(FORM, { file });
-    assert.doesNotMatch(html, /<button|<a[\s>]/);
+    assert.doesNotMatch(html, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
     assert.equal(domOf(html).textContent, "the file");
     // A target that is not the form stays the text it was written as, on that same surface.
     for (const bad of ["/files/other/x", "/files/agent/a%2Fb", "/files/agent/" + "a".repeat(4097), "/files/agent/../x"]) {
         const hb = markdown(`[x](${bad})`, { file });
-        assert.doesNotMatch(hb, /<button|<a[\s>]/, bad);
+        assert.doesNotMatch(hb, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/, bad);
         assert.ok(domOf(hb).textContent.includes(bad), `${bad} stays as written`);
     }
     // With no linker at all, every target stays the text as written, wherever it could be opened.
     const none = markdown(FORM, { file: F.fileOpt(undefined) });
-    assert.doesNotMatch(none, /<button|<a[\s>]/);
+    assert.doesNotMatch(none, /<span\b[^>]*\bmd-file\b|<button|<a[\s>]/);
     assert.ok(domOf(none).textContent.includes(FORM));
     assert.equal(F.fileOpt(undefined), undefined);
 
     const root = mount();
     try {
         render(h(ReplyBubble, { content: FORM, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        assert.equal(root.querySelector("button.md-file"), null);
+        assert.equal(root.querySelector("span.md-file"), null);
         const body = root.querySelector(".asst-body .md");
         assert.ok(body, "the reply's prose body is drawn");
         assert.equal(body.textContent, "the file", "the body shows the label alone");
@@ -545,7 +549,7 @@ test("a surface that can open no files panel draws the label alone and claims no
 
     // Control: the same call on a surface that can open a files panel draws the button with the same label.
     installServices({ ...BASE, openChatAtFile: () => {} });
-    const opened = domOf(markdown(FORM, { file: F.fileOpt(L) })).querySelector("button.md-file");
+    const opened = domOf(markdown(FORM, { file: F.fileOpt(L) })).querySelector("span.md-file");
     assert.ok(opened, "control: a surface with an opener draws the button");
     assert.equal(opened.getAttribute("data-file"), "agent/shown.txt");
     assert.equal(opened.textContent, "the file");
@@ -553,7 +557,7 @@ test("a surface that can open no files panel draws the label alone and claims no
 
     const got = [];
     recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
-    const forged = document.createElement("button");
+    const forged = document.createElement("span");
     forged.className = "md-link md-file";
     forged.setAttribute("data-file", "agent/x");
     assert.equal(FG.fileGoToHere.value, false);
@@ -609,7 +613,7 @@ test("a link to a hidden file opens its marked row with no preview and no byte r
     const hx = await panelHarness();
     try {
         hx.reply("[keys](/files/agent/keys.env)");
-        const btn = hx.msgRoot.querySelector("button.md-file");
+        const btn = hx.msgRoot.querySelector("span.md-file");
         assert.ok(btn, "control: the link is drawn");
         btn.click();
         assert.ok(await until(() => hx.marked().length > 0), `marked: ${hx.panelRoot.innerHTML}`);
@@ -633,7 +637,7 @@ test("a link to a missing file opens its folder and says No file named <name> is
     const hx = await panelHarness();
     try {
         hx.reply("[gone](/files/agent/gone.txt)");
-        const btn = hx.msgRoot.querySelector("button.md-file");
+        const btn = hx.msgRoot.querySelector("span.md-file");
         assert.ok(btn, "control: the link is drawn");
         btn.click();
         assert.ok(await until(() => hx.sayings()), `no note: ${hx.panelRoot.innerHTML}`);
@@ -660,13 +664,13 @@ test("drawing and clicking a file link touch no page, run or model channel and c
     const root = mount();
     try {
         render(h(ReplyBubble, { content: "[the file](/files/agent/keys.env)", status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        const btn = root.querySelector("button.md-file");
+        const btn = root.querySelector("span.md-file");
         assert.ok(btn);
         assert.equal(btn.getAttribute("data-file"), "agent/keys.env");
         assert.equal(btn.getAttribute("data-tip"), "/files/agent/keys.env");
         assert.equal(btn.textContent, "the file");
         assert.equal(root.innerHTML.includes("SECRET"), false, "no content in the DOM");
-        assert.deepEqual(btn.getAttributeNames().sort(), ["class", "data-file", "data-tip", "type"], "the button carries only its four attributes");
+        assert.deepEqual(btn.getAttributeNames().sort(), ["class", "data-file", "data-tip", "role", "tabindex"], "the link carries its role, tabindex and three attributes, and no type");
         const hiddenHtml = markdown("[the file](/files/agent/keys.env)", { file: F.fileOpt(L) });
         const listedHtml = markdown("[the file](/files/agent/shown.txt)", { file: F.fileOpt(L) });
         assert.equal(hiddenHtml, listedHtml.replaceAll("shown.txt", "keys.env"), "a hidden file's link draws as a listed file's link, name swapped");
