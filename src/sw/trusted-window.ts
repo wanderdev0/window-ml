@@ -14,7 +14,7 @@ import { isExtensionSender } from "./sw-site-access";
 import { PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES } from "../page-relay";
 import { activeRuns } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
-import { COMMAND_READS, INPUT_MADE, inputUnconfirmed, isRead, readMade, type InputKind } from "../trusted-window-rules";
+import { COMMAND_READS, INPUT_MADE, inputUnconfirmed, inputUnknown, isRead, readMade, type InputKind } from "../trusted-window-rules";
 
 /** A stretch of trusted input that ended: its kind, and when it began and ended (ms since the epoch). */
 interface Past { kind: InputKind; from: number; to: number }
@@ -122,15 +122,14 @@ export function openInput(tabId: number, kind: InputKind): () => void {
  * May the trusted input of the tab have made a decision made this way, at that time? The answer is the sentence the person
  * is given, or undefined for no. The time only ever adds a refusal: while input is sent or a mark is out it is not read.
  */
-function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>): string | undefined {
-    const kinds: InputKind[] = made ? [made.by] : ["key", "pointer"];
-    if (kinds.some((k) => t.live[k] > 0)) return INPUT_MADE;
-    const inside = !made ? t.past.length > 0
-        : made.at <= t.floor || t.past.some((p) => p.kind === made.by && made.at >= p.from - CLOCK_SLACK_MS && made.at <= p.to + CLOCK_SLACK_MS);
-    const out = [...t.marks.values()].find((m) => kinds.includes(m.kind));
-    // With a mark out, only an event known to be inside a stretch is told that it was; for any other the way out differs.
-    if (out && !(made && inside)) return inputUnconfirmed(out.kind);
-    return inside ? INPUT_MADE : undefined;
+function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>, type?: string): string | undefined {
+    const sent = (k: InputKind): boolean => t.live[k] > 0, out = (k: InputKind): boolean => [...t.marks.values()].some((m) => m.kind === k);
+    // Of no known kind and at no known time: any input of the tab may have made it, for as long as one is remembered.
+    if (!made) return sent("key") || sent("pointer") || out("key") || out("pointer") || t.past.length ? inputUnknown(type) : undefined;
+    if (sent(made.by)) return INPUT_MADE;
+    // Known to be inside a stretch. With a mark out any other time is refused too, and the way out differs.
+    if (made.at <= t.floor || t.past.some((p) => p.kind === made.by && made.at >= p.from - CLOCK_SLACK_MS && made.at <= p.to + CLOCK_SLACK_MS)) return INPUT_MADE;
+    return out(made.by) ? inputUnconfirmed(made.by) : undefined;
 }
 
 /** The routes a mark is still out on, as the run's log names them. */
@@ -154,8 +153,8 @@ function askAgain(tabId: number, t: TabInput): void {
 }
 
 /** Why a decision made this way is not taken in this tab, or undefined when it is. */
-function whyNot(tabId: number, t: TabInput, made: unknown): string | undefined {
-    const why = mayBeOurs(t, readMade(made));
+function whyNot(tabId: number, t: TabInput, made: unknown, type?: string): string | undefined {
+    const why = mayBeOurs(t, readMade(made), type);
     if (why) askAgain(tabId, t);
     return why;
 }
@@ -173,7 +172,7 @@ export function inputMadeDecision(message: { type?: unknown; payload?: unknown; 
     const type = String(message?.type);
     if (!isExtensionSender(sender) && (PAGE_STARTED_TYPES.has(type) || PAGE_UNGATED_TYPES.has(type))) return undefined;
     if (isRead(message)) return undefined;
-    return whyNot(tabId, t, message.made);
+    return whyNot(tabId, t, message.made, type);
 }
 
 /** The same of a command on the sessions port, which our UI in a tab holds too. */
@@ -218,5 +217,5 @@ export function inputMarkBackOn(port: chrome.runtime.Port, id: unknown): void {
     settle(t, String(id));
 }
 
-/** Forget a closed tab. */
+/** Forget a tab: it was closed, or the browser gave what it shows a new id, under which nothing has been sent yet. */
 export function dropTabInput(tabId: number): void { tabs.delete(tabId); ports.delete(tabId); }

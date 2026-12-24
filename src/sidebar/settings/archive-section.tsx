@@ -12,7 +12,7 @@ import { canPickFolder, loadFolder, loadFolderPin, monthKeyCounts, pickFolder, r
 import type { BackupForm } from "../../backup/backup-file";
 import { adoptKeyring, forgetRetiredKey, idbKeyringStore, keyringState, loadKeyring, type KeyringStore, type RetiredInfo } from "../../backup/backup-keyring";
 import { adoptNotice, KeyringSetup, SecretField, secretFromText } from "./backup-section";
-import { made } from "../made";
+import { made, whyNotDecide } from "../made";
 import type { Made } from "../../trusted-window-rules";
 
 /** The browser-specific way to turn folder access on, when there is one. */
@@ -539,7 +539,8 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
             adoptWrong={adoptWrong}
             keyCounts={keyCounts}
             pin={pin}
-            onForgetKey={(keyId) => void act("forget-key", async () => {
+            onForgetKey={(keyId) => void act("forget-key", async (by) => {
+                const no = await whyNotDecide(by); if (no) return no;
                 await forgetRetiredKey(idbKeyringStore(), keyId);
                 return "Forgot that key. Files under it ask for its passphrase or recovery key here.";
             })()}
@@ -548,6 +549,7 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 // The key is opened from the header of `month`'s file, read through the folder handle this page already holds
                 // (the same one `pickFolder` saved): no privilege the section did not have, and no new worker op to read a file.
                 setAdoptWrong(false);
+                const no = await whyNotDecide(by); if (no) return no;
                 const dir = await writableFolder();
                 const head = dir ? await readMonthHead(dir, month) : null;
                 if (!head) return "The folder is not connected, or that month's file is gone. Reconnect it and try again.";
@@ -575,6 +577,7 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 return `Now written as ${formName(r.form!)}. Wrote ${r.written?.length ?? 0}, removed ${r.removed?.length ?? 0}.`;
             }, given)()}
             onPick={act("pick", async (by) => {
+                const no = await whyNotDecide(by); if (no) return no;
                 const name = await pickFolder();
                 if (!name) return;
                 // Asked before anything is written: a folder with an earlier archive's files is a choice to make.
@@ -598,6 +601,7 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 return `Using ${name}.${moved} ${written(r)}`;
             })}
             onRegrant={act("regrant", async (by) => {
+                const no = await whyNotDecide(by); if (no) return no;
                 if (!(await regrantFolder())) return "Not allowed, so the folder stays paused.";
                 const r = await call("sync", by);
                 return `Connected. ${r.written?.length ? `Wrote ${r.written.length} waiting month file${r.written.length === 1 ? "" : "s"}.` : ""}`;
@@ -611,6 +615,6 @@ export function LocalArchiveFolder({ archiveOn }: { archiveOn: boolean }) {
                 const r = await call("import", by);
                 return r.imported ? `Imported ${r.imported.sessions} session${r.imported.sessions === 1 ? "" : "s"} from ${r.imported.files} file${r.imported.files === 1 ? "" : "s"}.${r.deleted ? ` ${r.deleted} session${r.deleted === 1 ? "" : "s"} removed on another machine.` : ""}` : "The folder is not connected.";
             })}
-            onForget={act("forget", async () => { await saveFolder(null); return "Stopped. The folder's files are still there."; })} />
+            onForget={act("forget", async (by) => { const no = await whyNotDecide(by); if (no) return no; await saveFolder(null); return "Stopped. The folder's files are still there."; })} />
     );
 }

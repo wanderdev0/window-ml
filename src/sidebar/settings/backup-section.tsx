@@ -15,7 +15,7 @@ import { formatBytes } from "../../resource/resource-model";
 import { downloadBlob } from "../export/download";
 import { useCopy } from "../copy-hash";
 import { SecretInput } from "../secret-input";
-import { made } from "../made";
+import { made, whyNotDecide } from "../made";
 import type { Made } from "../../trusted-window-rules";
 
 // --- pure helpers ---
@@ -628,6 +628,7 @@ export function KeyringSetup(p: { keyring: KeyringStore; onDone(by: Made | null)
                 const by = made();   // what follows the set-up is sent after the keyring is written
                 setBusy(true); setMessage("");
                 try {
+                    const no = await whyNotDecide(by); if (no) { setMessage(no); setBusy(false); return; }
                     await p.keyring.create(mem.ring()!);   // only now does anything about this install's key reach storage
                     setBusy(false);
                     p.onDone(by);
@@ -754,8 +755,10 @@ export function LocalBackup() {
                     hasOwnKey: adopt.hasOwnKey, busy: adopt.busy, error: adopt.error,
                     onDecline: () => setAdopt(null),
                     onAdopt: async () => {
+                        const by = made();
                         setAdopt({ ...adopt, busy: true, error: "" });
                         try {
+                            const no = await whyNotDecide(by); if (no) { setAdopt({ ...adopt, busy: false, error: no }); return; }
                             const id = await adoptKeyring(keyring, adopt.head, adopt.secret);
                             await pinAdoptedBackupKey(id);
                             setKeySet(true); setAdopt(null); say("restore", "This install now encrypts with that backup's key.");
@@ -769,8 +772,9 @@ export function LocalBackup() {
             {keySet ? (
                 <ChangePassphraseBody busy={busy === "pass"} message={msg.pass ?? ""}
                     onChange={async (oldText, next) => {
+                        const by = made();
                         setBusy("pass"); say("pass", "");
-                        try { await changePassphrase(keyring, secretFromText(oldText), next); say("pass", "Passphrase changed."); }
+                        try { const no = await whyNotDecide(by); if (no) { say("pass", no); return; } await changePassphrase(keyring, secretFromText(oldText), next); say("pass", "Passphrase changed."); }
                         catch (e) { say("pass", reasonOf(e) === "wrong-secret" || reasonOf(e) === "bad-recovery-key" ? "The current passphrase or recovery key is not right." : `That did not work: ${messageOf(e)}`); }
                         finally { setBusy(null); }
                     }} />
