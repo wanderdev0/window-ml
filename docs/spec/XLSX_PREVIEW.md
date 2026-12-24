@@ -63,8 +63,9 @@ does not know the file is a zip. A value inside a compressed part is not there a
 step 3 is the mask that covers a workbook. Two cases remain where the replacement does change the zip:
 
 - A part stored without compression holds its text as it is, so a registered value in it is replaced.
-- A form can match compressed bytes, a header or the directory by chance. That is rare, since a registered value has
-  at least 8 characters.
+- A form can match compressed bytes, a header or the directory by chance. That is rare: a registry value has at least 8
+  characters (`REGISTRY_MIN_VALUE`, `src/secret-registry.ts`), and a form made from the settings, such as the server's
+  host, at least 4 (`src/secret-scrub.ts`).
 
 Inflating does not notice such a change. Measured 2026-12-24 on one generated sheet (1.0 MB, 232 KB compressed), 4
 bytes overwritten with `*` at a random place, 400 times: 18 gave an inflate error, 373 a wrong length, and 9 the right
