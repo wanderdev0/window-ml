@@ -425,7 +425,8 @@ on real captured output in its PR.
   are unbounded, so any value the model can enumerate (a dictionary word, a default credential, a name plus a year, a
   known-format token) is recoverable in a single call: the 8-character floor is a dictionary bound, not a length bound
   (Shane, 2026-11-25, under ruling 113, whose mask widens the values this tests and not the mechanism); the model's own
-  tool arguments, which are not scrubbed; an approved page that drives a model can confirm a full guess it already holds
+  tool arguments, which are not scrubbed, and the name it gives a tool call, which reaches the page that started the
+  run as the model wrote it; an approved page that drives a model can confirm a full guess it already holds
   if the model repeats the marker, and learns no name; the page-world tool results of a page-hosted run stay the page's
   own and are not scrubbed for the page; a page whose own text comes back in an error (a refusal that quotes what it
   refused) can confirm that a guess equals a registered value, by seeing `[REDACTED]` where its text was, though never
