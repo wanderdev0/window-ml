@@ -6,6 +6,7 @@
 // the card says it is a sample (POLICIES.md, "Showing what was approved").
 
 import type { NeutralMessage } from "../contract/contract-chat";
+import { markedParts } from "../agent/security";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
@@ -119,8 +120,9 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     if (typeof label !== "string" || !label.trim()) return { error: `Error: "label" must be a short sentence saying what the policy does.` };
     if (label.length > POLICY_LABEL_MAX) return { error: `Error: "label" is longer than ${POLICY_LABEL_MAX} characters.` };
     // The card quotes the label inside the worker's own sentences: a quote or a line break in it could pass the model's
-    // words off as the worker's measure.
-    if (/["\p{Cc}\p{Zl}\p{Zp}]/u.test(label)) return { error: `Error: "label" may not hold a double quote, a line break or a control character.` };
+    // words off as the worker's measure. The rest is the class the card would mark (security.ts), refused whole.
+    if (label.includes('"') || markedParts(label, "prose", true).some((p) => p.mark))
+        return { error: `Error: "label" may not hold a double quote, a line break, or a control, direction or invisible character.` };
     // An sh rule is lifted, measured, pinned and written back; the person approves the source written from its tree.
     if (consumer === "sh") {
         const r = checkShRule(when, effect);
