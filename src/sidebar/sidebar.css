@@ -1699,6 +1699,8 @@ html[data-calm] .appr-btn.yes.remember:hover { background: var(--panel-2); }
 /* agent options: system-prompt reveal */
 .sys-block { margin-top: 4px; }
 .sys-block .raw-btn { margin-bottom: 4px; }
+/* The opened "Offered tools" tree (agent-detail.tsx), set in from the line that opens it. */
+.offered-tree { padding: 0 8px 0 13px; }
 
 /* Jupyter-style In:/Out: blocks (each collapsible). */
 details.io { margin: 2px 0; }
@@ -3407,6 +3409,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 /* A policy row's first line: effect chip, label, tags, Edit, remove. */
 .pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
+.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
 /* The policy's label, the sentence the person reads. */
 .pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3421,9 +3426,19 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-tag { font-size: 0.8em; color: var(--fg-dim); border: 1px solid var(--border); border-radius: 9px; padding: 0 6px; }
 /* Why a policy cannot run, under its head line. */
 .pol-broken { margin-top: 4px; }
-/* A policy's source, shown as code. */
+/* A built-in policy's source, shown as code. */
 .pol-code { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em var(--mono); }
 .pol-code code { font: inherit; }
+/* A stored row's source wraps whatever the code-wrap setting says, so nothing a person is judging sits off to the side. */
+.pol-row pre.code { margin-top: 4px; }
+:root[data-codewrap] .pol-row pre.code { white-space: pre-wrap; word-break: break-word; }
+:root[data-codewrap] .pol-row .cline { width: auto; min-width: 0; }
+/* A program manifest's JSON tree on its row, on the code surface, wrapping at any width. */
+.pol-tree { margin-top: 4px; padding: 4px 6px; background: var(--code-bg, var(--bg)); color: var(--code-fg, var(--fg)); border-radius: 5px; overflow-wrap: anywhere; }
+/* Its rows flow as text, so a key stays whole where it fits and a long value runs on under it; the margin is the flex gap. */
+.pol-tree .jt-row { display: block; }
+.pol-tree .jt-row > * { margin-right: 4px; }
+.pol-tree .jt-row .tri { display: inline-block; vertical-align: middle; }
 /* The inline editor of a policy, and the form that adds a global one. */
 .pol-edit, .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 /* The form on the policy page that adds a global policy. */
@@ -5251,3 +5266,10 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
+/* What a closed member of the tree is called (a tool's name), before its preview. */
+.jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
+/* A name may wrap: its arrow stays level with the first line. */
+.jt-row:has(> .jt-name) > .tri { align-self: flex-start; display: inline-flex; align-items: center; height: 1.55em; }
+/* Beside a name the preview takes only the room left on the line, so the name is what stays whole. */
+.jt-name ~ .jt-preview { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jt-name ~ .jt-hidden { flex: 0 0 auto; white-space: nowrap; }

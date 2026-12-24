@@ -9,6 +9,7 @@ import { cursorTipOn, cursorTipPlain, openCtxMenu, type CtxItem } from "../ui-ki
 import { copyText } from "../clipboard";
 import { HoverCard } from "../hover-card";
 import { VisibleText } from "../visible-text";
+import { markedParts } from "../../agent/security";
 import { entriesHidden, moreCharsMark } from "../../page-ask";
 
 /** Marks where a CUT-OFF value ended: a JSON value whose text was clipped is drawn as the part that arrived, and this
@@ -49,8 +50,8 @@ export function cutString(s: string, n: number = JT_STR_CUT): string {
  * cut. `allOpen` (the raw In view, which exists so Ctrl+F reaches everything) never cuts. One with something hidden from the row (escapes
  * in it, or the cut itself) opens a HOVER CARD with the whole text as it reads, the escapes applied.
  */
-function StrLeaf({ s, cls, sep, allOpen, inert }: { s: string; cls: string; sep: ComponentChildren; allOpen?: boolean; inert?: boolean }) {
-    const [full, setFull] = useState(false);
+function StrLeaf({ s, cls, sep, allOpen, inert, whole }: { s: string; cls: string; sep: ComponentChildren; allOpen?: boolean; inert?: boolean; whole?: boolean }) {
+    const [full, setFull] = useState(() => !!whole && drawsMark(s));
     const long = !allOpen && s.length > JT_STR_CUT;
     const json = (t: string) => <VisibleText text={t} form="json" />;
     // Inert: a cut ends in the page-ask card's own marker, and no hover card opens (below).
@@ -82,6 +83,35 @@ function holdsCut(v: unknown): boolean {
         n = last;
     }
     return false;
+}
+
+/** Does the tree draw a marker for this text: a key or a string, as the JSON text it is shown as. */
+const drawsMark = (s: string): boolean => markedParts(JSON.stringify(s), "json").some((p) => p.mark);
+
+/** Does a value, or anything under it (keys included), draw a marker. */
+const holdsMark = (v: unknown): boolean => typeof v === "string" ? drawsMark(v)
+    : !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => (!Array.isArray(v) && drawsMark(k)) || holdsMark(x));
+
+/**
+ * Which containers of a value a tree starts with open, so that it reads without being a wall: level by level from the
+ * root while the tree stays within `rows` rows, and every container with a marked character somewhere in it, however
+ * deep and however long that makes the tree. Given to {@link JsonNode} as `opened`.
+ * @param v the value the tree draws
+ * @param rows how many rows the unmarked part may take; the root opens whatever its size
+ */
+export function jtOpenSet(v: unknown, rows: number): WeakSet<object> {
+    const open = new WeakSet<object>();
+    const queue: object[] = v && typeof v === "object" ? [v] : [];
+    let used = 1;
+    for (let i = 0; i < queue.length; i++) {
+        const node = queue[i], members = Object.values(node);
+        // An open container adds its members and its closing row to the one row it had closed.
+        if (i > 0 && used + members.length + 1 > rows && !holdsMark(node)) continue;
+        open.add(node);
+        used += members.length + 1;
+        for (const x of members) if (x && typeof x === "object" && Object.keys(x).length) queue.push(x);
+    }
+    return open;
 }
 
 // A zero-dep collapsible JSON tree (DevTools-console style): objects/arrays fold with a one-line
@@ -150,9 +180,12 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
  *  @gallery empty nested {"v": {"items": [], "meta": {}, "nested": {"a": [], "b": {}, "c": 1}, "rows": [[], {}, 2]}, "defaultOpen": true}
  *
  *  @gallery-flow strings cut, expand and read tests/gallery-flows/JsonTreeStrings.mjs {"v": {"title": "Release notes", "note": "short and plain", "multi": "line one\nline two\n\tindented with a tab", "long": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ", "script": "echo step 1\necho step 2\necho step 3\necho step 4\necho step 5\necho step 6\necho step 7\necho step 8\necho step 9\necho step 10\necho step 11\necho step 12\necho step 13\necho step 14\necho step 15\necho step 16\necho step 17\necho step 18\necho step 19\necho step 20\necho step 21\necho step 22\necho step 23\necho step 24\necho step 25\necho step 26\necho step 27\necho step 28\necho step 29\necho step 30"}, "defaultOpen": true} */
-export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
+export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert, memberName, closedName }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
     /** For a value from OUTSIDE (a page's arguments): nothing a value says becomes a control. No hover card, a long string cut with `… (N more chars)` and its
      *  show-all, and a collapsed node says how many entries it hides (a list in its preview, an object after it). The collapse toggles are the only controls. */ inert?: boolean;
+    /** Which containers start open, here and in every member ({@link jtOpenSet}); its marked strings start whole and its pages reach them. */ opened?: WeakSet<object>;
+    /** What to call each DIRECT member of this container while it is closed (a list of tools: each one's name); undefined names nothing. */ memberName?: (v: unknown) => string | undefined;
+    /** This node's name while it is closed, from its container's `memberName`: outside text, drawn as one marked line. */ closedName?: string;
     /** Another member follows this one in its container: the row ends in a `,`, as the JSON would. */ comma?: boolean;
     /** Container → index of its first member the model was NOT sent (see JT_SEEN). */ unsent?: WeakMap<object, number>;
     /** This member was not sent to the model: drawn dimmed. */ dim?: boolean;
@@ -165,8 +198,9 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
     menuExtra?: (path: string, v: unknown) => CtxItem[] }) {
     const branch = !!v && typeof v === "object";
     const menu = path != null && v !== JT_CUT && v !== JT_SEEN ? (e: MouseEvent) => { e.stopPropagation(); openCtxMenu(e, [...copyMenu(v, path), ...(menuExtra?.(path, v) ?? [])], { mark: e.currentTarget as Element }); } : undefined;
-    const [open, setOpen] = useState(allOpen || (defaultOpen ?? depth < 1));   // allOpen → expanded at EVERY depth (the raw In view)
-    const [shown, setShown] = useState(JT_PAGE);
+    const [open, setOpen] = useState(allOpen || (opened ? branch && opened.has(v as object) : defaultOpen ?? depth < 1));   // allOpen → expanded at EVERY depth (the raw In view)
+    // With `opened`, the first page runs on to the last member that holds a mark.
+    const [shown, setShown] = useState(() => !opened || !branch ? JT_PAGE : Object.entries(v as object).reduce((n, [mk, x], i) => (drawsMark(mk) || holdsMark(x) ? Math.max(n, i + 1) : n), JT_PAGE));
     const pad = { paddingLeft: `${depth * 13}px` };
     // Where the text was cut. Its own row, in the container that was still open, so the reader sees exactly
     // which member is the last one that arrived. `cut` is the sentence; the tree's caller writes it.
@@ -188,7 +222,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
             {times && isTimeField(k, v)
                 ? <span class="jt-val jt-number jt-time" {...cursorTipPlain(`${new Date(v).toISOString()} (${v})`)}>{timeLabel(v)}{sep}</span>
                 : typeof v === "string"
-                    ? <StrLeaf s={v} cls={`jt-val jt-${t} ${HLJS_OF[t] ?? ""}`} sep={sep} allOpen={allOpen} inert={inert} />
+                    ? <StrLeaf s={v} cls={`jt-val jt-${t} ${HLJS_OF[t] ?? ""}`} sep={sep} allOpen={allOpen} inert={inert} whole={!!opened} />
                     // highlight.js draws `true`, `false` and `null` as a literal WRAPPING a keyword, and a theme colours the inner one
                     // (purple, where the literal's own colour is blue): the same two spans here, or the tree and the text disagree.
                     : empty ? <span class="jt-val jt-brace jt-empty">{Array.isArray(v) ? "[]" : "{}"}{sep}</span>
@@ -216,6 +250,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
         <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
             {collapsible ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
+            {!open && closedName ? <span class="jt-name"><VisibleText text={closedName} line /></span> : null}
             {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview"><VisibleText text={jtPreview(v as object, from != null)} form="json" line /></span>}
             {open ? null : sep}
             {/* A list's preview already says its size. */}
@@ -226,7 +261,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
             {/* allOpen (the raw In view) draws every member: it exists so Ctrl+F can reach all of them. */}
             {(allOpen ? entries : entries.slice(0, shown)).map(([ek, ev], i) => {
                 const mark = ev === JT_CUT || ev === JT_SEEN;
-                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert}
+                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} opened={opened} closedName={mark ? undefined : memberName?.(ev)}
                     // Only at the boundary: opacity compounds, so a dimmed container's own members are not dimmed again.
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}

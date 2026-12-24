@@ -387,7 +387,8 @@ export interface MlApi {
     /** Offer tools to a run the person starts on this page: each `{ name, capabilities, description?, parameters?, summary? }`
      *  (`requiresApproval` is accepted and ignored). Replaces the last offer; `[]` withdraws it, and a refused offer clears
      *  it. Held for this document only. Rejects with `ml.offerTools refused: <why>.` With the setting "Survey the page from code instead of tools" on, a
-     *  run the person starts stores the offer; nothing in this build calls the tools. */
+     *  run the person starts stores the offer. A person-started run calls them as `ml.dynamicTools["@page"].<name>(args)`,
+     *  each call asked unless the person's own policy allows it. */
     offerTools(tools: unknown[]): Promise<{ offered: number }>;
     ps(): Promise<LoadedModel[]>;
     /** DEBUG DUMP of everything the resource panel derives its timeline from — the `__mlDebug` stream, the
@@ -447,8 +448,8 @@ export interface MlApi {
     _imageToDataUrl(image: string | HTMLImageElement): Promise<string>;
     _fetchImageBase64(url: string): Promise<string>;
     _stitchFullPage(capture: () => Promise<string>): Promise<string>;
-    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
-    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
+    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][]; truncated?: true } | { kind: "html"; html: string };
+    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; truncated?: true; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
     _resolveVisionModel(agentModel: string | null, vision: boolean | string | null): Promise<string | null>;
     _modelSees(model: string | null): Promise<boolean>;
     _modelVision(model: string | null): Promise<import("./image-gate").VisionAnswer>;

@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
 
 const { document } = new JSDOM("<body></body>").window;
-const { fadeWords, FADE_STEP_MS, FADE_LAG_MS, setAsideTokens, noteLiveAnswer, continuesLiveAnswer } = await import("../src/sidebar/transcript/streaming-md.tsx");
+const { fadeWords, FADE_STEP_MS, FADE_LAG_MS, setAsideTokens, noteLiveAnswer, continuesLiveAnswer, StreamingMd } = await import("../src/sidebar/transcript/streaming-md.tsx");
 
 /** Draw `html`, mark it at `now`, and list each fading word with its delay. */
 function mark(html, starts, now, live = true) {
@@ -92,6 +93,21 @@ test("a finished embed holds its place as its label, inline where a short value 
 test("a citation inside code is being mentioned, and a label is escaped", () => {
     assert.equal(drawnWithTokens("Write `![x](@tool:3f9a0c2)` to embed"), "<p>Write `![x](@tool:3f9a0c2)` to embed</p>");
     assert.match(drawnWithTokens("![<b>hi</b>](@tool:3f9a0c2)"), /&lt;b&gt;hi&lt;\/b&gt;/);
+});
+
+test("a citation after a backtick nothing closes yet is code while the reply arrives, and drawn once it has settled", () => {
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const root = document.createElement("div"), had = globalThis.document;
+    globalThis.document = document;   // preact creates its elements from the global one
+    try {
+        for (const live of [true, false, true]) {   // back and forth, in one bubble, so neither is only how it was first drawn
+            render(h(StreamingMd, { content: "`a [y](@tool:f02f22a:out)", live }), root);
+            const link = root.querySelector(".tok-streaming-link");
+            assert.equal(root.querySelector("code")?.textContent ?? null, live ? "a [y](@tool:f02f22a:out)" : null, `live ${live}: ${root.innerHTML}`);
+            assert.equal(link?.textContent ?? null, live ? null : "y", `live ${live}: ${root.innerHTML}`);
+        }
+        render(null, root);
+    } finally { if (had === undefined) delete globalThis.document; else globalThis.document = had; }
 });
 
 test("a run's finished answer continues its live one only if that was drawn a moment ago", () => {

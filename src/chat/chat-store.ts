@@ -8,6 +8,7 @@
 //   no second event format and no second reducer: the chat page's transcript is the panel's transcript.
 //
 // No `chrome` and no DOM: the local host, the hub host and the fake host all come through here unchanged.
+import { readWholeFile, type Downloaded } from "./file-download";
 import { signal, type ReadonlySignal } from "@preact/signals";
 import type { Command, CommandError, CommandResult, FilesListing, HostStatus, RuntimeId, RuntimeInfo, SendOptions, SessionHost, SessionId, SessionIndexUpdate, SessionKey, SessionSummary, Unsubscribe } from "../session/session-host";
 import { parseSessionKey, sessionKey } from "../session/session-host";
@@ -521,6 +522,14 @@ export class ChatStore {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
         return this.send({ type: "files.preview", session: id, path }, { quiet: true });
+    }
+
+    /** One file under a session's `/files/`, read whole for the person's Download (`files.read`, file-download.ts). Quiet:
+     *  the panel says what went wrong. */
+    async downloadFile(key: SessionKey, path: string): Promise<Downloaded> {
+        const id = parseSessionKey(key);
+        if (!id) return { error: "no such session" };
+        return readWholeFile((offset, length, version) => this.send({ type: "files.read", session: id, path, offset, length, ...(version === undefined ? {} : { version }) }, { quiet: true }));
     }
 
     /** Ask the root for the count alone (one entry's worth). Asks that overlap run once more after, never in parallel. */
