@@ -5,7 +5,7 @@
 // the order the rows are drawn in.
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, JSX } from "preact";
-import { hasGoToModifier } from "../sidebar/transcript/file-goto";
+import { hasGoToModifier, isMacPlatform } from "../sidebar/transcript/file-goto";
 import { HIDE_EVENT, MENU_EVENT, SelectionMenu } from "./files-menu";
 import { LONG_PRESS_MS } from "./pin-reorder";
 import { NO_SELECTION, arrowTarget, moveSelection, pruneSelection, rangeTo, selectOne, toggleKey, type ArrowKey, type Selection } from "./files-selection";
@@ -18,6 +18,8 @@ export const opensWith = (open: (() => void) | undefined) => (open ? { "data-ope
 
 /** How far a resting finger may wander and still be a long press; past it the touch is a scroll. */
 const PRESS_SLOP_PX = 8;
+/** A place a key is text, not a command. */
+const TEXT_FIELD = "input, textarea, select, [contenteditable]";
 /** Parts of a row that act for themselves. */
 const OWN_CONTROL = ".fp-more-btn, .fp-menu";
 /** Something over the panel that Escape belongs to first. */
@@ -34,10 +36,15 @@ const menuButtonOf = (row: Element) => row.closest(ROW_WRAP)?.querySelector(".fp
 /** The row a `⋮` belongs to: only the list nests the button inside its row. */
 const rowOfButton = (button: Element) => { const w = button.closest<HTMLElement>(ROW_WRAP); return w?.matches("[data-sel]") ? w : w?.querySelector<HTMLElement>("[data-sel]") ?? null; };
 
+/** What the selected rows offer beside hiding: each present only when every one of them offers it (rename: one row). */
+export interface SelectionActs { rename?: () => void; move?: () => void; remove?: () => void }
+
 /** What the panel needs of the selection: the selected keys, how to clear them, the body's handlers, and the menu of several rows. */
 export interface FilesSelection {
     selected: ReadonlySet<string>;
     clear(): void;
+    /** the selected keys in the order the rows are drawn */
+    ordered(): string[];
     onKeyDown(e: KeyboardEvent): void;
     bodyProps: Pick<JSX.HTMLAttributes<HTMLDivElement>, "onClick" | "onClickCapture" | "onDblClick" | "onContextMenu" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel">;
     menu: ComponentChildren;
@@ -54,8 +61,9 @@ export interface FilesSelection {
  * @param scope what the selection belongs to (the session): a change of it starts with nothing selected
  * @param grid whether the rows are laid out in two directions
  * @param initial keys selected at first
+ * @param actsFor what rows with these keys offer, for the menu of several and for F2 and Delete
  */
-export function useFilesSelection(body: { current: HTMLDivElement | null }, scope: string, grid: boolean, initial?: readonly string[]): FilesSelection {
+export function useFilesSelection(body: { current: HTMLDivElement | null }, scope: string, grid: boolean, initial?: readonly string[], actsFor?: (keys: readonly string[]) => SelectionActs): FilesSelection {
     const [held, setHeld] = useState<{ scope: string; sel: Selection }>(() => ({ scope, sel: initial ? { keys: new Set(initial), anchor: initial[0] ?? null } : NO_SELECTION }));   // state: ui (the selected rows of this panel; not kept)
     const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);   // state: ui (where the menu of several rows is open)
     const touch = useRef(false);   // state: plumbing (whether the last pointer down was a finger or a pen)
@@ -68,6 +76,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
 
     const rows = () => [...(body.current?.querySelectorAll<HTMLElement>("[data-sel]") ?? [])];
     const order = () => rows().map((r) => r.dataset.sel!);
+    const ordered = () => order().filter((k) => latest.current.sel.keys.has(k));
     const rowAt = (t: EventTarget | null) => (t as Element | null)?.closest?.<HTMLElement>("[data-sel]") ?? null;
     const own = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(OWN_CONTROL);
     const chevron = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(".tri");
@@ -153,6 +162,17 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
             clear();
             return;
         }
+        // F2 and Delete, from anywhere in the panel that is not a text field and has nothing over it.
+        if (e.key === "F2" || e.key === "Delete" || (e.key === "Backspace" && isMacPlatform())) {
+            if (t.closest?.(TEXT_FIELD) || document.querySelector(OVER_THE_PANEL)) return;
+            const acts = actsFor?.(ordered());
+            const run = e.key === "F2" ? acts?.rename : acts?.remove;
+            if (!run) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) run();
+            return;
+        }
         const row = rowAt(t);
         if (row !== t && t !== body.current) return;
         if (e.key === "Enter") {
@@ -173,10 +193,11 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
 
     const hideAll = () => rows().filter((r) => latest.current.sel.keys.has(r.dataset.sel!)).map(menuButtonOf);
     const buttons = menuPos ? hideAll() : [];
+    const many = menuPos && sel.keys.size > 1 ? actsFor?.(ordered()) : undefined;
     const menu = menuPos && sel.keys.size > 1
-        ? <SelectionMenu at={menuPos} count={sel.keys.size} onClose={() => setMenuPos(null)}
+        ? <SelectionMenu at={menuPos} count={sel.keys.size} onClose={() => setMenuPos(null)} onMove={many?.move} onDelete={many?.remove}
             onHide={buttons.every((b) => b?.getAttribute("data-action") === "hide") ? () => { for (const b of buttons) send(b!, HIDE_EVENT); } : undefined} />
         : null;
 
-    return { selected: sel.keys, clear, onKeyDown, bodyProps, menu };
+    return { selected: sel.keys, clear, ordered, onKeyDown, bodyProps, menu };
 }

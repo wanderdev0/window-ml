@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -992,6 +992,53 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
     for (const ok of [["--kind", "batch"], ["--kind", "batch", "--workers", "6"]]) assert.equal(run(15, ...ok).status, 0, ok.join(" "));
 });
 
+test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 3]);
+    const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
+    assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
+    assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
+    const dir = tmpDir(), deps = laptop(20 * GB);
+    for (const [kind, ms] of [["batch", BATCH_TIME_CAP_MS + 1], ["batch", 90 * 60_000]]) {
+        const r = submit({ cmd: ["long"], kind, maxTimeMs: ms, mode: "attached", dir, deps, tree: tree() });
+        assert.deepEqual([r.ticket, r.refused], [undefined, refusal], `${kind} ${ms}`);
+    }
+    assert.equal(fs.existsSync(path.join(dir, "queue.json")), false, "nothing queued");
+    assert.equal(submit({ cmd: ["long"], maxTimeMs: 90 * 60_000, mode: "attached", dir, deps, tree: tree() }).refused, undefined, "only batch is capped");
+    assert.ok(submit({ cmd: ["cap"], kind: "batch", maxTimeMs: BATCH_TIME_CAP_MS, mode: "attached", dir, deps, tree: tree() }).ticket, "exactly the cap is accepted");
+});
+
+test("batch: a grant caps a ticket submitted under this version at BATCH_TIME_CAP_MS by default; an older queued ticket keeps its cap", () => {
+    const dir = tmpDir(), low = laptop(0), high = { ...laptop(20 * GB, { cap: 3 }), timeCap: () => 35 * 60_000 };
+    held(dir);
+    const put = (cmd, maxTimeMs = null) => submit({ cmd: [cmd], kind: "batch", ...(maxTimeMs ? { maxTimeMs } : {}), mode: "attached", dir, deps: low, tree: tree() }).ticket;
+    const def = put("default");
+    assert.equal(look(def, { dir, deps: high }).job.capMs, BATCH_TIME_CAP_MS, "default capped at 20 min");
+    finish(def, 0, { dir, deps: high });
+    const asked = put("asked", 15 * 60_000);
+    assert.equal(look(asked, { dir, deps: high }).job.capMs, 15 * 60_000, "an ask under the cap is kept");
+    finish(asked, 0, { dir, deps: high });
+    // Upgrade fixture: a ticket queued under SCRIPT_VERSION 2 keeps the default and the longer ask it was queued under.
+    const oldDefault = put("old-default"), oldLong = put("old-long");
+    edit(dir, oldDefault, (j) => { j.sv = 2; });
+    edit(dir, oldLong, (j) => { j.sv = 2; j.maxTimeMs = 35 * 60_000; });
+    assert.deepEqual(look(oldDefault, { dir, deps: high }).job.capMs, 35 * 60_000, "an old default keeps timeCapFor's 35 min");
+    finish(oldDefault, 0, { dir, deps: high });
+    assert.deepEqual(look(oldLong, { dir, deps: high }).job.capMs, 35 * 60_000, "an old ask for 35 min is not shortened");
+    finish(oldLong, 0, { dir, deps: high });
+});
+
+test("batch: two chunked owners interleave FIFO, each chunk its own ticket", () => {
+    // Owner A submits A1, B submits B1, A submits A2: when A1 ends B1 runs before A2.
+    const dir = tmpDir(), deps = laptop(23 * GB, { perWorker: 0.1 * GB });
+    const a1 = putBatch(dir, deps, "A1"), b1 = putBatch(dir, deps, "B1"), a2 = putBatch(dir, deps, "A2");
+    assert.deepEqual([look(a1, { dir, deps }).job.state, look(b1, { dir, deps }).job.state, look(a2, { dir, deps }).job.state], ["running", "queued", "queued"]);
+    finish(a1, 0, { dir, deps });
+    assert.deepEqual([look(b1, { dir, deps }).job.state, look(a2, { dir, deps }).job.state], ["running", "queued"], "B1 is ahead of A2 in FIFO order");
+    finish(b1, 0, { dir, deps });
+    assert.equal(look(a2, { dir, deps }).job.state, "running");
+    finish(a2, 0, { dir, deps });
+});
+
 // --- the wall-clock cap: a job past it is stopped ---
 
 const MIN = 60_000;
@@ -1038,6 +1085,9 @@ test("enforceCap: SIGTERM once at the cap, noted in the log; SIGKILL once after 
     const log = path.join(tmpDir(), "j.log");
     enforceCap(job(31 * MIN, { log }), { now: at, kill: () => {} });
     assert.equal(fs.readFileSync(log, "utf8"), "\ntest-slot: stopped after 31 min, past its cap of 30 min; submit with --max-time <minutes> if it needs longer\n");
+    const batchLog = path.join(tmpDir(), "b.log");
+    enforceCap(job(31 * MIN, { kind: "batch", log: batchLog }), { now: at, kill: () => {} });
+    assert.equal(fs.readFileSync(batchLog, "utf8"), "\ntest-slot: stopped after 31 min, past its cap of 30 min; split the work into chunk jobs\n", "a batch job cannot ask for --max-time longer; it is told to split");
     for (const [extra, opts, what] of [[{ capMs: null }, {}, "granted with no cap and none given"], [{ state: "done" }, {}, "not running"], [{ capMs: null }, { cap: 40 * MIN }, "a default longer than it ran"]]) {
         const { sent, kill } = kills();
         enforceCap(job(35 * MIN, extra), { now: at, kill, ...opts });
@@ -1164,10 +1214,16 @@ test("--max-time: a whole number of minutes from 1 to a day; anything else exits
         assert.equal(r.status, 2, bad.join(" "));
         assert.match(r.stderr, /--max-time is a whole number of minutes from 1 to 1440/);
     }
-    const ok = run("--kind", "batch", "--max-time", "90");
+    const tooLong = run("--kind", "batch", "--max-time", "21");
+    assert.deepEqual([tooLong.status, tooLong.stderr.trim()], [2, "test-slot.mjs: refused: a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job"]);
+    const ok = run("--kind", "batch", "--max-time", "20");
     assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^cap:  20 min \(a batch job is stopped at its cap; split longer work into chunk jobs\)$/m);
     const ticket = ok.stdout.split("\n")[0].trim();
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === ticket).maxTimeMs, 90 * MIN);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === ticket).maxTimeMs, 20 * MIN);
+    const defaulted = run("--kind", "batch");
+    assert.equal(defaulted.status, 0, defaulted.stderr);
+    assert.match(defaulted.stdout, /^cap:  20 min /m, "submit names the 20-minute cap up front");
 });
 
 // --- who skips the queue ---
@@ -2044,12 +2100,14 @@ test("cancel ends a detached job's whole group, including a child the runner spa
 });
 
 test("cancel: a dead leader with a child still in its group keeps the ticket running until the child is gone", { timeout: 15_000 }, async () => {
-    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
-    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready"), childReady = path.join(dir, "child-ready");
+    const childCode = `process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(${JSON.stringify(childReady)},'');setInterval(()=>{},1000)`;
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e",${JSON.stringify(childCode)}],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
     let pgid = null, child = null;
     try {
         const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
         await until(() => fs.existsSync(ready), 5000, "the job's child");
+        await until(() => fs.existsSync(childReady), 5000, "the child to install its SIGTERM handler");
         const job = look(ticket, { dir }).job;
         pgid = job.pgid; child = Number(fs.readFileSync(childFile, "utf8"));
         process.kill(job.pid, "SIGKILL");

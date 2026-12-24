@@ -10,6 +10,16 @@ import { runControllers } from "./sw-runs";
 /** What the call of a stopped turn answers: it did not start. */
 export const TURN_STOPPED = "not run: its turn was stopped";
 
+/** Whether the turn a send belongs to is stopped. Read in the same synchronous step as the send, with no await between. */
+export type StopCheck = () => boolean;
+
+/**
+ * Refuse a send whose turn is stopped. Called right before the send, in its synchronous step.
+ * @param stopped the turn's check; null for a send no turn's Stop ends
+ * @throws {@link TURN_STOPPED}
+ */
+export function refuseIfStopped(stopped: StopCheck | null | undefined): void { if (stopped?.()) throw new Error(TURN_STOPPED); }
+
 interface Dispatch { at: number; signal: AbortSignal }
 /** Each run's dispatched calls, by their step's seq. */
 const dispatches = new Map<string, Map<number, Dispatch>>();   // state: plumbing — gone with the worker, as is every attached call
@@ -58,10 +68,10 @@ export function turnSignal(runId: string, seq: number | undefined): AbortSignal 
 /**
  * Whether the code a wire client is for belongs to a stopped turn. False for a detached task's code, which a Stop leaves
  * running; the mark is read at each question, since a detach can come between a call's arrival and its effect.
- * @param client the client: its run, the step that started its code, and its task once detached
+ * @param client the client: its run, the step that started its code, the abort of its turn when its opener gave it, and its task once detached
  */
-export function clientTurnStopped(client: { run: string | null; step?: { seq: number }; task?: string }): boolean {
-    return client.task === undefined && !!client.run && turnSignal(client.run, client.step?.seq)?.aborted === true;
+export function clientTurnStopped(client: { run: string | null; step?: { seq: number }; turn?: AbortSignal; task?: string }): boolean {
+    return client.task === undefined && !!client.run && (client.turn ?? turnSignal(client.run, client.step?.seq))?.aborted === true;
 }
 
 /** Forget a run's stamps: the run ended. */

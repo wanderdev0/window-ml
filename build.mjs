@@ -151,6 +151,10 @@ if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_LINKS_S
 DEFINES.__ML_MSG_LINKS_SENTENCE__ ??= JSON.stringify("on");
 if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_MSG_LINKS_SENTENCE__))
     throw new Error(`__ML_MSG_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_MSG_LINKS_SENTENCE__}`);
+// The file-links sentence (src/agent/prompts.ts `FILE_LINKS_CLAUSE`): on unless a bench variant says `--define __ML_FILE_LINKS_SENTENCE__='"off"'`.
+DEFINES.__ML_FILE_LINKS_SENTENCE__ ??= JSON.stringify("on");
+if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_FILE_LINKS_SENTENCE__))
+    throw new Error(`__ML_FILE_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_FILE_LINKS_SENTENCE__}`);
 // The bench-only Secrets section of agent_api_docs and its count-line pointer (src/tools/secrets-docs-arm.ts): "none"
 // (what ships) unless a bench variant of the secrets sweeps says `--define __SECRETS_DOCS__='"search"'`, `'"pointer"'`, `'"system"'` or `'"atmark"'`.
 DEFINES.__SECRETS_DOCS__ ??= JSON.stringify("none");
