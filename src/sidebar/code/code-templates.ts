@@ -48,3 +48,29 @@ export function templateSites(text: string, shown: string, templates: Templates)
         return drawn ? [{ ...drawn, i, label: all.length > 1 ? `Template ${i + 1} of ${all.length}, read as a string` : TEMPLATE_BOX_LABEL }] : [];
     });
 }
+
+/**
+ * The rows of the code shown that hold nothing but the blank space the rewrite put after a template that spanned several
+ * lines (`placeKeeping`, src/sw/exec-source.ts), so the block can leave them out. The text itself keeps them, so line
+ * numbers, marks and Copy are as before. A blank line the model wrote there is not one of them, and where the space after a
+ * literal is not exactly what the rewrite writes, nothing is.
+ * @param text the code that runs, which the offsets index
+ * @param shown the code as drawn (`displaySource`)
+ * @param templates the descriptor's `templates`
+ * @returns 1-based lines of `shown`
+ */
+export function paddingRows(text: string, shown: string, templates: Templates): Set<number> {
+    const out = new Set<number>(), sites = templateSites(text, shown, templates), all = sourced(templates), rows = shown.split("\n");
+    for (const s of sites) {
+        const { end, from } = all[s.i];
+        const lines = from.split(/\r\n|[\n\r\u2028\u2029]/);
+        const pad = "\n".repeat(lines.length - 1) + " ".repeat(lines[lines.length - 1].length);
+        if (lines.length < 2 || text.slice(end, end + pad.length) !== pad || rows[s.endLine - 1].slice(s.endCol).trim()) continue;
+        // The model's own blank lines: what follows the padding before the next token, less the break that ends the line.
+        const own = Math.max(0, /^\s*/.exec(text.slice(end + pad.length))![0].split("\n").length - 2);
+        let blank = 0;
+        while (s.endLine + blank < rows.length && !rows[s.endLine + blank].trim()) blank++;
+        for (let n = 1; n <= blank - Math.min(blank, own); n++) out.add(s.endLine + n);
+    }
+    return out;
+}

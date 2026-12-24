@@ -5,6 +5,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
+import { placePreview } from "../src/sidebar/code/code-preview-place.ts";
 const require_ = createRequire(import.meta.url);
 
 let h, render, JsonNode, JT_STR_CUT, hasEscapes, cutString, HoverCard, placeCard, lineAt, doc, host, win;
@@ -211,4 +212,46 @@ test("an empty nested array or object is `[]` / `{}` after its key, with the com
     assert.equal(host.querySelectorAll(".jt-clickable").length, 1, "only the root opens");
     await mountTree({ rows: [[], {}] }, { allOpen: true });
     assert.deepEqual(rows(), ["{", '"rows":[', "[],", "{}", "]", "}"]);
+});
+
+// --- where the template preview goes: beside its box, never over a button that answers a gate ---
+const overlaps = (p, size, band) => p.top < band.bottom && p.top + Math.min(size.h, p.maxHeight) > band.top;
+
+test("below the box when it fits above the buttons, above when only that fits", () => {
+    const view = { w: 600, h: 600 }, size = { w: 300, h: 150 }, keep = [{ top: 540, bottom: 600 }];
+    assert.deepEqual(placePreview({ left: 20, top: 100, bottom: 120 }, size, view, keep), { left: 20, top: 124, maxHeight: 412 });
+    const low = placePreview({ left: 20, top: 440, bottom: 460 }, size, view, keep);
+    assert.equal(low.top, 440 - 4 - 150);
+    assert.ok(!overlaps(low, size, keep[0]));
+});
+
+test("with too little room either way it is shorter and scrolls, and still clears the buttons", () => {
+    const view = { w: 320, h: 400 }, size = { w: 304, h: 900 }, keep = [{ top: 340, bottom: 400 }];
+    const p = placePreview({ left: 8, top: 150, bottom: 250 }, size, view, keep);
+    assert.equal(p.maxHeight, 150 - 4 - 8);
+    assert.ok(!overlaps(p, size, keep[0]));
+    assert.ok(p.top >= 8);
+});
+
+test("an argument that fills the frame: beside the pointer's line, never under the pointer", () => {
+    const view = { w: 400, h: 330 }, size = { w: 360, h: 260 }, keep = [{ top: 270, bottom: 330 }];
+    const box = { left: 30, top: 40, bottom: 250 }, line = { left: 30, top: 130, bottom: 148 };
+    const p = placePreview(box, size, view, keep, line);
+    const bottom = p.top + Math.min(size.h, p.maxHeight);
+    assert.ok(bottom <= line.top || p.top >= line.bottom, JSON.stringify(p));
+    assert.ok(!overlaps(p, size, keep[0]));
+    const byKey = placePreview(box, size, view, keep);
+    assert.ok(byKey.maxHeight > p.maxHeight, "with no pointer it takes the tallest band");
+});
+
+test("every box position in a short card, with the buttons at the foot or in the middle: no overlap, always inside", () => {
+    const view = { w: 320, h: 260 }, size = { w: 304, h: 500 };
+    for (const keep of [[{ top: 200, bottom: 260 }], [{ top: 110, bottom: 150 }], [{ top: 120, bottom: 140 }, { top: 214, bottom: 260 }]]) {
+        for (let top = -100; top <= 300; top += 7) {
+            const p = placePreview({ left: 8, top, bottom: top + 40 }, size, view, keep);
+            const h = Math.min(size.h, p.maxHeight);
+            assert.ok(p.top >= 8 && p.top + h <= view.h - 8 && h > 0, JSON.stringify({ top, keep, p }));
+            for (const k of keep) assert.ok(!overlaps(p, size, k), JSON.stringify({ top, keep, p }));
+        }
+    }
 });

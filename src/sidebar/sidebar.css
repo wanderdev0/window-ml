@@ -3608,18 +3608,21 @@ html[data-focus] .action-verb { font-weight: 500; }
 .site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* A paused call's own box, lit while the pointer or focus is on its card. */
 .site-box.is-hot { background: color-mix(in srgb, var(--warn) 55%, transparent); }
-/* The string that stands for an unquoted JSX template the model wrote, boxed as a paused call is but in the accent, so it
-   does not read as something waiting to be answered. */
-.tpl-box { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent); }
-/* The box's left edge, on its first piece. */
-.tpl-box-first { box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent), inset 1px 0 var(--accent); border-radius: 3px 0 0 3px; }
-/* The box's right edge, on its last piece. */
-.tpl-box-last { box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent), inset -1px 0 var(--accent); border-radius: 0 3px 3px 0; }
-.tpl-box-first.tpl-box-last { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 3px; }
-/* The box is the control that opens the template's source. Only paint changes with its state, so no code text moves. */
-.tpl-box { cursor: pointer; }
-.tpl-box:hover, .tpl-box.is-open { background: color-mix(in srgb, var(--accent) 36%, transparent); }
-.tpl-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The string that stands for an unquoted JSX template the model wrote. It is the control that opens the template's
+   source: at rest only a faint tint, so a touch screen still finds it, and the outline on the pointer, the keyboard or
+   an open preview, on every piece and wrapped line of the one argument. Only paint changes, so no code text moves. */
+.tpl-box { background: color-mix(in srgb, var(--accent) 13%, transparent); border-radius: 2px; cursor: pointer; }
+.tpl-box.is-hover, .tpl-box.is-focus, .tpl-box.is-open {
+    --tpl-line: 1px; background: color-mix(in srgb, var(--accent) 22%, transparent);
+    box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent);
+}
+/* The keyboard's focus is drawn heavier. */
+.tpl-box.is-focus { --tpl-line: 2px; }
+.tpl-box-first:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent), inset var(--tpl-line) 0 var(--accent); }
+/* The outline's right edge, on its last piece. */
+.tpl-box-last:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 var(--tpl-line) var(--accent), inset 0 calc(-1 * var(--tpl-line)) var(--accent), inset calc(-1 * var(--tpl-line)) 0 var(--accent); }
+.tpl-box-first.tpl-box-last:is(.is-hover, .is-focus, .is-open) { box-shadow: inset 0 0 0 var(--tpl-line) var(--accent); }
+.tpl-box:focus-visible { outline: none; }
 /* The preview of the source as the model wrote it (code-template-preview.tsx): in the top layer where there is one, at
    the place the component gives it. `inset`/`margin` undo the browser's own popover placement. */
 .tpl-pop {

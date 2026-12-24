@@ -8,7 +8,7 @@ import { useContext, useMemo, useEffect, useLayoutEffect, useRef } from "preact/
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { lineMapBetween } from "../line-map";
-import { templateSites, templateSources, type Templates } from "./code/code-templates";
+import { paddingRows, templateSites, templateSources, type Templates } from "./code/code-templates";
 import { TemplatePreview } from "./code/code-template-preview";
 import { highlight, beautifyJs, htmlLines, mdInline } from "./format";
 import { useCopy } from "./copy-hash";
@@ -206,6 +206,9 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     const pause = pauseIn ? (Array.isArray(pauseIn) ? pauseIn : [pauseIn]) : [];
     const lit = hotAsk.value;
     const tpls = useMemo(() => templateSites(text, src, templates), [text, src, templates]);
+    // Blank rows the template rewrite left: not drawn. The numbering keeps them, so every line-keyed mark is where it was.
+    const padding = useMemo(() => paddingRows(text, src, templates), [text, src, templates]);
+    const drawn = (n: number) => !padding.has(n) || n === markLine || !!notes?.has(n);
     // BEAUTIFYING MOVES LINE NUMBERS, and js-beautify hands back no map — so one is derived from the two
     // texts (see line-map.ts). Without it a JS stack trace read against this block names a line that has
     // since moved, which is the same silent disagreement the Python side had.
@@ -237,7 +240,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
     const withPreview = (block: preact.JSX.Element) => !tpls.length ? block : <>
         {block}
         <TemplatePreview pre={preRef} items={templateSources(templates).map((t) => ({ title: t.label, from: t.from }))}
-            render={(from) => <CodeBlock text={from} lang="jsx" links={links} visible={visibleIn} />} />
+            render={(from) => <CodeBlock text={from} lang="jsx" links={links} visible={visible} />} />
     </>;
     const off = slice ? slice.first - 1 : 0;
     let rows = htmlLines(html);
@@ -261,10 +264,10 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
         return here.sort((a, b) => endCol(b) - endCol(a)).reduce((h, p) => boxLineHtml(h, n === p.line ? p.col : text.length - text.trimStart().length, endCol(p), n === p.line, n === p.endLine, p.who), ln);
     };
     // A block with no gutter keeps none for a template's sake.
-    if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: rows.map(boxRow).map(lk).join("\n") }} /></pre>);
+    if (plain) return withPreview(<pre class="code" ref={preRef}><code class="hljs" {...on} dangerouslySetInnerHTML={{ __html: rows.map(boxRow).filter((_, i) => drawn(i + 1 + off)).map(lk).join("\n") }} /></pre>);
     return withPreview(
         <pre class="code numbered" ref={preRef}><code class="hljs" {...on}>
-            {rows.map(boxRow).map(lk).map((ln, i) => [
+            {rows.map(boxRow).map(lk).map((ln, i) => !drawn(i + 1 + off) ? null : [
                 // `lineIds` makes each row addressable, so a traceback elsewhere on the page can point AT a
                 // line rather than at the block containing it.
                 // The marked line carries the panel's own tooltip rather than a native `title`: the native

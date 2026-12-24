@@ -156,6 +156,27 @@ test("HUD card: the template's box opens the model's source, and Enter or Escape
     assert.equal(approvals()[0]?.decision, false, "with the preview closed, Escape is the card's deny again");
 });
 
+test("HUD card: a direction or zero-width character is marked in the template's preview as it is in the code", async () => {
+    for (const [i, ch] of ["\u202e", "\u200b"].entries()) {
+        const w = await loadSidebarWorld();
+        await w.raw({ __mlSidebarSurface: "card" });
+        const hash = `tplctl${i}`, from = `(d) => <p>\n  a${ch}b\n</p>`, text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+        await w.dispatch(agentStart(hash, "draw a card"));
+        await w.dispatch(agentStep(hash, 1, { seq: 1, pending: true, awaitingApproval: true, tool: "exec", arguments: { js: "x" },
+            renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+        await w.flush();
+        const box = w.shadow.querySelector('.action-codeblk .tpl-box[role="button"]');
+        const inCode = [...w.shadow.querySelectorAll(".action-codeblk .tpl-box .ctl-mark")].map((m) => m.textContent);
+        assert.equal(inCode.length, 1, "marked in the code");
+        box.dispatchEvent(new w.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+        await w.tick();
+        const shown = w.shadow.querySelector(".tpl-pop pre code");
+        assert.deepEqual([...shown.querySelectorAll(".ctl-mark")].map((m) => m.textContent), inCode);
+        assert.ok(!shown.textContent.includes(ch), "no raw character left");
+        assert.equal(w.shadow.querySelector(".tpl-pop-sub").textContent, "turned into text");
+    }
+});
+
 // --- the HUD card's deny with a note: what the transcript's split Deny offers, in the card foot --------------
 
 /** A HUD card with one pending click gate, and the approval messages it posts. */

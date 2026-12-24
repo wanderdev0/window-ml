@@ -5,16 +5,15 @@
 
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, RefObject } from "preact";
-import { HOVER_CARD_IN_MS, HOVER_CARD_OUT_MS, placeCard } from "../hover-card";
+import { HOVER_CARD_IN_MS, HOVER_CARD_OUT_MS, lineAt } from "../hover-card";
+import { placePreview } from "./code-preview-place";
 import { watchTrigger } from "../tooltip-layer";
 
 /** One template a preview can show: its title and the model's own source. */
 export interface TemplatePreviewItem { title: string; from: string }
 
-/** The tallest the preview is drawn, in px: longer templates scroll. */
-const MAX_H = 420;
-/** Below this much room on both sides of its box, the preview takes the window's height and lies over the box. */
-const MIN_ROOM = 120;
+/** What the preview never covers: the buttons that answer a gate, and the HUD card's foot that holds them. */
+const KEEP_CLEAR = ".appr-btn, .card-foot";
 
 /**
  * The preview for the template boxes of one code block: opens while the pointer or keyboard focus is on a box, and is
@@ -34,7 +33,7 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
     const now = useRef(open);
     now.current = open;
     // state: ui — the pending hover open or close, and the two focus moves a render has to make
-    const hold = useRef({ timer: 0, focusBody: false, quiet: false, pressed: false });
+    const hold = useRef({ timer: 0, focusBody: false, quiet: false, pressed: false, hover: null as string | null, focus: null as string | null, y: null as number | null });
 
     const boxes = (i?: number): HTMLElement[] => [...(pre.current?.querySelectorAll<HTMLElement>(i == null ? "[data-tpl]" : `[data-tpl="${i}"]`) ?? [])];
     const set = (next: { i: number; pinned: boolean } | null): void => {
@@ -52,25 +51,35 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
         if (inside) { hold.current.quiet = true; boxes(was.i)[0]?.focus(); hold.current.quiet = false; }
     };
     const place = (): void => {
-        const el = card.current, box = now.current && boxes(now.current.i)[0];
-        if (!el || !box) return;
-        const at = box.getBoundingClientRect();
-        const room = Math.max(window.innerHeight - at.bottom, at.top) - 12;
-        el.style.maxHeight = `${Math.min(MAX_H, room < MIN_ROOM ? window.innerHeight - 16 : room)}px`;
+        const el = card.current, mine = now.current ? boxes(now.current.i) : [];
+        if (!el || !mine.length) return;
+        const rects = mine.flatMap((b) => { const lines = [...b.getClientRects()]; return lines.length ? lines : [b.getBoundingClientRect()]; });
+        const whole = { left: rects[0].left, top: Math.min(...rects.map((r) => r.top)), bottom: Math.max(...rects.map((r) => r.bottom)) };
+        const vh = window.innerHeight;
+        const y = hold.current.y;
+        const root = el.getRootNode() as Document | ShadowRoot;
+        const keep = [...root.querySelectorAll(KEEP_CLEAR)].map((k) => k.getBoundingClientRect()).filter((r) => r.height > 0 && r.bottom > 0 && r.top < vh);
+        el.style.maxHeight = "";
         const size = el.getBoundingClientRect();
-        const pos = placeCard(at, { w: size.width, h: size.height }, { w: window.innerWidth, h: window.innerHeight });
+        const pos = placePreview(whole, { w: size.width, h: el.scrollHeight }, { w: window.innerWidth, h: vh }, keep, y != null ? lineAt(rects, y) : null);
         el.style.left = `${pos.left}px`;
-        // Where neither side has room it lies over the box, held inside the window.
-        el.style.top = `${Math.max(8, Math.min(pos.top, window.innerHeight - size.height - 8))}px`;
+        el.style.top = `${pos.top}px`;
+        el.style.maxHeight = `${pos.maxHeight}px`;
+    };
+    /** Outline every piece of the argument under the pointer or holding the keyboard's focus, and of the open one. */
+    const paint = (): void => {
+        for (const b of boxes()) {
+            const i = b.dataset.tpl!, on = now.current != null && i === String(now.current.i);
+            b.classList.toggle("is-open", on);
+            b.classList.toggle("is-hover", i === hold.current.hover);
+            b.classList.toggle("is-focus", i === hold.current.focus);
+            if (b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", String(on));
+        }
     };
 
     // After every render: the block's HTML may have been written again, so the boxes are marked anew.
     useLayoutEffect(() => {
-        for (const b of boxes()) {
-            const on = open != null && b.dataset.tpl === String(open.i);
-            b.classList.toggle("is-open", on);
-            if (b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", String(on));
-        }
+        paint();
         if (!open || !card.current) return;
         // The top layer: above every neighbour, and clipped by no ancestor's overflow.
         try { if (!card.current.matches(":popover-open")) card.current.showPopover?.(); } catch { /* no popover here: z-index places it */ }
@@ -92,7 +101,11 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
         };
         const over = (e: PointerEvent) => {
             const box = boxOf(e.target);
-            if (!box || e.pointerType === "touch" || now.current?.pinned) return;
+            if (!box || e.pointerType === "touch") return;
+            hold.current.hover = box.dataset.tpl!;
+            hold.current.y = e.clientY;
+            paint();
+            if (now.current?.pinned) return;
             const i = Number(box.dataset.tpl);
             if (now.current?.i === i) return clearTimeout(hold.current.timer);
             later(() => set({ i, pinned: false }), HOVER_CARD_IN_MS);
@@ -100,6 +113,8 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
         const out = (e: PointerEvent) => {
             const box = boxOf(e.target);
             if (!box || e.pointerType === "touch" || boxOf(e.relatedTarget)?.dataset.tpl === box.dataset.tpl) return;
+            hold.current.hover = null;
+            paint();
             clearTimeout(hold.current.timer);
             if (now.current && !now.current.pinned) later(close, HOVER_CARD_OUT_MS);
         };
@@ -125,7 +140,15 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
             if (!box || hold.current.quiet || (e.target as Element).closest("a")) return;
             // A press focuses the box too, and its click decides.
             if (hold.current.pressed) return;
+            hold.current.focus = box.dataset.tpl!;
+            hold.current.y = null;
+            paint();
             if (!now.current?.pinned) set({ i: Number(box.dataset.tpl), pinned: false });
+        };
+        const blur = (e: FocusEvent) => {
+            if (!boxOf(e.target)) return;
+            hold.current.focus = null;
+            paint();
         };
         const press = (e: Event) => {
             if (!boxOf(e.target)) return;
@@ -134,7 +157,7 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
             window.addEventListener("pointerup", done, true);
             window.addEventListener("pointercancel", done, true);
         };
-        const on: [string, (e: never) => void][] = [["pointerdown", press], ["pointerover", over], ["pointerout", out], ["click", click], ["keydown", key], ["focusin", focus]];
+        const on: [string, (e: never) => void][] = [["pointerdown", press], ["pointerover", over], ["pointerout", out], ["click", click], ["keydown", key], ["focusin", focus], ["focusout", blur]];
         for (const [type, fn] of on) el.addEventListener(type, fn as EventListener);
         return () => { for (const [type, fn] of on) el.removeEventListener(type, fn as EventListener); clearTimeout(hold.current.timer); };
     }, []);
@@ -179,7 +202,7 @@ export function TemplatePreview({ pre, items, render }: { pre: RefObject<HTMLPre
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
             onPointerEnter={() => clearTimeout(hold.current.timer)}
             onPointerLeave={(e) => { if (e.pointerType !== "touch" && !now.current?.pinned) { clearTimeout(hold.current.timer); hold.current.timer = window.setTimeout(close, HOVER_CARD_OUT_MS); } }}>
-            <div class="tpl-pop-head"><span class="tpl-pop-title">{item.title}</span><span class="tpl-pop-sub">read as a string</span></div>
+            <div class="tpl-pop-head"><span class="tpl-pop-title">{item.title}</span><span class="tpl-pop-sub">turned into text</span></div>
             <div class="tpl-pop-body" tabIndex={0}>{render(item.from)}</div>
         </div>
     );

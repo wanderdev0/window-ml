@@ -757,8 +757,8 @@ function templated(...froms) {
     });
     return { type: "code", text, lang: "javascript", format: true, note: "1 unquoted JSX template read as a string", templates };
 }
-async function showIn(hash, renderIn) {
-    const w = await loadSidebarWorld();
+async function showIn(hash, renderIn, world) {
+    const w = await loadSidebarWorld(world);
     await w.dispatch(agentStart(hash, "compile a view"));
     await w.dispatch(agentStep(hash, 1, { seq: 1, tool: "exec", arguments: { js: "x" }, result: "ok", renderIn }));
     w.shadow.querySelector(".row").click();
@@ -900,6 +900,58 @@ test("template: two are boxed, numbered, and each shows its own", async () => {
         assert.equal(pop(w).querySelector(".tpl-pop-title").textContent, `Template ${i + 1} of 2, as the model wrote it`);
         assert.deepEqual(controls(block).map((b) => b.getAttribute("aria-expanded")), [String(i === 0), String(i === 1)]);
     }
+});
+
+test("template: the pointer on the middle of an argument outlines every piece of it and none of the other", async () => {
+    const froms = ["(d) => <p>\n  one\u200btwo\n  <b>{d.b}</b>\n</p>", "(d) => <i>{d.c}</i>"];
+    const { w, block } = await showIn("tpl3h", templated(...froms));
+    const pieces = (i) => [...block.querySelectorAll(`[data-tpl="${i}"]`)];
+    const outlined = () => [0, 1].map((i) => pieces(i).map((p) => p.classList.contains("is-hover")));
+    // The mark on the zero-width character is an element in the middle of the first argument, far from the box's start.
+    const middle = block.querySelector('[data-tpl="0"] .ctl-mark');
+    fire(w, middle, "pointerover");
+    assert.deepEqual(outlined(), [pieces(0).map(() => true), pieces(1).map(() => false)]);
+    fire(w, middle, "pointerout");
+    assert.ok(outlined().flat().every((v) => !v), "at rest nothing is outlined");
+    fire(w, pieces(1)[0], "pointerover");
+    assert.deepEqual(outlined(), [pieces(0).map(() => false), pieces(1).map(() => true)]);
+});
+
+/** The code view the worker builds for a script, by the worker's own function. */
+const workerIn = async (js) => (await import("../src/sw/exec-source.ts")).execIn(js, true);
+/** A world whose code blocks have the line-number gutter on. */
+const NUMBERED = { local: { ml_debug_codelines: true } };
+const rowsOf = (block) => [...block.querySelectorAll("pre.numbered .cline")].map((r) => [Number(r.dataset.line), r.querySelector(".lcode").textContent.trim()]);
+
+test("template: the blank rows the rewrite left are not drawn, one the model wrote is, and marks still land", async () => {
+    const d = await workerIn("const a = ml.view.compile((d) => <p>\n  {d.a}\n</p>\n\n);\nconst b = ml.view.compile((d) => <b>\n  {d.b}\n</b>);\nboom();");
+    const boom = d.text.split("\n").indexOf("boom();") + 1;
+    const w = await loadSidebarWorld(NUMBERED);
+    await w.dispatch(agentStart("tplpad", "compile"));
+    await w.dispatch(agentStep("tplpad", 1, { seq: 1, tool: "exec", arguments: { js: "x" }, result: "ReferenceError: boom is not defined", ok: false, renderIn: d,
+        renderOut: { type: "exec-out", error: "ReferenceError: boom is not defined", errorLine: boom } }));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    const head = w.shadow.querySelector('[data-astep-seq="1"] .astep-head');
+    if (!w.shadow.querySelector('[data-astep-seq="1"] .astep-body')) head.click();
+    await w.tick();
+    const block = w.shadow.querySelector('[data-astep-seq="1"] [data-cite="in"]');
+    const rows = rowsOf(block);
+    const blank = rows.filter(([, t]) => !t);
+    assert.equal(blank.length, 1, JSON.stringify(rows));
+    assert.equal(rows[rows.indexOf(blank[0]) + 1][1], ");", "the model's own blank line, before its bracket");
+    assert.ok(rows.some(([n], i) => i && n > rows[i - 1][0] + 1), "a hidden row's number is skipped, not given to the next");
+    assert.deepEqual(controls(block).map((c) => JSON.parse(c.textContent)), d.templates.map((t) => t.from));
+    assert.match(block.querySelector(".cline-fail")?.textContent ?? "", /boom\(\)/);
+});
+
+test("template: only the rewrite's own padding is left out; a one-line template or a hand-made descriptor keeps every row", async () => {
+    const one = await workerIn("const a = ml.view.compile((d) => <p>{d.a}</p>\n\n);\nreturn a;");
+    const { block } = await showIn("tplpad1", one, NUMBERED);
+    const { block: by } = await showIn("tplpad2", { ...one, templates: [{ ...one.templates[0], from: "(d) => <p>\n\n\n</p>" }] }, NUMBERED);
+    assert.ok(rowsOf(block).length, "numbered");
+    assert.deepEqual(rowsOf(block), rowsOf(by));
+    assert.equal(rowsOf(block).filter(([, t]) => !t).length, 1);
 });
 
 test("template: the preview goes when its step collapses", async () => {
