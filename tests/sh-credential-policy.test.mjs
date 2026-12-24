@@ -164,6 +164,9 @@ test("gh today: a download may be allowed into a write root, and the same policy
     for (const f of [inside, outside]) assert.ok(f.described && f.effects.some((e) => e.op === "write" && e.res.kind === "fs"), f.why.join("; "));
     assert.equal(judge(inside, allow).decision, "allow");
     assert.equal(judge(outside, allow).decision, undefined);
+    // The gate does not scope file writes: an allow that does not look at them answers, and the write itself fails in the
+    // host (window-ml-host tests/test_provider.rs, a_file_outside_the_roots_is_refused_by_the_sandbox).
+    assert.equal(judge(outside, BROAD).decision, "allow");
 });
 
 test("gh today: the described calls that write files and not to the network are the downloads and clones, and none that prints or stores the token is described", () => {

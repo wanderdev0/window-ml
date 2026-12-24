@@ -1087,10 +1087,10 @@ in `tests/sh-credential-policy.test.mjs`.
 
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
 - **What the four conditions leave to the policy.**
+  - The gate does not scope file writes of a credentialed call; the sandbox's write roots do.
   - A credentialed call that writes only outside the network (a file, say) needs no `api` write. The allow reads that
-    write in `c.effects.writes`, and the sandbox's write roots bound it. Under today's gh.json these calls are
-    `run download`, `release download`, `repo clone` and `gist clone`. None writes the token: the commands that print or
-    store it (`auth token`, `auth status --show-token`, `auth login`, `auth refresh`, `auth setup-git`) are not described.
+    write in `c.effects.writes`. Under today's gh.json these calls are `run download`, `release download`, `repo clone`
+    and `gist clone`. None writes the token: the commands that print or store it (`auth token`, `auth status --show-token`, `auth login`, `auth refresh`, `auth setup-git`) are not described.
   - A credentialed read needs no `api` resource at all.
   - gh's manifest declares no resources yet, so a saved allow can answer gh's reads, and its network writes ask.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
