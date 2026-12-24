@@ -409,6 +409,13 @@ test("pages: a Python input's label counts the source's rows where the count is 
     assert.equal($(w, ".r-py-shape").textContent, "(50,000 × 2)");
 });
 
+test("pages: a session stored when a page table was cut at 5,000 rows draws as it was recorded", async () => {
+    const w = await loadSidebarWorld();
+    await openPyInput(w, "pgpyold", 5000);
+    assert.equal($(w, ".r-py-shape").textContent, "(5,000 × 2)");
+    assert.equal(range(w), "1-200 of 5,000");
+});
+
 test("pages: a whole Python input draws no such line, and a truncated claim that is not `true` is not believed", async () => {
     for (const [hash, extra] of [["pgpyw", {}], ["pgpys", { truncated: "yes" }]]) {
         const w = await loadSidebarWorld();

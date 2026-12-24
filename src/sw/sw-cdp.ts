@@ -492,7 +492,7 @@ const ownUiHost = (attrs: string[] | undefined): boolean => {
  *  Each final match is resolved to a live JS handle (resolveNode) and callFunctionOn runs the describe fn ON it —
  *  so we get the element's real describe line + viewport centre for a coordinate click. Read-only: it never
  *  mutates; clicking is a SEPARATE cdpClick the caller makes with the returned centre. It never descends into the
- *  shell's own roots: a page sends this message, and our closed roots are not the page's to read. A root is the shell's
+ *  shell's own roots: its answer can reach a page's document through a click or a typed key, and they are no run's to read. A root is the shell's
  *  when its host has an own-UI id (`isOwnUiId`) or, since the page can rename the host, when a child of the root has one
  *  (the shell's stylesheet, `SB_STYLE`). The describe function runs in the page's main world, so a match inside our root
  *  would hand the page the node itself through any builtin it patched. `stopped` is the check of the turn the resolve
@@ -533,7 +533,7 @@ export async function cdpShadowResolve(tabId: number, selector: string, stopped:
                 for (const hostId of nodeIds) {
                     let node: { attributes?: string[]; shadowRoots?: { nodeId?: number; backendNodeId?: number }[] } | undefined;
                     try { ({ node } = await send<{ node?: typeof node }>("DOM.describeNode", { nodeId: hostId, depth: 0, pierce: true })); } catch { continue; }
-                    // Never into the shell's own hosts: their roots are closed to the page, and this message is page-started.
+                    // Never into the shell's own hosts: no selector, a run's included, reads the shell's roots.
                     if (ownUiHost(node?.attributes)) continue;
                     for (const sr of node?.shadowRoots || []) {
                         let srId = sr.nodeId;

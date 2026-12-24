@@ -93,6 +93,7 @@ function hold(url) {
 
 const { buildWorkerTools, ensureRunState, grantRunFetch, dropWorkerTools, retabWorkerRun, noteRunFetchSeq, workerToolTexts } = await import("../src/sw/worker-tools.ts");
 const { taskAction, endTurnTasks, closeTurnTasks, openTasks, endTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
+const { leaseFetch } = await import("../src/sw/sw-fetch-task.ts");
 const { runInboxes, runControllers } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const FL = await import("../src/agent/fetch-lease.ts");
@@ -585,6 +586,79 @@ for (const [how, end] of Object.entries(ENDS)) {
         await r.close();
     });
 }
+
+// --- a turn's Stop: a detached fetch sends no request it had not sent ---
+
+/** Each kind of request a fetch_url can still have to send once its first is out: how the first is answered, and the later one's URL. */
+const LATER = {
+    "the next hop": { args: {}, later: (r) => r.url("next-hop"), answer: (h, to) => h.redirect(to) },
+    "the Markdown a page declares": { args: {}, later: (r) => r.url("twin.md"), answer: (h, to) => h.release(`<html><head><link rel="alternate" type="text/markdown" href="${to}"></head><body><p>page</p></body></html>`, "text/html") },
+    "the page's Markdown sibling": { args: {}, later: (r) => r.url("page.md"), answer: (h) => h.release("<html><body><p>page</p></body></html>", "text/html") },
+    "the ask reader's model call": { args: { ask: "what does it say?" }, later: () => SYNC.chatUrl, answer: (h) => h.release("the body") },
+};
+/** A detached fetch whose first request is held, with the later request's site answering. */
+async function detachedWithMore({ args, later }) {
+    if (args.ask) SYNC.model = "reader-model";   // the reader needs one configured; the run's close takes it out again
+    const r = run();
+    const close = r.close;
+    r.close = async () => { delete SYNC.model; await close(); };
+    const { h, p } = started(r, "page", args);
+    const to = later(r);
+    if (to !== SYNC.chatUrl) r.approve(to);
+    sites.set(to, () => (to === SYNC.chatUrl ? reply(to, JSON.stringify({ choices: [{ message: { content: "it says so" } }] }), "application/json") : reply(to, "# the twin\n", "text/markdown")));
+    const id = idOf(await p);
+    assert.match(id, TASK_ID, "control: it detached");
+    const before = requests.length;
+    return { r, h, to, id, sent: () => requests.slice(before).filter((q) => q.url === to).length };
+}
+
+for (const [kind, spec] of Object.entries(LATER)) {
+    test(`control: with no Stop, a detached fetch sends ${kind}, once`, T, async () => {
+        const { r, h, to, id, sent } = await detachedWithMore(spec);
+        spec.answer(h, to);
+        const item = await arrived(r);
+        assert.match(item.text, new RegExp(`^\\[task ${id} done after`));
+        assert.equal(sent(), 1);
+        await r.close();
+    });
+
+    for (const k of [0, 1, 2, 4, 8]) test(`after a turn's Stop, a detached fetch does not send ${kind} (its answer ${k} microtasks on), and its task ends cancelled`, T, async () => {
+        const { r, h, to, id, sent } = await detachedWithMore(spec);
+        r.ctl.abort();
+        for (let i = 0; i < k; i++) await Promise.resolve();
+        spec.answer(h, to);
+        for (let i = 0; i < 200; i++) await flush();
+        assert.equal(sent(), 0, "the later request was not sent");
+        assert.equal(r.inbox().length, 0, "nothing was told before the turn's end settles it");
+        closeTurnTasks(r.runId);
+        await endTurnTasks(r.runId);
+        const log = (await r.log()).filter((e) => e.subsystem === "task" && e.detail?.id === id);
+        // `dropped` says a result came after the end, not a second end.
+        assert.deepEqual(log.map((e) => e.kind).filter((x) => x !== "dropped"), ["cancelled"], "one end, and it is the stop's");
+        await r.close();
+    });
+}
+
+// The call's own promise is the test's, so its end and the Stop land in one step, whatever the fetch takes to get there.
+for (const [what, finish, end] of [
+    ["a finished result is recorded done, once", (c) => c.resolve("the body"), "done"],
+    ["control: a result that is an error is the stop's, recorded cancelled once", (c) => c.resolve("Error: HTTP 500"), "cancelled"],
+    ["control: a call that failed is the stop's, recorded cancelled once", (c) => c.reject(new Error("network down")), "cancelled"],
+]) test(`a detached fetch that ends in the step its turn's Stop lands: ${what}`, T, async () => {
+    const r = run(), call = Promise.withResolvers();
+    const late = (text) => ({ status: text.startsWith("Error:") ? "failed" : "done", text, result: null });
+    const { detached } = await leaseFetch({ runId: r.runId, url: r.url("same-step"), expectMs: 5, run: () => call.promise, late });
+    assert.match(detached.id, TASK_ID, "control: it detached");
+    finish(call);
+    r.ctl.abort();
+    for (let i = 0; i < 200; i++) await flush();
+    assert.deepEqual(r.inbox().map((x) => x.text.replace(/ after .*/, "")), end === "done" ? [`[task ${detached.id} done`] : [], "what was told before the turn's end");
+    closeTurnTasks(r.runId);
+    await endTurnTasks(r.runId);
+    const log = (await r.log()).filter((e) => e.subsystem === "task" && e.detail?.id === detached.id);
+    assert.deepEqual(log.map((e) => e.kind).filter((x) => x !== "dropped"), [end === "done" ? "ended" : end], "one end");
+    await r.close();
+});
 
 test("the 5 min cap aborts a detached plain fetch and parks the cap's own line; the cancel's words stand over the aborted call's", T, async () => {
     const r = run();

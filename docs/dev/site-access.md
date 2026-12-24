@@ -566,9 +566,31 @@ around the one call and never on the tab, so a page cannot read the sheet with t
 out-of-dialect code itself while it runs. Live stdout goes straight to the call's output.
 
 `describeElement` stays a page tool, but its one privileged step does not: a `>>>` path into a SEALED shadow root of a
-run the worker drives comes back as `cdpShadowResolve` instead of the page sending `CDP_SHADOW_RESOLVE`, and the
-worker resolves the MODEL's selector through the debugger (when the CDP setting is on) and writes the result
-(`sealedDescribe`, tools.ts). The page's echo of a selector is never resolved.
+run the worker drives comes back as `cdpShadowResolve`, and the worker resolves the MODEL's selector through the
+debugger (when the CDP setting is on) and writes the result (`sealedDescribe`, tools.ts).
+
+**Who resolves into a sealed root.** Only a run the worker drives reaches into a sealed (closed or declarative) shadow
+root through the debugger, and with the model's own selector and index: `describeElement`, `click` and `type` alike. A
+page has no message for it, and the three tools in a run a page built, or called by the page itself, answer that the
+root cannot be entered (`sealedRefused`, builtin-tools.ts), in the same words whether or not anything is there. A closed
+root the page's own script attached is read without the debugger, by the page's tools, as before. A page script loaded
+before an update may still send the retired request: the content script answers it with an error (`RETIRED_REQUESTS`,
+page-relay.ts). `tests/sealed-root-reach.test.mjs`.
+
+**Which debugger action a reply may ask for.** A page's tool reply can ask the worker for a debugger action only where the
+call it answers takes one (`misplacedAsk`, `src/sw/reply-asks.ts`), in every kind of run. It is decided from the tool the
+model called and the model's own arguments:
+
+| Field | Taken as the answer to |
+| --- | --- |
+| `cdpClick` | `click`, with both coordinates finite |
+| `cdpShadowClick` | `click` whose selector is a `>>>` path, in a run the worker drives |
+| `cdpShadowResolve` | `describeElement` whose selector is a `>>>` path, in a run the worker drives |
+| `cdpType` | `type`: with a selector for a `>>>` path (a run the worker drives), with a point for any selector but `@focus` or an empty one, with neither for those two |
+| `cdpExec` | `exec`; what runs is the call's own `js` |
+
+A reply with any other field, or one that is no object, is not used at all: the model gets an error, and no debugger action
+runs. A site's own tool takes none of the five. `tests/reply-asks.test.mjs` runs every declared tool against every field.
 
 `agent_api_docs` runs there too (`apiDocsTool` in `src/tools/api-docs-tool.ts`, given a `DocsSource`): the worker reads
 the live shortcut (`invocationInfo`, `sw-invocation.ts`) and the config itself, so the page sends neither
