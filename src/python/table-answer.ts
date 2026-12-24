@@ -19,7 +19,7 @@ export interface TableAnswer {
     data:
         | { kind: "rows"; columns: string[]; rows: Cell[][] }
         | { kind: "html"; html: string }
-        | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean }
+        | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean; raw?: boolean }
         | { kind: "file"; path: string; raw?: boolean; delimiter?: string; header?: boolean };
     preview?: Cell[][];
     rowCount?: number;

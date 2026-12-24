@@ -216,7 +216,7 @@ export function hoistedTables(v: unknown): Map<string, HoistedAnswer> | undefine
         if (d.kind === "rows" && Array.isArray(d.columns) && d.columns.every((c: unknown) => typeof c === "string") && cells(d.rows)) data = { kind: "rows", columns: [...d.columns], rows: d.rows };
         else if (d.kind === "html" && typeof d.html === "string") data = { kind: "html", html: d.html };
         else if (d.kind === "value" && typeof d.key === "string" && Array.isArray(d.columns) && d.columns.every((c: unknown) => typeof c === "string"))
-            data = { kind: "value", key: d.key, label: String(d.label ?? label), columns: [...d.columns], ...(typeof d.delimiter === "string" ? { delimiter: d.delimiter } : {}), ...(d.headerless === true ? { headerless: true } : {}) };
+            data = { kind: "value", key: d.key, label: String(d.label ?? label), columns: [...d.columns], ...(typeof d.delimiter === "string" ? { delimiter: d.delimiter } : {}), ...(d.headerless === true ? { headerless: true } : {}), ...(d.raw === true ? { raw: true } : {}) };
         else return "Refused: a hoisted table is rows, a page table's HTML or a stored table's key.";
         out.set(hoistKey(h.src, opts), { source: { kind, label }, data });
     }

@@ -1,0 +1,71 @@
+// fetched-table.ts — ml.table over a URL the run already fetched: the whole table, or a refusal that says why not.
+
+// The one rule for the three readers of a fetch cache (worker-tools.ts `workerTableRead`, ml-python.ts `_hoistTable`,
+// ml-table.ts `readSource`). The cache keeps at most the first 200,000 rows and 8 MB of text of a large body; the whole
+// body is in the value store, under the result's `valueKey`. A prefix is never handed over as the table.
+
+import type { FetchResult, TableCell, TableLike } from "../contract/contract-fetch";
+import { tableFromDelimited, MAX_TABLE_ROWS } from "./table-data";
+
+/** The most bytes of a CSV, Parquet or Arrow body a fetch reads, as the refusal says it (sw-fetch.ts `FETCH_TABLE_MAX`). */
+const READ_CAP = "64 MB";
+/** Rows parsed for the column names of a stored body read with its own delimiter or header. */
+const HEAD_ROWS = 200;
+
+/** How a caller asked for delimited text to be read. */
+export interface FetchedTableOpts { raw?: boolean; delimiter?: string; header?: boolean }
+
+/** A fetched table, whole: its rows, or the stored body that has them all (with the prefix the cache holds, for a view). */
+export type FetchedTable =
+    | { kind: "rows"; table: TableLike }
+    | { kind: "stored"; key: string; columns: string[]; delimiter?: string; headerless?: boolean; raw?: boolean; preview: TableCell[][]; rowCount?: number };
+
+/** Whether a table holds fewer rows than it says its source has. */
+export const isPrefix = (t: TableLike): boolean => !!t.truncated || (t.shape?.[0] ?? 0) > t.rows.length;
+
+/**
+ * Read a cached fetch as a whole table.
+ * @param cached the fetch, whose `table` is set
+ * @param call the call as the refusal quotes it, e.g. `ml.table("https://…")`
+ * @param opts the caller's raw, delimiter and header
+ * @returns the rows, or the stored body's key and how to read it
+ * @throws when only a prefix is held, or the options do not apply to the format
+ */
+export function fetchedTable(cached: FetchResult & { table: TableLike }, call: string, opts: FetchedTableOpts): FetchedTable {
+    const own = cached.table, delimited = cached.type === "csv" && typeof cached.text === "string";
+    const overridden = !!opts.raw || opts.delimiter !== undefined || opts.header !== undefined;
+    if (overridden && !delimited) throw new Error(`${call}: it is ${cached.type}, which names its own columns and types, so raw, delimiter and header do not apply. Drop them.`);
+    const given = { ...(opts.delimiter !== undefined ? { delimiter: opts.delimiter } : {}), ...(opts.header !== undefined ? { header: opts.header } : {}) };
+    if (!cached.truncated && !isPrefix(own)) {
+        // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
+        if (!overridden) return { kind: "rows", table: own };
+        const t = tableFromDelimited(cached.text, { raw: !!opts.raw, ...given });
+        if (!isPrefix(t)) return { kind: "rows", table: t };
+    }
+    if (!cached.valueKey) {
+        const why = cached.truncated && cached.bodyLines === undefined
+            ? `the file was clipped at the ${READ_CAP} a fetch reads of one`
+            : "its whole copy was not kept";
+        throw new Error(`${call}: it was not read whole, so nothing from it was used: ${why}, and only its first ${own.rows.length.toLocaleString("en-US")} rows are held.`);
+    }
+    // The names come from the head, as the caller asked for it to be read; a header the caller did not name stays as the
+    // whole parse decided it, unless the delimiter changed what the columns are.
+    const head = overridden
+        ? tableFromDelimited(cached.text, { raw: true, maxRows: HEAD_ROWS, delimiter: own.delimiter, ...(opts.delimiter === undefined ? { header: !own.headerless } : {}), ...given })
+        : own;
+    return {
+        kind: "stored", key: cached.valueKey, columns: [...head.columns], preview: own.rows, ...(typeof own.shape?.[0] === "number" ? { rowCount: own.shape[0] } : {}),
+        ...(head.delimiter ? { delimiter: head.delimiter } : {}), ...(head.headerless ? { headerless: true } : {}), ...(opts.raw ? { raw: true } : {}),
+    };
+}
+
+/**
+ * A Google Sheet's parse, whole: past the rows a Sheet read keeps it is refused with its own count.
+ * @param t the parse
+ * @param call the call as the refusal quotes it
+ * @returns `t`
+ */
+export function wholeSheet(t: TableLike, call: string): TableLike {
+    if (isPrefix(t)) throw new Error(`${call}: it was not read whole, so nothing from it was used: the sheet has ${t.shape[0].toLocaleString("en-US")} rows, and ml.table reads a sheet of at most ${MAX_TABLE_ROWS.toLocaleString("en-US")}.`);
+    return t;
+}

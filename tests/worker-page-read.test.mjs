@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
-import { checkPageTable, PAGE_TABLE_CAPS, PAGE_READ_REFUSED, PAGE_READ_SLOW, PAGE_READ_NO_TAB } from "../src/sw/worker-page-read.ts";
+import { checkPageTable, PAGE_TABLE_CAPS, PAGE_READ_REFUSED, PAGE_TABLE_SLOW, PAGE_READ_NO_TAB } from "../src/sw/worker-page-read.ts";
 import { PY_IMAGE_NO_TAB } from "../src/sw/worker-media.ts";
 import { wireCall } from "./ml-wire-harness.mjs";
 
@@ -289,8 +289,8 @@ test("HALTING: a page that never answers a pageRead ends the call at the bound w
     });
     assert.deepEqual(w.reads(), [{ kind: "table", src: "table#t", raw: false }], "positive control: the page was asked");
     assert.equal(w.answers[0].value, undefined, "nothing reached the cell without the table");
-    assert.ok(String(w.answers[0].error?.message).includes(PAGE_READ_SLOW), JSON.stringify(w.answers[0]));
-    assert.ok(w.result.includes(PAGE_READ_SLOW), w.result);
+    assert.ok(String(w.answers[0].error?.message).includes(PAGE_TABLE_SLOW), JSON.stringify(w.answers[0]));
+    assert.ok(w.result.includes(PAGE_TABLE_SLOW), w.result);
     assert.ok(Date.now() - t0 < 25000, "ended at its bound");
 });
 

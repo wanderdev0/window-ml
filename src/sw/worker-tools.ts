@@ -44,6 +44,8 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { fetchedTable, wholeSheet } from "../table/fetched-table";
+import type { TableLike } from "../contract/contract-fetch";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
@@ -556,7 +558,7 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
             if (id) { ctx.pyCall?.sheets.add(id); ctx.pyCall?.approveSheet?.(id); }
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
-        const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
+        const sheet = wholeSheet(tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) }), `ml.table(${JSON.stringify(s)})`);
         return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
@@ -568,16 +570,17 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
-        // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
-        if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
-            const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
-        }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows } };
+        const call = `ml.table(${JSON.stringify(url)})`, source = { kind: "fetch" as const, label: cached.url };
+        const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, { raw, ...delimited });
+        if (t.kind === "rows") return { source, data: { kind: "rows", columns: t.table.columns, rows: t.table.rows } };
+        // The cache holds a prefix: the stored whole body is read, under the check a pointer to it passes.
+        if (!(await deps.holds(t.key))) throw new Error(`${call}: it was not read whole, so nothing from it was used: its whole copy is no longer held by this run. Call fetch_url on it again, then read it here.`);
+        return { source, preview: t.preview as Cell[][], ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
+            data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
-        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches. Call fetch_url on it, then read it here.`);
+        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches held now (a fetch with credentials or rendered is never held, and none outlives a restart of the extension). Call fetch_url on it, then read it here.`);
 }
 
 /**

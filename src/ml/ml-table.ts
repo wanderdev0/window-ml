@@ -9,6 +9,7 @@
 import { makeBackgroundTaskPromise } from "../bridge";
 import type { MlApi, FetchResult, TableValue } from "../contract";
 import type { Table, TableLike } from "../contract/contract-fetch";
+import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import { googleSheetCsvUrl, isElement, elPath } from "../dom/dom";
 import { mlFetchCache } from "./ml-fetch-cache";
 import { pageTable } from "./ml-python";
@@ -156,17 +157,22 @@ async function readSource(ml: MlApi, k: TableSourceKind, opts: TableOpts): Promi
                 ? `ml.table — "${k.url}" was fetched earlier, but it has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again (it is already approved), then read it here.`
                 : `ml.table — "${k.url}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials or rendered (never cached), or it was fetched on a page the run has since left. Fetch it without credentials or rendered, then read it here.`);
             if (cached.type !== "csv" || typeof cached.text !== "string") throw new Error(`ml.table — "${k.url}" was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`);
-            // A body clipped at the fetch cap is a prefix, and a prefix read as the table gives confident wrong numbers.
-            if (cached.truncated) throw new Error(`ml.table — "${k.url}" was fetched clipped at the size cap, so the page holds only its first rows. Read the fetch's "@tool:<id>" pointer, whose whole table is stored.`);
             const parsed = (cached as FetchResult).table;
-            // The cache's own parse when nothing is overridden; a fresh parse of the kept text when something is.
-            if (!o.raw && o.delimiter === undefined && o.header === undefined && parsed) return frozen(parsed);
-            return fromText(cached.text, o);
+            const call = `ml.table(${JSON.stringify(k.url)})`;
+            if (!parsed) {
+                if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only the start of it.`);
+                return fromText(cached.text, o);
+            }
+            const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, o);
+            // A stored body is not read into the page: its pointer reads any column or row of it.
+            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${t.preview.length.toLocaleString("en-US")} rows. The whole table is stored: read it by the fetch's "@tool:<id>" pointer.`);
+            // The cache's own parse is shared, so read-only; a parse made for this call is the caller's.
+            return t.table === parsed ? frozen(parsed) : unshared(t.table);
         }
         case "sheet": {
             const { csv } = await makeBackgroundTaskPromise<{ csv: string; name: string | null }>("FETCH_SHEET_REQUEST", "FETCH_SHEET_RESPONSE", { url: k.csvUrl });
             // The Sheets export is always comma-separated, so it is named, not discovered.
-            return fromText(csv, o, ",");
+            return unshared(wholeSheet(tableFromDelimited(csv, { raw: !!o.raw, delimiter: o.delimiter ?? ",", ...(typeof o.header === "boolean" ? { header: o.header } : {}) }), "ml.table: this Google Sheet"));
         }
         case "pointer": {
             if (typeof ml.dereference !== "function") throw new Error(`ml.table(${JSON.stringify(k.ref)}): a pointer is only live inside an ml.agent run.`);

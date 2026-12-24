@@ -18,14 +18,14 @@ import { topFrame } from "./top-frame";
 import { isNoTab } from "./no-tab";
 import { maskThenCut } from "./sw-secret-registry";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
+import { PAGE_TABLE_CAPS } from "../table/page-table-caps";
 
-/** How long the page has to answer: a large table is read from the DOM in well under a second. */
+/** How long the page has to answer. A table's own walk stops itself sooner (`PAGE_WALK_MS`). */
 export const PAGE_READ_MS = 15_000;
-/** The most columns, rows, cells and characters a page table may have, and the longest text: a larger pageRead answer is
- *  refused whole. A page's answer to a delegated call is held to the SAME caps, cut to fit rather than refused
- *  (page-answer-caps.ts): one constant, so the two cannot drift. `rows` bounds the row count on its own: an empty row
- *  holds no cell, so the cell cap alone let a page send millions. */
-export const PAGE_TABLE_CAPS = { columns: 2_000, rows: 1_000_000, cells: 4_000_000, cell: 100_000, html: 16_000_000 } as const;
+/** The caps a page table is held to: a larger pageRead answer is refused whole, by the page's own reader first and here
+ *  whatever the page says. A page's answer to a delegated call is held to the SAME caps, cut to fit rather than refused
+ *  (page-answer-caps.ts): one constant, so the two cannot drift. */
+export { PAGE_TABLE_CAPS };
 /** The longest document a session render reads (characters of HTML): {@link PAGE_TABLE_CAPS}' `html`. */
 export const PAGE_HTML_MAX = PAGE_TABLE_CAPS.html;
 
@@ -33,6 +33,8 @@ export const PAGE_HTML_MAX = PAGE_TABLE_CAPS.html;
 export const PAGE_READ_REFUSED = "the page's answer was malformed or too large, so it was not used.";
 /** The sentence for a page that did not answer in time. */
 export const PAGE_READ_SLOW = "the page did not answer in time, so nothing from it was used. Retry once the page settles.";
+/** The sentence for a page that did not hand over a table in time. No retry advice: the same table takes as long again. */
+export const PAGE_TABLE_SLOW = "the page took too long to hand over the whole table, so it was not read whole and nothing from it was used. Name a smaller table, or read the rows you need from the DOM.";
 /** The sentence for a page that changed while it was asked. */
 export const PAGE_READ_MOVED = "the page changed while it was being read (it navigated, or was reloaded), so nothing from it was used. Run it again.";
 /** The sentence for a session render whose tab is no longer on the URL the call names. */
@@ -80,7 +82,7 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
         throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED);
     }
     finally { clearTimeout(timer); }
-    if (env === SLOW) throw new Error(PAGE_READ_SLOW);
+    if (env === SLOW) throw new Error(req.kind === "table" ? PAGE_TABLE_SLOW : PAGE_READ_SLOW);
     if ((await topDocument(tabId).catch(() => null)) !== documentId) throw new Error(PAGE_READ_MOVED);
     const r = (env as { pageRead?: unknown } | null)?.pageRead;
     if (!r || typeof r !== "object") throw new Error(PAGE_READ_REFUSED);
