@@ -593,6 +593,20 @@ export class Evaluator {
         if (isWritableTarget(v)) this.owned.add(v as object);
         return v;
     }
+    /** Whether a list is the script's own down to the values of its records, by provenance: an object it did not build
+     *  answers false before anything reads a property of it. Charged a step for each part it looks at. */
+    private ownRecords(list: unknown[]): boolean {
+        const ours = (v: unknown): boolean => v === null || typeof v !== "object" || this.owned.has(v);
+        if (!this.owned.has(list)) return false;
+        for (let i = 0; i < list.length; i++) {
+            const record = list[i];
+            this.tick(1);
+            if (!ours(record)) return false;
+            if (record === null || typeof record !== "object") continue;
+            for (const k of Object.keys(record)) { this.tick(1); if (!ours((record as Record<string, unknown>)[k])) return false; }
+        }
+        return true;
+    }
     /** Containers that are READ-ONLY with a message saying so: `ml.current.messages`, its rows, and everything inside
      *  them. A write there is not a refusal (the human gate would then run the script on the page, where there is no
      *  `ml.current`) but a TypeError the model reads. The write half will one day make these writes MEAN something
@@ -1344,6 +1358,10 @@ export class Evaluator {
                     throw new Denied(`${key} can only write into an object or array you built — never a DOM node, a page object, or a builtin`, { name: key });
                 this.notIterating(target, "write into");
             }
+            // Before the preflight, which walks the arguments: a list `ml.table` reads as records is the script's own all
+            // through, or the person is asked and nothing of it is read (docs/spec/ML_TABLE.md, "A JSON list of records").
+            if (onMl && key === "table" && Array.isArray(args[0]) && !this.ownRecords(args[0]))
+                throw new Denied("ml.table over a list this script did not build needs approval. Pass the fetch result, its URL or its pointer to read it without one", { name: "ml.table" });
             this.convertingArgsAreData(kindOf(obj, this.isTokenList), key, args);
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
             const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));

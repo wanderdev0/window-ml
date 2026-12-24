@@ -1,0 +1,175 @@
+// records-sources.test.mjs — ml.table over a JSON list of records, by source: a fetched body, a file, a pointer and a list in hand.
+
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { table, tableSurvey } from "../src/ml/ml-table.ts";
+import { _hoistTable } from "../src/ml/ml-python.ts";
+import { mlFetchCache } from "../src/ml/ml-fetch-cache.ts";
+import { workerTableRead } from "../src/sw/worker-tools.ts";
+import { fetchKey } from "../src/fetch-canon.ts";
+import { tableAnswerBytes } from "../src/python/table-answer.ts";
+import { evalReadonly, NotInDialect, Denied } from "../src/readonly-exec.ts";
+
+const TEXT = '[{"id":1,"name":"a"},{"id":2,"ok":true}]';
+const COLUMNS = ["id", "name", "ok"], ROWS = [[1, "a", null], [2, null, true]];
+const LONG = '[{"id":9007199254740993}]';
+let n = 0;
+/** A fetched JSON body as a cache holds it, under a URL no other test uses. */
+function json(text, extra = {}) {
+    const url = `https://a.example/${++n}.json`;
+    return { url, status: 200, ok: true, type: "json", contentType: "application/json", text, ...(extra.truncated ? {} : { json: JSON.parse(text) }), ...extra };
+}
+const cached = (text, extra) => { const r = json(text, extra); mlFetchCache.set(r.url, r); return r; };
+const code = (message) => { const m = /Use (ml\.table\(.*\))(?:, which|\.(?: |$))/.exec(message); assert.ok(m, message); return m[1]; };
+const runJs = (js, names) => new (Object.getPrototypeOf(async function () { /* its constructor */ }).constructor)(...Object.keys(names), `return await ${js}`)(...Object.values(names));
+
+// --- a fetched body ---
+
+test("page: a fetched list of records is a table of its own, by URL and by result, and an edit does not reach the cache", async () => {
+    const r = cached(TEXT);
+    for (const src of [r.url, r]) {
+        const t = await table.call({}, src);
+        assert.deepEqual([t.columns, t.rows], [COLUMNS, ROWS]);
+        t.rows[0][0] = 99;
+        assert.equal(r.json[0].id, 1);
+    }
+});
+
+test("page: a body that was cut, an option and a JSON body that is no list are refused", async () => {
+    await assert.rejects(table.call({}, cached("[{", { truncated: true }).url), /not read whole/);
+    for (const o of [{ raw: true }, { delimiter: "," }, { header: false }]) await assert.rejects(table.call({}, cached(TEXT).url, o), /do not apply/);
+    await assert.rejects(table.call({}, cached("[]").url), /the list is empty/);
+});
+
+test("page: the code a refusal suggests runs and keeps every digit", async () => {
+    const r = cached(LONG), ml = { table: (s, o) => table.call(ml, s, o), fetch: async () => r };
+    const e = await ml.table(r.url).catch((x) => x);
+    assert.deepEqual((await runJs(code(e.message), { ml })).rows, [["9007199254740993"]]);
+});
+
+test("a page-started cell reads the same table, and its refusal ends at the reason", async () => {
+    const a = await _hoistTable.call({}, cached(TEXT).url);
+    assert.deepEqual([a.source.kind, a.data], ["fetch", { kind: "rows", columns: COLUMNS, rows: ROWS }]);
+    await assert.rejects(_hoistTable.call({}, cached(LONG).url), (e) => /too large to keep exactly here\.$/.test(e.message));
+});
+
+// --- a run's cell: a URL and a pointer ---
+
+const ctx = (r) => ({ tabId: 1, tabUrl: () => "https://a.example/p", cache: new Map(r ? [[fetchKey(r.url), r]] : []) });
+const deps = (more = {}) => ({ holds: async () => true, stored: async () => { throw new Error("not stored"); }, file: () => ({ error: "none" }), sheet: async () => {}, stopped: () => false, lang: "python", ...more });
+const pointer = (value, meta = {}) => () => ({ value, meta: { id: "abc1234", tool: "exec", kind: "json", step: 1, ...meta } });
+
+test("worker: a URL, a whole pointer and a stored pointer read the same table", async () => {
+    const r = json(TEXT);
+    assert.deepEqual((await workerTableRead(ctx(r), r.url, {}, deps())).data, { kind: "rows", columns: COLUMNS, rows: ROWS });
+    assert.deepEqual((await workerTableRead(ctx(), "@tool:abc1234", {}, deps({ deref: pointer(TEXT) }))).data.rows, ROWS);
+    assert.deepEqual((await workerTableRead(ctx(), "@tool:abc1234", {}, deps({ deref: pointer("[{", { value: "k" }), stored: async () => TEXT }))).data.rows, ROWS);
+});
+
+test("worker: a pointer that was cut, or whose stored value another run holds, is refused with nothing of it", async () => {
+    await assert.rejects(workerTableRead(ctx(), "@tool:abc1234", {}, deps({ deref: pointer('[{"k":"SECRETISH') })), (e) => /whole JSON value/.test(e.message) && !/SECRETISH/.test(e.message));
+    let read = 0;
+    await assert.rejects(workerTableRead(ctx(), "@tool:abc1234", {}, deps({ deref: pointer("[{", { value: "k" }), holds: async () => false, stored: async () => { read++; return TEXT; } })), /not held by this run/);
+    assert.equal(read, 0);
+});
+
+test("worker: a Python cell is given code that names the source; the JavaScript sandbox, whose ml.table takes no list, the reason alone", async () => {
+    const r = json(LONG), said = async (src, more) => (await workerTableRead(ctx(r), src, {}, deps(more)).catch((e) => e)).message;
+    assert.match(await said(r.url), /After `import json`, use pd\.DataFrame\(json\.loads\(ml\.fetch\("https:[^"]+"\)\["text"\]\)\), which keeps every digit\.$/);
+    assert.match(await said("@tool:abc1234", { deref: pointer(LONG) }), /json\.loads\(\(await ml\.dereference\("@tool:abc1234"\)\)\["text"\]\)/);
+    const noted = `${LONG}\n\n(ml.sh waited 12 s for the person to approve.)`;
+    assert.doesNotMatch(await said("@tool:abc1234", { deref: pointer(noted) }), /json\.loads|import json/, "the note is in what the cell reads, so the code would fail");
+    for (const [src, more] of [[r.url, {}], ["@tool:abc1234", { deref: pointer(LONG) }]]) {
+        const reason = await said(src, { lang: "js", ...more });
+        assert.match(reason, /9007199254740993|every digit|whole number/, "the reason is there");
+        assert.doesNotMatch(reason, /Use ml\.table|JSON\.parse|import json/, "and no code");
+    }
+});
+
+// --- a file, by its content ---
+
+const enc = (s) => new TextEncoder().encode(s).buffer;
+const PATH = "/files/attached/f1/s.json";
+const file = (text, data = {}, source = {}) => tableAnswerBytes({ seq: 4, value: { source: { kind: "file", label: PATH, ...source }, data: { kind: "file", path: PATH, ...data } } },
+    { file: async () => (typeof text === "string" ? enc(text) : text), stored: async () => { throw new Error("no"); }, forms: async () => [] }).then((x) => x.answer);
+
+test("file: a whole JSON text is records, with a BOM and leading blanks too", async () => {
+    for (const text of [TEXT, `\ufeff${TEXT}`, `\n  ${TEXT}\n`]) assert.deepEqual((await file(text)).value.data, { kind: "rows", columns: COLUMNS, rows: ROWS });
+});
+
+test("file: every form that is not JSON as a whole is read as it was", async () => {
+    const old = [
+        ["a,b\n1,2\n", { delimiter: "," }], ["a\tb\n1\t2\n", { delimiter: "\t" }], ["a;b\n1;2\n", { delimiter: ";" }], ["a|b\n1|2\n", { delimiter: "|" }],
+        ["1,2\n3,4\n", { delimiter: ",", headerless: true }], ['a,b\n"x\ny",2\n', { delimiter: "," }], ["\ufeffa,b\n1,2\n", { delimiter: "," }], ["[a,b\n1,2\n", { delimiter: "," }],
+    ];
+    let read = 0;
+    for (const [text, want] of old) {
+        const { format, delimiter, headerless } = (await file(text)).value.data;
+        assert.deepEqual({ format, delimiter, headerless }, { format: "csv", headerless: undefined, ...want }, JSON.stringify(text));
+        read++;
+    }
+    for (const magic of ["PAR1", "ARROW1"]) {
+        const b = enc(`${magic}${"\0".repeat(20)}${magic}`);
+        assert.match((await file(b)).value.data.format, /^(parquet|arrow-file)$/);
+        read++;
+    }
+    assert.equal(read, 10);
+});
+
+test("file: UPGRADE, a CSV that is also one JSON list was read before; it is refused now, and its delimiter reads it", async () => {
+    assert.match((await file("[1,2\n,3]")).error.message, /item 1 is a number, not a record/);
+    assert.equal((await file("[1,2\n,3]", { delimiter: "," })).value.data.format, "csv");
+});
+
+test("file: open is suggested only where the cell has it, and never for a file named by its pointer", async () => {
+    assert.match((await file(LONG, {}, { opens: true })).error.message, /json\.loads\(open\("\/files\/attached\/f1\/s\.json"\)\.read\(\)\)/);
+    for (const source of [{}, { opens: true, label: "@file:f1" }]) {
+        const { message } = (await file(LONG, {}, source)).error;
+        assert.match(message, /too large to keep exactly here\.$/);
+        if (source.label) assert.ok(!message.includes("s.json"));
+    }
+    assert.match((await file(TEXT, { raw: true })).error.message, /do not apply/);
+});
+
+// --- a list in hand, and the read-only dialect ---
+
+const dom = new JSDOM("<p>x</p>");
+const survey = (js, page = {}) => {
+    const ml = { getModel: () => page.value };
+    ml.table = (s, o) => table.call(ml, s, o);
+    ml._tableSurvey = (s) => tableSurvey.call(ml, s);
+    ml.fetch = async () => page.value;
+    return evalReadonly(js, dom.window.document, ml);
+};
+const asks = (e) => e instanceof NotInDialect || e instanceof Denied;
+afterEach(() => { delete globalThis.location; });
+
+test("a list in hand is a table of its own; a refusal's code runs on it", async () => {
+    const rows = JSON.parse(TEXT), t = await table.call({}, rows);
+    t.rows[0][0] = 99;
+    assert.deepEqual([t.columns, rows[0].id], [COLUMNS, 1]);
+    const nested = [{ owner: { login: "a" } }], ml = { table: (v) => table.call({}, v) };
+    const e = await ml.table(nested).catch((x) => x);
+    assert.deepEqual((await runJs(code(e.message), { ml, rows: nested })).rows, [["a"]]);
+});
+
+test("dialect: records the script built are read with no ask", async () => {
+    assert.deepEqual((await survey(`const t = await ml.table([1, 2].map((i) => ({ id: i, sq: i * i }))); return t.col("sq");`)).value, [1, 4]);
+});
+
+test("dialect: a list, a record or a value the script did not build asks, and ml.table runs no code of the page", async () => {
+    // Naming a page's value (`p[0]`) is the script's own read, made before the call; what the call itself reads is judged by
+    // the stack of each trap.
+    const ran = [], seen = (name) => (...a) => { ran.push(new Error(name).stack); return Reflect[name](...a); };
+    const traps = Object.fromEntries(["get", "ownKeys", "getOwnPropertyDescriptor", "getPrototypeOf", "has"].map((k) => [k, seen(k)]));
+    const hostile = new Proxy({ id: 1 }, traps);
+    const getter = [Object.defineProperty({ id: 1 }, "x", { enumerable: true, get: () => { ran.push(new Error("get x").stack); return 1; } })];
+    const cases = [
+        ["return ml.table(p);", [hostile]], ["return ml.table(p);", new Proxy([{ id: 1 }], traps)], ["return ml.table(p);", getter], ["return ml.table([p[0]]);", getter],
+        ["return ml.table([{ id: 1 }, p[0]]);", [hostile]], ["return ml.table([p[0]]);", [hostile]], ["return ml.table([{ id: p[0] }]);", [hostile]],
+    ];
+    for (const [js, value] of cases) await assert.rejects(survey(js.replace(/\bp\b/g, "ml.getModel()"), { value }), (e) => asks(e) && /did not build/.test(e.message), js);
+    assert.deepEqual(ran.filter((stack) => /ownRecords|preflight|ml-table|records-table|convertingArgsAreData/.test(stack)), []);
+    assert.ok(ran.length, "the traps do record");
+});

@@ -5,6 +5,7 @@ import { binaryKind } from "../sw/body-read";
 import { hasHeaderRow, looksArrowFile, looksParquet, parseDelimited, sniffDelimiter } from "../table/table-data";
 import type { TableSource } from "../contract";
 import { WireError } from "../sw/ml-wire-serve";
+import { readRecords, recordsHost, RECORDS_OPTIONS } from "../table/records-table";
 import { fakeStoredTable, TableNotFaked } from "./table-fake";
 import { fakeSecretText, type FakedForm } from "../secret-fake";
 
@@ -15,8 +16,9 @@ type Cell = string | number | boolean | null;
  *  `truncated` are for the run's log (a stored table's first rows and its size; rows that are only the source's first
  *  part), and never cross to the cell. */
 export interface TableAnswer {
-    /** `offersFilesRule`: the run offers `propose_files_rule`, so the reader's hidden-file sentence names it. */
-    source: TableSource | { kind: "file"; label: string; offersFilesRule?: true };
+    /** `offersFilesRule`: the run offers `propose_files_rule`, so the reader's hidden-file sentence names it. `opens`: the cell has
+     *  `open`, so a refused JSON file's sentence may use it. */
+    source: TableSource | { kind: "file"; label: string; offersFilesRule?: true; opens?: true };
     data:
         | { kind: "rows"; columns: string[]; rows: Cell[][] }
         | { kind: "html"; html: string }
@@ -101,8 +103,22 @@ export async function tableAnswerBytes(answer: unknown, deps: TableAnswerDeps): 
     const binary = binaryKind(bytes.subarray(0, HEAD_BYTES));
     const head = binary ? null : new TextDecoder().decode(bytes.subarray(0, HEAD_BYTES));
     const given = typeof data.delimiter === "string" ? data.delimiter : null;
+    // A file that is JSON as a whole is never read as delimited text, whatever its commas look like.
+    if (given === null && head !== null && /^\s*[[{]/.test(head)) {
+        let parsed: { json: unknown } | null = null;
+        try { parsed = { json: JSON.parse(new TextDecoder().decode(bytes)) }; } catch { /* not JSON: read on */ }
+        if (parsed) {
+            if (data.raw || data.header !== undefined) return fail("BadRequest", `ml.table(${src}): ${RECORDS_OPTIONS}`);
+            // A path is quoted in code only as the caller wrote it: an `@file:` label names no path.
+            const opens = (a.value?.source as { opens?: unknown } | undefined)?.opens === true && label === path;
+            try {
+                const t = readRecords(parsed.json, `ml.table(${src})`, opens ? recordsHost({ path }, "python") : null);
+                return { answer: { ...a, value: { ...a.value, data: { kind: "rows", columns: t.columns, rows: t.rows } } } };
+            } catch (e) { return fail("NotATable", (e as Error).message); }
+        }
+    }
     const delimiter = given ?? (head === null ? null : sniffDelimiter(head));
-    if (head === null || delimiter === null) return fail("NotATable", `ml.table(${src}): this file is not delimited text, Parquet or Arrow, so it is not a table. Read it with ml.dereference, or open it in the cell.`);
+    if (head === null || delimiter === null) return fail("NotATable", `ml.table(${src}): this file is not delimited text, a JSON list of records, Parquet or Arrow, so it is not a table. Read it with ml.dereference, or open it in the cell.`);
     // The head's last line may be cut mid-row, so it is left out of the header decision.
     const rows = parseDelimited(head.slice(0, Math.max(head.lastIndexOf("\n"), 0)) || head, delimiter, 200).rows;
     const header = typeof data.header === "boolean" ? data.header : hasHeaderRow(rows);
