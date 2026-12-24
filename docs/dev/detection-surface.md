@@ -63,7 +63,7 @@ names are the spec's.
 | 11 | `__mlCdpStream` on the page's global while a strict-page exec with streaming runs; gone after it since SITE_PRESENCE step 1 (the wrapper deletes it in its finally, `Runtime.removeBinding` does not) | exec-strict+stream only | "strict-CSP page with streaming…": `during.mlCdpStream` true; "__mlCdpStream is gone…": `final.mlCdpStream` false | Done for after the exec; during it the page shares the context the listener trusts | `Page.getFrameTree`, `Runtime.disable` and `Runtime.enable` per strict exec, to learn the context every evaluate is pinned to |
 | 12 | `Runtime.enable` console-getter tell (Error `stack`/`message`/`name` getters, a function's `toString`) | **never**: no shape changes when a client enables Runtime | "a debugger client's Runtime.enable is invisible…" (controlled attach, no extension); rebrowser's `runtimeEnableLeak`: "No leak detected" | — | — |
 | 13 | Selector click: one `click`, `isTrusted` false, no pointer/mouse down/up, client and screen (0,0), no activation, injected.js on the stack | click-sel; also a canvas with `cdp` off | "selector click…", "canvas click with CDP off…" | Only by making every click a CDP click | The debugger attached on every page a run clicks |
-| 14 | CDP click: trusted pointermove/mousemove then pointerdown/mousedown/pointerup/mouseup/click with activation; `pressure` 0.5 while pressed, 0 otherwise; size 1x1; the exact centre; `screenX` = `clientX` + the window's `screenX` | click-cdp (canvas, sealed, iframe; the frame's own probe sees it) | "canvas click (CDP)…", "sealed…", "cross-origin iframe…" | Matched to Playwright's baseline (`input-dispatch.ts`, `cdpClickPlan`) | Timing/cadence still differ from a person. What is under the point is read first, in an isolated world of the worker's own (`trusted-aim.ts`), without `Runtime.enable` |
+| 14 | CDP click: trusted pointermove/mousemove then pointerdown/mousedown/pointerup/mouseup/click with activation; `pressure` 0.5 while pressed, 0 otherwise; size 1x1; the exact centre; `screenX` = `clientX` + the window's `screenX` | click-cdp (canvas, sealed, iframe; the frame's own probe sees it) | "canvas click (CDP)…", "sealed…", "cross-origin iframe…" | Matched to Playwright's baseline (`input-dispatch.ts`, `cdpClickPlan`) | Timing/cadence still differ from a person. |
 | 15 | Isolated-world `el.click()`: `isTrusted` false but user activation true | exec-iso | "isolated world (unapproved page, CDP)…" | Drop `userGesture: true` | Popups/clipboard from an isolated exec |
 | 16 | Typing by selector: `input` + `change` only, untrusted, no key events | type-sel | "type by selector…" | Only by CDP typing | The debugger per typed field |
 | 17 | CDP typing: trusted keydown/keypress/beforeinput/input/keyup, `key`/`code`/`keyCode` the US-layout cross-map, Shift held around a capital | type-cdp | "type into a sealed field (CDP)…" | Matched to Playwright's baseline (`input-dispatch.ts`, `cdpTypePlan`) | Typing cadence still differs from a person |
@@ -150,6 +150,24 @@ Ranked; each also in the table.
 Only "looks automated": rows 7-8, 13, 15-16, 20, 24-25, 27 (untrusted input, focus moves, script-started
 navigation, worker request headers). CDP click/typing (14, 17) now match Playwright's baseline field-for-field;
 what still separates them from a person is timing and cadence, not the envelope.
+
+## What the reads before a trusted click show the page
+
+Before a trusted click or key the worker reads what is under the point or holds the focus (`src/sw/trusted-aim.ts`), and a
+canvas once more after the click. The commands are `Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate`,
+`Runtime.callFunctionOn`, `DOM.describeNode`, `DOM.resolveNode` and `Runtime.releaseObject`, with no `Runtime.enable`. No
+page code runs for them:
+
+- The script is in an isolated world, with builtins of its own. A page that replaced `elementFromPoint` or
+  `getBoundingClientRect` is not called ("trusted-aim.spec.mjs" replaces both), and the world adds no global to the page's.
+- It only reads: `querySelectorAll`, `elementFromPoint`, `activeElement`, `shadowRoot`, `contentDocument` and boxes. None of
+  them fires an event, moves the focus or changes the DOM, so no listener or observer of the page's is called for them. The
+  DOM commands answer the debugger only.
+- What is left is time: `elementFromPoint` and `getBoundingClientRect` make the browser finish a pending layout early, on the
+  page's main thread. A page that times its own frames could see that as a slightly longer task, with nothing to say what it
+  was. This was not measured.
+
+The attached debugger itself is as before (row 14 and the note on attaching below).
 
 ## Where the request was wrong
 
