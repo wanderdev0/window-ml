@@ -15,7 +15,7 @@ vocabulary both use. Every `ml` call a script makes from wherever it runs is one
 
 The model writes JavaScript in `exec`, and `ml` reaches everything: the page, the run's own context (`ml.current`),
 earlier tool outputs (`ml.dereference`), the network (`ml.fetch`), models (`ml.chat`). It does not choose where its
-script runs. That is already true today: `exec-routing.ts` puts an approved exec in the page's world, an isolated
+script runs (one exception is specified and not built: `ml.page`, [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 3). That is already true today: `exec-routing.ts` puts an approved exec in the page's world, an isolated
 world, or refuses it, by what the script NAMES, and a read-only survey is evaluated in the worker with its DOM reads
 delegated to the page. The model learns the outcome (`ml.current.env.exec`), never picks it.
 
@@ -52,6 +52,8 @@ made and the script holding a handle to it.
 - **Placement is unobservable.** The rule the rest depends on: where a script or a call runs may change its latency and
   nothing else. The same script gives the same result wherever the runtime places it. This is what lets placement be
   improved later without the model, or any script it wrote, noticing.
+  `ml.page` ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 3, not built) is the one placement a script chooses and
+  observes: the page's main world, by name.
 
 ## Where processes run: a process host
 

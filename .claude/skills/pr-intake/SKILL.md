@@ -38,6 +38,15 @@ nothing but reading lines and the footer: one that reads a merge and says anythi
 after the naming`). An unread merge holds no first review: the message to the reviewer lists the merges. `--json`
 carries them as `mergeEdits`.
 
+A coordinator clearance after the naming does not void it. The coordinator writes this fixed line first in the post:
+`Coordinator clearance: <sha>` (8 to 40 hex characters that begin the PR's CURRENT head). The script takes it on any
+line of its own. Only the coordinator's session may write it (`work=repl-specs` in the agent-post footer). It clears
+spec hunks and red-team rows. It is not a verdict on code: the PR still needs a reviewer's naming. The post may say more,
+and its id goes into `--read`, so read it before you arm. A line that names an older head does not count, so after a new
+push, a merge of main included, the coordinator writes it again. A line inside a code fence or an HTML comment does not
+count. A post that says `change asked` or `changes asked` anywhere, `no change asked` included, does not count. A post that does not count
+is still a post to read (`posts after the naming`).
+
 To check a merge by hand, run `git show --remerge-diff <sha>` WITHOUT `--stat` (the stat form prints nothing for a
 conflict settled as one side), or `git merge-tree --name-only <sha>^1 <sha>^2`, which lists the conflicted files.
 
@@ -67,9 +76,9 @@ The newer lines:
 The last line is the `merge-when-green` arm line, or `not armable: <checks>`: it needs `state`, `closing keywords`,
 `hand-merge files`, `deleted tests`, `verdict`, `posts after the naming` and `CI` all `ok`. Its `--read` lists the posts
 created up to and including the naming (the naming supersedes them, an earlier change asked included); a post or inline
-review comment created after the naming (a post of reading lines alone excepted) is flagged `post after the naming:
-<id>`, is never in `--read`, and blocks the arm line: read it, then name again. `--read` says you READ them, so read
-them first (`merge-when-green` skill).
+review comment created after the naming (a post of reading lines alone, or a coordinator clearance of the head,
+excepted) is flagged `post after the naming: <id>`, is never in `--read`, and blocks the arm line: read it, then name
+again. `--read` says you READ them, so read them first (`merge-when-green` skill).
 
 The board's row columns: number, head sha8, branch, class, mergeStateStatus, the head's `tests` state, verdict (`named`,
 `change asked`, `none or stale`), count of flags, armable. It runs one PR at a time (about 15 API calls each).
