@@ -220,3 +220,36 @@ test("never fetched (page and worker) and evicted: each refusal says how to go o
     assert.match(gone, /was fetched earlier, but its parsed table has since been dropped/);
     for (const s of [never, inWorker, gone]) assert.doesNotMatch(s, /fetch_url/);
 });
+
+test("the worker's read of a Sheet past the row cap is refused with its own count; a short one is read", async (t) => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const real = globalThis.fetch, realChrome = globalThis.chrome;
+    t.after(() => { globalThis.fetch = real; globalThis.chrome = realChrome; });
+    // A Sheets read asks privacy mode first, which fails closed with no storage to read.
+    const area = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+    globalThis.chrome = { storage: { local: area, session: area, sync: area } };
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map() };
+    const read = (csv) => {
+        globalThis.fetch = async () => new Response(csv, { headers: { "content-type": "text/csv" } });
+        return workerTableRead(ctx, "https://docs.google.com/spreadsheets/d/CUT1/edit", {}, { ...noDeps, sheet: async () => {} });
+    };
+    await assert.rejects(read("a\n" + "1\n".repeat(200001)), /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    const short = await read("a\n1\n");
+    assert.deepEqual([short.source.kind, short.data.rows.length, "truncated" in short], ["sheet-external", 1, false]);
+});
+
+test("a fetched table parsed again with delimiter, header or raw is refused when that parse cuts it; a short one is read", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/again.csv";
+    const read = (text, opts) => {
+        // The cache's own parse carries no cut, so the refusal can only come from parsing the text again.
+        const cache = new Map([[url, { ok: true, url, type: "csv", text, table: { columns: ["a"], rows: [[1]] } }]]);
+        return workerTableRead({ tabId: 1, tabUrl: () => "http://site.test/p", cache }, url, opts, noDeps);
+    };
+    const long = "a\n" + "1\n".repeat(200001);
+    for (const opts of [{ delimiter: "," }, { header: true }, { raw: true }]) {
+        await assert.rejects(read(long, opts), /was not read whole, so nothing from it was used: its whole copy was not kept/, JSON.stringify(opts));
+        const short = await read("a\n1\n", opts);
+        assert.deepEqual([short.data.rows.length, "truncated" in short], [1, false], JSON.stringify(opts));
+    }
+});

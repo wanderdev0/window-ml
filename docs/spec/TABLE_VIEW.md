@@ -141,9 +141,10 @@ Detection is a sniff, so it follows the house rule for sniffs (say what it decid
 
 ## Pages
 
-ROWS mode draws one page of 200 rows (`PY_DF_ROWS`), and a table longer than that gets a page control under the grid:
-`<`, `>`, and the rows on screen out of the source's count, `201-400 of 50,000`. The control is there because the table
-is long; no call asks for it, and nothing about it reaches the model. A table of 200 rows or fewer is drawn as before.
+ROWS mode draws one page of 200 rows (`PY_DF_ROWS`), and a table longer than that gets a page control under the grid,
+at its right: the rows on screen out of the source's count, `201-400 of 50,000`, then `<` and `>`. The control is
+there because the table is long; no call asks for it, and nothing about it reaches the model. A table of 200 rows or
+fewer is drawn as before.
 
 **Which rows it pages through.** The panel holds at most the first 200 rows of a fetched table. Turning past them, or
 sorting a table of which only a part is held, reads the whole table from the value store: the read the summary and the

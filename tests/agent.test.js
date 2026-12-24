@@ -3514,6 +3514,17 @@ test("hoist: a Sheets URL literal derives the CSV export URL, fetches it, and pa
     assert.equal(seen.py.tables, undefined, "no `tables` field crosses any more");
 });
 
+test("hoist: a Sheet past the row cap is refused with its own count, and nothing is logged of it; a short one is read", async () => {
+    const run = async (csv) => {
+        const { world } = hoistWorld(csv);
+        const r = await world.ml.pythonExec(`return len(ml.table("https://docs.google.com/spreadsheets/d/CUT1/edit"))`);
+        return r.inputTables[0];
+    };
+    await assert.rejects(run("a\n" + "1\n".repeat(200001)), /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    const short = await run("a\n1\n");
+    assert.deepEqual([short.rows.length, "truncated" in short], [1, false]);
+});
+
 test("hoist: two literals are two reads, in source order, each fetched once", async () => {
     const { world, seen } = hoistWorld("Rep,Q1\nAda,120\n");
     const a = "https://docs.google.com/spreadsheets/d/AA/edit", b = "https://docs.google.com/spreadsheets/d/BB/edit";

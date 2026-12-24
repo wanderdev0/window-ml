@@ -459,6 +459,18 @@ description, the fields a setting rule reads, and `"setting"` in the `consumer` 
 "For act"/"true for navigate" to "Act"/"a navigate". The `usage.prompt_tokens` delta is measured at the next prompt
 review with the rest.
 
+## `propose_policy` names consumer `sh` in a run with the shell (2026-12-22)
+
+`propose_policy` gains consumer `sh` (POLICIES.md, "An `sh` proposal") only in a run that has `ml.sh`: one clause in the
+description, the facts and the two extra forms an `sh` rule may use, and `"sh"` in the `consumer` enum. In such a run it
+is 1,410 characters as sent (name, description, parameters), from 1,244; the test's measure (description and parameters)
+is 1,359 under a cap of 1,360 for this form. In a run without the shell the text is unchanged, byte for byte, under its
+cap of 1,200.
+
+`usage.prompt_tokens` was measured on an earlier wording, 121 characters longer than the form without the shell where
+the final one is 166 longer: +37 on dsv4-flash:q4kxl, +39 on gemma4:31b, +36 on qwen4:latest and +36 on
+qwen3.8-flash-next:latest (one request each way per model, `num_ctx` 16384). The final wording is not measured.
+
 ## Round 3, first finding: glm-4.7-flash's csv-total was the tool, not the prompt (2026-10-14)
 
 Round 2 left the `python_exec` cut unshipped because glm-4.7-flash lost csv-total under it. Reading its steps showed
@@ -844,3 +856,17 @@ after the parameter.
   goes from 150 to 175.
 - The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
   `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
+
+## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
+
+One paragraph in the system prompt, straight after the shell clause: 552 characters, ~138 tokens, on every request of a
+run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is unchanged.
+
+- It says "heavy computation", so short sums stay in `python_exec`, as the Python clause asks.
+- The route it names is the argv in and stdout back. `ml.sh.run` takes no stdin, and the `/files/` a cell reads is the
+  browser's own, not a folder on the host's disk. When a session's folder backs `/files`, this sentence changes with it.
+- One sentence (82 characters) names `timeoutMs` and the host's default, which `SH_HOST_TIMEOUT_MS` copies (the worker
+  sends no limit for a call that names none, so a change of the host's needs one here): the work this clause sends to a
+  program is the work that default would stop. It takes the text past 500 characters, so the bound in
+  `tests/agent-start.test.mjs` is 600.
+- It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.

@@ -1407,6 +1407,9 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -2171,6 +2174,9 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [

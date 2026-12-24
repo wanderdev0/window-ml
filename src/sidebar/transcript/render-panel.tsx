@@ -255,14 +255,15 @@ function ColumnTip({ name, dtype, rows, col, total }: { name: string; dtype?: st
 /** Which page of the grid is on screen, and how it is sorted. */
 type GridAt = { sort: { c: number; dir: 1 | -1 } | null; page: number };
 
-/** The page control under a grid longer than one page: `<`, `>` and what the rows on screen are. A `null` handler draws
- *  that button disabled. `tip` may carry an error message or a column name, so it is shown as plain text. */
+/** The page control under a grid longer than one page, at its right: what the rows on screen are, then `<` and `>`. A
+ *  `null` handler draws that button disabled. `tip` may carry an error message or a column name, so it is shown as
+ *  plain text. */
 function PageControl({ text, tip, onPrev, onNext }: { text: string; tip?: string; onPrev: (() => void) | null; onNext: (() => void) | null }) {
     return (
         <div class="r-df-pages">
+            <span class="r-df-range" aria-live="polite" {...(tip ? cursorTipPlain(tip) : {})}>{text}</span>
             <button class="r-df-btn" aria-label="Previous page" {...cursorTipOn("Previous page")} disabled={!onPrev} onClick={() => onPrev?.()}><IconBack /></button>
             <button class="r-df-btn" aria-label="Next page" {...cursorTipOn("Next page")} disabled={!onNext} onClick={() => onNext?.()}><IconForward /></button>
-            <span class="r-df-range" aria-live="polite" {...(tip ? cursorTipPlain(tip) : {})}>{text}</span>
         </div>
     );
 }

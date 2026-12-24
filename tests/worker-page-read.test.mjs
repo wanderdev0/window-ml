@@ -257,6 +257,12 @@ test("the page answers a table question from its DOM with the page loader's read
         assert.match(d.pageRead.html, /^<!DOCTYPE html>\n<html><head><\/head><body><table id="t">/);
         const unknown = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "cookies" } });
         assert.ok(unknown.pageRead.error);
+        // A longer table is handed over whole, with no mark of a part on it or on the short one above.
+        win.document.body.insertAdjacentHTML("beforeend", `<table id="over"><tbody>${"<tr><td>1</td></tr>".repeat(5001)}</tbody></table>`);
+        const over = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "table", src: "#over", raw: false } });
+        assert.equal(over.pageRead.table.data.rows.length, 5001);
+        assert.equal("truncated" in over.pageRead.table, false);
+        assert.equal("truncated" in t.pageRead.table, false);
     } finally {
         for (const [k, d] of Object.entries(before)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
         win.close();

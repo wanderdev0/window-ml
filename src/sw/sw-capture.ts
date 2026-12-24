@@ -1,6 +1,7 @@
 // sw-capture.ts — a screenshot of the tab that asked for it, never of another tab that happens to be showing.
 
 import { refuseIfCovered, tabCovered, privacyRefusal, PrivacyRefused } from "./sw-privacy";
+import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /** Why a tab that is not showing gets no screenshot: without the debugger, the browser shoots whatever its window shows. */
 export const NOT_SHOWING = "Can't screenshot this tab: it isn't the one showing in its window, and without the debugger a screenshot is of whatever tab is showing. Switch to it, or turn on \"Debugger-based actions and user scripts\" in window.ml Settings → Advanced.";
@@ -10,15 +11,17 @@ export const NOT_SHOWING = "Can't screenshot this tab: it isn't the one showing 
  * `tabId` is that tab, and thrown away if the window showed another tab at any point while it was taken.
  * @param tabId the tab the screenshot is for (the sender's own)
  * @param opts the image format (PNG by default)
+ * @param stopped the check of the capture's turn, read right before the capture; null for one no turn's Stop holds back
  * @returns the image as a data URL
  * @throws {@link NOT_SHOWING} when the tab is not the one showing, before or during the capture; or the browser's error
  */
-export async function captureOwnTab(tabId: number, opts: { format: "png" | "jpeg"; quality?: number } = { format: "png" }): Promise<string> {
+export async function captureOwnTab(tabId: number, opts: { format: "png" | "jpeg"; quality?: number } = { format: "png" }, stopped: StopCheck | null): Promise<string> {
     // Privacy mode (PRIVACY_MODE.md, gate 3), before anything is read of the tab: a refusal after the `active` check below
     // would tell whether the covered tab is the one in front.
     await refuseIfCovered("capture", tabId);
     const before = await chrome.tabs.get(tabId);
     if (!before.active) throw new Error(NOT_SHOWING);
+    refuseIfStopped(stopped);   // no await between this and the capture
     let switched = false;
     const onActivated = (info: { tabId: number; windowId: number }): void => { if (info.windowId === before.windowId) switched = true; };
     chrome.tabs.onActivated.addListener(onActivated);
