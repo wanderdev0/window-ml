@@ -1,5 +1,5 @@
 // task-list.tsx — the background-task list: one row per task, grouped by session on the `#/tasks` page and alone on a
-// session summary's tasks tab, with Stop and "Stop all running". docs/spec/CHAT_PAGE.md, "Background tasks", and
+// session summary's tasks tab, with Stop and Stop all. docs/spec/CHAT_PAGE.md, "Background tasks", and
 // docs/spec/SESSION_SUMMARY.md, "Tasks tab". The rules are task-rows.ts; this draws them.
 //
 // Everything a row says comes from the feed (`services().tasks()`), and nothing changes until the feed or a cancel's
@@ -8,21 +8,22 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionKey, SessionSummary } from "../session/session-host";
 import { services } from "../sidebar/services";
 import { cursorTipOn, cursorTipPlain, Dot, Stamp } from "../sidebar/ui-kit";
 import { fmtDur } from "../sidebar/timestamps";
-import { truncate } from "../sidebar/format";
+import { fullStamp, truncate } from "../sidebar/format";
 import { Dialog } from "../sidebar/dialog";
 import { IconChevron, IconDevice, IconStop } from "../sidebar/icons";
 import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
-    filterTasks, groupTasks, LIFETIME_WORDS, NOT_CONFIRMED, OTHER_RUNTIMES, otherRuntimeTasks, queuedBehind,
-    stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, stopWords, TASK_STATUSES, taskDot,
-    taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, tasksPillWords, type StopAllPlan, type TaskStatusName,
+    asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
+    stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs,
+    taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
+    type TaskFilterName, type TaskStatusName,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow, type TaskTailAnswer } from "../contract/contract-debug";
 
@@ -126,7 +127,7 @@ function useOpenRow(): { openKey: string | null; toggle: ((r: TaskRow) => void) 
 }
 
 /** A row with its detail: {@link TaskRowView} plus the output it reads while open. The one row both lists draw. */
-function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; onOpenSession?: () => void }) {
+function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; waitingFor?: string | null }) {
     // A queued task has run nothing, so there is no output to ask for until it starts.
     const output = useTaskOutput(row, open && !queuedBehind(row));
     return <TaskRowView row={row} open={open} onToggle={onToggle} output={output} {...rest} />;
@@ -182,10 +183,11 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
 const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.owner.run}\n${r.id}`;
 
 /**
- * One background task as a row: its tool and id, what it runs, where it stands, when it started and for how long, which run and
- * step it belongs to, and Stop while it runs. A queued one says which task it waits for, with no elapsed time.
+ * One background task as a row: what it runs, then one quiet line with its kind and where it stands, then Stop while it
+ * runs and a chevron that opens its detail. A queued one says which task it waits for. Its id, run, step and start time
+ * are in the row's tooltip and in the detail.
  * @gallery {"row":{"id":"t3","kind":"sh","lifetime":"survives","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000}
- * @gallery queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":false}
+ * @gallery queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":false,"waitingFor":"train the fare model on 40k rows"}
  * @gallery detail queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true}
  * @gallery detail running, text {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
  * @gallery detail done, exit 0 {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
@@ -198,8 +200,10 @@ const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.ow
  * @gallery closed, with a toggle {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":false}
  * @group chat
  */
-export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop, onOpenSession, open = false, onToggle, output }: {
+export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, open = false, onToggle, output }: {
     row: TaskRow; now: number; skewMs?: number; unconfirmed?: boolean;
+    /** the summary of the task a queued row waits for; absent, the row names its id */
+    waitingFor?: string | null;
     /** the detail below the row is open; drawn only with `onToggle` */
     open?: boolean;
     /** opens or closes the detail; absent, the row has no disclosure and no detail */
@@ -207,47 +211,52 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop,
     /** what the detail's output box says; absent, it reads as loading */
     output?: TaskOutputState;
     onStop?: (r: TaskRow) => void;
-    /** opens the owning session; absent where the session is not listed (a link opens only a listed one) */
-    onOpenSession?: () => void;
 }) {
-    const r: TaskRow = unconfirmed && row.status === "running" ? { ...row, status: "orphaned" } : row;
-    const dot = taskDot(r);
+    const r = asSeen(row, unconfirmed);
     const tool = taskToolName(r.kind);
-    const owner = taskOwnerText(r.owner);
-    const behind = queuedBehind(r);
-    const about = behind ? QUEUED_WORDS : LIFETIME_WORDS[r.lifetime];
+    const line = taskLine(r, taskElapsedMs(r, now, skewMs), holder);
+    // Every value in it is from outside or ours: all text nodes, never a string tip (which would be read as markdown).
+    const tip = cursorTipPlain(<TaskTip row={r} skewMs={skewMs} />);
     return (
         <li class={`task-row st-${r.status}${onToggle && open ? " task-open" : ""}`} data-task={r.id}>
-            {onToggle
-                ? <button type="button" class={`tt hbtn task-disc${open ? " open" : ""}`} aria-expanded={open} aria-label={open ? TASK_HIDE_OUTPUT : TASK_SHOW_OUTPUT}
-                    {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={onToggle}><IconChevron /></button>
-                : null}
-            <Dot {...dot} />
-            <span class="task-tool" {...cursorTipPlain(about)}>{tool}</span>
-            {/* The id another row's "queued behind" names. From outside: a text node. */}
-            <span class="task-id">{r.id}</span>
-            {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
-            {/* The tip as a TEXT NODE: a string tip goes through `mdInline`, which would draw the model's link as a link. */}
-            <span class="task-sum" {...cursorTipOn(<>{r.summary}</>)}>{r.summary}</span>
-            <span class="task-status">{taskStatusText(r)}</span>
-            <span class="task-when"><Stamp ts={r.startedMs + skewMs} /></span>
-            {behind ? null : <span class="task-elapsed">{fmtDur(taskElapsedMs(r, now, skewMs))}</span>}
-            {onOpenSession
-                ? <button type="button" class="chat-link task-owner" onClick={onOpenSession} {...cursorTipOn("Opens the session (a step has no address yet)")}>{owner}</button>
-                : <span class="task-owner">{owner}</span>}
-            {r.lifetime === "survives" ? <span class="task-mark task-survives" aria-label={LIFETIME_WORDS.survives} {...cursorTipPlain(LIFETIME_WORDS.survives)}><IconDevice /></span> : null}
-            {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
+            <Dot {...taskDot(r)} />
+            <span class="task-main">
+                {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
+                <span class="task-sum" {...tip}>{r.summary}</span>
+                <span class="task-meta">
+                    <span class="task-words" {...tip}>
+                        {line.kind ? <><span class="task-kind">{line.kind}</span> · </> : null}
+                        <span class="task-status">{line.lead}{line.dur ? <span class="task-elapsed">{line.dur}</span> : null}{line.tail}</span>
+                        {r.waiting ? <> · <span class="task-waiting">result not read yet</span></> : null}
+                    </span>
+                    {r.lifetime === "survives" ? <span class="task-mark task-survives" aria-label={LIFETIME_WORDS.survives} {...cursorTipPlain(LIFETIME_WORDS.survives)}><IconDevice /></span> : null}
+                </span>
+            </span>
             {r.status === "running" && onStop
                 ? <button type="button" class="tt hbtn task-stop" aria-label={`Stop ${tool}`} aria-description={stopWords(r)}
                     {...cursorTipPlain(`Stop. ${stopWords(r)}`)} onClick={() => onStop(row)}><IconStop /></button>
+                : null}
+            {onToggle
+                ? <button type="button" class={`tt hbtn task-disc${open ? " open" : ""}`} aria-expanded={open} aria-label={open ? TASK_HIDE_OUTPUT : TASK_SHOW_OUTPUT}
+                    {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={onToggle}><IconChevron /></button>
                 : null}
             {onToggle && open ? <TaskDetail row={r} now={now} skewMs={skewMs} output={output ?? { kind: "loading" }} /> : null}
         </li>
     );
 }
 
-/** A queued row's tool tip, in place of its lifetime's: nothing has run past anything yet. */
-const QUEUED_WORDS = "Waiting for another task to finish";
+/** A row's tooltip: the whole of what it runs, then what the row itself leaves out (id, kind, run, step, start). */
+function TaskTip({ row: r, skewMs }: { row: TaskRow; skewMs: number }) {
+    const behind = queuedBehind(r);
+    return (
+        <span class="task-tip">
+            <span class="task-tip-sum">{r.summary}</span>
+            <span>Task {r.id} · {taskKindWord(r.kind)} · {taskOwnerText(r.owner)}</span>
+            <span>{behind ? "Queued" : "Started"} {fullStamp(r.startedMs + skewMs)}</span>
+            <span>{behind ? `Queued behind ${behind}` : LIFETIME_WORDS[r.lifetime]}</span>
+        </span>
+    );
+}
 
 /** The disclosure's tip and name on a closed row. */
 const TASK_SHOW_OUTPUT = "Show this task's output";
@@ -293,6 +302,7 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
     return (
         <div class="task-detail">
             <dl class="task-fields">
+                {field("Task", `${r.id} · ${taskToolName(r.kind)}`)}
                 {field(behind ? "Queued" : "Started", <Stamp ts={r.startedMs + skewMs} />)}
                 {behind ? field("Behind", behind) : field(running ? "Elapsed" : "Ran for", fmtDur(taskElapsedMs(r, now, skewMs)))}
                 {field("Run", taskOwnerText(r.owner))}
@@ -363,20 +373,22 @@ function feedEmpty(state: TaskFeedState, none: string): string | null {
 const skewOf = (state: TaskFeedState) => (state.kind === "ready" ? state.receivedAt - state.feed.at : 0);
 
 /**
- * The tasks page (`#/tasks`): every task the feed holds, a header per session, status and text filters, and "Stop all
- * running" over the running rows shown.
+ * The tasks page (`#/tasks`): every task the feed holds, a header per session, status and text filters, and "Stop all"
+ * over the running rows shown.
  * @gallery none needs a task feed installed; the custom entry `tasks-page` (task-list.gallery.tsx) draws it over the fixture
  */
 export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     useEscapeCloses();
     const { state, refresh } = useTaskFeed();
     const rows = state.kind === "ready" ? state.feed.rows : [];
-    const [statuses, setStatuses] = useState<ReadonlySet<TaskStatusName>>(() => new Set(tasksPreset.value ? [tasksPreset.value] : []));
+    const [statuses, setStatuses] = useState<ReadonlySet<TaskFilterName>>(() => presetChips(tasksPreset.value));
     const [text, setText] = useState("");
-    const shown = useMemo(() => filterTasks(rows, { statuses, text }), [rows, statuses, text]);
-    const groups = groupTasks(shown);
     const now = useNow(rows.some(ticks));
     const { stop, unconfirmed } = useStop(refresh);
+    // The filters, their counts and Stop all read the rows as drawn, so an unconfirmed stop is filed as one.
+    const seen = rows.map((r) => asSeen(r, unconfirmed.has(rowKey(r))));
+    const shown = filterTasks(seen, { statuses, text });
+    const groups = groupTasks(shown);
     const { openKey, toggle: toggleOpen } = useOpenRow();
     // `earlier`: the answers of the Stop all this one follows up, so its report still counts them.
     const [plan, setPlan] = useState<(StopAllPlan & { earlier?: boolean[] }) | null>(null);
@@ -385,7 +397,6 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const runtime = services().tasksRuntime;
     const others = runtime ? otherRuntimeTasks(index, runtime) : false;
     const skew = skewOf(state);
-    const toggle = (s: TaskStatusName) => setStatuses((cur) => { const n = new Set(cur); if (n.has(s)) n.delete(s); else n.add(s); return n; });
     const stopAll = async (p: StopAllPlan & { earlier?: boolean[] }) => {
         setPlan(null);
         const cancel = services().cancelTask;
@@ -411,17 +422,19 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                     <SheetHead title="Background tasks" back="Close" />
                     {state.kind !== "absent" ? (
                         <div class="task-tools">
-                            <div class="task-filters" role="group" aria-label="Show tasks that are">
-                                {TASK_STATUSES.map((s) => (
-                                    <button type="button" class={`task-filter${statuses.has(s) ? " on" : ""}`} aria-pressed={statuses.has(s)} onClick={() => toggle(s)}>
-                                        {s === "orphaned" ? NOT_CONFIRMED : s}
-                                    </button>
-                                ))}
-                            </div>
-                            <input type="search" class="task-find" placeholder="Filter by tool or text" aria-label="Filter tasks by tool or text"
+                            {rows.length || statuses.size ? (
+                                <div class="task-filters" role="group" aria-label="Show tasks that are">
+                                    <button type="button" class={`task-filter${statuses.size ? "" : " on"}`} aria-pressed={!statuses.size} onClick={() => setStatuses(new Set())}>All</button>
+                                    {taskChips(seen, statuses).map((c) => (
+                                        <button key={c.name} type="button" class={`task-filter${c.on ? " on" : ""}`} aria-pressed={c.on}
+                                            onClick={() => setStatuses((cur) => toggleChip(cur, c.name, seen))}>{c.label} <span class="task-filter-n">{c.count}</span></button>
+                                    ))}
+                                </div>
+                            ) : null}
+                            <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
                             <button type="button" class="btn task-stop-all" disabled={!runningShown || !services().cancelTask}
-                                onClick={() => setPlan(stopAllPlan(shown))}>Stop all running</button>
+                                onClick={() => setPlan(stopAllPlan(shown))}>Stop all</button>
                         </div>
                     ) : null}
                     {report ? <p class="task-report" role="status">{report}</p> : null}
@@ -434,13 +447,13 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                             return (
                                 <section class="task-group" key={g.session} aria-label={title}>
                                     <h2 class="task-group-head">
-                                        {s ? <button type="button" class="chat-link" onClick={() => openSession(g.session)}>{truncate(title, 120)}</button>
+                                        {s ? <button type="button" class="chat-link task-head-go" data-inline-target onClick={() => openSession(g.session)}>{truncate(title, 120)}</button>
                                             : <span class="task-gone">{truncate(title, 120)}</span>}
                                     </h2>
                                     <ul class="task-list">
                                         {g.rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
-                                            open={openKey === rowKey(r)} onToggle={toggleOpen ? () => toggleOpen(r) : undefined}
-                                            onStop={services().cancelTask ? stop : undefined} onOpenSession={s ? () => openSession(g.session) : undefined} />)}
+                                            waitingFor={waitingFor(rows, r)} open={openKey === rowKey(r)} onToggle={toggleOpen ? () => toggleOpen(r) : undefined}
+                                            onStop={services().cancelTask ? stop : undefined} />)}
                                     </ul>
                                 </section>
                             );
@@ -453,7 +466,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     );
 }
 
-/** The one confirm "Stop all running" goes through: the count, and how many of them may reset Python. */
+/** The one confirm Stop all goes through: the count, and how many of them may reset Python. */
 function StopAllConfirm({ plan, onCancel, onGo }: { plan: StopAllPlan; onCancel: () => void; onGo: () => void }) {
     const cancel = useRef<HTMLButtonElement>(null);
     const w = stopAllWords(plan);
@@ -494,7 +507,7 @@ export function TasksTab({ s }: { s: SessionSummary }) {
             {empty ? <p class="sum-empty">{empty}</p> : (
                 <ul class="task-list">
                     {rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
-                        open={openKey === rowKey(r)} onToggle={toggle ? () => toggle(r) : undefined}
+                        waitingFor={waitingFor(rows, r)} open={openKey === rowKey(r)} onToggle={toggle ? () => toggle(r) : undefined}
                         onStop={services().cancelTask ? stop : undefined} />)}
                 </ul>
             )}

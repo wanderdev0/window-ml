@@ -1,14 +1,18 @@
 // task-rows.ts — the background-task list's rules as pure functions: the row type the worker's feed answers, the words
-// each field draws, grouping by session, the filters, what "Stop all running" stops and the running count beside the
+// each field draws, grouping by session, the filters, what Stop all stops and the running count beside the
 // button. The list itself is task-list.tsx; the spec is docs/spec/CHAT_PAGE.md, "Background tasks".
 
 import { TaskRow } from "../contract/contract-debug";
+import { fmtAge, fmtDur } from "../sidebar/timestamps";
 import type { RuntimeId, SessionKey, SessionSummary } from "../session/session-host";
 
 /** A task's status, by name. */
 export type TaskStatusName = TaskRow["status"];
 /** Every status, in the order the filters list them. */
 export const TASK_STATUSES: readonly TaskStatusName[] = ["running", "done", "failed", "cancelled", "orphaned"];
+
+/** The kind's word on a row's second line. */
+export const TASK_KIND_WORDS: Record<TaskRow["kind"], string> = { sh: "Shell", python: "Python", exec: "Script", fetch: "Fetch" };
 
 /** The tool each kind of task runs, as the transcript names it. */
 export const TASK_TOOL: Record<TaskRow["kind"], string> = { sh: "ml.sh", python: "python_exec", exec: "exec", fetch: "fetch" };
@@ -28,7 +32,16 @@ export function taskToolName(kind: unknown): string {
     return Object.hasOwn(TASK_TOOL, kind) ? TASK_TOOL[kind as TaskRow["kind"]] : kind;
 }
 
-/** The tool's tip: how the task came to outlive its turn. */
+/**
+ * The kind's word a row draws: {@link TASK_KIND_WORDS}' for the four kinds, else what {@link taskToolName} answers (the
+ * kind's own text, or the fixed word for none).
+ * @param kind the row's kind, as the feed sent it
+ */
+export function taskKindWord(kind: unknown): string {
+    return typeof kind === "string" && Object.hasOwn(TASK_KIND_WORDS, kind) ? TASK_KIND_WORDS[kind as TaskRow["kind"]] : taskToolName(kind);
+}
+
+/** How the task came to outlive its turn. */
 export const LIFETIME_WORDS: Record<TaskRow["lifetime"], string> = {
     overran: "Ran past its turn",
     background: "Started in the background",
@@ -63,21 +76,57 @@ export function stopWords(r: Pick<TaskRow, "status" | "queuedBehind" | "stopCost
     return queuedBehind(r) ? STOP_QUEUED_WORDS : STOP_COST_WORDS[r.stopCost];
 }
 
-/** The status's word. The one wording for a stop nobody confirmed, in the row and in the Stop-all report. */
+/** The one wording for a stop nobody confirmed: the row, its filter and the Stop-all report. */
 export const NOT_CONFIRMED = "not confirmed stopped";
-const STATUS_WORDS: Record<TaskStatusName, string> = { running: "running", done: "done", failed: "failed", cancelled: "cancelled", orphaned: NOT_CONFIRMED };
+
+/** A row's second line, in pieces: the kind's word (none on a queued row), then `lead`, the duration and `tail`. */
+export interface TaskLine { kind: string | null; lead: string; dur: string | null; tail: string }
 
 /**
- * A row's status in words: "failed, exit 2" where a failure has an exit code, "queued behind t3" while it waits.
+ * Where a row stands, in words: "running for 3m", "done in 4.2s", "failed after 1m 1s, exit 2", "not confirmed stopped",
+ * or, for a queued row, which task it waits for. An unconfirmed stop has no duration: the task may still be running.
  * @param r the row
- * @returns the words, as text
+ * @param ms how long it has run ({@link taskElapsedMs})
+ * @param holder the summary of the task a queued row waits for ({@link waitingFor}); without it the line names the id
  */
-export function taskStatusText(r: Pick<TaskRow, "status" | "end" | "queuedBehind">): string {
+export function taskLine(r: Pick<TaskRow, "kind" | "status" | "end" | "queuedBehind">, ms: number, holder?: string | null): TaskLine {
     const behind = queuedBehind(r);
-    if (behind) return `queued behind ${behind}`;
-    const w = STATUS_WORDS[r.status];
-    const code = r.end?.code;
-    return r.status === "failed" && typeof code === "number" && Number.isFinite(code) ? `${w}, exit ${code}` : w;
+    if (behind) return { kind: null, lead: holder ? `Waiting for “${holder}”` : `queued behind ${behind}`, dur: null, tail: "" };
+    const line = (lead: string, dur: string | null = null, tail = ""): TaskLine => ({ kind: taskKindWord(r.kind), lead, dur, tail });
+    // An ended row with no end time has no duration to claim.
+    const ran = r.end ? fmtDur(ms) : null;
+    switch (r.status) {
+        case "running": return line("running for ", fmtAge(ms));
+        case "done": return ran ? line("done in ", ran) : line("done");
+        case "cancelled": return ran ? line("cancelled after ", ran) : line("cancelled");
+        case "failed": {
+            const code = r.end?.code;
+            const exit = typeof code === "number" && Number.isFinite(code) ? `, exit ${code}` : "";
+            return ran ? line("failed after ", ran, exit) : line("failed", null, exit);
+        }
+        case "orphaned": return line(NOT_CONFIRMED);
+    }
+}
+
+/**
+ * The summary of the task a queued row waits for, or null when the feed does not hold it. Looked up by id within the row's
+ * own session and run: ids repeat across runs.
+ * @param rows the whole feed, never a filtered list
+ * @param r the queued row
+ */
+export function waitingFor(rows: readonly TaskRow[], r: TaskRow): string | null {
+    const id = queuedBehind(r);
+    if (!id) return null;
+    return rows.find((x) => x.id === id && x.owner.session === r.owner.session && x.owner.run === r.owner.run)?.summary || null;
+}
+
+/**
+ * The row as this client draws it: a running row whose Stop was answered unconfirmed reads as `orphaned`.
+ * @param r the row, as the feed sent it
+ * @param unconfirmed whether its Stop was not confirmed
+ */
+export function asSeen(r: TaskRow, unconfirmed: boolean): TaskRow {
+    return unconfirmed && r.status === "running" ? { ...r, status: "orphaned" } : r;
 }
 
 /** The transcript dot for a row, reusing its colours so the list adds none: running pulses, done is green, failed red, and
@@ -133,28 +182,75 @@ export function groupTasks(rows: readonly TaskRow[]): TaskGroup[] {
     return out;
 }
 
-/** The page's filters: the statuses toggled on (none on means all) and the text typed. */
-export interface TaskFilter { statuses: ReadonlySet<TaskStatusName>; text: string }
+/** What a filter chip selects: a status, with the queued rows told apart from the running ones as `waiting`. */
+export type TaskFilterName = TaskStatusName | "waiting";
+
+/** The filter chips, in the order drawn, with their labels. */
+const FILTER_LABELS: readonly (readonly [TaskFilterName, string])[] = [
+    ["running", "Running"], ["waiting", "Waiting"], ["done", "Done"], ["failed", "Failed"], ["cancelled", "Cancelled"], ["orphaned", "Not confirmed stopped"],
+];
+
+/** The one chip a row is counted under. */
+const filterOf = (r: TaskRow): TaskFilterName => (queuedBehind(r) ? "waiting" : r.status);
+
+/** The page's filters: the chips toggled on (none on means all) and the text typed. */
+export interface TaskFilter { statuses: ReadonlySet<TaskFilterName>; text: string }
+
+/** A drawn filter chip. */
+export interface TaskChip { name: TaskFilterName; label: string; count: number; on: boolean }
 
 /**
- * The rows the filters let through. The text matches the tool's name and the summary, case-insensitively, as plain text
- * (never a pattern).
- * @param rows the feed's rows
+ * The chips to draw: one per filter some row is under, with its count. A selected one that no row is under any more stays,
+ * reading 0, so it can be turned off; `waiting` at 0 is not drawn while `running` is on, which covers it.
+ * @param rows the rows as drawn ({@link asSeen})
+ * @param on the chips toggled on
+ */
+export function taskChips(rows: readonly TaskRow[], on: ReadonlySet<TaskFilterName>): TaskChip[] {
+    return FILTER_LABELS.map(([name, label]) => ({ name, label, count: rows.filter((r) => filterOf(r) === name).length, on: on.has(name) }))
+        .filter((c) => c.count > 0 || (c.on && !(c.name === "waiting" && on.has("running"))));
+}
+
+/**
+ * The chips on after one is clicked. Turning `running` off also drops a `waiting` no row is under, which the address's
+ * preset turned on with it and no chip shows.
+ * @param on the chips toggled on
+ * @param name the chip clicked
+ * @param rows the rows as drawn
+ */
+export function toggleChip(on: ReadonlySet<TaskFilterName>, name: TaskFilterName, rows: readonly TaskRow[]): ReadonlySet<TaskFilterName> {
+    const n = new Set(on);
+    if (!n.delete(name)) n.add(name);
+    else if (name === "running" && !rows.some((r) => filterOf(r) === "waiting")) n.delete("waiting");
+    return n;
+}
+
+/**
+ * The chips `#/tasks/<status>` opens with. The `running` status covers the queued rows, so both its chips.
+ * @param status the address's status, or null
+ */
+export function presetChips(status: TaskStatusName | null): ReadonlySet<TaskFilterName> {
+    return new Set(status === "running" ? ["running", "waiting"] : status ? [status] : []);
+}
+
+/**
+ * The rows the filters let through. The text matches the kind's word, the tool's name and the summary, case-insensitively,
+ * as plain text (never a pattern).
+ * @param rows the rows as drawn
  * @param f the filters
  */
 export function filterTasks(rows: readonly TaskRow[], f: TaskFilter): TaskRow[] {
     const q = f.text.trim().toLowerCase();
-    return rows.filter((r) => (f.statuses.size === 0 || f.statuses.has(r.status))
-        && (!q || taskToolName(r.kind).toLowerCase().includes(q) || r.summary.toLowerCase().includes(q)));
+    return rows.filter((r) => (f.statuses.size === 0 || f.statuses.has(filterOf(r)))
+        && (!q || [taskKindWord(r.kind), taskToolName(r.kind), r.summary].some((w) => w.toLowerCase().includes(q))));
 }
 
-/** What "Stop all running" will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
+/** What Stop all will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
  *  Python. The ids are fixed then, so a task that starts after the count was shown is never stopped by it. `anyQueued`:
  *  one of them was shown queued, so the confirm cannot call them all running. */
 export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number; anyQueued?: true }
 
 /**
- * The plan for "Stop all running" over the rows on screen. A Python task shown queued is not counted as one that may reset
+ * The plan for Stop all over the rows on screen. A Python task shown queued is not counted as one that may reset
  * Python, and is marked `ifQueued` so the runtime stops it only while it still is.
  * @param shown the rows the filters let through
  */

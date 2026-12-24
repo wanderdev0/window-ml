@@ -14,13 +14,16 @@ const rows = () => demoTaskRows(NOW, KEYS);
 const row = (over = {}) => ({ id: "t1", kind: "sh", lifetime: "background", summary: "x", status: "running", startedMs: NOW - 1000,
     owner: { session: KEYS.waiting, run: "r1", step: 2, gone: false, title: null }, waiting: false, stopCost: "kills-process", ...over });
 
+/** A row's second line as one string, as the list draws its pieces. */
+const words = (r, ms = 0, holder) => { const l = T.taskLine(r, ms, holder); return `${l.kind ? `${l.kind} · ` : ""}${l.lead}${l.dur ?? ""}${l.tail}`; };
+
 // --- what a row says ---
 
 test("task rows: each kind draws its tool's name, each status its word, and one wording for an unconfirmed stop", () => {
     assert.deepEqual(Object.values(T.TASK_TOOL), ["ml.sh", "python_exec", "exec", "fetch"]);
-    assert.equal(T.taskStatusText(row({ status: "failed", end: { ms: NOW, code: 2 } })), "failed, exit 2");
-    assert.equal(T.taskStatusText(row({ status: "failed", end: { ms: NOW, code: null } })), "failed", "no code, no exit");
-    assert.equal(T.taskStatusText(row({ status: "orphaned" })), T.NOT_CONFIRMED);
+    assert.equal(words(row({ status: "failed", end: { ms: NOW, code: 2 } }), 61_000), "Shell · failed after 1m 1s, exit 2");
+    assert.equal(words(row({ status: "failed", end: { ms: NOW, code: null } }), 61_000), "Shell · failed after 1m 1s", "no code, no exit");
+    assert.equal(words(row({ status: "orphaned" }), 61_000), `Shell · ${T.NOT_CONFIRMED}`);
     assert.equal(T.stopAllReport([true, false, false]), `2 ${T.NOT_CONFIRMED}`, "the report uses the row's own words");
     assert.equal(T.stopAllReport([true, true]), "");
     for (const s of T.TASK_STATUSES) assert.ok(T.taskDot({ status: s }).status, s);
@@ -82,6 +85,77 @@ test("task rows: the filters narrow by status (none on means all) and by literal
     assert.deepEqual(T.filterTasks(all, { statuses: new Set(), text: "PYTHON_EXEC" }).map((r) => r.id), ["t2", "t7"], "the tool's name, any case");
     assert.deepEqual(T.filterTasks(all, { statuses: new Set(), text: "rsync" }).map((r) => r.id), ["t5"]);
     assert.deepEqual(T.filterTasks(all, { statuses: new Set(), text: ".*" }), [], "the text is literal, never a pattern");
+});
+
+// --- the second line: every kind and status, and the queued row's name ---
+
+test("task line: each kind's word, and a kind outside the four as its own text", () => {
+    assert.deepEqual(["sh", "python", "fetch", "exec"].map((kind) => words(row({ kind }), 180_000)),
+        ["Shell · running for 3m", "Python · running for 3m", "Fetch · running for 3m", "Script · running for 3m"]);
+    assert.equal(words(row({ kind: "wasm" }), 5200), "wasm · running for 5s");
+    assert.equal(words(row({ kind: undefined }), 5200), "unknown tool · running for 5s");
+});
+
+test("task line: every status, with and without an end time or an exit code", () => {
+    const ended = (status, code = null) => row({ status, end: { ms: NOW, code } });
+    assert.equal(words(row(), 300_000), "Shell · running for 5m");
+    assert.equal(words(ended("done", 0), 4200), "Shell · done in 4.2s");
+    assert.equal(words(ended("failed", 2), 61_000), "Shell · failed after 1m 1s, exit 2");
+    assert.equal(words(ended("failed", 0), 61_000), "Shell · failed after 1m 1s, exit 0");
+    assert.equal(words(ended("failed"), 61_000), "Shell · failed after 1m 1s");
+    assert.equal(words(ended("failed", "<i>2</i>"), 61_000), "Shell · failed after 1m 1s", "an exit code that is no number is not drawn");
+    assert.equal(words(ended("cancelled"), 60_000), "Shell · cancelled after 1m");
+    assert.equal(words(ended("orphaned"), 60_000), "Shell · not confirmed stopped", "no duration: it may still be running");
+    assert.equal(words(row({ status: "done" }), 4200), "Shell · done", "no end time, no duration");
+    assert.equal(words(row({ status: "cancelled" }), 4200), "Shell · cancelled");
+    assert.equal(words(row({ status: "failed" }), 4200), "Shell · failed");
+    assert.equal(words(T.asSeen(row(), true), 4200), "Shell · not confirmed stopped", "a stop answered unconfirmed");
+    assert.equal(T.asSeen(ended("done"), true).status, "done", "an ended row stays ended");
+});
+
+test("task line: a queued row names what it waits for, and falls back to the id", () => {
+    const holder = row({ id: "t2", kind: "python", summary: "train the fare model on 40k rows" });
+    const queued = row({ id: "t9", kind: "python", queuedBehind: "t2" });
+    assert.equal(words(queued, 9000, T.waitingFor([queued, holder], queued)), "Waiting for “train the fare model on 40k rows”");
+    assert.equal(T.waitingFor([queued], queued), null);
+    assert.equal(words(queued, 9000, null), "queued behind t2");
+    assert.equal(T.waitingFor([queued, { ...holder, owner: { ...holder.owner, run: "r2" } }], queued), null, "the same id in another run");
+    assert.equal(T.waitingFor([queued, { ...holder, owner: { ...holder.owner, session: KEYS.chat } }], queued), null, "the same id in another session");
+    assert.equal(T.waitingFor([queued, { ...holder, summary: "" }], queued), null);
+});
+
+// --- the filter chips: present statuses, their counts, and a selected one that reaches zero ---
+
+const chips = (rs, on = []) => T.taskChips(rs, new Set(on)).map((c) => `${c.label} ${c.count}${c.on ? " on" : ""}`);
+
+test("task filters: only statuses some row is under, each counted, queued rows apart from running ones", () => {
+    assert.deepEqual(chips(rows()), ["Running 4", "Done 1", "Failed 1", "Cancelled 1", "Not confirmed stopped 1"]);
+    const rs = [row({ id: "t1" }), row({ id: "t2" }), row({ id: "t9", queuedBehind: "t2" })];
+    assert.deepEqual(chips(rs), ["Running 2", "Waiting 1"]);
+    assert.deepEqual(T.filterTasks(rs, { statuses: new Set(["waiting"]), text: "" }).map((r) => r.id), ["t9"]);
+    assert.deepEqual(T.filterTasks(rs, { statuses: new Set(["running"]), text: "" }).map((r) => r.id), ["t1", "t2"]);
+    assert.deepEqual(chips([T.asSeen(row(), true)]), ["Not confirmed stopped 1"], "an unconfirmed answer is counted at once");
+    assert.deepEqual(chips([]), []);
+});
+
+test("task filters: a selected one that reaches zero stays, reading 0, so it can be turned off", () => {
+    const done = [row({ status: "done", end: { ms: NOW, code: 0 } })];
+    assert.deepEqual(chips(done, ["running"]), ["Running 0 on", "Done 1"]);
+    assert.deepEqual([...T.toggleChip(new Set(["running"]), "running", done)], []);
+});
+
+test("task filters: the address's running preset covers queued rows, and draws no empty Waiting chip", () => {
+    const rs = [row({ id: "t2" }), row({ id: "t9", queuedBehind: "t2" })];
+    assert.deepEqual(T.filterTasks(rs, { statuses: T.presetChips("running"), text: "" }).map((r) => r.id), ["t2", "t9"]);
+    assert.deepEqual(chips([row()], [...T.presetChips("running")]), ["Running 1 on"]);
+    assert.deepEqual([...T.toggleChip(T.presetChips("running"), "running", [row()])], [], "turning Running off leaves no hidden filter");
+    assert.deepEqual([...T.toggleChip(T.presetChips("running"), "running", rs)], ["waiting"], "a drawn Waiting chip stays on");
+    assert.deepEqual([...T.presetChips("failed")], ["failed"]);
+    assert.deepEqual([...T.presetChips(null)], []);
+});
+
+test("task filters: the text matches the kind's word as well as the tool's name", () => {
+    assert.deepEqual(T.filterTasks(rows(), { statuses: new Set(), text: "shell" }).map((r) => r.id), ["t1", "t5", "t6", "t8"]);
 });
 
 // --- Stop all ---
@@ -213,20 +287,21 @@ test("task detail: the toggle says show/hide in the tip and aria-expanded, and c
 
 test("task detail: a running task says Elapsed and If stopped; an ended one says Ran for, with no If stopped, and never a label Stop", () => {
     let el = rowView({ status: "running" }, { output: { kind: "loading" } });
-    assert.deepEqual(labels(el), ["Started", "Elapsed", "Run", "Lifetime", "If stopped"]);
+    assert.deepEqual(labels(el), ["Task", "Started", "Elapsed", "Run", "Lifetime", "If stopped"]);
     const dd = (el, label) => { const t = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === label); return t.nextElementSibling.textContent; };
     assert.equal(dd(el, "If stopped"), T.STOP_COST_WORDS["kills-process"]);
     assert.equal(dd(el, "Lifetime"), T.LIFETIME_WORDS.background);
     assert.equal(dd(el, "Run"), "run r1, step 2");
+    assert.equal(dd(el, "Task"), "t1 · ml.sh");
     el = rowView({ status: "done", end: { ms: NOW - 400, code: null } }, { output: { kind: "loading" } });
-    assert.deepEqual(labels(el), ["Started", "Ran for", "Run", "Lifetime"], "no exit code when the code is null");
+    assert.deepEqual(labels(el), ["Task", "Started", "Ran for", "Run", "Lifetime"], "no exit code when the code is null");
     for (const status of ["running", "done", "failed", "cancelled", "orphaned"]) {
         assert.ok(!labels(rowView({ status, end: status === "running" ? undefined : { ms: NOW, code: 1 } })).includes("Stop"), status);
     }
 });
 
 test("task detail: Exit code only when ended with a code (0 included); Result not read yet only when waiting", () => {
-    assert.deepEqual(labels(rowView({ status: "done", end: { ms: NOW, code: 0 } })), ["Started", "Ran for", "Run", "Lifetime", "Exit code"]);
+    assert.deepEqual(labels(rowView({ status: "done", end: { ms: NOW, code: 0 } })), ["Task", "Started", "Ran for", "Run", "Lifetime", "Exit code"]);
     const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
     assert.equal(dd.nextElementSibling.textContent, "2");
     assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
@@ -260,6 +335,33 @@ test("task detail: output, an absent sentence and the owner's words are text nod
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
     assert.equal(detail(el).querySelector("i, b"), null);
     assert.ok(detail(el).textContent.includes("run <i>r</i>"));
+});
+
+// --- the drawn row: two lines, the tip, the buttons ---
+
+test("task row: what it runs, then kind and state; the id, run and step are not on the row", () => {
+    const el = rowView({ summary: "npm run build", waiting: true }, { open: false, onStop() {} });
+    assert.equal(el.querySelector(".task-sum").textContent, "npm run build");
+    assert.equal(el.querySelector(".task-words").textContent, "Shell · running for 1s · result not read yet");
+    assert.ok(!el.querySelector("li").textContent.includes("run r1"));
+    assert.deepEqual([...el.querySelectorAll("button")].map((b) => b.classList.contains("task-stop") ? "stop" : "disc"), ["stop", "disc"], "Stop before the chevron, for the keyboard too");
+    assert.equal(el.querySelector(".task-stop").getAttribute("aria-label"), "Stop ml.sh");
+    assert.equal(el.querySelector("[title]"), null);
+});
+
+test("task row: the tip holds what the row leaves out, outside text as text", async () => {
+    const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
+    const hostile = "[a](http://e) <b>x</b>";
+    const el = rowView({ summary: hostile }, { open: false });
+    el.querySelector(".task-sum").dispatchEvent(new window.Event("pointermove", { bubbles: true }));
+    const tip = document.createElement("div");
+    render(cursorTip.value.node, tip);
+    assert.equal(tip.querySelector(".task-tip-sum").textContent, hostile);
+    assert.equal(tip.querySelector("a, b"), null);
+    assert.match(tip.textContent, /Task t1 · Shell · run r1, step 2/);
+    assert.match(tip.textContent, /Started /);
+    render(null, tip);
+    cursorTip.value = null;
 });
 
 // --- the open detail's poll, one row open at a time, and the pill's wiring ---
@@ -452,7 +554,7 @@ const queued = (over = {}) => ({ id: "t4", kind: "python", queuedBehind: "t3", s
 test("queued row rules: the status names the task it waits for, the dot is a still ring, and Stop loses nothing", () => {
     const r = row(queued());
     assert.equal(T.queuedBehind(r), "t3");
-    assert.equal(T.taskStatusText(r), "queued behind t3");
+    assert.equal(words(r), "queued behind t3");
     assert.deepEqual(T.taskDot(r), { status: "pending", hollow: true, tip: "Queued behind t3: nothing of it has run." });
     assert.equal(T.stopWords(r), "Nothing of it has run, so nothing is lost.");
     assert.equal(T.stopAllPlan([r]).pythonResets, 0);
@@ -473,16 +575,16 @@ test("queued row drawn: no elapsed time and no pulsing dot, Stop offered with it
     assert.equal(stopped, 1);
 });
 
-test("a row draws its id beside its tool, as text, so \"queued behind\" names a row on screen", () => {
-    const el = mount(h("ul", null, h(L.TaskRowView, { row: row(queued({ id: "<b>t4</b>" })), now: NOW })));
-    assert.equal(el.querySelector(".task-tool").nextElementSibling.className, "task-id");
-    assert.equal(el.querySelector(".task-id").textContent, "<b>t4</b>");
-    assert.equal(el.querySelector(".task-id b"), null);
+test("a row's id is drawn as text in its detail", () => {
+    const el = rowView(queued({ id: "<b>t4</b>" }));
+    const dt = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === "Task");
+    assert.equal(dt.nextElementSibling.textContent, "<b>t4</b> · python_exec");
+    assert.equal(el.querySelector("b"), null);
 });
 
 test("queued row detail: says Queued and Behind, no Elapsed or Lifetime, and no output box of a running call", () => {
     const el = rowView(queued(), { output: { kind: "text", text: "stale" } });
-    assert.deepEqual(labels(el), ["Queued", "Behind", "Run", "If stopped"]);
+    assert.deepEqual(labels(el), ["Task", "Queued", "Behind", "Run", "If stopped"]);
     assert.equal(outBox(el).textContent, "Nothing of it has run yet.");
 });
 
@@ -495,7 +597,7 @@ test("queued row in the list: its output is not asked for until it starts, and S
         delete t.fx.rows[0].queuedBehind;
         await tick(L.TASK_POLL_MS);
         assert.ok(t.fx.tailCalls.length > 0, "started: its output is read");
-        assert.equal(t.el.querySelector(".task-status").textContent, "running");
+        assert.match(t.el.querySelector(".task-status").textContent, /^running for \d+s$/);
         assert.ok(t.el.querySelector(".task-elapsed"));
     } finally { t.end(); }
     const u = await openTab([R("t4", queued())]);
@@ -598,4 +700,39 @@ test("the extension's client sends ifQueued only when asked, passes owed through
         assert.deepEqual(seen.map((p) => p.ifQueued), [undefined, true, true]);
         assert.ok(!("ifQueued" in seen[0]));
     } finally { globalThis.chrome.runtime.sendMessage = was; }
+});
+
+// --- the drawn list: the queued row's name, and the chips' counts as rows change ---
+
+const chipText = (el) => [...el.querySelectorAll(".task-filter")].map((b) => `${b.textContent}${b.getAttribute("aria-pressed") === "true" ? " on" : ""}`);
+const statusOf = (el, id) => el.querySelector(`[data-task="${id}"] .task-status`).textContent;
+
+test("the page names what a queued row waits for, from the whole feed, a filtered-out holder included", async () => {
+    const t = await openPage([R("t3", { kind: "python", summary: "train <b>the</b> model" }), R("t4", queued())]);
+    try {
+        assert.equal(statusOf(t.el, "t4"), "Waiting for “train <b>the</b> model”");
+        assert.equal(t.el.querySelector(".task-status b"), null);
+        assert.deepEqual(chipText(t.el), ["All on", "Running 1", "Waiting 1"]);
+        await t.click(button(t.el, "Waiting 1"));
+        assert.equal(t.el.querySelectorAll("li.task-row").length, 1);
+        assert.equal(statusOf(t.el, "t4"), "Waiting for “train <b>the</b> model”");
+    } finally { t.end(); }
+});
+
+test("the page counts a stop answered unconfirmed at once, and a selected chip that reaches zero stays to be turned off", async () => {
+    const t = await openPage([R("t1"), R("t2", { status: "done", end: { ms: NOW, code: 0 } })]);
+    try {
+        t.fx.unconfirmed.add("t1");
+        t.fx.cancel = async () => ({ confirmed: false });
+        SV.installServices({ ...SV.services(), cancelTask: t.fx.cancel });
+        await t.click(button(t.el, "Running 1"));
+        await t.click(t.el.querySelector("button.task-stop"));
+        assert.equal(t.fx.rows[0].status, "running", "the feed still says running");
+        assert.deepEqual(chipText(t.el), ["All", "Running 0 on", "Done 1", "Not confirmed stopped 1"]);
+        assert.equal(t.el.querySelectorAll("li.task-row").length, 0);
+        assert.equal(t.el.querySelector("button.task-stop-all").disabled, true);
+        await t.click(button(t.el, "All"));
+        assert.equal(t.el.querySelectorAll("li.task-row").length, 2);
+        assert.deepEqual(chipText(t.el), ["All on", "Done 1", "Not confirmed stopped 1"]);
+    } finally { t.end(); }
 });

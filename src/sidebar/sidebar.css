@@ -2688,8 +2688,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .md blockquote p { margin: 0 0 4px; } .md blockquote p:last-child { margin-bottom: 0; }
 .md a { color: var(--fg); }
 /* THE link underline, shared by prose and tool output (`a.out-link`): dotted, solid on hover. */
-.md a, a.out-link { text-decoration: underline dotted; text-underline-offset: 3px; }
-.md a:hover, a.out-link:hover { text-decoration-style: solid; }
+.md a, a.out-link, button.task-head-go { text-decoration: underline dotted; text-underline-offset: 3px; }
+.md a:hover, a.out-link:hover, button.task-head-go:hover { text-decoration-style: solid; }
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
@@ -5198,50 +5198,48 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-empty`: the one line a summary-page tab with nothing drawn says: what it would hold, and why it is empty. */
 .sum-empty { color: var(--fg-faint); margin: 10px 0; }
 /* A BACKGROUND TASK, one per row (task-list.tsx): on the chat page's tasks page and the summary's tasks tab, both surfaces.
-   The dot, the tool and what it runs lead; where it stands, when, for how long and whose follow; the marks and Stop end it.
-   The summary is the model's line: one line, cut here, whole in its tip. */
-.task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-/* A background task as one row of the list: dot, tool, summary, status, times, owner, marks, Stop. */
-.task-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border); min-width: 0; }
+   What it runs leads; its kind and where it stands follow on a quiet line. The id, run, step and start time are in the
+   row's tip and its detail. */
+/* A background task as one row of the list: dot, what it runs over its quiet line, Stop, the chevron. The detail wraps
+   onto a full line under them. */
+.task-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .task-row:last-child { border-bottom: none; }
-/* The tool a background task runs (ml.sh, python_exec, exec, fetch), its lifetime in the tip. */
-.task-tool { flex: 0 0 auto; font-family: var(--mono); font-size: .9em; color: var(--fg-dim); }
-/* A background task's id beside its tool, the name another row's "queued behind" uses. */
-.task-id { flex: 0 0 auto; margin-left: -5px; font-family: var(--mono); font-size: .85em; color: var(--fg-faint); }
-/* A background task's one-line summary, model-written, cut to one line with the whole in its tip. */
-.task-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A background task's status word, start time, elapsed time and owning run. */
-.task-status, .task-when, .task-elapsed, .task-owner { flex: 0 0 auto; color: var(--fg-dim); font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The row's status dot, level with its first line. */
+.task-row > span.tt { flex: 0 0 auto; align-self: flex-start; height: 1.5em; }
+/* A background task's two lines of text. */
+.task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
+/* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
+.task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
+.task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
+/* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */
+.task-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-dim); font-size: .9em; font-variant-numeric: tabular-nums; }
+/* The words of that line, cut to one line. */
+.task-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-open .task-words { white-space: normal; }
 .task-row.st-failed .task-status { color: var(--err); }
 .task-row.st-orphaned .task-status { color: var(--warn); }
-/* A background task's marks: it survives the browser closing, or its result is not read yet. */
+/* A background task's marks: it survives the browser closing, or (in its detail) its result is not read yet. */
 .task-mark { flex: 0 0 auto; display: inline-flex; align-items: center; color: var(--fg-dim); font-size: .85em; }
 .task-mark svg { width: 14px; height: 14px; }
-/* Stop on a running background task. */
-.task-stop { flex: 0 0 auto; }
-/* A background task's row with its detail open: the row wraps so the detail takes the full line below it. */
-.task-row.task-open { flex-wrap: wrap; }
-/* A narrow LIST wraps its rows, wherever it is drawn: the summary takes its own line, and Stop stays at the end of the first
-   one, out of the flow (DOM and tab order unchanged) in a gutter as wide as it. `--task-line` is Stop's size and the first
-   line's height. chat.css repeats these for `.chat.narrow`. */
-.task-list { container: tasklist / inline-size; }
-@container tasklist (max-width: 560px) {
-    .task-row { flex-wrap: wrap; row-gap: 2px; }
-    .task-sum { flex-basis: 100%; order: 3; }
-    .task-detail { order: 4; }
-    .task-row:has(> .task-stop) { position: relative; padding-right: calc(var(--task-line, 22px) + 10px); }
-    .task-row:has(> .task-stop) > .task-tool { line-height: var(--task-line, 22px); }
-    .task-row > .task-stop { position: absolute; top: 7px; right: 4px; width: var(--task-line, 22px); height: var(--task-line, 22px); }
-    .task-row:has(> .task-stop) > :is(.task-sum, .task-detail) { margin-right: calc(-1 * (var(--task-line, 22px) + 6px)); }
-}
-/* The disclosure button at a task row's start: a chevron that turns down while the detail is open. */
-.task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; background: none; border: 0; padding: 2px; color: var(--fg-dim); cursor: pointer; }
+/* A row's tooltip: what it runs, then one line each for the id and owner, the start and the lifetime. */
+.task-tip, .task-tip > span { display: block; }
+.task-tip-sum { margin-bottom: 4px; overflow-wrap: anywhere; }
+/* Stop on a running background task: a round button. */
+.task-stop { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--panel-2); }
+.task-stop svg { width: 14px; height: 14px; }
+/* The tasks list, on the tasks page and the summary's tab. */
+.task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+/* The disclosure button at a task row's end: a chevron that turns down while the detail is open. */
+.task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 34px; background: none; border: 0; padding: 0; margin-left: -6px; color: var(--fg-faint); cursor: pointer; }
 .task-disc svg { transition: transform 120ms ease; }
 .task-disc.open svg { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .task-disc svg { transition: none; } }
+/* A finger, not a cursor: both buttons of a task row are 40px, the chevron's overhanging so the text keeps its width. */
+@media (pointer: coarse) { .task-stop, .task-disc { width: 40px; height: 40px; } .task-disc { border-radius: 50%; margin: 0 -10px; } }
 /* A task's detail under its row: labelled fields, the unread mark, then the output box. */
 .task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px 21px; display: flex; flex-direction: column; gap: 6px; }
-/* The detail's labelled fields (Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
+/* The detail's labelled fields (Task, Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
 .task-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: .9em; }
 .task-fields dt { color: var(--fg-dim); }
 .task-fields dd { margin: 0; overflow-wrap: anywhere; }
