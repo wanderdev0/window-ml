@@ -64,7 +64,7 @@ test("a malformed link is text, not a half-parsed control", () => {
 });
 
 // The prose renderer and the answer renderer must agree about what a citation IS — one linking what the
-// other refuses to expand would be worse than either behaviour alone. Both go through `codeRanges`.
+// other refuses to expand would be worse than either behaviour alone. Both go through `drawnCitations`.
 test("a pointer link inside backticks stays text in prose too", () => {
     const parts = splitProse("write `[label](@tool:abc1234)` to link");
     assert.equal(parts.length, 1);
