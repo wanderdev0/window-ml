@@ -114,6 +114,7 @@ test("the first worksheet that is not hidden is drawn, another by its place, and
 
 test("a sheet's name reads up to its bound and refuses the workbook one character past it", async () => {
     const at = (n) => read(xlsx("", { "xl/workbook.xml": bookXml([["n".repeat(n), "rId1"]]) }));
+    assert.equal(XLSX_BOUNDS.name, 255);
     assert.equal((await at(XLSX_BOUNDS.name)).table.sheets[0].name.length, XLSX_BOUNDS.name);
     assert.deepEqual(await at(XLSX_BOUNDS.name + 1), REFUSED);
 });

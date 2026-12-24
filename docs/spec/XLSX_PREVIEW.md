@@ -102,9 +102,15 @@ type Cell = string
 
 - A workbook is tried when the extension is `.xlsx` and the bytes start as a zip. Any refusal by the reader (not a
   workbook, encrypted, malformed, over a bound that cannot be cut) gives today's answer for a binary file: size, no
-  `text`, no `table`. The person sees "Not a text file", never a parser's message.
-- `sheet` past the last sheet listed, of another type, or sent for a file that is not a workbook or is on a mount, is
-  `invalid` with a fixed sentence that repeats nothing from the file or the request.
+  `text`, no `table`. The person sees "Not a text file", never a parser's message. There is one exception:
+- An element the reader does not know among the rows is refused as `unsupported`, an error code the command already
+  had, with one more fixed sentence of ours: "this sheet holds something the preview does not read". It repeats nothing
+  from the file. It goes where the rest of the answer goes, to the extension page that asked, and to no model, log,
+  export, run record or hub client.
+- `sheet` past the last sheet listed, of another type, or sent for a file that is not a workbook, is `invalid` with a
+  fixed sentence that repeats nothing from the file or the request. So is any `sheet` sent for a file on a mount, while
+  the same file asked for with no `sheet` keeps "Not a text file" until slice 3. The row is "the command passes a sheet
+  on, refuses one that is no place, and refuses any for a folder on disk" (`tests/xlsx-preview.test.mjs`).
 - A chart sheet is listed. Choosing it answers no rows, and its part is not read. With no `sheet`, the first worksheet
   not hidden is answered, or the first sheet when there is none.
 - `max` bounds the text of a text file only.
@@ -124,7 +130,7 @@ type Cell = string
 | Unpacked, `sharedStrings.xml` | 64 MiB, streamed | binary answer |
 | Unpacked, the sheet | 64 MiB, streamed | binary answer |
 | Sheets listed | 100 | `cut: sheets` |
-| Characters in a sheet's name | 255 | binary answer |
+| Characters in a sheet's name | 255 (`XLSX_BOUNDS.name`) | binary answer |
 | Rows drawn | 500 | `cut: rows` |
 | Columns drawn | 50 | `cut: columns` |
 | Characters in a cell | 1,000 | `cut: cells` |
@@ -166,15 +172,14 @@ does not change.
 - Part paths come from the package's and the workbook's rels and must name an entry of the same zip. A target is
   relative to the part's folder; one leading `/` means from the zip's root, which is how openpyxl writes a sheet's. The
   name must be the entry's own bytes: nothing is decoded, case-folded or normalised. For a part that is needed, a
-  scheme, `//`, a backslash, a `.`, `..` or empty segment, or `TargetMode="External"` gives the binary answer. Nothing
-  is ever fetched.
+  scheme, `//`, a backslash, a `.`, `..` or empty segment, or `TargetMode="External"` gives the binary answer, and so
+  does a second entry of the name, letters in any case. Nothing is ever fetched.
 - A part that is not UTF-8, is not whole and well formed, nests past 256 elements or holds a tag past 64 KiB is refused.
   Attributes are checked only on an element whose attributes are read: `<f a=b c>` is accepted, and nothing of it is
   used.
 - An element the reader does not know among the rows, a row's cells, a cell's parts or a shared string refuses the
   workbook: leaving it out could leave out values without saying so. `extLst`, which holds no value, is passed over.
-  This one refusal has its own fixed sentence, "this sheet holds something the preview does not read", as
-  `unsupported`.
+  This one refusal has its own fixed sentence, as `unsupported` ("The command").
 - A malformed reference refuses the workbook (the binary answer) and is never drawn as an absent cell: a row number
   that repeats or descends, a cell reference that is outside its row, repeats or descends in it, or is past
   `XFD1048576`, and a drawn cell whose shared-string index is out of range. A row or cell with no reference, which the
@@ -222,7 +227,8 @@ A figure a person reads is true or absent.
   charts are not shown." When `cut` is not empty the same place adds one fixed sentence for each kind in it (rows,
   columns, sheets, long cells), its figure from the answer or the bound. No text from the workbook goes into this line.
 - A sheet with no rows, a chart sheet included, says "No cell values in this sheet." One whose only values are past the
-  last column drawn says "No cell values up to column AX."
+  last column drawn says "No cell values up to column AX." (the last column drawn, AX today: the letters are built from
+  `XLSX_BOUNDS.columns`).
 - No rendered/raw switch: there is no raw text to switch to.
 - Every string from the file is drawn as a text node. None goes into a tooltip that renders markdown, a link or HTML;
   a hyperlink cell shows its text and is not clickable.
@@ -244,8 +250,10 @@ Written by a red-team session and not by the builder, before the build lands:
   was written;
 - a registered all-digit value stored in a numeric cell does not reach the client, nor does it as a date or in a
   date's tip; a registered value in a hidden sheet's name is masked;
-- the `table` reaches no model, no log, no export and no run record;
-- the `invalid` sentence echoes nothing from the file or the request;
+- a registered value equal to a date's drawn text, and one equal to its stored number: the cell shows the masked text
+  alone, and there is no tip that gives the other back;
+- the `table` reaches no model, no log, no export and no run record, and nor does the `unsupported` refusal;
+- the `invalid` and `unsupported` sentences echo nothing from the file or the request;
 - a rels target with one leading `/` is followed and reads the same sheet as the relative form (the control); a scheme,
   `//`, a backslash, a `..` segment, External on a part that is needed, a percent-encoded form and a second entry of the
   name each give the binary answer, and nothing is fetched in any of them;
