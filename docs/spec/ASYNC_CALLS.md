@@ -753,10 +753,10 @@ One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task th
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
 
-A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
-cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
-has no task until mode 1 on a fetch is built, and will be turn-bound then. (Read from main by the async lane, not
-pinned by a test.)
+A turn-bound task still ends with the turn, as it does today: a detached `exec` (`sw-exec-task.ts`) and a detached
+`fetch_url` (`sw-fetch-task.ts`), whose executors are marked turn-bound, are cancelled by `endTurnTasks`. From the Stop
+on, before that cancel, an `exec` sends no script it had not sent, and each call its script makes is refused
+(`stopped`, `leaseExec`); a `fetch_url` is aborted, so it sends no request it had not sent (`leaseFetch`).
 
 ### Hold: Pause and Resume
 

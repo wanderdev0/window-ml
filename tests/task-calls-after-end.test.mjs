@@ -534,14 +534,18 @@ const modelCall = (name, args) => ({ content: null, tool_calls: [{ id: `c-${name
  * holding the script's evaluate so the exec detaches after 30 ms. The model's answer after the exec waits for `endTurn()`.
  * `post(req)` posts one request as the script would, over the world's binding; the worker's answers into the world are
  * kept in `answers`. An `ls` call is allowed by a stored policy, so no card is raised.
+ * `allKinds`: the model fetches a table first and its script names that table's pointer and ml.fs too, so the world may ask for each;
+ * `fsCalls` is what the offscreen document was asked of the session's files.
  */
-async function isolatedRun() {
+async function isolatedRun({ allKinds = false } = {}) {
+    const DATA = "https://data.example/rows.csv", fsCalls = [];
     let turns = 0, bg, nonce;
     let openTurn; const turnHeld = new Promise((res) => { openTurn = res; });
     const releases = [], answers = [];
     const h = host();
     bg = loadBackground({
         config: iso.config, openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }], indexedDB: new IDB.IDBFactory(),
+        onFsCall: (m) => { fsCalls.push(m); return { ok: { size: 3 } }; },
         onNative: h.onNative, local: { ml_site_always: ["https://site.example"], ml_policies_global: [iso.allowLs] },
         onDebuggerCommand: (method, params) => {
             if (method === "Runtime.evaluate") {
@@ -555,9 +559,17 @@ async function isolatedRun() {
             return undefined;
         },
         onFetch: async (c) => {
+            if (c.url === DATA) return new Response("region,total\nnorth,12\nsouth,30\n", { status: 200, headers: { "content-type": "text/csv" } });
             if (c.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
-            if (turns++ === 0) return jsonResponse({ choices: [{ message: modelCall("exec", { js: `return await ml.sh.run(["ls"])`, expect_ms: 30 }) }] });
+            const n = turns++ + (allKinds ? 0 : 1);
+            if (n === 0) return jsonResponse({ choices: [{ message: modelCall("fetch_url", { url: DATA, token: "orders" }) }] });
+            if (n === 1) {
+                const id = allKinds && /@tool:([0-9a-f]{7})/.exec((c.body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n"))?.[1];
+                if (allKinds && !id) throw new Error(`no pointer in what the model read: ${JSON.stringify(c.body?.messages?.at(-1))}`);
+                const js = allKinds ? `const t = @tool:${id}; await ml.fs.promises.stat("/session"); return await ml.sh.run(["ls"])` : `return await ml.sh.run(["ls"])`;
+                return jsonResponse({ choices: [{ message: modelCall("exec", { js, expect_ms: 30 }) }] });
+            }
             await turnHeld;
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
@@ -581,13 +593,23 @@ async function isolatedRun() {
     const EXT = { id: "test", url: "chrome-extension://test/sidebar/chat.html" };
     const rows = async () => (await bg.send({ type: "TASK_LIST" }, EXT)).data.rows.filter((x) => x.owner.run === hash);
     const run = {
-        bg, hash, answers, rows, host: h,
+        bg, hash, answers, rows, host: h, fsCalls,
         held: () => releases.length > 0 && nonce !== undefined,
         post: (req) => bg.emitDebuggerEvent({ tabId: 7 }, "Runtime.bindingCalled", { name: "__mlIsoStream", executionContextId: CTX, payload: JSON.stringify({ nonce, ask: 1, req }) }),
         /** Post a request and return the worker's answer to it. */
         ask: async (req) => { const before = answers.length; run.post(req); await until(() => answers.length > before); return answers.at(-1); },
         stop: (id) => bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id } }, { id: "test", url: "chrome-extension://test/chat.html" }),
         endTurn: () => openTurn(),
+        /** Send the person's Stop of the turn and call `then` in the step its abort lands, before anything the abort sets off. */
+        stopTurn: async (then) => {
+            const abort = AbortController.prototype.abort;
+            let landed; const did = new Promise((res) => { landed = res; });
+            AbortController.prototype.abort = function (...a) { AbortController.prototype.abort = abort; abort.apply(this, a); landed(then()); };
+            try {
+                void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, EXT);
+                return await Promise.race([did, (async () => { for (let i = 0; i < 500; i++) await tick(1); throw new Error("the Stop's abort never landed"); })()]);
+            } finally { AbortController.prototype.abort = abort; }
+        },
         release: async () => { openTurn(); for (const res of releases) res(undefined); await bg.context.__mlCancelAllRunsForTest(); },
     };
     await until(() => run.held());
@@ -629,3 +651,33 @@ test("a policy-allowed ml.sh call served to a detached isolated exec whose turn 
     } finally { await r.release(); }
 });
 
+// --- a turn's Stop and what its detached exec asks for ---
+
+/** Each kind of call an approved script can make over its world's channel, and what serving one reaches. */
+const KINDS = [
+    { kind: "ml.sh", req: SH_RUN, reached: (r) => r.host.count("start") + r.host.count("spawn") },
+    { kind: "ml.fs", req: { op: "fs", call: "stat", args: ["/session"] }, reached: (r) => r.fsCalls.filter((m) => m.type === "FS_CALL").length },
+    { kind: "a pointer read", req: { op: "pipe", i: 0, stages: ["head -n 2"] }, reached: (r) => r.answers.filter((a) => a.includes("north")).length },
+];
+
+for (const { kind, req, reached } of KINDS) {
+    test(`control: with no Stop, a detached isolated exec's call is served: ${kind}`, T, async () => {
+        const r = await isolatedRun({ allKinds: true });
+        try {
+            const a = await r.ask(req);
+            assert.ok(!/"error":/.test(a), a);
+            assert.ok(reached(r) > 0, "it reached what serves it");
+        } finally { await r.release(); }
+    });
+
+    for (const k of [0, 1, 2, 4, 8]) test(`after a turn's Stop, its detached isolated exec's call is refused: ${kind}, ${k} microtasks on`, T, async () => {
+        const r = await isolatedRun({ allKinds: true });
+        try {
+            const before = r.answers.length;
+            await r.stopTurn(async () => { for (let i = 0; i < k; i++) await Promise.resolve(); r.post(req); });
+            await until(() => r.answers.length > before);
+            assert.match(r.answers.at(-1), /"error":/, r.answers.at(-1));
+            assert.equal(reached(r), 0, "it reached nothing");
+        } finally { await r.release(); }
+    });
+}
