@@ -132,7 +132,7 @@ test("page code asking for a table held as a prefix is told to read the fetch's 
     const url = "https://a.example/big.csv", n = 1000;
     const r = csv(lines(50), { truncated: true, bodyLines: n + 1, valueKey: "k7", url });
     mlFetchCache.set(url, r);
-    await assert.rejects(table.call({}, url), (e) => e.message === `ml.table("${url}"): it was not read whole, so nothing from it was used: the page holds only its first 49 rows. The whole table is stored: read it by the fetch's "@tool:<id>" pointer.`);
+    await assert.rejects(table.call({}, url), (e) => e.message === `ml.table("${url}"): it was not read whole, so nothing from it was used: the page holds only its first 49 rows. The whole table is stored: \`const t = await ml.table("@tool:<id>")\` with the fetch's pointer, then \`await t.records()\` or \`await t.col("<name>")\` reads every row; \`t.rows\` is a preview.`);
     // What the pointer of that fetch holds: the preview, the whole size, and the stored body under the same key.
     const body = new TextEncoder().encode(lines(n));
     const preview = { ...r.table, shape: [n, 2], truncated: true };
@@ -143,6 +143,39 @@ test("page code asking for a table held as a prefix is told to read the fetch's 
     const a = await workerTableRead({ tabId: 1, tabUrl: () => "https://a.example/p", cache: new Map() }, "@tool:abc1234", {},
         { holds: async (k) => k === "k7", deref: () => ({ value: "", meta: { id: "abc1234", kind: "table", value: "k7", table: preview } }) });
     assert.deepEqual([a.data.kind, a.data.key, a.rowCount], ["value", "k7", n]);
+});
+
+test("the refusal's own code, run as written over the real value store: records() and col() give every row, and t.rows is a preview", { timeout: 120000 }, async (t) => {
+    const { runOn, CSV, ROWS, DATA_URL } = await import("./isolated-harness.mjs");
+    const { table } = await import("../src/ml/ml-table.ts");
+    const { mlFetchCache } = await import("../src/ml/ml-fetch-cache.ts");
+    const AsyncFunction = (async () => {}).constructor;
+    let got, failed;
+    t.after(() => { delete globalThis.__followRefusal; });
+    // Called by the run's exec in the page's main world: `ml.dereference` is the run's, its column reads answered by the
+    // worker from the bytes its fetch_url stored.
+    globalThis.__followRefusal = async (ml, id) => {
+        try {
+            ml.table = (src, opts) => table.call(ml, src, opts);
+            mlFetchCache.set(DATA_URL, csv(CSV, { url: DATA_URL, valueKey: "held-by-the-run" }));
+            const said = await ml.table(DATA_URL).then(() => assert.fail("not refused"), (e) => e.message);
+            const code = [...said.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+            assert.equal(code.length, 4, said);
+            assert.equal(code[3], "t.rows");
+            const body = `${code[0].replace("<id>", id)};\nreturn { t, records: ${code[1]}, col: ${code[2].replace("<name>", "id")} };`;
+            got = await new AsyncFunction("ml", body)(ml);
+        } catch (e) { failed = e; }
+    };
+    // The script names the pointer, so the run sends its read with the call.
+    await runOn("none", [(id) => `const named = @tool:${id};\nawait globalThis.__followRefusal(ml, "${id}");\nreturn 1;`]);
+    assert.ifError(failed);
+    assert.ok(got, "positive control: the exec ran");
+    const record = (i) => ({ id: i, n: (i * 7) % 1000, s: `k${i % 13}` });
+    assert.equal(got.t.shape[0], ROWS);
+    assert.deepEqual([got.records.length, got.records[0], got.records.at(-1)], [ROWS, record(0), record(ROWS - 1)]);
+    assert.deepEqual([got.col.length, got.col[0], got.col.at(-1)], [ROWS, 0, ROWS - 1]);
+    assert.ok(got.t.rows.length < got.t.shape[0], `${got.t.rows.length} rows in hand`);
+    assert.equal(got.t.truncated, true);
 });
 
 // --- what fetch_url promises ---

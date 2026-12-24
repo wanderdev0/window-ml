@@ -164,10 +164,13 @@ that the source "was not read whole, so nothing from it was used", then its own 
 | Source | Read whole up to | Past it |
 | --- | --- | --- |
 | A page table | `PAGE_TABLE_CAPS`, `PAGE_TABLE_WIRE_MAX` and `PAGE_WALK_MS` (`src/table/page-table-caps.ts`) | refused naming the limit passed |
-| A fetched URL whose cached parse is a prefix | the stored body, which this run must still hold | Python reads the stored body. JavaScript refuses and names the fetch's `@tool:` pointer, which reads any column or row of it |
+| A fetched URL whose cached parse is a prefix | the stored body, which this run must still hold | Python reads the stored body. JavaScript refuses and names the fetch's `@tool:` pointer, which reads every row through `await t.records()` or `await t.col(name)` |
 | A fetched URL whose body was cut at the fetch's own read cap, or was not kept | nothing: only a prefix exists | refused, with the reason that applies |
 | A Google Sheet | 200,000 rows (`MAX_TABLE_ROWS`) | refused with the sheet's row count |
 
+- **One exception: `.rows` of a stored table in JavaScript.** `await ml.table("@tool:<id>")` over a stored table answers
+  with the stored preview in `t.rows`, `t.truncated` true and the whole count in `t.shape[0]`. `await t.records()` and
+  `await t.col(name)` read every row, and the refusal that names the pointer says so.
 - **A page table is counted before it is read.** `extractTable` walks the elements once and stops at the first limit
   passed, so a refused table costs no more than the walk up to that limit, and the refusal says "more than N", never a
   count it did not finish. The walk stops itself after `PAGE_WALK_MS`.

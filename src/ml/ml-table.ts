@@ -165,7 +165,7 @@ async function readSource(ml: MlApi, k: TableSourceKind, opts: TableOpts): Promi
             }
             const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, o);
             // A stored body is not read into the page: its pointer reads any column or row of it.
-            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${t.preview.length.toLocaleString("en-US")} rows. The whole table is stored: read it by the fetch's "@tool:<id>" pointer.`);
+            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${t.preview.length.toLocaleString("en-US")} rows. The whole table is stored: \`const t = await ml.table("@tool:<id>")\` with the fetch's pointer, then \`await t.records()\` or \`await t.col("<name>")\` reads every row; \`t.rows\` is a preview.`);
             // The cache's own parse is shared, so read-only; a parse made for this call is the caller's.
             return t.table === parsed ? frozen(parsed) : unshared(t.table);
         }
