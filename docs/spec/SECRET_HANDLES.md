@@ -2413,3 +2413,58 @@ and both exports hold no value and no record; each removal moment in the table, 
 control that shows the record was there; after a browser restart the old encryption key is absent and an entry stored
 before it cannot be opened; the same for the hash key, where an entry from before confirms nothing; a submit made while
 the worker starts waits until the old keys are deleted.
+
+### Reducing what a confirmed guess gives: the options (2026-12-24; nothing built)
+
+"The scrub as built" and ruling 133 state the limit: code or a model that already holds a candidate string learns
+whether it is a registered value, because a registered value comes back as its marker or its fake and any other string
+comes back as sent. It stays a stated limit (Shane, 2026-11-25 and 2026-12-01, and again 2026-12-24, when Shane asked
+for the ways it could be reduced to be written down). This section is that list. None of it is built or measured.
+
+**What the limit is worth to an attacker.** Let the attacker's candidates be ordered by probability and let `q` be the
+number it can test. It finds the value with the total probability of its first `q` candidates: `q / 2^H` for a value
+drawn uniformly from `2^H`. One cell tests a whole list per call, so `q` is bounded only by time and memory; how many
+candidates one cell tests in a second is not measured. A value the attacker can enumerate is found, and a random
+32-character key is not. The oracle gives at most `log2(D)` bits about a list of `D` candidates, and it gives them only
+for a list that already holds the value.
+
+**Why the obvious budgets do not work.**
+
+- *A budget on redactions.* The attacker needs one hit. Every miss also informs it (one candidate fewer), and a miss is
+  an ordinary string coming back as sent, which the worker cannot tell from honest data. A budget that counts hits
+  stops nothing before the success.
+- *A budget on bytes served to code.* It bounds `q` at bytes over 8. Any budget that leaves room for ordinary work
+  (a file of some megabytes) leaves room for millions of candidates, so it protects only values that are safe already.
+- *Refusing instead of faking.* A refusal on a match is the same one bit.
+- *Slowing the check.* Ruling 32's slow confirm costs the attacker `c` per filter hit and the same for every honest
+  crossing. It moves the rate, not the bound, and the rate that keeps a crossing usable keeps a dictionary usable.
+
+**What could reduce it.**
+
+1. *A hit on text the code supplied is an event.* Under ruling 133 code is only ever served fakes, so honest code does
+   not hold a registered value. The worker knows, at each crossing, whether a match lies in bytes it read from a masked
+   source (served by position) or in text the code or the page sent in. A match of the second kind means the value
+   reached code by another road: a guess, the page's own content, the model's arguments. The worker could record it
+   and tell the person once ("this run produced the value of NAME; change it if you did not expect that"), and end a
+   page-started call. This prevents nothing about the first hit: the reaction is itself the bit. It makes a silent
+   success visible and names the value to rotate. Its false positive is a page that shows the value legitimately (a
+   token on its own settings page), which is why it would tell and not block for a run the person started.
+2. *Say at registration when a value is guessable.* Settings cannot measure the entropy of one string, but it can
+   refuse or warn on the cheap cases: a value on a common-password list, a value of one character class under some
+   length, a value that is a dictionary word plus digits. This is advice with a floor, as the 8-character floor is
+   today. It does not reach a masked file's leaves or a config field, which the person never chose.
+3. *Do not scrub an echo to its own sender.* Text that goes back to the world that sent it tells that world nothing
+   when it comes back unchanged. If the worker left such an echo alone, that surface would stop being an oracle. The
+   cost is exact bookkeeping of who sent what: the echo's reader must be the sender and nobody else (not the model,
+   not a stored row, not another page), and a value that code read from a served fake never matches anyway. A model
+   printing candidates and reading its own tool result is not covered, since the result is scrubbed for the model.
+4. *Make a confirmed value worth less.* A credential scoped to one origin and method, or one that expires, loses
+   little when confirmed. This is the handle design of "The idea", not a change to the scrub.
+5. *Keep the gates on sending.* A confirmed value still has to leave: the fetch gate and the sandbox's allowlist stand
+   between a model's or a cell's hit and a third party. They do not stand between a page and its own guess, since the
+   page holds the candidate list already; for a page only option 1 applies.
+
+**Order, if any of it is built.** Option 1 first: it needs no new input from the person and is the only one that covers
+a page. Option 2 second. Option 3 only with a red-team pass of its own, since a wrong "same sender" rule would turn a
+limit into a leak. Each needs its own plan and rows; a row that pins the limit today (the oracle rows of ruling 133)
+changes with it.
