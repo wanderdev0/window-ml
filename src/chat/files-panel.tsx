@@ -32,9 +32,9 @@ import { FileRenameField } from "./files-dialogs";
 import { VisibleText } from "../sidebar/visible-text";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
-import { filePreviewOpen, noteListing, openFilePreview } from "./file-preview";
+import { filePreviewOpen, noteListing, openFilePreview, previewSteps, type PreviewStep } from "./file-preview";
 import { ThumbLoader, listedFiles, type ThumbSource } from "./files-thumbs";
-import { GridView, ListView, ModeToggle, SelectionBar, FILES_MODES, type FilesMode } from "./files-views";
+import { GridView, ListView, ModeToggle, SelectionBar, FILES_MODES, sortItems, type FilesMode, type ListSort } from "./files-views";
 import { rowKeys } from "./files-selection";
 import { useFilesSelection, opensWith, type SelectionActs } from "./files-pointer";
 
@@ -138,6 +138,34 @@ export class FilesTree {
         const entry = this.entryAt(path);
         if (!entry && d.next) return null;
         return { entry };
+    }
+
+    /**
+     * The files the overlay can step through from the file at `path`: the previewable rows of the folder that draws it, in
+     * drawn order. null when no listing of that folder can say, undefined while it is being listed.
+     *
+     * @param view `cwd`, the folder the list or grid shows (absent: the tree draws), and the list's `sort`
+     * @returns the files, and `more` when the folder has pages not read
+     */
+    stepsFor(path: string, view: { cwd?: string; sort?: ListSort }): { items: PreviewStep[]; more: boolean } | null | undefined {
+        const dirs = this.dirs.value;
+        const tree = view.cwd === undefined;
+        const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+        const grand = parent.slice(0, Math.max(0, parent.lastIndexOf("/")));
+        // a one-file handle folder's file is drawn by the folder around it, unless the handle folder is itself on show
+        const g = parent !== "" && (tree ? !dirs.has(parent) : view.cwd !== parent) ? dirs.get(grand) : undefined;
+        const handled = g?.entries.some((e) => join(grand, e.name) === parent && rowOf(g, e, false, false).handle != null);
+        const dir = handled ? grand : parent;
+        const d = dirs.get(dir);
+        if (!d || d.error) return null;
+        if (d.loading) return undefined;
+        const names = new Map<string, number>();
+        for (const e of d.entries) names.set(e.name, (names.get(e.name) ?? 0) + 1);
+        const rows = d.entries.map((e, i) => ({ i, e, ...rowOf(d, e, tree && dirs.has(join(dir, e.name)), false) }));
+        const items = (view.sort ? sortItems(rows, view.sort.key, view.sort.dir) : rows)
+            .filter((r) => canPreview(r.entry, r.handle == null && names.get(r.e.name)! > 1))
+            .map((r) => ({ path: r.handle != null ? join(join(dir, r.e.name), r.entry.name) : join(dir, r.e.name), name: rowLabel(r.entry) }));
+        return { items, more: !!d.next };
     }
 
     private set(path: string, state: DirState | null): void {
@@ -369,7 +397,7 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor,
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. It holds which rows are selected. */
-function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts }: {
+function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts }: {
     /** rename, move, delete and the drag of rows; absent, rows have none of them */
     acts?: FileActs;
     /** what the selection belongs to: the session. Another one starts with nothing selected. */
@@ -377,6 +405,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
     /** rows selected at first, by key (the gallery's) */
     initial?: readonly string[];
     onPreview?: (path: string, entry: FileListEntry) => void; thumbs?: ThumbSource; target?: string; note?: string | null;
+    onSort?: (sort: ListSort) => void;
     dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
@@ -464,7 +493,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
         ) : null}
         <div class="fp-body" data-mode={mode} ref={body} {...sel.bodyProps}>
             {mode === "tree" ? <Level dirs={dirs} path="" onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} target={target} onPreview={onPreview} selected={sel.selected} extras={extras} />
-                : mode === "list" ? <ListView {...view} /> : <GridView {...view} />}
+                : mode === "list" ? <ListView {...view} onSort={onSort} /> : <GridView {...view} />}
         </div>
         {sel.menu}
     </div>;
@@ -494,7 +523,7 @@ function FilesBody({ dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, co
  * @gallery a drop target {"mode": "list", "cwd": "agent", "manage": true, "dropOn": "agent/plots", "selected": ["agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}}}
  * @gallery grid selection {"mode": "grid", "cwd": "agent", "selected": ["agent/plots", "agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn, onSort }: {
     /** rename, move, delete and the drag of rows */
     acts?: FileActs;
     /** draw the actions with nothing behind them, with this row renamed or this folder under a drag (the gallery's) */
@@ -509,6 +538,8 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     target?: string;
     /** a sentence under the path bar (a "go to" that found no one file to mark), drawn as text */
     note?: string | null;
+    /** told the list view's order, on mount and on each change */
+    onSort?: (sort: ListSort) => void;
     /** where the grid gets its thumbnails; absent, the grid draws icons only */
     thumbs?: ThumbSource;
     dirs: Record<string, Partial<DirState> & { entries: readonly FileListEntry[] }>;
@@ -527,7 +558,7 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     menuFor?: RowMenuFor;
 }) {
     const map: ReadonlyMap<string, DirState> = new Map(Object.entries(dirs).map(([k, v]) => [k, { loading: false, ...v } as DirState]));
-    return <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd} scope={scope} initial={selected}
+    return <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd} scope={scope} initial={selected} onSort={onSort}
         acts={acts ?? (manage ? inertActs({ renaming: renaming ?? null, dropOn: dropOn ?? null }) : undefined)}
         onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} target={target} note={note} onPreview={onPreview} />;
 }
@@ -667,6 +698,20 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         const l = tree.listingOf(cur.path);
         if (l) noteListing(sessionKey, cur.path, l.entry);
     }), [tree, sessionKey]);
+    // What the overlay can step to: again on each settled listing, each file it opens, and a change of view or sort.
+    const [listSort, setListSort] = useState<ListSort | undefined>(undefined);   // state: ui (the list view's order, as it last reported it)
+    useEffect(() => {
+        const supply = () => {
+            const cur = filePreviewOpen.value;
+            if (!cur || cur.key !== sessionKey || !previewOn()) return;
+            const steps = tree.stepsFor(cur.path, { cwd: mode === "tree" ? undefined : cwd, sort: mode === "list" ? listSort : undefined });
+            if (steps !== undefined) previewSteps.value = { key: sessionKey, items: steps?.items ?? [], more: steps?.more };
+        };
+        const offs = [tree.dirs.subscribe(supply), filePreviewOpen.subscribe(supply)];
+        return () => offs.forEach((off) => off());
+    }, [tree, sessionKey, mode, cwd, listSort]);
+    // A list never outlives the listing it came from: the panel closing or moving to another session drops it.
+    useEffect(() => () => { previewSteps.value = null; }, [tree]);
     const onToggle = (p: string, stored: string | null) => {
         tree.toggle(p, stored);
         // An expand or collapse in the tree moves the path bar's folder but is not a navigation: Back skips it.
@@ -675,7 +720,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     return <>
         <FilesPanelView scope={sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
-            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={note} onPreview={onPreview} acts={acts} />
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={note} onPreview={onPreview} acts={acts} onSort={setListSort} />
         <FileShowConfirm />
         {dialogs}
     </>;
