@@ -53,7 +53,7 @@ const LISTS = () => ({ ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agen
  * @param o `person`: the person started it (no start approval); `hold`: keep the turn live until `releaseTurn()`;
  *   `everyCell`: later python cells start and stay open as the first does (`releaseFirst` lets only the first one answer); `host`: the process host in place of the plain fake; `clock` ({@link stepClock}): the worker's time, moved by the row; `attached`: return as soon as the cell runs, its turn waiting on it; `stopped()`: `wireRun`'s; `dropBefore`: drop the agent level before the cell starts (so before its detach); `dropOnMove`: drop it as the first task ask appears (the detach's move of a step ask); `early`: URLs the cell fetches before its lease detaches (each raises a step ask that moves to the task);
  *   `first` the model's calls before the cell; `later` after it; `idb`: keep the session so a second worker can read it;
- *   `beforeModel(n, bg, first)`; `holdGates`; `config`; `local`; `script`: the model's calls in place of the python cell's, with `onDebuggerCommand` (an exec the debugger holds)
+ *   `inside`: the sandbox runs its cells inside the dialect; `beforeModel(n, bg, first)`; `holdGates`; `config`; `local`; `script`: the model's calls in place of the python cell's, with `onDebuggerCommand` (an exec the debugger holds)
  * @returns the run, the first cell's wire, `release` for the cell, `releaseTurn`, and every event its tab was sent
  */
 async function levelRun(o = {}) {
@@ -82,7 +82,7 @@ async function levelRun(o = {}) {
         await held;
     }, {
         stopped: () => startedLate || dropped || (!!o.attached && !!first) || !!o.stopped?.(),
-        calls, openTabs: o.tabs ?? [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
+        calls, ...(o.inside ? { cellsInside: true } : {}), openTabs: o.tabs ?? [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
         ...(o.person ? {} : { approveRun: approval() }),
         local: { ...LISTS(), ...(o.local ?? {}) },
         ...(o.idb ? { idb: o.idb, keep: true } : {}),
@@ -541,6 +541,55 @@ for (const back of [false, true]) {
         } finally { await end(run); }
     });
 }
+
+// The same for a cell the sandbox runs INSIDE the read-only dialect: it is tried before the gate, with no card.
+const INSIDE = (ms) => ({ name: "python_exec", args: { code: "await long_job()", expect_ms: ms } });
+for (const queued of [false, true]) {
+    test(`the level lost: a cell inside the dialect, of the person's later turn, ${queued ? "queues behind the cancelled one and is not stopped" : "detaches and keeps running"}, and its row names its step`, T, async () => {
+        const script = [INSIDE(30)], clock = stepClock();
+        const run = await levelRun({ script, everyCell: true, clock, inside: true });
+        try {
+            await until(() => !run.turnLive());
+            const firstId = (await pyRow(run)).id;
+            assert.equal(run.bg.pyInsideRuns.filter((m) => m.code !== "pass").length, 1, "control: it ran inside");
+            assert.equal(run.bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "control: no cell ran outside");
+            clock.step();
+            await dropLevel(run.bg);
+            await until(async () => (await pyRow(run)).status === "cancelled");
+            if (!queued) run.releaseFirst();   // the interrupted cell answers, which frees the run's Python
+            await sleep(100);
+            clock.step();
+            script.push(INSIDE(30), INSIDE(30));
+            // A cell waits 15 s for the run's Python before it is a task: that one timer is cut short.
+            const real = run.bg.context.setTimeout;
+            run.bg.context.setTimeout = (f, ms, ...a) => real(f, ms === 15_000 ? 100 : ms, ...a);
+            await followUp(run);
+            const second = async () => (await rowsOf(run)).find((x) => x.kind === "python" && x.id !== firstId);
+            await until(second);
+            await sleep(200);
+            const row = await second();
+            assert.equal(row.status, "running", JSON.stringify(row));
+            assert.equal(row.queuedBehind, queued ? firstId : undefined, "control: queued or not");
+            assert.equal(cancelsSent(run), 1, "only the first cell was cancelled");
+            const seqs = run.events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec").map((e) => e.seq);
+            assert.equal(row.owner.step, seqs.at(-1), "the step it was detached from");
+            assert.ok(row.owner.step > seqs[0], "control: not the first turn's step");
+        } finally { await end(run); }
+    });
+}
+
+test("the level lost while a cell inside the dialect is attached: it is interrupted and leaves no task", T, async () => {
+    const run = await levelRun({ dropBefore: true, inside: true });
+    try {
+        await until(() => cancelsSent(run) > 0);
+        await sleep(200);   // past the lease: nothing detaches
+        assert.equal(run.bg.pyInsideRuns.filter((m) => m.code !== "pass").length, 1, "control: it ran inside");
+        run.release();
+        await until(() => !run.turnLive());
+        await sleep(100);
+        assert.equal((await rowsOf(run)).length, 0, "no task row");
+    } finally { await end(run); }
+});
 
 test("a loss that lands while the turn's call waits to be dispatched: the call neither runs nor becomes a task", T, async () => {
     let fired = false, resumed = false;
