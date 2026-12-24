@@ -16,7 +16,7 @@
 
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
-import { raiseAsk } from "./sw-asks";
+import { raiseAsk, unapprovedWords } from "./sw-asks";
 import { judgeCall, fetchFacts } from "./sw-policies";
 import { cellFetchCovered, grantRunFetch, settleCellFetch, workerFetchCached } from "./worker-tools";
 import { fetchUrlFor } from "./sw-fetch-url";
@@ -149,7 +149,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     if (!cellFetchCovered(ctx.runId, url, spelled)) {
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
         const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-        if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
+        if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${unapprovedWords(o)}`);
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;
     }

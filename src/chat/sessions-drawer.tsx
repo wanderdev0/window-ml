@@ -4,7 +4,7 @@
 // at all: it opens the list over the chat with a scrim behind it, so there is no history entry to come back to and
 // nothing to land on but where the person was. Picking a session, Escape and the scrim close it.
 
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { useDismiss } from "../sidebar/use-dismiss";
 
@@ -44,7 +44,8 @@ export function SessionsDrawer({ open, onClose, children }: { open: boolean; onC
         }
         wasOpen.current = open;
     }, [open, show]);
-    useEffect(() => {
+    // A layout effect, as the focus above is: the key has to work from the step that draws the list, not a frame later.
+    useLayoutEffect(() => {
         if (!open) return;
         const onKey = (e: KeyboardEvent) => {
             // A menu or dialog open over the list gets the key first, as it does over a sheet (`useEscapeCloses`).

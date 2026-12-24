@@ -15,6 +15,7 @@
 // lands on the next script on the thread, whoever's it is. Every verdict also refuses the script's further `ml.*` calls.
 
 import { moveStepAsks } from "./sw-asks";
+import { onAskOf, onAskSentence } from "./sw-on-ask";
 import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
@@ -70,15 +71,16 @@ export const EXEC_EXPECT_PARAM = `Your estimate of this script's run time in ms.
  * @param expectMs the model's own estimate, or null
  * @param tail its console so far, already cut and scrubbed ("" for none)
  * @param capMs its cap
+ * @param asks the sentence on what its calls that need approval do ({@link onAskSentence}); "" leaves it out
  */
-export function execDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = EXEC_DETACHED_MAX_MS): string {
+export function execDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = EXEC_DETACHED_MAX_MS, asks = ""): string {
     const why = expectMs === null
         ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > EXEC_LEASE_MAX_MS
             ? `You expected ~${secs(expectMs)}, and an exec runs attached for at most ${secs(EXEC_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
             : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
     return `Detached: exec detached as task ${id} after ${secs(leaseMs)}. It ends when you answer, so await it before you answer if you need its result; an await waits at most ${secs(TASK_AWAIT_MAX_MS)}. `
-        + `If still running then, it is cancelled, as it is if the page navigates or the tab closes, and at ${capText(capMs)} at the latest. ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message.`
+        + `If still running then, it is cancelled, as it is if the page navigates or the tab closes, and at ${capText(capMs)} at the latest. ${why} use the task tool (await, tail, cancel). ${asks ? `${asks} ` : ""}Its result arrives as a [task ${id} …] message.`
         + (tail ? `\nOutput so far:\n${tail}` : "");
 }
 
@@ -341,6 +343,8 @@ export interface LeasedExec<R> {
     seq?: number;
     /** The model's own estimate (`expect_ms`), or null: it replaces the lease. */
     expectMs: number | null;
+    /** The model's `on_ask`, as it gave it ({@link onAskOf} reads it): what the task's calls that need approval do. */
+    onAsk?: unknown;
     /** The route, for the run log. */
     how: "userScripts" | "cdp";
     /** The debugger may be used on the tab: always for the CDP world, for the userScripts world only with CDP on and its
@@ -432,7 +436,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 settled,
             };
             // Through the debugger the cancel ends the script; in the userScripts world it only stops the run waiting (rule 3).
-            const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
+            const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
             if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, id);
             o.onDetach?.(id);
@@ -441,7 +445,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             recordRunLog(o.runId, { subsystem: "exec", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}), how: o.how, armed: armedNow } });
             const scrubbed = tail.empty ? null : await forModel(tail.lines(20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined));
             const shown = scrubbed?.text ?? "";
-            const text = execDetachedText(id, leaseMs, o.expectMs, shown);
+            const text = execDetachedText(id, leaseMs, o.expectMs, shown, EXEC_DETACHED_MAX_MS, onAskSentence(o.runId, onAskOf(o.onAsk)));
             const redactions = shiftCuts(scrubbed?.cuts, text.length - shown.length);
             resolve({ detached: { id, elapsedMs: Date.now() - t0, tail: shown, text, ...(redactions.length ? { redactions } : {}) } });
         };
