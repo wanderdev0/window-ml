@@ -14,10 +14,15 @@ const SYNC = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" };
 /** A value the person registered as a secret (sw-secret-registry.ts). */
 const SECRET = "hunter2-correct-horse";
 const LOCAL = { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] };
+/** Set by a row to make the stored settings, where the config's secrets are read from, fail. */
+let settingsUnreadable = false;
+/** What listens for stored changes: a row that covers a tab tells them. */
+const storageListeners = [];
 globalThis.chrome = {
     runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p = "") => `chrome-extension://test/${p}`, sendMessage: async () => undefined },
     offscreen: { hasDocument: async () => true, createDocument: async () => {}, Reason: { WORKERS: "WORKERS" } },
     webRequest: { onHeadersReceived: { addListener() {} } },
+    webNavigation: { getFrame: async () => ({ documentId: "doc-7", url: "https://site.example/report" }) },
     storage: {
         local: {
             get: async (k) => {
@@ -28,9 +33,9 @@ globalThis.chrome = {
             },
             set: async () => {}, remove: async () => {},
         },
-        sync: { get: async (d) => ({ ...(d ?? {}), ...SYNC }), set: async () => {} },
+        sync: { get: async (d) => { if (settingsUnreadable) throw new Error("the settings cannot be read"); return { ...(d ?? {}), ...SYNC }; }, set: async () => {} },
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
-        onChanged: { addListener() {} },
+        onChanged: { addListener: (f) => storageListeners.push(f) },
     },
 };
 
@@ -67,13 +72,17 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { hostAsks, stepAsks, MAX_ASKS_PER_STEP, LIMIT_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval, pendingGrants } = await import("../src/sw/sw-consent.ts");
-const { runControllers, turnByRun, workerRunsStarting, bgRuns, hydratePersistedRuns } = await import("../src/sw/sw-runs.ts");
+const { runControllers, turnByRun, workerRunsStarting, bgRuns, hydratePersistedRuns, pageToolsOf } = await import("../src/sw/sw-runs.ts");
 const { registerLocalTools, dropLocalTools } = await import("../src/sw/sw-local-tools.ts");
 const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
 const { workerMl } = await import("../src/sw/worker-ml.ts");
 const { serverCardLines } = await import("../src/tools/server-ask.ts");
 const { sessionFakeForms } = await import("../src/sw/sw-fake-key.ts");
 const { fakeValue } = await import("../src/secret-fake.ts");
+const { pageToolCall, hostPageTools } = await import("../src/sw/page-tool-route.ts");
+const { answerCuts } = await import("../src/sw/page-tool-text.ts");
+const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
+const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
 
 const SEQ = 4;
 const TAB = "https://site.example/report";
@@ -463,4 +472,58 @@ test("an answer holding a registered value reaches code as the session's fake th
         assert.ok(!JSON.stringify(a).includes(SECRET), `the registered value does not cross: ${JSON.stringify(a)}`);
         assert.match(a.value, new RegExp(`^user=admin pass=RDCT[A-Za-z0-9]{${SECRET.length - 4}}$`), "the session's fake, its length, in its place");
     } finally { answer = () => ({ result: "R" }); delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
+// --- a page tool's answer, to the caller of pageToolCall: what a covered tab gets, what is charged, what is told when it cannot be checked ---
+
+/**
+ * A run holding one page tool `buy` on tab 7, whose site is approved until `close`, its sends answered by `answer`: the caller's recorded charges and cuts,
+ * and `call`, which allows the card and gives the code's outcome.
+ */
+function pageRun(answer) {
+    const r = run();
+    Object.assign(LOCAL, { ml_site_schema: 2, ml_site_always: ["https://site.example"] });
+    turnByRun.set(r.runId, () => ({ origin: {}, payload: { runId: r.runId, tools: [], builtBy: "worker", pageTools: { origin: "https://site.example", offerId: "offer-1", tools: [{ name: "buy", description: "d", parameters: { type: "object", properties: {} }, capabilities: [] }] } } }));
+    const unhost = hostPageTools(r.runId, { tabId: () => 7, storeDrop() {}, send: async () => answer() });
+    const cuts = answerCuts();
+    const call = async () => {
+        const p = outcome(pageToolCall(r.ctx({ cuts, stopped: () => false }), "buy", {}));
+        await answerCard(r.runId, true);
+        return p;
+    };
+    return { runId: r.runId, call, charged: r.charged, cuts, close: () => { unhost(); r.close(); delete LOCAL.ml_site_schema; delete LOCAL.ml_site_always; } };
+}
+
+test("a page tool's answer is charged once to the code's budget, at the length of the text the code gets", async () => {
+    const raw = `${SECRET} ${"x".repeat(UI_OUT_CAP + 500)}`;
+    const p = pageRun(() => ({ result: raw }));
+    try {
+        const a = await p.call();
+        assert.ok(a.value?.includes("[REDACTED:DB_PASS]"), JSON.stringify(a).slice(0, 300));
+        assert.notEqual(a.value.length, raw.length, "control: the text the code gets is not the page's own length");
+        assert.deepEqual(p.charged, [a.value.length]);
+    } finally { p.close(); }
+});
+
+test("a page tool's long answer, while the secrets cannot be read, is that failure's sentence alone: no cut line and no count", async () => {
+    const p = pageRun(() => { settingsUnreadable = true; return { result: "x".repeat(UI_OUT_CAP + 500) }; });
+    try {
+        const a = await p.call();
+        assert.equal(a.value, "Error: the tool failed (its message could not be checked).", JSON.stringify(a).slice(0, 300));
+        assert.equal(p.cuts.text(), "", "a count was told for a text the code never got");
+    } finally { settingsUnreadable = false; p.close(); }
+});
+
+/** Privacy mode over `tabs`, as the worker hears a change of it. */
+const coverTabs = (tabs) => { for (const f of storageListeners) f({ privacyMode: { newValue: { all: false, tabs, urls: {}, pending: [] } } }, "local"); };
+
+test("a send that answers from a tab covered since it left is refused by the call itself, and the run keeps its page tools", async () => {
+    // The worker's own send drops such an answer too (delegate-send.ts), so only a send that hands it over reaches this check.
+    const p = pageRun(() => { coverTabs([7]); return { result: "ANSWER-FROM-A-COVERED-TAB" }; });
+    try {
+        assert.deepEqual(await p.call(), { code: "Denied", message: PRIVACY_REFUSAL });
+        coverTabs([]);
+        assert.deepEqual(p.charged, [], "the covered answer was charged");
+        assert.ok(pageToolsOf(p.runId), "the refusal dropped the run's page tools");
+    } finally { coverTabs([]); p.close(); }
 });

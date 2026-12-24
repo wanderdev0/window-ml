@@ -284,6 +284,35 @@ one. Here widening is never a button on a call:
 - **Fewer cards is the job of the tiers**, not of the card: the consumer's own description of a call, its sandbox and
   the person's policies decide most calls before a card exists.
 
+## A setting offered on a card, at the moment it is needed (2026-12-24)
+
+Anything a person would otherwise have to find in Settings may be offered on a card at the moment a run needs it, so
+nobody is sent to dig a page out in the middle of a task (Shane, 2026-12-24). **The person's click on that card is the
+only thing that writes the setting.** The cases so far: a run policy the model proposes ("Scopes, and who sets them"
+above), the remembered per-host approval for photos in a compiled view (approved 2026-12-23), and keeping a typed
+secret in the store ([SECRET_HANDLES.md](SECRET_HANDLES.md), ruling 33; proposed, not built).
+
+This does not reopen the section above. A call's approval card keeps its two answers; a setting is offered on a card
+of its own, which states one rule or one value and is answered on its own.
+
+- **The card's sentences are ours**, built from facts the worker checked. Words from a model or a page appear on it
+  only as quoted text, never as the card's own account of what it writes.
+- **One thing per card.** Keeping a secret gives no permission to use it; approving a photo host gives no site access;
+  a card never bundles a second setting with the one it names. Declining writes nothing.
+- **The card states its lifetime**, this run or until removed, and says so when the answer is written to disk.
+- **Settings lists everything a card wrote and can remove it.** A card is a second way in, never the only place a
+  setting can be seen.
+
+Three things are never offered on a card:
+
+- **The server address and the API key.** They are accepted only from the popup (AGENTS.md, "Security invariants").
+- **Switching site access on for an origin.** That is the person's own action, never a proposal from a run on that
+  page.
+- **Anything in a privacy-covered session.** Nothing is offered there and nothing is written
+  ([PRIVACY_MODE.md](PRIVACY_MODE.md)).
+
+Each new case is a new surface: it gets a red-team pass, with a row that the setting is written only by the click.
+
 ## A policy kept in a file (proposed, not built)
 
 (Shane and the sh-policy session, 2026-10-23.) Every policy above lives in the person's store. A policy can also live in
@@ -511,8 +540,9 @@ agreement test may hold a tree evaluator and a cell generator under `tests/`, im
 ORACLE in that test is the ORIGINAL source run through the real policy realm, never the test evaluator, so a tree the
 test accepts is one that agrees with the code a person could read (ruled 2026-10-21, lane 11's question; the evaluator
 moves to `src/` only with the tree itself, after the number). What the note fixed is ruled as it
-stands: the TREE is what is stored, the sentence and the predicate are both rendered from it and never parsed back, the
-judge runs the rendered predicate through the one evaluator as it runs every policy, and a model is never asked to emit
+stands, except what is stored: the PREDICATE rendered from the tree is what is stored, in the `source` every policy has,
+so the store's format does not change and the judge runs it through the one evaluator as it runs every policy. Lifting it
+gives back the tree, and the sentence is rendered from the tree and never parsed back. A model is never asked to emit
 tree JSON (it writes JS, and the lifter lifts what fits; what does not lift stays code with a MEASURED breadth). A
 prefix is over a field's SEGMENTS (path components, host labels from the right, a URL's scheme, host, port and path
 components), never characters, with one exception: an argv element is opaque text, so `StartsWith` over an argv element
@@ -520,12 +550,87 @@ stays, bounded to that field, because the flags a manifest names (`--output=x`) 
 breadth block is DERIVED or MEASURED and never mixed; a derived card still runs the probes, as a test of the derivation,
 and a probe the tree admits that the derivation said it cannot admit is a defect in the analyser: the card falls back to
 MEASURED, the disagreement is logged, and the fix lands with that probe as a test. The atom cap (24) is a stated guess
-until a number says otherwise; above it the card says MEASURED. The empty list is said on the card ("true when there are
+until a number says otherwise; above it the card says MEASURED. An `sh` proposal never falls back: see "An `sh` proposal"
+below. The empty list is said on the card ("true when there are
 none"). An optional fact is never absent in the facts a policy sees, so the tree has no presence test ([`SHELL.md`](SHELL.md),
 "An optional fact is sent as `null`"). Finally the note found that this spec's own git example admitted `git diff` in a
 repository whose config runs a program, which the built-in default refuses: the example now requires
 `c.repoConfigRunsCode === false`, and the rule it instances is that an example in a spec is never wider than the built-in
 default on a fact the default names.
+
+**An `sh` proposal** (#2512). `propose_policy` takes consumer `sh` only in a run that has `ml.sh`, for that run only, with
+any of the three effects. The rule is put to the person when all of these hold, and is otherwise refused in one of three
+fixed sentences that carry no text of the rule:
+
+1. It LIFTS. The refusal gives one reason from a closed list. The reason is chosen by comparing the lifter's words with
+   fixed ones, and a comparison that uses `includes` or `endsWith` can match text the rule itself supplied, so a rule can
+   be given a listed reason that is not its own; it can never be given text that is not on the list. Two rules the
+   lifter can read are refused here too: one with an argument position or an argument count past 24, and one with a
+   constant holding a character that cannot be written visibly (a control or format character, or a line separator),
+   each with a listed reason of its own, because the model can repair both.
+2. It PINS its program to literals, so no `ml.sh.put` is ever admitted by one.
+3. It can be DESCRIBED exactly: at most 24 atoms, at most 2,048 PROBES, and no disagreement between its derived
+   breadth and its probes.
+
+The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
+made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
+one probe each, plus other programs, paths, working folders, placements and puts, at most 2,048. Each is judged by the
+tree's evaluator and by the policy realm on the predicate. A probe the realm cannot read counts as no opinion. `awk` and
+`sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
+run made are then asked the derivation's half of the same question.
+
+A flag with an effect that the card does not list is accepted only with a proof that no call the rule admits can carry it:
+no word may, no place is left for it, or the rule's first words already lead to another subcommand; without one the rule
+is refused. The proof is asked for every way of satisfying the rule, and one of the three must hold in each:
+
+- WORD. No word of the call can begin as the flag does, or, for a one-letter flag of a command whose letters combine
+  (`-rf`), as any letter of that command does.
+- LENGTH. The way says how many words a call has at most, and no word at a place late enough for the flag can begin so.
+  Each subcommand still to enter takes a word of its own before the flag.
+- LEVEL. The first words the way lists lead to a subcommand that the flag's own is not at or below, and none of them is
+  the flag.
+
+Whether a word can exist is decided and not sampled. A rule can only ask whether a word equals a constant or begins with
+one: the lifter (`readonly-exec/policy-lift.ts`) refuses a rule that asks anything else of a word, such as its ending, its
+length, what it contains or its order, so the tree has no other test for one. Three kinds of word are then enough to try: a
+constant of the rule; a constant followed by a character that no other constant has there; and a word that begins with none
+of them. Any other word gets the same answers as one of these, so when none of them fits, no word does.
+
+LEVEL and LENGTH rest on a property of `describeCall`: the subcommand it reads only deepens as words are added. It reads
+a call from left to right, enters a subcommand on one word and the words before it alone, and never leaves one, so what the
+first words lead to is where the whole call's subcommand begins. A manifest is data that this reader walks and cannot
+change the order, so no manifest needs refusing for it.
+
+A way that cannot run the program is another program's, and passes. A program may be named by `argv[0]` or by
+`program.path`, and a file may be called by another name than its own, so ruling the name out as `argv[0]` does not set
+aside a way that wants it as the path. Of a program no manifest describes there is no flag to prove anything about: the
+rule is refused unless the card says that nobody annotated its effects.
+
+A rule with 64 or more ways of satisfying it is REFUSED when the card leaves any flag with an effect out: no more are read.
+A flag with no proof and a rule with too many ways are both refused with the message for a rule too large to describe.
+
+An approved `allow` that came from a proposal answers a call only when the program's manifest DESCRIBES the call. Any other
+call of a program that has a manifest asks the person, though the rule matches it, and its card names the policy and says
+why. The reason: the card speaks only of what the manifest knows, so the allow reaches no further. It is judged on the
+worker's own facts where every `sh` call is judged (`judgeCall`). Whether a program has a manifest is the judge's own
+fact, which no policy can read: a rule that reads it breaks, as on any field a call does not have, so an `allow` answers
+nothing and a `deny` or an `ask` makes the call ask.
+Facts that do not say so count as not described. No rule can switch the hold off. It
+follows the policy's origin, so it survives an edit of the rule. The card and the policy's row in Settings say it in a
+fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undescribed calls too, a policy the person wrote
+answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its
+effects.
+
+The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
+order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
+for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
+step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
+from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
+admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
+of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
+use: this never drops an effect of an admitted call. A rule that pins options before its subcommand may list flags no
+admitted call can carry; it never lists fewer. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
+stop fewer calls than the lines read, and the sentence and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
 over this run's own calls and over PROBE URLs on hosts the run never used, and the card leads with both counts. The red
@@ -1085,8 +1190,7 @@ are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
   `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
-  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
-    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - `propose_policy` refuses an `sh` proposal its lifter cannot lift (#2512). That lift grammar has no `credential` and no `api` atom.
   - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
     `shellRevealsAllow`, not a policy.
   - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.

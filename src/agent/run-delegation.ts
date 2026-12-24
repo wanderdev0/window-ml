@@ -14,6 +14,7 @@ import type { MlTool, AgentResult } from "../contract/contract-agent";
 import type { AnswerMedia } from "../contract/contract-render";
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { pageTable } from "../ml/ml-python";
+import { runOffered } from "../ml/ml-offer";
 import type { SubcallUsage } from "../contract/contract-debug";
 import { hintSession } from "../contract/contract-run";
 import { outputCapEscalated } from "../contract/contract-pointers";
@@ -73,10 +74,11 @@ export interface PageRun {
 /** Assemble a delegated run's page-side answer, from its (page-side) AnswerSet: the live nodes →
  *  AgentResult.elements, the captured visuals → the HUD card, the set → markdown for AgentResult.answer.
  *  `summary` (from the background loop's result) drives finalizeAnswer's dedup of a token already cited
- *  inline — omitted (a cancel path with no result) → the plain designated set. */
-export function runAnswer(run: PageRun, summary = ""): { elements: Node[]; media: AnswerMedia[]; answer: string } {
+ *  inline, `renders` (the turn's citable outputs) which tool names in it are citations — omitted (a cancel path with no
+ *  result) → the plain designated set. */
+export function runAnswer(run: PageRun, summary = "", renders: readonly import("../contract/contract-render").TokenRender[] = []): { elements: Node[]; media: AnswerMedia[]; answer: string } {
     const set = answerSetFor(run.byName);
-    return { elements: set.elements() as Node[], media: set.media(), answer: finalizeAnswer(set, summary) };
+    return { elements: set.elements() as Node[], media: set.media(), answer: finalizeAnswer(set, summary, renders) };
 }
 
 const runs = new Map<string, PageRun>();
@@ -115,7 +117,7 @@ export function endRun(runId: string): PageRun | undefined {
 export function finishDelegatedRun(runId: string, res: AgentResult & { tokenRenders?: import("../contract/contract-render").TokenRender[] }): AgentResult {
     const run = endRun(runId);
     const { tokenRenders, ...resClean } = res;   // loop-internal: don't leak to the caller
-    const a = run ? runAnswer(run, res.summary) : { elements: [] as Node[], media: [] as AnswerMedia[], answer: "" };
+    const a = run ? runAnswer(run, res.summary, tokenRenders) : { elements: [] as Node[], media: [] as AnswerMedia[], answer: "" };
     const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data to res.outputs (headless)
     emitDebug({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
     return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runId };
@@ -184,7 +186,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             if (r.kind === "table" && typeof r.src === "string") {
                 const ml = window.ml as unknown as import("../contract").MlApi;
                 const t = pageTable(ml, r.src, r.raw === true);
-                return { result: "", pageRead: { table: { label: (t.source as { label?: string }).label ?? r.src, data: t.data } } };
+                return { result: "", pageRead: { table: { label: (t.source as { label?: string }).label ?? r.src, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) } } };
             }
             if (r.kind === "document") {
                 const doctype = document.doctype ? `<!DOCTYPE ${document.doctype.name}>\n` : "";
@@ -423,6 +425,11 @@ export function installToolDelegation(): void {
         if (finish) {
             endRun(runId);
             toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: "" } });
+            return;
+        }
+        // A tool the page offered (`ml.offerTools`): the offer's own handler, never the run's toolset or a builtin.
+        if ((event.data as { offered?: unknown }).offered === true) {
+            toIsolated({ type: "PAGE_TOOL_RESULT", callId, envelope: { result: await runOffered(name, args || {}) } });
             return;
         }
         // LIVE tool output: when the background asked for streaming, hand the tool a ctx.stream that posts back up the

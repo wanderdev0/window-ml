@@ -327,6 +327,8 @@ export interface WireClient {
      *  (docs/spec/ML_WIRE.md, "the step an ask rides is a fact of the handle, never of the message"). Absent: code no
      *  step started, which can raise no ask. */
     step?: { seq: number; local: { step: number; seq: number } };
+    /** The abort of the turn that started its code (sw-call-dispatch.ts `clientTurnStopped`). Absent: found by its step. */
+    turn?: AbortSignal;
     /** The evaluation steps its code's calls may still spend, all of them together (docs/spec/ML_WIRE.md, "One budget a
      *  cell"). Each call alone is already bounded; this is what bounds a loop of them. */
     budget: { left: number };
@@ -344,6 +346,9 @@ export interface WireClient {
      *  message: a nested ask from a marked client is that task's ask (sw-asks.ts `AskRequest.task`), not its step's. The
      *  client is one cell's and closes when the cell returns, so the mark ends with it. */
     task?: string;
+    /** The opener's record of page tool answers cut before the code received them: written by the call, read by the opener
+     *  once the cell has ended. Never read by a decision. */
+    cuts?: import("./page-tool-text").AnswerCuts;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -369,10 +374,10 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; turn?: AbortSignal; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
     return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
 }
 

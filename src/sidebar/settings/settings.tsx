@@ -4,8 +4,10 @@
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
-import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
+import { VisibleText } from "../visible-text";
+import { visibleControlsLine } from "../../agent/security";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
 import { LocalBackup } from "./backup-section";
@@ -38,7 +40,7 @@ import { LibrariesSectionBody } from "./libraries-section";
 import { SecretsSectionBody } from "./secrets-section";
 import { RequestRows, answerRequest, useWaitingRequests } from "./requests-section";
 import { SettingLbl } from "./settings-label";
-import { SETTING_TEXT } from "../../setting-text";
+import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
 
@@ -1152,7 +1154,7 @@ function SelfApprovalList() {
 /** A stored policy as the worker's `POLICIES` answer carries it (`StoredPolicy`, src/sw/sw-policies.ts; worker code, so not imported here). */
 interface PolicyRecord { id: string; scope: "global" | "run"; consumer: "fetch" | "sh" | "act" | "setting" | "files" | "page"; effect: "allow" | "deny" | "ask" | "hide" | "show"; source: string; label: string; origin: "person" | "card" | "proposed"; created: number }
 /** What the worker's `POLICIES` answers (`policyView`, src/sw/sw-policies.ts). */
-interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string> }
+interface PolicyView { global: PolicyRecord[]; runs: { hash: string; policies: PolicyRecord[] }[]; builtin: { label: string; source: string }; broken: Record<string, string>; notDerived?: string[] }
 /** The effect a selector's value names; anything else is `allow`, the policy page's default. */
 const policyEffectOf = (v: string): "allow" | "deny" | "ask" => (v === "deny" || v === "ask" ? v : "allow");
 /** The fields an Edit may change. */
@@ -1174,7 +1176,7 @@ function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyV
             chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
-                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {} } });
+                else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });
                 else resolve(res?.error ? { error: res.error } : null);
             });
         } catch { resolve(null); }
@@ -1202,10 +1204,12 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  * @group settings
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
  * @gallery proposed allow {"policy": {"id": "p7a8b9c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && !c.credentials", "label": "Read docs.python.org", "origin": "proposed", "created": 1760000000000}}
+ * @gallery proposed sh not derived {"policy": {"id": "p9c1d2e", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv.join(\" \") === \"git status\"", "label": "Run git status", "origin": "proposed", "created": 1760000000000}, "notDerived": true}
+ * @gallery proposed sh allow {"policy": {"id": "p3b4c5d", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv[0] === \"git\" && c.argv[1] === \"commit\"", "label": "Commit with git", "origin": "proposed", "created": 1760000000000}}
  * @gallery person ask {"policy": {"id": "p5e6f7a", "scope": "global", "consumer": "sh", "effect": "ask", "source": "(c) => c.argv[0] === \"rm\"", "label": "ask before any rm", "origin": "person", "created": 1760000000000}}
  * @gallery person deny {"policy": {"id": "p4d5e6f", "scope": "global", "consumer": "fetch", "effect": "deny", "source": "(c) => c.kind === \"fetch\" && c.host === \"tracker.example\"", "label": "never reach tracker.example", "origin": "person", "created": 1760000000000}}
  */
-export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
+export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
     const [editing, setEditing] = useState(false);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
     const [effect, setEffect] = useState(policyEffectOf(policy.effect));
@@ -1226,14 +1230,16 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
         <div class="pol-row" data-policy-id={policy.id}>
             <div class="pol-head">
                 <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>
-                <span class="pol-label">{policy.label}</span>
+                <span class="pol-label"><VisibleText text={policy.label} line /></span>
                 {policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null}
                 {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
+                {notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null}
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
-                <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
+                <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </div>
-            {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
+            {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
+            {broken ? <div class="set-err pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</div> : null}
             {editing
                 ? <div class="pol-edit">
                     <select aria-label="Effect" value={effect} onChange={(e: any) => setEffect(policyEffectOf(e.target.value))}>
@@ -1248,7 +1254,7 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                         <button class="test-btn" onClick={() => setEditing(false)}>Cancel</button>
                     </div>
                   </div>
-                : <pre class="pol-code"><code>{policy.source}</code></pre>}
+                : <Code text={policy.source} lang="javascript" visible="prose" noLinks />}
         </div>
     );
 }
@@ -1266,14 +1272,14 @@ export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: 
         <div class="pol-row" data-policy-id={policy.id}>
             <div class="pol-head">
                 <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>
-                <span class="pol-label">{policy.source}</span>
+                <span class="pol-label"><VisibleText text={policy.source} line /></span>
                 <span class="pol-tag">files</span>
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
-                <button class="perm-x" aria-label={`Remove hiding rule ${policy.label}`} {...cursorTipPlain(`Remove hiding rule ${policy.label}`)} onClick={() => onRemove(false)}>✕</button>
+                <button class="perm-x" aria-label={visibleControlsLine(`Remove hiding rule ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove hiding rule ${policy.label}`))} onClick={() => onRemove(false)}>✕</button>
             </div>
             {exposes
                 ? <div class="pol-confirm">
-                    <div class="set-warn">{exposes.length ? `Removing it lets these decide instead: ${exposes.join("; ")}.` : "Removing it lets the files it hides be read."} Remove it?</div>
+                    <div class="set-warn">{exposes.length ? <VisibleText text={`Removing it lets these decide instead: ${exposes.join("; ")}.`} line /> : "Removing it lets the files it hides be read."} Remove it?</div>
                     <div class="pol-actions">
                         <button class="test-btn" onClick={() => onRemove(true)}>Remove</button>
                         <button class="test-btn" onClick={onCancel}>Cancel</button>
@@ -1327,7 +1333,7 @@ function Policies() {
         <FilesRuleRow key={p.id} policy={p} exposes={confirming?.id === p.id ? confirming.exposes : undefined}
             onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
     ) : (
-        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]}
+        <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} notDerived={view.notDerived?.includes(p.id)}
             onEdit={(patch) => { void send({ op: "edit", id: p.id, ...patch }); }}
             onRemove={() => { void send({ op: "remove", id: p.id }); }} />
     ));

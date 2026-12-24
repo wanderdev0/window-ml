@@ -46,6 +46,9 @@ const OFFER_HELD = ["name", "description", "parameters", "summary", "capabilitie
 /** The tools this document offers (`ml.offerTools`), as the last offer that passed the check left them; a new document
  *  starts with none, a same-document navigation keeps them. Read by the worker once, at a person-started run's start. */
 let offeredTools: Record<string, unknown>[] = [];   // state: plumbing
+/** The id of the offer `offeredTools` holds, new for each accepted one, "" when there is none: the worker reads it with the
+ *  tools and sends it with each call, which goes to the page only while it is still this one. Never posted to the page. */
+let offerId = "";   // state: plumbing
 /** Set once the worker hides this page (`PRESENCE_HIDE`): what it held is dropped and a later offer is not answered. */
 let offersShut = false;   // state: plumbing
 
@@ -55,9 +58,11 @@ let offersShut = false;   // state: plumbing
  * @returns what the page's `ml.offerTools` resolves with, or the check's sentence
  */
 function holdOffer(tools: unknown): { result: { offered: number } } | { error: string } {
-    const why = offerToolsError(tools);
-    if (why) { offeredTools = []; return { error: why }; }
+    // A frame inside a page has no `ml.offerTools` and the worker never reads it; a request it posts by hand holds nothing.
+    const why = window.top !== window ? "only a tab's top document can offer tools" : offerToolsError(tools);
+    if (why) { offeredTools = []; offerId = ""; return { error: why }; }
     offeredTools = (tools as Record<string, unknown>[]).map((t) => Object.fromEntries(OFFER_HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]])));
+    offerId = offeredTools.length ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` : "";
     return { result: { offered: offeredTools.length } };
 }
 
@@ -151,13 +156,13 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
     if (message && message.type === "PRESENCE_ASK") { setAsk(true); sendResponse(true); return undefined; }
     // The worker says this page's origin is hidden now (unmarked, the setting turned off, or denied): a stub it loaded with
     // keeps its `window.ml`, but nothing it posts is relayed any more.
-    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); offersShut = true; offeredTools = []; sendResponse(true); return undefined; }
+    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); offersShut = true; offeredTools = []; offerId = ""; sendResponse(true); return undefined; }
     // The worker is about to put injected.js in (sw-presence.ts injectPageScripts): a port the page handed over before
     // is dropped, and the next one taken (page-channel.ts).
     if (message && message.type === "PAGE_PORT_ARM") { rearmForPage(); sendResponse(true); return undefined; }
     // The worker assembling a person-started run on this document (sw-run-start.ts): what the page offers, or nothing
     // while the gate is not open. The worker checks the answer again.
-    if (message && message.type === "PAGE_TOOLS_READ") { sendResponse({ tools: gateOpen() ? offeredTools : [] }); return undefined; }
+    if (message && message.type === "PAGE_TOOLS_READ") { sendResponse(gateOpen() && offerId ? { tools: offeredTools, offerId } : { tools: [] }); return undefined; }
     if (message && message.type === "PRESENCE_OPEN") { setVisible(); setGate(true); sendResponse(true); return undefined; }
     // A debug event from a background-hosted run is the SHELL's (sidebar/shell.ts receives ML_DEBUG_TO_PAGE itself). It
     // is not re-posted on the page window: this used to, and the page read every step of every run that reached the
@@ -227,9 +232,11 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
         return undefined;
     }
     if (!message || message.type !== "RUN_TOOL_IN_PAGE") return undefined;
-    const { runId, name, args, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, reads, answerShape, answerSelect, geometry, pageRead, crossOriginWord } = (message.payload || {}) as { crossOriginWord?: boolean; pageRead?: unknown; verifyInWorker?: boolean; runId: string; name: string; args: unknown; reads?: unknown[]; answerShape?: unknown[]; answerSelect?: unknown; geometry?: unknown; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean };
+    const { runId, name, args, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, reads, answerShape, answerSelect, geometry, pageRead, crossOriginWord, offered, offerId: calledOffer } = (message.payload || {}) as { offered?: boolean; offerId?: unknown; crossOriginWord?: boolean; pageRead?: unknown; verifyInWorker?: boolean; runId: string; name: string; args: unknown; reads?: unknown[]; answerShape?: unknown[]; answerSelect?: unknown; geometry?: unknown; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { x: number; y: number }; verifyViewport?: boolean; verifyText?: "strip" | "all"; verifyPipe?: string; verifyElement?: string; verifyFocus?: boolean; stream?: boolean; finish?: boolean };
     // Nothing of ours is in this page, so nothing will ever answer. Fail fast, and post nothing to it.
     if (!gateOpen()) { sendResponse({ result: SHUT_MSG }); return true; }
+    // A call to a tool the page offered: only while the offer the run read is the one held, else nothing is posted.
+    if (offered === true && (!offerId || calledOffer !== offerId)) { sendResponse({ result: "", offerStale: true }); return true; }
     const callId = Math.random().toString(36).slice(2);
     let done = false;
     const finish = (envelope: unknown, clearAll = true) => {
@@ -241,7 +248,8 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
     };
     const onResult = (event: ChannelMessage) => {
         if (!event.data || event.data.type !== "PAGE_TOOL_RESULT" || event.data.callId !== callId) return;
-        finish(event.data.envelope);
+        // An offered tool's answer is its text alone, whatever else the page put beside it.
+        finish(offered === true ? { result: String((event.data.envelope as { result?: unknown } | undefined)?.result ?? "") } : event.data.envelope);
     };
     // GRACE: if injected still hasn't proven it's alive (no PAGE_ADOPT_HELLO) by now, window.ml isn't coming up
     // on this page — a `sandbox` CSP LOADS the script but blocks EXECUTION (no error event), so this positive
@@ -260,7 +268,7 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
         finish({ result: `Error: the page didn't respond while running "${name}" (timed out). It may be mid-navigation. Re-check the page (look / pageInfo) and retry, or navigate to a different page.` }, false);
     }, TOOL_RELAY_TIMEOUT_MS);
     onPage(onResult);
-    toPage({ type: "PAGE_TOOL_RUN", callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, answerShape, answerSelect, geometry, pageRead, crossOriginWord: crossOriginWord === true });
+    toPage({ type: "PAGE_TOOL_RUN", callId, runId, name, args, reads, renderOnly, readonlyTry, precheck, verifyAt, verifyViewport, verifyText, verifyPipe, verifyElement, verifyFocus, verifyInWorker, stream, finish: finishTurn, answerShape, answerSelect, geometry, pageRead, crossOriginWord: crossOriginWord === true, ...(offered === true ? { offered: true } : {}) });
     return true;   // async sendResponse (the window round-trip completes later)
 }
 

@@ -344,7 +344,7 @@ The design:
     `mirroredWheel`, which re-hashes against the card's sha256, in the candidate and again in the live worker);
     `not-shipped` bypassed by case or normalisation (`shipped.has(filename)` is exact against a list generated from the
     directory the build copies, so a differing spelling is refused, the safe direction).
-    FIXED 2026-11-14 (python-packages): (i) every name a refusal quotes goes through `shownText` (`pkg-archive.ts` `q`,
+    FIXED 2026-11-14 (python-packages): (i) every name a refusal quotes goes through `shownText` (`zip-reader.ts` `q`,
     and, as defence in depth, the card's filename in `installApproved`'s sentences, which no file reaches at this head:
     a PyPI filename is printable ASCII and a lock row is skipped earlier); (ii) a name is importable when a module file or a directory
     provides it, so only a name a stub ALONE provides is skipped; (iii) refused in `installApproved` for the whole call

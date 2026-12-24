@@ -114,7 +114,7 @@ test("each node the lifter makes is written back so it lifts to itself", () => {
 
 test("a string constant is written in the dialect's own escapes, so every character comes back as it was", () => {
     // The dialect's string reads \n, \t, \r and \<c> as c, and nothing else (no \u): JSON's escapes would change the value.
-    const odd = ['a"b', "a\\b", "line\nbreak", "tab\there", "cr\rhere", "sep\u2028x", "ctl\u0001x", "nul\u0000x", "é\u2014\u2713", "'single'", "\\u0041", "${x}", "`tick`", ""];
+    const odd = ['a"b', "a\\b", "line\nbreak", "tab\there", "cr\rhere", "é\u2014\u2713", "'single'", "\\u0041", "${x}", "`tick`", ""];
     for (const v of odd) {
         const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "is", field: ["argv", 1], value: v }] };
         const src = renderPredicate(tree, "sh");
@@ -122,6 +122,25 @@ test("a string constant is written in the dialect's own escapes, so every charac
         const facts = { ...cells(tree, "sh")[0], argv: ["git", v] };
         assert.equal(evalPolicy(src, facts, "allow").decision, "allow", `${JSON.stringify(v)}: the realm reads the same string`);
         assert.notEqual(evalPolicy(src, { ...facts, argv: ["git", v + "x"] }, "allow").decision, "allow");
+    }
+});
+
+test("a constant holding a character that would be drawn as nothing, as a line or as another order is refused, in every place a constant is written", () => {
+    // The dialect has no \u escape, so such a character could only be written raw, where a person cannot see it.
+    const git = { op: "is", field: ["argv", 0], value: "git" };
+    const places = (v) => [
+        { op: "is", field: ["argv", 1], value: v },
+        { op: "oneOf", field: ["argv", 1], values: ["ok", v] },
+        { op: "startsWith", field: ["argv", 1], values: [v] },
+        { op: "startsWith", field: ["argv", 1], values: ["ok", v] },
+        { op: "under", field: ["cwd", "path"], value: "/" + v },
+        { op: "uses", name: v },
+        { op: "some", list: ["paths"], test: { op: "is", field: ["@", "path"], value: "/" + v } },
+    ];
+    const all = (t) => ({ op: "all", of: [git, t] });
+    for (const t of places("a-b")) assert.ok(renderPredicate(all(t), "sh").includes("a-b"), `control: ${JSON.stringify(t)} is written`);
+    for (const cp of [0x0000, 0x0001, 0x001b, 0x007f, 0x0085, 0x00ad, 0x200b, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0xfeff, 0xe0041]) {
+        for (const t of places(`a${String.fromCodePoint(cp)}b`)) assert.throws(() => renderPredicate(all(t), "sh"), /cannot be written/, `U+${cp.toString(16)} in ${t.op}`);
     }
 });
 

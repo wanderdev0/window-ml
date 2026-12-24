@@ -18,17 +18,24 @@ export interface ProposePolicyDeps {
     added(p: { consumer: string; effect: string; source: string }): string | undefined;
 }
 
+/** What the run offers that the tool's text names: `shell`, a run with ml.sh, also offers the "sh" consumer. */
+export interface ProposePolicyRun { shell?: boolean }
+
 /**
- * Build `propose_policy`.
+ * Build `propose_policy`. Without the shell its text is main's, byte for byte; with it, the "sh" consumer is named in
+ * the description, the rules' enum and `when`'s fields (#2512 slice 2).
  * @param define the tool factory
  * @param deps the worker's check and store; absent for the descriptor a run's assembly lists
+ * @param run what the run offers; the worker builds the tool the model reads and the one it runs from the same flag
  * @returns the tool, always gated
  */
-export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolicyDeps): MlTool {
+export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolicyDeps, run: ProposePolicyRun = {}): MlTool {
+    const sh = run.shell === true;
     return define({
         name: "propose_policy",
         summary: "Asks the person for a rule that answers matching fetch_url, click and type calls of this run without a card.",
-        description: "Ask the person to let matching fetch_url calls (consumer \"act\": clicks and types; \"setting\": change_setting) go without asking (allow), be refused (deny), or always be put to them (ask). " +
+        description: "Ask the person to let matching fetch_url calls (consumer \"act\": clicks and types; \"setting\": change_setting" +
+            (sh ? "; \"sh\": ml.sh calls, put to the person only when the rule lifts" : "") + ") go without asking (allow), be refused (deny), or always be put to them (ask). " +
             "They see your code and what it matches. Keep an allow narrow, e.g. one host. " +
             "Several rules go in `rules`; a deny beats an allow.",
         parameters: {
@@ -38,7 +45,9 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
                 when: {
                     type: "string",
                     description: "A read-only JS predicate over the call, e.g. (c) => c.host === \"docs.python.org\". " +
-                        "Fields: url, host, method, credentials, rendered, interactive (a navigate). Act: url, host, action, element.tag, element.href, element.name. Setting: key, from, to, class, widens. Use === only.",
+                        "Fields: url, host, method, credentials, rendered, interactive (a navigate). Act: url, host, action, element.tag, element.href, element.name. Setting: key, from, to, class, widens. " +
+                        "Use === only." +
+                        (sh ? " Sh: argv (name argv[0]), program.path, cwd, paths; also [\"a\",\"b\"].includes and .startsWith." : ""),
                 },
                 label: { type: "string", description: "One short sentence the person reads, e.g. \"Read docs.python.org\"." },
                 rules: {
@@ -47,7 +56,7 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
                     description: "Instead of effect, when and label.",
                     items: {
                         type: "object",
-                        properties: { consumer: { type: "string", enum: ["fetch", "act", "setting"] }, effect: { type: "string", enum: ["allow", "deny", "ask"] }, when: { type: "string" }, label: { type: "string" } },
+                        properties: { consumer: { type: "string", enum: sh ? ["fetch", "act", "setting", "sh"] : ["fetch", "act", "setting"] }, effect: { type: "string", enum: ["allow", "deny", "ask"] }, when: { type: "string" }, label: { type: "string" } },
                         required: ["effect", "when", "label"],
                     },
                 },
@@ -66,9 +75,9 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
             const kept = rows.map((q, i) => (stored[i] === q.label ? "" : ` (the run already held the rule "${stored[i]}", so "${q.label}" was not kept)`));
             if (rows.length > 1) return `Added for this run: ${rows.map((q, i) => `${q.effect} "${stored[i]}"${kept[i]}`).join("; ")}. A deny beats an allow.`;
             const q = rows[0];
-            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : "fetch_url calls";
-            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : "fetched";
-            return `Added for this run: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking.`}`;
+            const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : "fetch_url calls";
+            const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : "fetched";
+            return `Added for this run: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking${q.consumer === "sh" && q.effect === "allow" ? ", unless a stricter rule applies to the call" : ""}.`}`;
         },
     });
 }

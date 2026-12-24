@@ -5,8 +5,8 @@ switch-on wording of the system prompt and of the `exec`, `scroll` and `click` d
 Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
 (its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
-server tools as `ml.dynamicTools` (server tools from code built in step 1, behind `functionSurface`, which is off by
-default; the rest PLANNED, its section below).
+server tools as `ml.dynamicTools` (server tools from code built in step 1 and a page's offered tools in four PRs, both
+behind `functionSurface`, which is off by default; the rest PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
 `change_setting` and the person is always asked. A change never adds to the offer of a run already built: its top-level
@@ -262,7 +262,7 @@ none is written twice. For now values pass between the languages; one language d
   and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
   its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
 
-## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools; page tools decided 2026-12-19; the rest PLANNED)
+## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools; page tools decided 2026-12-19 and built; the rest PLANNED)
 
 **Direction (Shane, through the coordinator).** "I think that tools a page can register should go onto dynamicTools in
 the new mode", and, widened: "Everything legacy-tool-shaped goes to dynamictools with the same approval mechanism".
@@ -348,7 +348,7 @@ fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
    - **Reserved page key.** The bundle key for page tools is `"@page"` (accepted 2026-12-19): not an identifier, so it is reached by subscript only (`ml.dynamicTools["@page"]`), and not a server id. A server bundle listed under that id is dropped and never shadows it; `"@Page"` and `" @page"` do not alias it; `dir`, `help` and `vars` print the key exactly as code writes it. Each has a row.
    - An upgrade row: a session stored with remote tools offered, resumed with the switch on.
 
-### Page-offered tools under `"@page"` (decided by Shane, 2026-12-19; PLANNED, in four PRs)
+### Page-offered tools under `"@page"` (decided by Shane, 2026-12-19; built in four PRs, behind `functionSurface`)
 
 **The decision (Shane, through the coordinator).** A person-started run picks up an approved page's tools under
 `ml.dynamicTools["@page"]`. Scope exactly:
@@ -398,10 +398,69 @@ there was no set a person-started run could read. The new member `ml.offerTools(
 - **Where it is stored.** `pageTools: { origin, tools }`, the origin being the worker's own, is an additive optional
   field on the run and on its snapshot (`ml_bgrun_<runId>`). A run stored without it resumes with an empty `"@page"`
   set and sends no read (an upgrade row).
-- **PLANNED (PR D), strings to the coordinator first.** A listing read, and each `help("@page.<name>")`, shows at most
-  8,192 bytes of page-written text; an entry past the budget shows as its name and byte count. The listing is labelled
-  page-written data, with its origin. The person sees what was offered: a run line with the count and origin, and the
-  offered set in both exports.
+- **Reading what was offered.** `ml.dynamicTools("@page")` lists the set and `ml.dynamicTools("@page", "<name>")` gives
+  one tool's help, from what the run holds: nothing is sent to the page and no page-tool card is raised. In both forms
+  the first line labels it page-written data, with the origin. That line and the page-written text are together at most
+  8,192 UTF-8 bytes; an entry past the budget shows as its name and byte count, a tool that does not fit even so is only
+  counted, and a help text past the budget ends in the bytes left out. The closing count and the help's closing note are
+  outside the budget. The read-only dialect does not admit the call, so a script that lists asks like
+  any other `exec`; the dialect is unchanged. Any other bundle's listing answers `PAGE_LISTING_ONLY`.
+  A tool's name is data here too. Each tool shown is one line below the label, starting with its name: a plain
+  identifier of at most 64 characters as it is, any other name as a JSON string, because code can still call it as
+  `ml.dynamicTools["@page"]["<name>"]`. An offer with a name over 128 UTF-8 bytes is refused whole, so the listing never
+  cuts a name. In a quoted name JSON escapes the C0 controls and unpaired surrogates, and every other control, format,
+  line or paragraph separator, private-use or default-ignorable character shows as `⟨U+XXXX⟩`, so a name never starts a
+  line and never carries a direction control. The name counts against the budget as printed, quotes and escapes included.
+- **The prompt line.** A run that holds page tools and is offered `exec` or `python_exec` gets one more paragraph at the
+  end of its system prompt (`pagePromptLine`): the count, the origin, at most 32 names and how to list the rest. Names
+  only, and only those that are plain identifiers of at most 64 characters; the others are counted. It is composed at
+  each turn's start and never stored in the run's prompt, so a run that lost its tools starts its next turn without it.
+- **What the person sees.** The run's options show "Offered tools: <count> from <origin>", which opens to the set
+  (a closed entry shows its tool's name), and both exports carry the origin and the tools. The offer's id is in none of these.
+
+**A call (built by PR D, `src/sw/page-tool-route.ts`).** `ml.dynamicTools["@page"].<name>(args)` from `exec` in the
+isolated world or from `python_exec`. Never from the page's own `window.ml`, a page-started run, or with the switch off.
+In this order, each refusal one sentence of `PAGE_REFUSAL` (`src/sw/page-tool-text.ts`), a policy's or privacy mode's:
+
+1. The name is one the run holds; otherwise the call is refused and nothing is read.
+2. A detached cell or a task is refused before the tab is read. So is a call with no turn hosting the run.
+3. Where the tab is now, in this order: covered by privacy mode (refused, the tools stay); another origin; an origin no
+   longer approved. The last two drop the run's page tools for good, as does a tab with no readable top document.
+4. Arguments that cannot be shown exactly as they would be sent are refused.
+5. The person's `page` policies: deny refuses, allow goes on, anything else asks.
+6. After the ask, step 3 again: the person may have taken minutes.
+7. The send, pinned to the document step 6 read, of exactly the arguments the card showed. The content script looks the
+   name up in its offer only, and answers stale, running nothing, when the offer's id is not the one the run was given.
+8. The answer's text alone is read, cut to the top-level cap and scrubbed. An answer from a tab covered since the send
+   is refused. The run log gets `wire`/`page-tool`, and the ask its outcome. A cut answer is told in the step's
+   result, after the result's own cut:
+   `("@page.<name>" answered 14167 chars; this code received its start, cut to 12000.)`, and the text itself ends
+   `… [start only: cut from 14167 to 12000 chars]`; one line each for the first three and a count of the rest. A text
+   the tool threw reads `threw` for `answered`. Both figures are the worker's: the length of the text the page sent,
+   and the length of the masked text the code received, which is not a count of the page's own characters. There is
+   one cut, made on the raw text before the masking: `cutSnapshot` places it where the masked start fits the cap,
+   never inside a value and so never inside a marker (a value or marker that does not fit is left out whole). A marker
+   longer than its value leaves room for less of the page's text, and the figure is held to the cap; a marker shorter
+   than its value gives a figure below the cap, since nothing past the raw cut is pulled forward. The name is the
+   call's own. `exec`'s and `python_exec`'s own note counts the string the code returned. That shared note (`clipOut`,
+   `… [first N of M chars]`) gives a position in the string before the scrub that runs after it, so the kept text's
+   length after masking can differ from N.
+
+A tool that throws fails the call as `ml.dynamicTools: "@page.<name>": <message>`, the message cut and scrubbed the same way.
+
+**The offer's id.** The content script makes one per accepted offer. The worker holds it beside the set and sends it back
+with each call; the page's main world, the model, the log and the exports never get it. It tells two offers apart and is
+not a secret or a credential, so it is not from `crypto.randomUUID`, which a plain-http page does not have.
+
+**When the tools are dropped.** A new offer, a reload, another origin or a lost approval. A drop is for the run's life:
+the cause and origin are kept, and every later call or listing answers with that cause's sentence. A tool that navigates
+its own page still gets its answer read, and the drop is recorded right after it, so the next call is refused without
+asking. Only a tab's top document can offer: the content script refuses the request in a subframe.
+
+**A worker eviction.** The tools, the offer's id and a drop's cause are on the run's snapshot, and a drop is stored when
+it happens. A resumed run therefore keeps its tools while the same document still holds the same offer, and a dropped set
+stays dropped. A call in flight when the worker stops is lost with its cell and is not sent again; the page's handler
+may have run.
 
 **The ask (the coordinator's reading of scope 5).** Only the person's own policy lets a page-tool call through
 without a card. That is a new policy consumer, `page`, keyed on origin, tool name and a hash of what the model read
@@ -417,7 +476,7 @@ changed `summary` or `capabilities` does not ask again.
 call on the same page, with the ask added.
 
 **Order.** PR A: the member and the pull, unwired. PR B: the `page` consumer and its facts. PR C: the card. PR D: the
-routes, last, with the red-team rows live. Each PR's body says what is not yet wired.
+routes, last, with the red-team rows live.
 
 ## Relation to async calls
 

@@ -4,7 +4,7 @@
 //
 //   node scripts/check-state.mjs                  # every undeclared store, repo-wide (a report, exits 0)
 //   node scripts/check-state.mjs --new [ref]      # only what this branch ADDS (the ratchet the hook + CI run)
-//   node scripts/check-state.mjs --new [ref] --staged
+//   node scripts/check-state.mjs --new [ref] --staged [--also <ref>]
 //
 // WHY. A survey of the code (docs/dev/state.md) found state nobody had placed: grants that two runs on one tab clobber,
 // pointers that dangle after a worker eviction, five copies of the event stream with five caps. Each store was a
@@ -167,30 +167,50 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
 
     const base = opt("new") || "origin/main";
-    let diff;
-    try { diff = git(staged ? ["diff", "--cached", "--unified=0", base, "--", "src"] : ["diff", "--unified=0", `${base}...HEAD`, "--", "src"]); }
-    catch { console.log(`check-state: cannot diff against ${base}, skipping.`); process.exit(0); }
-    // Line numbers the change ADDS, per file, from the hunk headers.
-    const added = new Map();
-    let file = "", at = 0;
-    for (const l of diff.split("\n")) {
-        const f = /^\+\+\+ b\/(.+)$/.exec(l);
-        if (f) { file = f[1]; added.set(file, new Set()); continue; }
-        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
-        if (h) { at = +h[1]; continue; }
-        if (l.startsWith("+") && !l.startsWith("+++")) added.get(file)?.add(at++);
-    }
-    // Names already at module scope somewhere at the base: a moved store is not a new one.
-    const before = new Set();
-    try {
-        const ls = git(["ls-tree", "-r", "--name-only", base, "--", "src"]).split("\n").filter((r) => /\.tsx?$/.test(r) && !SKIP.test(r));
-        const changed = new Set(added.keys());
-        // Unchanged files are the same at the base, so only the changed ones need reading there.
-        for (const r of ls) {
-            const text = changed.has(r) ? git(["show", `${base}:${r}`]) : files.find((f) => f.rel === r)?.text;
-            if (text) for (const s of storesIn(text)) before.add(s.name);
+    const also = staged ? opt("also") : undefined;
+    const addedAgainst = (ref) => {
+        const diff = git(staged ? ["diff", "--cached", "--unified=0", ref, "--", "src"] : ["diff", "--unified=0", `${ref}...HEAD`, "--", "src"]);
+        // Line numbers the change ADDS, per file, from the hunk headers.
+        const added = new Map();
+        let file = "", at = 0;
+        for (const l of diff.split("\n")) {
+            const f = /^\+\+\+ b\/(.+)$/.exec(l);
+            if (f) { file = f[1]; added.set(file, new Set()); continue; }
+            const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+            if (h) { at = +h[1]; continue; }
+            if (l.startsWith("+") && !l.startsWith("+++")) added.get(file)?.add(at++);
         }
-    } catch { /* no base tree: every added store is new */ }
+        return added;
+    };
+    let firstAdded;
+    try { firstAdded = addedAgainst(base); }
+    catch { console.log(`check-state: cannot diff against ${base}, skipping.`); process.exit(0); }
+    let otherAdded = null;
+    let added = firstAdded;
+    if (also) {
+        try { otherAdded = addedAgainst(also); }
+        catch { console.log(`check-state: cannot diff against ${also}, skipping.`); process.exit(0); }
+        // A merge commit: a line counts as added only when it is added against BOTH parents, so what the merged-in
+        // side brought is not this commit's addition.
+        const kept = new Map();
+        for (const [rel, lines] of added) {
+            const both = new Set([...lines].filter((n) => otherAdded.get(rel)?.has(n)));
+            if (both.size) kept.set(rel, both);
+        }
+        added = kept;
+    }
+    // Names already at module scope somewhere at a base: a moved store is not a new one. Both parents count.
+    const before = new Set();
+    for (const [ref, changed] of [[base, firstAdded], ...(otherAdded ? [[also, otherAdded]] : [])]) {
+        try {
+            const ls = git(["ls-tree", "-r", "--name-only", ref, "--", "src"]).split("\n").filter((r) => /\.tsx?$/.test(r) && !SKIP.test(r));
+            // Unchanged files are the same at the base, so only the changed ones need reading there.
+            for (const r of ls) {
+                const text = changed.has(r) ? git(["show", `${ref}:${r}`]) : files.find((f) => f.rel === r)?.text;
+                if (text) for (const s of storesIn(text)) before.add(s.name);
+            }
+        } catch { /* no base tree: every added store is new */ }
+    }
     const hits = all.filter((h) => added.get(h.rel)?.has(h.line) && !before.has(h.name));
     if (hits.length) {
         for (const h of hits) console.log(`${h.rel}:${h.line}\t${h.name}\t${h.why}`);

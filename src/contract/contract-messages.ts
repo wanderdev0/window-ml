@@ -276,7 +276,12 @@ export interface StartRunPayload {
      *  once, at assembly, with the function surface on (page-tools-read.ts), the one place it is written; the five fields
      *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
      *  or a run stored before this field existed. */
-    pageTools?: { origin: string; tools: Record<string, unknown>[] };
+    pageTools?: import("../sw/page-tools-read").PageTools;
+    /** `pageTools` as the session shows it (registered values replaced, no offer id), written beside it at assembly and carried
+     *  by the start event. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). */
+    pageToolsShown?: import("./contract-debug").DebugPageTools;
+    /** Set in place of `pageTools` when the run lost them: why, and the origin that had offered them. Never cleared: a run takes one offer. */
+    pageToolsDropped?: { cause: import("../sw/page-tool-text").PageToolsDropCause; origin: string };
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after
@@ -387,6 +392,10 @@ export interface RunToolInPagePayload {
      *  the target). A non-null error means the action can only fail → the background SKIPS the human gate
      *  and returns it. The tool's run() never fires; the precheck must not mutate the DOM. */
     precheck?: boolean;
+    /** A call to a tool the page offered (`ml.offerTools`, slice D): the main world looks the name up in the last accepted offer ONLY, never in the run's toolset or a builtin. */
+    offered?: true;
+    /** With `offered`: the offer id the run read at its assembly. The content script forwards the call only while its own offer has this id, and never passes it to the main world. */
+    offerId?: string;
 }
 
 /** The result of a delegated tool call, crossing back from the page to the background. Only the
@@ -399,6 +408,8 @@ export interface PageToolEnvelope {
     /** the page holds no run by this id: it never re-adopted it, or the run ended there (delegate-send.ts reads it after a
      *  navigation's re-adopt did not come) */
     noRun?: true;
+    /** the content script's word on a call to an offered tool: the offer the run read is no longer the one held, and nothing was posted */
+    offerStale?: true;
     /** the turn's curated answer (the `answer` tool's set, finalized), sent only for a `finish` (sw-run-host.ts) */
     answer?: string;
     /** real nodes stay page-side; the background only learns how many */
@@ -413,7 +424,7 @@ export interface PageToolEnvelope {
     /** the page's answer to a worker tool's question about its own content (`pageRead`): a page table, the live
      *  document's HTML, or an error sentence. The page's word about the page, which the worker checks
      *  (worker-page-read.ts). */
-    pageRead?: { table?: { label: string; data: unknown }; html?: string; error?: string };
+    pageRead?: { table?: { label: string; data: unknown; truncated?: true }; html?: string; error?: string };
     /** a selector the worker's `answer` tool asked the page to resolve (`answerSelect`), without its nodes */
     answerSelection?: { count: number; preview?: string; media?: AnswerMedia[] };
     /** screenshot data-URL (inline vision — reserved for the parity work) */

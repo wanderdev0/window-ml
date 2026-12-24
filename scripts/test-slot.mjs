@@ -9,7 +9,7 @@
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
-//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>   wait for the slot in the FOREGROUND, then run it here
+//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
 // them, and the laptop swapped 27 GB; a suite that takes 40 s alone ran for ten minutes. A rule each lane had to
@@ -38,10 +38,16 @@
 // always-starts rule is for a run sized from free memory, not a declared count). A submit is refused (exit 2) when N
 // exceeds the machine's worker cap, or when nothing runs and N workers' memory exceeds the room: waiting would never
 // end on a small box, and granting fewer breaks all-or-nothing. It counts toward
-// the run and worker caps like any run, at most ONE runs at a time, and every queued test job is judged before any
-// batch job, whatever the submit order. Its footprints are its own (`priceFor` with kind batch, the unit price until it
-// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance, not enforced); a
-// run past BATCH_OVERRUN_MS is marked `overran` in its footprint so the chunk can be tuned.
+// the run and worker caps like any run, and at most ONE runs at a time. Every queued test job is judged before a batch
+// job, whatever the submit order, until that batch job has waited BATCH_AGE_MS (30 minutes): from then on it is judged
+// in submit order with the tests. A batch job passed over because it does not fit the memory budget stays queued and
+// the jobs behind it are still judged; it is retried on the next pass. Its footprints are its own (`priceFor` with
+// kind batch, the unit price until it has any), so it never sizes a test run. Submitters chunk it to about five
+// minutes or less (guidance). A batch job submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes)
+// by default, and a submit asking for more is refused (exit 2): split longer work into chunks, each its own batch job,
+// so other batch tickets interleave. Tickets queued before that version keep the cap they were queued under, so
+// nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
+// the chunk can be tuned.
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
@@ -88,6 +94,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
+import { attemptBoxJob, boxFailureLine } from "./test-slot-box.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -117,6 +124,11 @@ export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" ? 1 :
 export const BATCH_MAX_WORKERS = 6;
 /** A batch run longer than this is marked `overran` in its footprint, so the chunk size can be tuned. */
 export const BATCH_OVERRUN_MS = 15 * 60_000;
+/** The most a batch job may be asked for, and the default cap for a batch job submitted under BATCH_CAP_VERSION:
+ *  longer work is split into chunks, each its own batch job, so other batch tickets interleave. */
+export const BATCH_TIME_CAP_MS = 20 * 60_000;
+/** How long a batch job waits before it is judged in submit order with the tests instead of after every test job. */
+export const BATCH_AGE_MS = 30 * 60_000;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -159,7 +171,10 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 3;
+/** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
+ *  while one queued before it keeps the cap it was queued under. */
+export const BATCH_CAP_VERSION = 3;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -897,7 +912,8 @@ export function enforceCap(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill 
     const ran = now - new Date(j.grantedAt).getTime();
     if (!j.termAt && ran >= j.capMs) {
         if (stopGroup(j, { now, graceMs, kill }) === "SIGTERM" && j.log) {
-            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; submit with --max-time <minutes> if it needs longer\n`); } catch { /* no log */ }
+            const why = j.kind === "batch" ? "split the work into chunk jobs" : "submit with --max-time <minutes> if it needs longer";
+            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; ${why}\n`); } catch { /* no log */ }
         }
     } else if (j.termAt && !j.killAt && now - new Date(j.termAt).getTime() >= graceMs) {
         stopGroup(j, { now, graceMs, kill });
@@ -994,9 +1010,11 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     return reaped;
 }
 
-/** Start every queued job that is admissible (`admit`), test jobs first in queue order, then batch jobs: an attached one is GRANTED (its runner sees it
- *  and goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
- *  Records why the first job left waiting waits (`state.waiting`). Returns the started records. */
+/** Start every queued job that is admissible (`admit`): queued jobs in submit order, with any batch job that has waited
+ *  BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is GRANTED (its runner sees it and
+ *  goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
+ *  Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or ms) is the clock used to
+ *  judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
@@ -1008,8 +1026,10 @@ export function startNext(state, dir, deps = {}) {
     let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
     let batches = running.filter((j) => j.kind === "batch").length;
+    const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
+    const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
     const cooled = state.jobs.find((j) => diedBySignal(j));
-    for (const job of [...queued.filter((j) => j.kind !== "batch"), ...queued.filter((j) => j.kind === "batch")]) {
+    for (const job of [...queued.filter((j) => j.kind !== "batch" || aged(j)), ...queued.filter((j) => j.kind === "batch" && !aged(j))]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
@@ -1017,8 +1037,10 @@ export function startNext(state, dir, deps = {}) {
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
+        // queued for the next pass.
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
-        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
+        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
         if (job.mode === "attached") Object.assign(job, { pid: job.by.pid, started: job.by.started, startedKey: job.by.startedKey, ...(job.by.startedUtcKey ? { startedUtcKey: job.by.startedUtcKey } : {}), ...(job.by.pgid != null ? { pgid: job.by.pgid } : {}) });
@@ -1062,11 +1084,24 @@ export function batchRefusal(state, want, dir, deps = {}, shape = null, cls = un
     return `${want === 1 ? "1 worker takes" : `${want} workers take`} ${fmtBytes(priceAt(price, want))} and, with nothing else running, the memory room is ${fmtBytes(Math.max(0, room))} above the reserve; ${most ? `ask for at most ${most}` : "not even one fits now: try later"}`;
 }
 
+/** Why a batch job asking for `maxTimeMs` is refused at submit, or null: longer than BATCH_TIME_CAP_MS, whose work
+ *  must be split into separate chunk jobs. */
+export const batchTimeRefusal = (maxTimeMs) => maxTimeMs != null && maxTimeMs > BATCH_TIME_CAP_MS
+    ? `a batch job may run at most ${BATCH_TIME_CAP_MS / 60_000} minutes; split the work into chunks and submit each chunk as its own batch job`
+    : null;
+
+/** The cap a job gets at grant: what it asked for, else its kind's usual; a batch ticket submitted under
+ *  BATCH_CAP_VERSION is at most BATCH_TIME_CAP_MS (older queued tickets keep theirs, so nothing waiting is shortened). */
+const capForGrant = (job, dir, deps) => {
+    const asked = job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir);
+    return job.kind === "batch" && (job.sv ?? 0) >= BATCH_CAP_VERSION ? Math.min(asked, BATCH_TIME_CAP_MS) : asked;
+};
+
 /**
  * Put a job in the queue. A detached job with the same clone, command, head, working-tree hash and recorded environment
  * (`jobEnv`; and, for batch, the same declared workers) as one still QUEUED gets that one's ticket (`shared: true`): two
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
- * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
+ * `batchTimeRefusal` or `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
  * folder's `script-version` floor is refused the same way before the queue is read or written. `maxTimeMs` replaces the
  * job's default cap (`timeCapFor`).
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
@@ -1075,6 +1110,8 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
     const floor = readFloor(dir, deps.warn);
     if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
+    const timeRefused = kind === "batch" ? batchTimeRefusal(maxTimeMs) : null;
+    if (timeRefused) return { refused: timeRefused, reaped: [] };
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
     // things, and sharing answered the second with the first's result (the join line only said "the same tree and
     // command"). `jobEnv` is the subset a detached job is actually given, secrets excluded; sorted, so the hash does not
@@ -1282,7 +1319,7 @@ async function runSupervise() {
         const p = peak ? peak() : null;
         const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
-        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
@@ -1402,6 +1439,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const dash = rest.indexOf("--"), cmd = dash >= 0 ? rest.slice(dash + 1) : [];
     const opts = dash >= 0 ? rest.slice(0, dash) : rest;
     const kind = opts.includes("--kind") ? opts[opts.indexOf("--kind") + 1] : "unit";
+    const boxArg = opts.includes("--box") ? opts[opts.indexOf("--box") + 1] ?? "" : null;
+    const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
     const wArg = opts.includes("--workers") ? opts[opts.indexOf("--workers") + 1] ?? "" : null;
     const workers = wArg == null ? 1 : /^\d+$/.test(wArg) ? Number(wArg) : 0;
     const tArg = opts.includes("--max-time") ? opts[opts.indexOf("--max-time") + 1] ?? "" : null;
@@ -1412,11 +1451,46 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
+        if ((boxArg != null || commitArg != null) && op !== "run") {
+            console.error("test-slot.mjs: --box and --commit are for run only");
+            process.exit(2);
+        }
         if (op === "submit") {
             const { ticket, shared, refused } = submit({ cmd, kind, workers, maxTimeMs: maxTime });
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
-            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}`);
+            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : ""}`);
         } else {
+            if (boxArg != null || commitArg != null) {
+                if (boxArg == null || commitArg == null) {
+                    console.error("test-slot.mjs: refused: --box <build|unit> and --commit <full sha> must be given together");
+                    process.exit(2);
+                }
+                const ac = new AbortController();
+                let signalName = null;
+                const onSignal = (name) => { signalName ??= name; ac.abort(); };
+                const onInt = () => onSignal("SIGINT");
+                const onTerm = () => onSignal("SIGTERM");
+                process.once("SIGINT", onInt);
+                process.once("SIGTERM", onTerm);
+                let boxed;
+                try {
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd(), signal: ac.signal });
+                } finally {
+                    process.removeListener("SIGINT", onInt);
+                    process.removeListener("SIGTERM", onTerm);
+                }
+                if (boxed.cancelled || signalName) {
+                    console.error("test-slot.mjs: box job cancelled");
+                    process.exit(signalName === "SIGTERM" ? 143 : 130);
+                }
+                if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
+                if (boxed.ok) {
+                    console.log(boxed.summary);
+                    console.error(`raw log: ${boxed.rawLogPath}`);
+                    process.exit(boxed.exit);
+                }
+                console.error(boxFailureLine(boxed.reason));
+            }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
             if (r.supervised) process.exit(r.code);
             const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(r.jobs ? { TEST_SLOT_JOBS: String(r.jobs) } : {}) } });
@@ -1435,5 +1509,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
 }
