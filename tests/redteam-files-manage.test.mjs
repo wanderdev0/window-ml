@@ -215,13 +215,15 @@ test("RED TEAM (files manage R2): no page, content-script, tab or link can reach
     }
     const addr = (a) => (parseAddress(a) || parseViewAddress(a) ? "tip" : null);
     const html = markdown("[delete](window-ml:files.delete)\n\n[rename](/other/agent/a.txt)\n\n[go](#/files.delete)\n\n<button data-addr=\"files.delete\">x</button>", { addr, msg: () => true });
-    assert.doesNotMatch(html, /<button/, "a link or markup became a button");
+    assert.doesNotMatch(html, /<span\b[^>]*\bmd-(?:addr|msg|file)\b|<button/, "a link or markup became a link or button");
     assert.doesNotMatch(html, /<[^>]*\sdata-addr\s*=/, "an address attribute was drawn");
     assert.doesNotMatch(html, /<a /, "a link became an anchor");
     assert.ok(html.includes("files.delete"));
     assert.ok(html.includes("&lt;button"));
     // Positive control: a real window-ml view link does draw a button in this harness.
-    assert.match(markdown("[open](window-ml:tasks)", { addr }), /<button type="button" class="md-link md-addr tt" data-addr="tasks"/);
+    const open = markdown("[open](window-ml:tasks)", { addr });
+    assert.match(open, /<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="tasks"/);
+    assert.doesNotMatch(open, /<button\b/);
     // Menu text and the row menu only send policy.files (hide) or open a confirm (show/remove), never a file command.
     const entry = (over = {}) => ({ name: "a.txt", kind: "file", size: 1, mtimeMs: 1, hidden: false, readonly: false, ...over });
     const sent = [];
@@ -327,7 +329,7 @@ test("RED TEAM (files manage R3): a file named like a command, a transcript line
     assert.deepEqual(w.optsSeen, []);
     const line = "[delete](window-ml:files.delete) [rename](/other/agent/files.rename) <button data-addr=\"files.delete\">go</button>";
     const html = markdown(line, { addr: (a) => (parseAddress(a) || parseViewAddress(a) ? "tip" : null), msg: () => true });
-    assert.doesNotMatch(html, /<button/);
+    assert.doesNotMatch(html, /<span\b[^>]*\bmd-(?:addr|msg|file)\b|<button/);
     assert.doesNotMatch(html, /<[^>]*\sdata-addr\s*=/);
     assert.doesNotMatch(html, /<a /);
     assert.ok(html.includes("files.delete") && html.includes("files.rename"));
