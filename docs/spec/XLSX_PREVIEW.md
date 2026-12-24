@@ -29,8 +29,8 @@ A workbook is a zip of XML parts. The candidates, measured 2026-12-24:
 | Where it comes from | the vendor's CDN; the npm copy is 0.18.5 | this repo |
 
 The second row decides it: the library's row limit cuts what it returns and not what it unpacks. The repo already
-reads an untrusted zip under bounds (`src/python/pkg-archive.ts`: end record, central directory, local header, a
-byte-counted inflate). Its zip half moves to a module both callers import, with the wheel's behaviour and its tests
+reads an untrusted zip under bounds (`src/zip-reader.ts`: end record, central directory, local header, a
+byte-counted inflate), which the wheel check uses. That is the module both callers import, the wheel's behaviour
 unchanged; the sheet needs one addition, an inflate that hands over pieces. It is the one JavaScript reader of a
 workbook in the repo: any later use takes this module.
 
@@ -69,7 +69,7 @@ step 3 is the mask that covers a workbook. Two cases remain where the replacemen
 
 Inflating does not notice such a change. Measured 2026-12-24 on one generated sheet (1.0 MB, 232 KB compressed), 4
 bytes overwritten with `*` at a random place, 400 times: 18 gave an inflate error, 373 a wrong length, and 9 the right
-length with wrong content. The size check `pkg-archive.ts` makes would pass those 9, and the person would read wrong
+length with wrong content. The size check `zip-reader.ts` makes would pass those 9, and the person would read wrong
 figures.
 
 So the reader checks the CRC-32 the directory declares for every part it reads, to the part's last byte, before
@@ -232,7 +232,7 @@ Written by a red-team session and not by the builder, before the build lands:
 
 ## Slices
 
-1. The zip half of `pkg-archive.ts` moved to a shared module. No behaviour change.
+1. BUILT: the zip half of `pkg-archive.ts` moved to a shared module, `src/zip-reader.ts`. No behaviour change.
 2. The reader, its worker, the command's two fields and the overlay's table, for a file in `/files/`. One change: any
    part alone would be code only tests reach. It does not start until the owner confirms the preview is wanted now.
    The fields are new wire members, so the red-team rows are on the branch before it merges. Also before it merges,

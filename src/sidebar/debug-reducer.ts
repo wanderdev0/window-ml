@@ -239,6 +239,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
             prev.taskDisplay = prev.taskDisplay ?? ev.display;
             prev.maxSteps = ev.maxSteps ?? prev.maxSteps;
             prev.agentConfig = ev.config ?? prev.agentConfig;
+            if (ev.pageTools) prev.pageTools = { origin: ev.pageTools.origin, tools: ev.pageTools.tools };
             if (ev.resumed) prev.resumed = true;
             prev.lastTs = Math.max(prev.lastTs, ev.ts);
             drainOrphans(key, runtime);
@@ -247,6 +248,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         sessionMap.set(key, {
             hash: key, ...(runtime ? { runtime } : {}), model: ev.model, tag: "session", kind: "agent",
             createdTs: ev.ts, lastTs: ev.ts, status: "pending", turns: [], steps: [], task: ev.task, taskImages: ev.images, ...(ev.display ? { taskDisplay: ev.display } : {}), pageUrl: ev.pageUrl, pageTitle: ev.pageTitle, maxSteps: ev.maxSteps, agentConfig: ev.config, resumed: ev.resumed,
+            ...(ev.pageTools ? { pageTools: { origin: ev.pageTools.origin, tools: ev.pageTools.tools } } : {}),
             config: { system: null, model: ev.model, think: null, schema: false, toolIds: null, maxTokens: null, save: false },
         });
         drainOrphans(key, runtime);   // apply any step/result that raced ahead of this start (cross-page replay)
