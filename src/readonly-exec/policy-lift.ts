@@ -242,31 +242,36 @@ function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
     }
 }
 
+/** An order operator as it reads with its two sides exchanged. */
+const MIRRORED: Readonly<Record<string, string>> = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" };
+
 /** `a === b`, `a !== b`, and the few comparisons of a length that are a count. */
 function compare(n: Node, s: Scope, root: FieldType): PolicyTree {
     let l = ref(n.left, s, root), r = ref(n.right, s, root);
-    if (l.r === "lit" || l.r === "lits") [l, r] = [r, l];
+    let op: string = n.op;
+    // A constant on the left moves to the right, and the operator with it.
+    if (l.r === "lit" || l.r === "lits") { [l, r] = [r, l]; op = MIRRORED[op] ?? op; }
     const neg = (t: PolicyTree): PolicyTree => ({ op: "not", of: t });
     if (l.r === "length" && r.r === "lit" && typeof r.value === "number" && Number.isInteger(r.value) && r.value >= 0) {
         const k = r.value;
         // Only the comparisons with zero are a set question; argv's count is an atom of its own.
-        if (l.type.t === "argv" && (n.op === "===" || n.op === "!==")) { const t: PolicyTree = { op: "argCount", values: [k] }; return n.op === "===" ? t : neg(t); }
+        if (l.type.t === "argv" && (op === "===" || op === "!==")) { const t: PolicyTree = { op: "argCount", values: [k] }; return op === "===" ? t : neg(t); }
         const nonEmpty: PolicyTree = { op: "some", list: l.path, test: { op: "all", of: [] } };
-        if (k === 0 && n.op === "===") return neg(nonEmpty);
-        if (k === 0 && (n.op === "!==" || n.op === ">")) return nonEmpty;
+        if (k === 0 && op === "===") return neg(nonEmpty);
+        if (k === 0 && (op === "!==" || op === ">")) return nonEmpty;
         return no("a length compared with a number (arithmetic over lengths)");
     }
-    if (n.op !== "===" && n.op !== "!==") return no(`the comparison ${n.op} (order)`);
+    if (op !== "===" && op !== "!==") return no(`the comparison ${op} (order)`);
     if (l.r !== "field" || r.r !== "lit") return no("a comparison that is not a fact with a constant");
     if (l.argvIndex !== undefined && r.value === undefined) {
         // argv[k] is undefined exactly when there are at most k arguments.
         const t: PolicyTree = { op: "argCount", values: Array.from({ length: l.argvIndex + 1 }, (_, i) => i) };
-        return n.op === "===" ? t : neg(t);
+        return op === "===" ? t : neg(t);
     }
     if (!scalarField(l)) return no("a comparison of a fact that is not a single value");
     if (!isScalar(r.value) || !fits(l.type, r.value)) return no(`${JSON.stringify(r.value)} is not a value of ${l.path.join(".")}`);
     const t: PolicyTree = { op: "is", field: l.path, value: r.value };
-    return n.op === "===" ? t : neg(t);
+    return op === "===" ? t : neg(t);
 }
 
 /** What to write instead of `.includes(…)` on a list fact, as a form the fragment has for that list's elements: argv has
