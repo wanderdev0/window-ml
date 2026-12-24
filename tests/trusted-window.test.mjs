@@ -4,9 +4,10 @@
 // worker while a run types. What the real UI sends in a browser is tests/e2e/trusted-window.spec.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import { openInput, inputMadeDecision as whyDecision, inputMadeCommand as whyCommand, inputMarkBack, inputMarkBackOn, holdSessionsPort, dropTabInput } from "../src/sw/trusted-window.ts";
-import { INPUT_MADE, inputUnconfirmed, READS, COMMAND_READS, isRead, madeByEvent, readMade } from "../src/trusted-window-rules.ts";
+import { INPUT_MADE, inputUnconfirmed, inputUnknown, READS, COMMAND_READS, isRead, madeByEvent, readMade } from "../src/trusted-window-rules.ts";
 import { activeRuns } from "../src/sw/sw-runs.ts";
 import { runLog } from "../src/sw/sw-run-log.ts";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
@@ -226,12 +227,39 @@ test("many stretches of keys, each ending in Enter at a focused card: none of it
 
 // --- what a refused person is told, and what the run's log keeps ---
 
+const UNKNOWN = "Not taken: the extension cannot tell whether this came from you or the agent. Use the chat page instead.";
+const UNKNOWN_START = "Not taken: the extension cannot tell whether this came from you or the agent. Open this page in a new tab and start the run there.";
+
+test("the sentences, whole", () => {
+    assert.equal(INPUT_MADE, "Not taken: the agent was typing or clicking in this tab. Try again.");
+    assert.equal(inputUnconfirmed("key"), "Not taken: this tab has not confirmed that the agent has finished typing. Use the mouse, or reload the tab.");
+    assert.equal(inputUnconfirmed("pointer"), "Not taken: this tab has not confirmed that the agent has finished clicking. Use the keyboard, or reload the tab.");
+    assert.equal(inputUnknown(), UNKNOWN);
+    for (const type of ["SET_APPROVAL", "USER_RUN_ACTION", "MAY_DECIDE", "USER_START_RUN"]) assert.equal(inputUnknown(type), UNKNOWN);
+    assert.equal(inputUnknown("SET_START_APPROVAL"), UNKNOWN_START);
+});
+
+test("a decision that does not say what made it is refused for as long as the tab's input is remembered, a reload included, and is taken from outside the tab", async () => {
+    for (const kind of ["key", "pointer"]) {
+        const t = tab(), close = openInput(t.tabId, kind), refusedNow = (when) => { for (const made of [undefined, null, {}, { by: kind }]) { assert.equal(words(t, made), UNKNOWN, `${kind}, ${when}`); assert.equal(whyDecision({ type: "SET_START_APPROVAL", payload: {}, made }, t.content), UNKNOWN_START, `${kind}, ${when}, a start card`); } };
+        refusedNow("sending"); close(); await t.settled(); refusedNow("a mark is out");
+        t.backDocument(); t.backShell(); t.backPort(); refusedNow("the mark is back");
+        assert.equal(words(t, { by: kind, at: now() + DAY }), undefined, "control: one that says so is taken by then");
+        t.state.documents = ["doc-new"]; t.closePort(); refusedNow("the tab was reloaded");
+        const { tab: _tab, ...panel } = t.card;
+        assert.equal(whyDecision(approve(null), panel), undefined, "the side panel is in no tab");
+        assert.equal(whyDecision(approve(null), { ...t.card, tab: { id: t.tabId + 7000 } }), undefined, "the chat page is a tab of its own");
+        dropTabInput(t.tabId);
+        assert.equal(words(t, null), undefined, "control: with nothing remembered it is taken");
+    }
+});
+
 const words = (t, made) => whyDecision(approve(made), t.card);
 
 test("while input is sent, and for an event inside it, the person is told the agent was typing or clicking", async () => {
     for (const kind of ["key", "pointer"]) {
         const t = tab(), from = now(), close = openInput(t.tabId, kind);
-        for (const made of [{ by: kind, at: now() }, { by: kind, at: now() + DAY }, null]) assert.equal(words(t, made), INPUT_MADE);
+        for (const made of [{ by: kind, at: now() }, { by: kind, at: now() + DAY }]) assert.equal(words(t, made), INPUT_MADE);
         close(); await t.settled();
         assert.equal(words(t, { by: kind, at: from }), INPUT_MADE, "the mark is out, and the event was inside the stretch");
         t.backDocument(); t.backShell(); t.backPort();
@@ -244,7 +272,6 @@ test("once nothing is sent and only a mark is out, the person is told that the t
         const t = tab(); openInput(t.tabId, kind)(); await t.settled();
         const said = words(t, { by: kind, at: now() + DAY });
         assert.equal(said, inputUnconfirmed(kind)); assert.match(said, device); assert.match(said, /reload the tab/);
-        assert.equal(words(t, null), inputUnconfirmed(kind), "a decision that does not say what made it");
         assert.equal(whyCommand({ cmd: "approval.decide", made: { by: kind, at: now() + DAY } }, t.card), inputUnconfirmed(kind));
         assert.equal(words(t, { by: other, at: now() + DAY }), undefined, "the other kind of input is taken");
         // The tab is reloaded: its documents and port are new, and the new shell holds no port until its card is mounted.
@@ -398,4 +425,126 @@ test("a Stop by the mouse ends the run that is typing, and one by a key does not
 test("while a run clicks, an answer made by the pointer is refused at the door, and one by a key passes it", T, async () => {
     const { answers } = await typing(async (bg) => { const out = []; for (const by of ["pointer", "key"]) out.push(await bg.send({ type: "MAY_DECIDE", made: { by, at: Date.now() } }, card)); return out; }, { name: "click", args: { selector: "#cv" } });
     assert.deepEqual(answers, [{ error: INPUT_MADE, refused: INPUT_MADE }, { data: true }]);
+});
+
+// --- the ways out a refused person is told, while the tab still refuses ---
+
+const CHAT = { url: "chrome-extension://test/chat.html", tab: { id: 900, url: "chrome-extension://test/chat.html" }, frameId: 0 };
+const until = async (fn) => { for (let i = 0; i < 1500 && !fn(); i++) await new Promise((r) => setTimeout(r, 2)); return fn(); };
+const TYPE = { name: "type", args: { selector: "@focus", text: "ab" } };
+
+/** A person's run that typed into its tab and settled, so the worker remembers that tab's input. `more` goes to the harness. */
+async function typed(more = {}) {
+    const r = await wireRun(async () => {}, {
+        calls: [TYPE], configExtra: { autoApproveReadonly: false }, keep: true,
+        onDebuggerCommand: async (method) => ({
+            "Page.getFrameTree": { frameTree: { frame: { id: "F1" } } }, "Page.createIsolatedWorld": { executionContextId: 77 },
+            "Runtime.evaluate": { result: { objectId: "document" } }, "Runtime.callFunctionOn": { result: { objectId: "el" } },
+            "DOM.describeNode": { node: { nodeName: "TEXTAREA", backendNodeId: 1 } } })[method] ?? {},
+        pageAnswer: async (m) => (m.payload.finish || m.payload.precheck || m.payload.readonlyTry || m.payload.renderOnly ? { result: "" } : { result: "", cdpType: { text: "ab" } }),
+        ...more,
+    });
+    assert.ok(r.bg.debuggerCalls.some((c) => JSON.stringify(c).includes("Input.dispatchKeyEvent")), "control: keys were sent");
+    return r;
+}
+/** The tab's own UI asks the worker with no known origin: what it is told, or true when it is taken. */
+const ask = async (bg, sender = card) => { const a = plain(await bg.send({ type: "MAY_DECIDE", made: null }, sender)); return a.error ?? a.data; };
+/** Send a command on the sessions port as `sender`, and return the worker's result. */
+async function command(bg, sender, cmd) {
+    const port = bg.connect("ml-sessions", sender);
+    port.send({ type: "cmd", id: 1, command: cmd, made: null });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 1)), "the command was answered");
+    return plain(port.messages.find((m) => m.type === "result" && m.id === 1).result);
+}
+
+test("an approval card the tab refuses is answered from the chat page", T, async () => {
+    let bg, held, said, taken;
+    const r = await typed({
+        calls: [TYPE, TYPE], beforeModel: async (_n, b) => { bg = b; },
+        // The first call's card is answered by the harness, the second's here.
+        holdGates: (e) => { if (held === undefined) { held = null; return false; } if (held === null && e.seq !== undefined && bg.debuggerCalls.length) held = e; return !!held; },
+        onEvent: (e) => { if (held && !said && e.awaitingApproval && e.seq === held.seq) { said = true; setTimeout(async () => {
+            const answer = { type: "SET_APPROVAL", payload: { runId: held.id, seq: held.seq, decision: true }, made: null };
+            taken = { card: plain(await bg.send(answer, card)), port: await command(bg, card, { type: "approval.answer", session: { runtime: "local", hash: held.id }, seq: held.seq, decision: "approve" }) };
+            taken.still = await ask(bg);
+            taken.chat = await command(bg, CHAT, { type: "approval.answer", session: { runtime: "local", hash: held.id }, seq: held.seq, decision: "approve" });
+        }, 0); } },
+    });
+    assert.ok(held, "control: the second call waited for its card");
+    assert.ok(await until(() => taken?.chat), "control: it was answered");
+    assert.deepEqual(taken.card, { error: UNKNOWN, refused: UNKNOWN });
+    assert.deepEqual(taken.port, { ok: false, error: { code: "conflict", message: UNKNOWN } });
+    assert.equal(taken.still, UNKNOWN, "the tab still refuses when the chat page answers");
+    assert.equal(taken.chat.ok, true, JSON.stringify(taken.chat));
+    assert.ok(r.toolResults.length === 2 && !/denied|rejected/i.test(r.toolResults[1]), r.toolResults[1]);
+});
+
+test("a message the tab's box refuses is taken from the chat page", T, async () => {
+    const { bg, asked, hash } = await typed();
+    const send = { type: "session.send", session: { runtime: "local", hash }, text: "and then this" }, before = asked.length;
+    const got = () => asked.slice(before).some((ms) => JSON.stringify(ms).includes("and then this"));
+    assert.deepEqual(await command(bg, card, send), { ok: false, error: { code: "conflict", message: UNKNOWN } });
+    assert.equal(plain(await bg.send({ type: "USER_RUN_ACTION", payload: { runId: hash, action: "message", text: "and then this" }, made: null }, card)).error, UNKNOWN);
+    assert.equal(await ask(bg), UNKNOWN);
+    assert.equal(got(), false);
+    const chat = await command(bg, CHAT, send);
+    assert.equal(chat.ok, true, JSON.stringify(chat));
+    assert.ok(await until(got), "the model was sent it");
+});
+
+test("a setting the tab refuses is taken from the chat page, which draws the same settings", T, async () => {
+    const { bg } = await typed(), edit = { type: "SITE_ACCESS", payload: { edit: { op: "allow", origin: "https://a.test", scope: "always" } }, made: null };
+    const has = () => JSON.stringify(bg.localStore).includes("https://a.test");
+    assert.deepEqual(plain(await bg.send(edit, card)), { error: UNKNOWN, refused: UNKNOWN });
+    assert.equal(has(), false);
+    assert.equal(await ask(bg, CHAT), true, "a setting the page writes itself is asked for first");
+    assert.equal(plain(await bg.send(edit, CHAT)).error, undefined);
+    assert.ok(await until(has), "it is stored");
+    const read = (f) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(read("../src/chat-ext.tsx"), /import \{[^}]*\bSettings\b[^}]*\} from "\.\/sidebar\/settings\/settings"/);
+    assert.match(read("../src/sidebar/settings/settings.tsx"), /export function Settings\(\{ layout = "tabs" \}: \{ layout\?: SettingsLayout \} = \{\}\)/, "its layout is all a surface can choose");
+});
+
+test("a start card the tab refuses: the same page in a new tab holds no remembered input, and its card is taken", T, async () => {
+    const asks = [], page = (id) => ({ tab: { id, url: SITE.url }, frameId: 0, url: SITE.url, origin: new URL(SITE.url).origin });
+    const origin = new URL(SITE.url).origin;
+    const { bg } = await typed({ onEvent: (e) => { if (e.kind === "agent-start-ask") asks.push(plain(e.ask)); }, local: { ml_site_schema: 2, ml_site_always: [origin], ml_site_agents: { [origin]: "ask" } } });
+    const start = async (id, runId) => {
+        const n = asks.length;
+        void bg.send({ type: "START_RUN", payload: { runId, task: "t", systemPrompt: "S", tools: [], model: "default-model", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, page(id));
+        assert.ok(await until(() => asks.length > n), `control: tab ${id} shows its start card`);
+        return { type: "SET_START_APPROVAL", payload: { requestId: asks.at(-1).requestId, decision: "deny" }, made: null };
+    };
+    const old = await start(SITE.id, "r-old");
+    assert.deepEqual(plain(await bg.send(old, page(SITE.id))), { error: UNKNOWN_START, refused: UNKNOWN_START });
+    const fresh = await start(SITE.id + 50, "r-new");
+    assert.equal(await ask(bg, { ...card, tab: { id: SITE.id + 50, url: SITE.url } }), true, "nothing is remembered of the new tab");
+    const a = plain(await bg.send(fresh, page(SITE.id + 50)));
+    assert.equal(a.error, undefined);
+    assert.equal(a.data, true, "the ask was resolved");
+    assert.equal(await ask(bg), UNKNOWN, "and the old tab still refuses");
+});
+
+test("the worker forgets a tab's input when the tab is closed, when the browser gives it a new id, and when the worker itself stops", T, async () => {
+    const closed = await typed();
+    assert.equal(await ask(closed.bg), UNKNOWN);
+    closed.bg.closeTab(SITE.id);
+    assert.equal(await ask(closed.bg), true, "closed");
+    const swapped = await typed({ openTabs: [{ ...SITE }] }), at = (id) => ({ ...card, tab: { id, url: SITE.url } });
+    assert.equal(await ask(swapped.bg), UNKNOWN);
+    swapped.bg.replaceTab(SITE.id, 77);
+    assert.equal(await ask(swapped.bg, at(77)), true, "the new id has no record");
+    assert.equal(await ask(swapped.bg, at(SITE.id)), true, "and the old one's is gone");
+    const { loadBackground } = createRequire(import.meta.url)("./helpers");
+    assert.equal(await ask(loadBackground({})), true, "a worker started again remembers none");
+});
+
+test("a completion in the bench's editor is refused in a tab with remembered input, and goes on from the chat page", T, async () => {
+    const { bg, pyRuns } = await typed(), before = pyRuns.length;
+    const complete = { type: "PYTHON_EXEC", payload: { code: "a.", hardened: true, complete: { line: 1, column: 2 } }, made: null };
+    assert.equal(isRead(complete), false);
+    assert.equal(plain(await bg.send(complete, card)).error, UNKNOWN);
+    assert.equal(pyRuns.length, before, "the sandbox was not asked");
+    assert.equal(plain(await bg.send(complete, CHAT)).error, undefined);
+    assert.equal(pyRuns.length, before + 1, "control: from the chat page it was");
 });

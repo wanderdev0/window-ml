@@ -155,3 +155,70 @@ test("EMBED costs tokens only: it stores nothing and reaches no tool, whatever e
     for (const { body } of r.bodies) assert.equal(body?.tool_ids, undefined);
     quiet(r);
 });
+
+// --- what made a decision is read while its event is handled ---
+
+/** The helpers that read the event being handled, with the arguments they take before the one that names it: called with no more, they read it now. */
+const READ_NOW = { made: 0, mayDecide: 0, whyNotDecide: 0, sendDecision: 1, withMade: 1 };
+const LATER = /\.(then|catch|finally|addListener)$|sendMessage$|^(setTimeout|setInterval|queueMicrotask|requestAnimationFrame|useEffect|useLayoutEffect|effect|Promise)$/;
+
+/** Each such call of a source, and whether it can run after its event is over: behind an await, or in a callback that runs later. */
+function readsOfTheEvent(name, text) {
+    const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS), found = [];
+    walk(file, (call) => {
+        if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || !Object.hasOwn(READ_NOW, call.expression.text) || call.arguments.length > READ_NOW[call.expression.text]) return;
+        let late = false;
+        for (let fn = call.parent; fn; fn = fn.parent) {
+            if (!ts.isFunctionLike(fn)) continue;
+            const awaited = (n) => { if (ts.isFunctionLike(n)) return; if (ts.isAwaitExpression(n) && n.end <= call.getStart()) late = true; ts.forEachChild(n, awaited); };
+            if (fn.body) ts.forEachChild(fn.body, awaited);
+            if (ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn) && LATER.test(fn.parent.expression.getText())) late = true;
+        }
+        found.push({ at: `${name}:${file.getLineAndCharacterOfPosition(call.getStart()).line + 1}`, late });
+    });
+    return found;
+}
+
+test("every place our UI reads what made a decision reads it while the event is handled, never after an await or in a later callback", () => {
+    const dir = path.join(SRC, "sidebar"), all = [];
+    for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/gen\.ts$|^made\.ts$/.test(f))) all.push(...readsOfTheEvent(f, fs.readFileSync(path.join(dir, f), "utf8")));
+    assert.ok(all.length >= 60, `the walk sees the calls: ${all.length}`);
+    assert.deepEqual(all.filter((c) => c.late).map((c) => c.at), []);
+    for (const [src, late] of [["async function f() { await g(); void sendDecision({}); }", true], ["g().then(() => withMade({}))", true], ["setTimeout(() => { if (x) mayDecide(); })", true], ["useEffect(() => { made(); })", true],
+        ["async function f() { const by = made(); await g(); void sendDecision({}, by); }", false], ["async function f() { if (!(await mayDecide())) return; }", false], ["const f = () => withMade({})", false]])
+        assert.deepEqual(readsOfTheEvent("x.ts", src).map((c) => c.late), [late], `control: ${src}`);
+});
+
+// --- what our UI writes to its own databases, folder and keys, it asks the worker about first ---
+
+/** What the UI's files take from the modules that hold the keys and the archive folder: what only reads, and what writes. A name in neither is refused by the row. */
+const STORE_READS = new Set(["loadFolder", "loadFolderPin", "canPickFolder", "monthKeyCounts", "readMonthHead", "regrantCount", "writableFolder", "idbKeyringStore", "keyringState", "loadKeyring", "backupSlotFile"]);
+const STORE_WRITES = new Set(["saveFolder", "saveFolderPin", "pickFolder", "regrantFolder", "adoptKeyring", "changePassphrase", "forgetRetiredKey", "setupKeyring", "copyIntoBackupSlot", "removeBackupSlot"]);
+/** The writes that ask nothing where they stand, each with why. */
+const UNASKED = {
+    "settings/archive-section.tsx: saveFolderPin(toPin)": "a refresh sets it from what the folder holds, for no one's input",
+    "settings/archive-section.tsx: saveFolderPin(k.keyId)": "after the worker took the form, which carries what made it",
+    "settings/backup-section.tsx: saveFolderPin(keyId)": "pinAdoptedBackupKey: its one caller asks first",
+    "settings/backup-section.tsx: setupKeyring(mem, pass)": "a key in memory; `keyring.create` stores it",
+    "settings/backup-section.tsx: removeBackupSlot(\"out\")": "the scratch copy of a file already handed over",
+    "settings/backup-section.tsx: removeBackupSlot(\"in\")": "the scratch copy of a file picked to restore",
+    "settings/backup-section.tsx: copyIntoBackupSlot(\"in\", file)": "a scratch copy; restoring it is the worker's to take",
+};
+
+test("a key or folder our UI writes itself is written only after the same handler asked the worker", () => {
+    const dir = path.join(SRC, "sidebar"), open = [], unknown = []; let asked = 0;
+    for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/gen\.ts$/.test(f))) {
+        const text = fs.readFileSync(path.join(dir, f), "utf8"), file = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+        for (const s of file.statements) if (ts.isImportDeclaration(s) && /\/(archive-folder|backup-keyring|backup-opfs)$/.test(s.moduleSpecifier.text) && !s.importClause?.isTypeOnly)
+            for (const e of s.importClause?.namedBindings?.elements ?? []) if (!e.isTypeOnly && !STORE_READS.has(e.name.text) && !STORE_WRITES.has(e.name.text)) unknown.push(`${f}: ${e.name.text}`);
+        walk(file, (call) => {
+            if (!ts.isCallExpression(call) || !(STORE_WRITES.has(call.expression.getText()) || /\bkeyring(\(\))?\.(create|replace)$/.test(call.expression.getText()))) return;
+            let fn = call.parent; while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
+            if (fn && /\bawait (whyNotDecide|mayDecide)\(/.test(text.slice(fn.getStart(), call.getStart()))) asked++;
+            else open.push(`${f.split(path.sep).join("/")}: ${call.getText()}`);
+        });
+    }
+    assert.deepEqual(unknown, [], "a name new here: say whether it writes");
+    assert.deepEqual(open.sort(), Object.keys(UNASKED).sort());
+    assert.ok(asked >= 9, `the walk sees the ones that ask: ${asked}`);
+});
