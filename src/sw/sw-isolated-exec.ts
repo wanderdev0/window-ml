@@ -17,7 +17,7 @@ import type { PreRead } from "../pointers/named-reads";
 import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
-import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
+import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
 import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { resolveOutputCap } from "../contract/contract-pointers";
@@ -477,7 +477,7 @@ export async function runIsolatedExec(o: {
      *  (`resolveOutputCap`), as a page-world exec's is. Absent, the default. */
     maxChars?: unknown;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
-    const renderIn = execCodeIn(o.js);
+    const renderIn = execIn(o.js, true);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
     const refused = async (): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
         await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
@@ -492,7 +492,7 @@ export async function runIsolatedExec(o: {
             if (c && "error" in c) b.currentError = c.error; else if (c) b.current = c.value;
         } catch (e) { b.currentError = `ml.current could not be read (${(e as Error)?.message || e}).`; }
     }
-    const code = expandPointers(o.js).code;
+    const { code, templates } = execSource(o.js, true);
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
@@ -500,7 +500,7 @@ export async function runIsolatedExec(o: {
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
     const after = await refused();
     if (after) return after;
-    const note = `(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
+    const note = `${templates.length ? `${TEMPLATE_AS_STRING_NOTE}\n` : ""}(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };

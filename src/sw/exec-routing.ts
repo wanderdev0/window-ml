@@ -8,7 +8,7 @@
 // in the world the call names (`world`), else the default world: the main world, which is full parity with how the
 // page's own scripts see it, unless the build or the stored setting makes it the isolated one.
 
-import { expandPointers } from "../pointers/pointer-macro";
+import { execSource } from "./exec-source";
 import { namedReads } from "../pointers/named-reads";
 import type { ExecWorld } from "../contract/contract-config";
 
@@ -18,7 +18,7 @@ export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; s
 
 /** Read what a script names. */
 export function execNames(js: string): ExecNames {
-    const { code, expansions } = expandPointers(js);
+    const { code, expansions } = execSource(js, true);
     return {
         current: /\bml\s*\.\s*current\b/.test(code),
         // The person's settings (docs/spec/MODEL_SETTINGS.md): read only in a world of the run's own, like ml.current.
@@ -41,7 +41,7 @@ export function execNames(js: string): ExecNames {
  * @param js the script
  */
 export function namesDynamicTools(js: string): boolean {
-    return /\bml\s*\.\s*dynamicTools\b/.test(expandPointers(js).code);
+    return /\bml\s*\.\s*dynamicTools\b/.test(execSource(js, true).code);
 }
 
 /** The mechanisms this browser offers for running a script in a world of its own, in order of preference. */

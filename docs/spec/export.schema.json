@@ -1382,6 +1382,29 @@
                     "additionalProperties": true
                   }
                 },
+                "templates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "number"
+                      },
+                      "end": {
+                        "type": "number"
+                      },
+                      "from": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "from"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
                 "revision": {
                   "$ref": "#/$defs/CodeRevision"
                 },
@@ -2124,6 +2147,29 @@
                   "type": "string"
                 },
                 "marks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "start": {
+                        "type": "number"
+                      },
+                      "end": {
+                        "type": "number"
+                      },
+                      "from": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "from"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "templates": {
                   "type": "array",
                   "items": {
                     "type": "object",

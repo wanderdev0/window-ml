@@ -833,6 +833,19 @@ const r = await ml.view.compile(template, [handle], { name });   // name optiona
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
   `ml.answer({ add })` ([`TOOL_TOKENS.md`](TOOL_TOKENS.md)) or written in the final prose. Not checked: whether
   `ml.answer`'s `add` accepts an embed with a pipe today.
+- **A template written as JSX.** The template is a string. A script in which it stands unquoted does not parse as
+  JavaScript. When every JSX element in the script is the whole body of an arrow function, not `async`, that is the
+  template argument, or the `template` property, of a direct `ml.view.compile` call, and the script with each such arrow
+  written as a string parses, the worker reads each such arrow as the string of its own source, before anything judges
+  the script. All such calls in a script are rewritten or none is. A pointer that expanded inside a template's range
+  means no rewrite, and a run a page built gets none. What is judged, shown on the card and run is the script with the
+  strings; the card, the log and the exports also carry the script as written, marked as rewritten. The range is found
+  by a parser, never by a pattern, and becomes one JSON-escaped string literal, so nothing in it runs. Blank space after
+  the literal keeps what follows on its line and column. The view compiler judges the string as it judges any template:
+  the view language does not grow, and a name from the script is unknown to it. Any other place for JSX, and a script
+  that still does not parse, gets the original syntax error. The model is told once that its template was read as a
+  string. The documentation teaches only the string form. (`src/sw/exec-source.ts`; rows in
+  `tests/view-unquoted-jsx.test.mjs`.)
 - `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens[0], { name: args.name })`, and its answer is the
   result written as the text lines of [What the model gets back](#what-the-model-gets-back). Same arguments, same
   answer; a test asserts it per fixture. Both forms exist because small models keep the tool form. `tokens` stays a

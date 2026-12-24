@@ -19,6 +19,7 @@ import type { PersistGrant } from "../contract/contract-agent";
 import { externalSheetIds } from "../dom/dom";
 import { pythonCellInDialect } from "../agent/python-dialect";
 import { fetchKey } from "../fetch-canon";
+import { execSource } from "./exec-source";
 
 /** Minimal acorn-node shape — we only read `type`, member/call fields, and literal values. */
 type Node = { type: string; [k: string]: unknown };
@@ -26,29 +27,30 @@ type Node = { type: string; [k: string]: unknown };
 /** Statically extract the persistable grants from a tool call's args. Returns [] when there's nothing to
  *  remember (no matching tool, unparseable code, or only dynamic targets). Registry-driven: add an entry
  *  to EXTRACTORS as new `ml.*` egress functions ship. */
-export function extractGrants(tool: string, args: Record<string, unknown>): PersistGrant[] {
+export function extractGrants(tool: string, args: Record<string, unknown>, byWorker = false): PersistGrant[] {
     const fn = EXTRACTORS[tool];
-    return fn ? fn(args) : [];
+    return fn ? fn(args, byWorker) : [];
 }
 
-const EXTRACTORS: Record<string, (args: Record<string, unknown>) => PersistGrant[]> = {
+const EXTRACTORS: Record<string, (args: Record<string, unknown>, byWorker: boolean) => PersistGrant[]> = {
     // `exec` runs arbitrary JS; its inline `ml.fetch("…")` literals are the persistable egress.
-    exec: (args) => {
+    exec: (args, byWorker) => {
         const js = typeof args.js === "string" ? args.js : "";
         // The card names each URL as it will be approved and fetched: an absolute literal in its canonical form.
-        const urls = [...new Set(fetchUrlLiterals(js).map(fetchKey))];
+        const urls = [...new Set(fetchUrlLiterals(js, byWorker).map(fetchKey))];
         return urls.length ? [{ kind: "fetch-url", urls }] : [];
     },
 };
 
 /** Walk exec JS for `ml.fetch("literal")` / `window.ml.fetch(\`literal\`)` calls with a STATIC string
  *  first argument, returning the distinct URLs in source order. Dynamic args (a variable, an interpolated
- *  template) are skipped. Unparseable code → [] (falls through to the one-off grant). */
-export function fetchUrlLiterals(js: string): string[] {
+ *  template) are skipped. Unparseable code → [] (falls through to the one-off grant). It reads the code that runs
+ *  (exec-source.ts `execSource`): `byWorker` is whether the worker built the run. */
+export function fetchUrlLiterals(js: string, byWorker = false): string[] {
     let ast: Node;
     // exec bodies run wrapped in an async function, so top-level await / return / super are legal there —
     // allow them here too, or a perfectly normal `await ml.fetch(...)` would fail to parse → miss the grant.
-    try { ast = parse(js, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true }) as unknown as Node; }
+    try { ast = parse(execSource(js, byWorker).code, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true }) as unknown as Node; }
     catch { return []; }
     const out: string[] = [];
     walk(ast, (node) => {
@@ -142,7 +144,7 @@ export interface TabCallGrants { fetchUrls?: string[]; serverTools: string[]; sh
 export function tabGrantsForCall(c: { name: string; args: Record<string, unknown>; builtByWorker: boolean; pyInWorker: boolean; remoteKey?: string; fetchJudgedAs?: (url: string) => string }): TabCallGrants {
     const out: TabCallGrants = { serverTools: [], sheets: [], pyCode: [] };
     // Keyed canonical, as the fetch that reads them is (fetch-canon.ts); `fetchJudgedAs` also resolves a relative literal.
-    if (c.name === "exec") out.fetchUrls = fetchUrlLiterals(String(c.args.js ?? "")).map(c.fetchJudgedAs ?? fetchKey);
+    if (c.name === "exec") out.fetchUrls = fetchUrlLiterals(String(c.args.js ?? ""), c.builtByWorker).map(c.fetchJudgedAs ?? fetchKey);
     if (c.remoteKey) out.serverTools.push(c.remoteKey);
     if (c.name === "python_exec" && !c.pyInWorker) {
         if (!c.builtByWorker) out.sheets.push(...externalSheetIds(c.args));
