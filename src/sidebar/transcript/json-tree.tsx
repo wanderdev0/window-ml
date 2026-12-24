@@ -180,10 +180,12 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
  *  @gallery empty nested {"v": {"items": [], "meta": {}, "nested": {"a": [], "b": {}, "c": 1}, "rows": [[], {}, 2]}, "defaultOpen": true}
  *
  *  @gallery-flow strings cut, expand and read tests/gallery-flows/JsonTreeStrings.mjs {"v": {"title": "Release notes", "note": "short and plain", "multi": "line one\nline two\n\tindented with a tab", "long": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ", "script": "echo step 1\necho step 2\necho step 3\necho step 4\necho step 5\necho step 6\necho step 7\necho step 8\necho step 9\necho step 10\necho step 11\necho step 12\necho step 13\necho step 14\necho step 15\necho step 16\necho step 17\necho step 18\necho step 19\necho step 20\necho step 21\necho step 22\necho step 23\necho step 24\necho step 25\necho step 26\necho step 27\necho step 28\necho step 29\necho step 30"}, "defaultOpen": true} */
-export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
+export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert, memberName, closedName }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
     /** For a value from OUTSIDE (a page's arguments): nothing a value says becomes a control. No hover card, a long string cut with `… (N more chars)` and its
      *  show-all, and a collapsed node says how many entries it hides (a list in its preview, an object after it). The collapse toggles are the only controls. */ inert?: boolean;
     /** Which containers start open, here and in every member ({@link jtOpenSet}); its marked strings start whole and its pages reach them. */ opened?: WeakSet<object>;
+    /** What to call each DIRECT member of this container while it is closed (a list of tools: each one's name); undefined names nothing. */ memberName?: (v: unknown) => string | undefined;
+    /** This node's name while it is closed, from its container's `memberName`: outside text, drawn as one marked line. */ closedName?: string;
     /** Another member follows this one in its container: the row ends in a `,`, as the JSON would. */ comma?: boolean;
     /** Container → index of its first member the model was NOT sent (see JT_SEEN). */ unsent?: WeakMap<object, number>;
     /** This member was not sent to the model: drawn dimmed. */ dim?: boolean;
@@ -248,6 +250,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
         <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
             {collapsible ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
             {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
+            {!open && closedName ? <span class="jt-name"><VisibleText text={closedName} line /></span> : null}
             {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview"><VisibleText text={jtPreview(v as object, from != null)} form="json" line /></span>}
             {open ? null : sep}
             {/* A list's preview already says its size. */}
@@ -258,7 +261,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, opened, schema, desc, u
             {/* allOpen (the raw In view) draws every member: it exists so Ctrl+F can reach all of them. */}
             {(allOpen ? entries : entries.slice(0, shown)).map(([ek, ev], i) => {
                 const mark = ev === JT_CUT || ev === JT_SEEN;
-                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} opened={opened}
+                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} opened={opened} closedName={mark ? undefined : memberName?.(ev)}
                     // Only at the boundary: opacity compounds, so a dimmed container's own members are not dimmed again.
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}

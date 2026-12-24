@@ -102,6 +102,7 @@ const TEXTS = {
     "a library's source": (t) => h(LibraryRow, { entry: library({ source: t }), onRemove: noop }),
     "a library's signature": (t) => h(LibraryRow, { entry: library({ names: [{ name: "f", kind: "def", signature: t }] }), onRemove: noop }),
     "a stored secret's name": (t) => h(SecretsSectionBody, { initial: { names: [t], count: 1 } }),
+    "an unreadable secret's name": (t) => h(SecretsSectionBody, { initial: { names: [], count: 1, unreadable: { names: [t], unnamed: 0, whole: false } } }),
 };
 
 // --- each text, for every code point of the class ---
@@ -263,11 +264,11 @@ const ROWS = {
     "script manifest": (t) => h(ManifestRow, { entry: manifest({ root: t, manifest: { program: t, entrypoint: { path: t, sha256: t }, command: { ...COMMAND, paths: t, flags: { [t]: { effects: [t] } } } }, evidenceFailure: { argv: [t, t], why: t, at: 1760000000000 } }), onRemove: noop }),
     "program manifest": (t) => h(ManifestRow, { entry: binary({ manifest: { program: t, version: { range: t, args: [t], pattern: t }, command: COMMAND }, pin: { path: t, fingerprint: t, inRoot: false, version: t } }), onRemove: noop }),
     library: (t) => h(LibraryRow, { entry: library({ module: t, path: t, root: t, sha256: t, source: t, names: [{ name: t, kind: "def", signature: t }, { name: t, kind: "const" }] }), onRemove: noop }),
-    secret: (t) => h(SecretsSectionBody, { initial: { names: [t], count: 1 } }),
+    secret: (t) => h(SecretsSectionBody, { initial: { names: [t], count: 2, unreadable: { names: [t], unnamed: 0, whole: false } } }),
 };
 
 /** The fewest text nodes, spoken labels and tips a whole row has with plain text in it: a row drawn empty or collapsed has fewer. */
-const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [54, 1, 1], "program manifest": [49, 1, 1], library: [18, 1, 1], secret: [13, 4, 2] };
+const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [54, 1, 1], "program manifest": [49, 1, 1], library: [18, 1, 1], secret: [18, 4, 2] };
 
 for (const [name, draw] of Object.entries(ROWS)) test(`${name} row, every field hostile: no text node, spoken label or tip holds a raw character`, () => {
     // Counted with plain text: a marker is a text node of its own, so a hostile row has many more.
@@ -347,5 +348,17 @@ test("a secret stored under a name the form would refuse is drawn marked, and Re
     assert.deepEqual([...root.querySelectorAll(".secrets-row .pol-label")].map((e) => e.textContent), ["TO⟨U+202E⟩KEN", "TOKEN"]);
     sent.length = 0;
     await press(root.querySelector(".secrets-row .perm-x"));
+    assert.deepEqual(sent.map((m) => m.payload), [{ op: "remove", name }]);
+});
+
+test("a secret whose entry cannot be read is drawn marked, and Remove and Enter again act on its exact name", async () => {
+    const name = "TO\u202eKEN";
+    const root = mount(h(SecretsSectionBody, { initial: { names: [], count: 1, unreadable: { names: [name], unnamed: 0, whole: false } } }));
+    assert.equal(root.querySelector(".secrets-bad .pol-label code").textContent, "TO⟨U+202E⟩KEN");
+    const button = (label) => [...root.querySelectorAll(".secrets-bad button")].find((b) => b.textContent === label);
+    await press(button("Enter again"));
+    assert.equal(root.querySelector(".secrets-name").value, name);
+    sent.length = 0;
+    await press(button("Remove"));
     assert.deepEqual(sent.map((m) => m.payload), [{ op: "remove", name }]);
 });

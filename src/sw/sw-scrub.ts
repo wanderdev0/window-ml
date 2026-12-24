@@ -6,7 +6,7 @@ import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
-import { registryIsReady, registryReady, registrySubsNow } from "./sw-secret-registry";
+import { registryIsReady, registryNeedsRepair, registryReady, registrySubsNow } from "./sw-secret-registry";
 import type { SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
@@ -406,7 +406,7 @@ export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanS
     let cfg: MlConfig;
     try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true); }
     if (cfg.scrubPersonInput === false) return { spans: texts.map(() => []), off: true };
-    try { await registryReady(); } catch { throw new TurnUnreadable(true); }
+    try { await registryReady(); } catch { throw new TurnUnreadable(true, registryNeedsRepair()); }
     const subs = turnSubs(cfg, (n) => `[REDACTED:${n}]`);
     const tokens = new Map<string, string>();
     const spans: ScanSpan[][] = [];
@@ -441,7 +441,7 @@ export async function forTurn(opts: { site?: boolean; off?: boolean; asIs?: read
     let cfg: MlConfig;
     try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site); }
     if (!site && (opts.off || cfg.scrubPersonInput === false)) return AS_IS;
-    try { await registryReady(); } catch { throw new TurnUnreadable(!site); }
+    try { await registryReady(); } catch { throw new TurnUnreadable(!site, registryNeedsRepair()); }
     const all = turnSubs(cfg, (name) => (site ? "[REDACTED]" : `[REDACTED:${name}]`));
     if (!all.length) return AS_IS;
     // A token exempts the form whose content it was made from. A key that cannot be read exempts nothing.
