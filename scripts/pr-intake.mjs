@@ -7,7 +7,7 @@
 // so this runs them and prints one line per check.
 //
 //   node scripts/pr-intake.mjs 2564                  # the report; exit 0 all ok/info, 1 any flag, 2 a tool error
-//   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, unreadConflictEdits, armLine}; a flag carries `to`
+//   node scripts/pr-intake.mjs 2564 --json           # the same as one object {pr, head, class, checks, mergeEdits, armLine}; a flag carries `to`
 //   node scripts/pr-intake.mjs --all [--json]        # the BOARD: one row per open PR, then main's lines; exit 0, 2 when any row is a tool error
 //   … --repo owner/name                              # default wanderdev0/window-ml
 //   … --session <id>                                 # your session id, filled into the arm line
@@ -302,11 +302,11 @@ export function verdictMarks(comments) {
 /**
  * The verdict among the posts: the LATEST (by created_at) post whose first line names a head or asks for a change. `ok`
  * when it is a "Named" at the current head, or at a commit such that every PR commit after it is a merge of main that is
- * clean or whose conflict edit has been `read` (`conflictEditReads`).
+ * clean or whose hand edits have been `read` (`mergeEditReads`).
  * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR
  * @param {{sha: string, parents: number, clean?: boolean, ofMain?: boolean, read?: boolean}[]} commits the PR's commits
  *   in order; for a merge, `clean` when its tree is the merge of its parents, `ofMain` when its second parent is on main
- *   and `read` when it is not clean and a post has read the edit
+ *   and `read` when it is not clean and a reviewer's reading line names it
  * @param {string} head the full head sha
  * @returns {{level: "ok"|"flag", state: "named"|"change asked"|"none or stale", detail: string, id?: string|number}}
  */
@@ -328,7 +328,7 @@ export function resolveVerdict(comments, commits, head) {
             : bad.clean !== true ? "a merge that carries a conflict edit" : "a merge of a branch other than main";
         return { level: "flag", state: none, id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: ${bad.sha.slice(0, 8)} after it is ${why}` };
     }
-    return { level: "ok", state: "named", id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} ${after.some((c) => c.read) ? "merge(s) of main since, each clean or its conflict edit read" : "clean merge(s) of main since"}` };
+    return { level: "ok", state: "named", id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} ${after.some((c) => c.read) ? "merge(s) of main since, each clean or its hand edits read" : "clean merge(s) of main since"}` };
 }
 
 /**
@@ -346,9 +346,10 @@ export function postsAroundNaming(comments, verdictId) {
     return { read, after };
 }
 
-// Whose post may say it read a conflict edit: a reviewer (`reviews-<n>`) or the coordinator (`coordinator`, or
-// `repl-specs`, the slug the coordinator posts under), by the `work=` of its agent-post line.
-const READER_WORK = /^(?:reviews-\d+|coordinator|repl-specs)$/;
+// The line that says a merge's hand edits were read: at the start of its own line, the sha in backticks or not. Only a
+// reviewer session (`work=reviews-<n>` in its agent-post line) may write it: nobody else reads the code.
+const READ_LINE = /^Merge edits read: `?([0-9a-f]{8,40})`?[ \t\r]*$/gm;
+const READER_WORK = /^reviews-\d+$/;
 
 /** The `work` and `session` of a text's agent-post line (the last one that starts a line), each "" when absent. */
 function agentPost(body) {
@@ -356,43 +357,29 @@ function agentPost(body) {
     return { work: (/ work=(\S+)/.exec(line) || [])[1] || "", session: (/ session=(\S+)/.exec(line) || [])[1] || "" };
 }
 
-/** Whether a text names commit `sha`: a whole token of 8 to 40 hex characters that begins it, agent-post lines apart. */
-function namesSha(body, sha) {
-    const tokens = (body || "").replace(/^<!-- agent-post:.*$/gm, "").match(/\b[0-9a-f]{8,40}\b/gi) || [];
-    return tokens.some((t) => sha.startsWith(t.toLowerCase()));
-}
-
 /**
- * Which conflict-edit merges nobody has read. One is read when a "Named" verdict's sha is that merge or a commit after
- * it in the PR's list, or when a post names its sha and that post is a "Named" verdict or is a reviewer's or the
- * coordinator's (never the session that wrote the PR body).
+ * The hand-edited merges of a PR and which post read each. A merge is read only by a `Merge edits read: <sha>` line
+ * (8 to 40 hex characters that begin its sha) in a post of a reviewer session other than the one that wrote the PR
+ * body, and never in a post whose first line asks for a change. A verdict alone reads nothing.
  * @param {{sha: string, parents: number, clean?: boolean}[]} commits the PR's commits in order
- * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR
+ * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR, oldest first
  * @param {string} [prBody] the PR body, for the session that wrote it
- * @returns {{merges: string[], unread: string[], readByPost: string[], readers: Set<string|number>}} the conflict-edit
- *   merges, those unread, those read only by a post naming them, and those posts' ids
+ * @returns {{merges: {sha: string, by: string|number|null}[], readers: Set<string|number>}} each hand-edited merge with
+ *   the first post that read it, and the ids of every post that read one
  */
-export function conflictEditReads(commits, comments, prBody = "") {
-    const marks = verdictMarks(comments);
-    const namings = new Set(marks.filter((k) => k.kind === "named").map((k) => k.c.id));
-    const namedAt = Math.max(-1, ...marks.filter((k) => k.kind === "named").map((k) => commits.findIndex((c) => c.sha === k.sha)));
+export function mergeEditReads(commits, comments, prBody = "") {
     const author = agentPost(prBody).session;
-    const mayRead = (c) => {
-        if (namings.has(c.id)) return true;
+    const posts = comments.filter((c) => {
         const p = agentPost(c.body);
-        return READER_WORK.test(p.work) && !(author && p.session === author);
-    };
-    const merges = [], unread = [], readByPost = [], readers = new Set();
-    commits.forEach((c, i) => {
-        if (!(c.parents >= 2 && c.clean === false)) return;
-        merges.push(c.sha);
-        if (namedAt >= i) return;
-        const by = comments.filter((p) => mayRead(p) && namesSha(p.body, c.sha));
-        if (!by.length) { unread.push(c.sha); return; }
-        readByPost.push(c.sha);
+        return READER_WORK.test(p.work) && p.session && p.session !== author && !ASKED.test((c.body || "").split("\n")[0].trim());
+    }).map((c) => ({ id: c.id, shas: [...c.body.matchAll(READ_LINE)].map((m) => m[1]) }));
+    const readers = new Set();
+    const merges = commits.filter((c) => c.parents >= 2 && c.clean === false).map(({ sha }) => {
+        const by = posts.filter((p) => p.shas.some((t) => sha.startsWith(t)));
         for (const p of by) readers.add(p.id);
+        return { sha, by: by.length ? by[0].id : null };
     });
-    return { merges, unread, readByPost, readers };
+    return { merges, readers };
 }
 
 /**
@@ -526,8 +513,8 @@ export function mainBoard(repo, gh, now = Date.now()) {
 export function armLine(checks, { pr, session }) {
     const needed = ["state", "closing keywords", "hand-merge files", "deleted tests", "verdict", "posts after the naming", "CI"];
     const failing = needed.filter((n) => (checks.find((c) => c.name === n) || {}).level !== "ok");
-    // present only on a PR with a conflict-edit merge
-    if (checks.some((c) => c.name === "conflict edit unread" && c.level === "flag")) failing.push("conflict edit unread");
+    // present only on a PR with a hand-edited merge
+    if (checks.some((c) => c.name === "merge edits unread" && c.level === "flag")) failing.push("merge edits unread");
     if (failing.length) return `not armable: ${failing.join(", ")}`;
     const readIds = (checks.find((c) => c.name === "posts after the naming") || {}).read || [];
     const read = readIds.length ? ` --read ${readIds.join(",")}` : "";
@@ -581,7 +568,7 @@ export const FLAG_DESTINATIONS = {
         : { to: "reviewer", note: "re-review by the reviewer who asked; a clean merge of main needs none" },
     "CI": { to: "flaky-ci" },
     "conflict with main": { to: "desk", note: CONFLICT_NOTE },
-    "conflict edit unread": { to: "reviewer" },
+    "merge edits unread": { to: "reviewer" },
     "commits": { to: "desk", note: CONFLICT_NOTE },
     "removed test lines": { to: "desk", note: "when no assertion changed; a removed or changed assertion goes to the coordinator" },
     "red-team files": { to: "coordinator" },
@@ -638,8 +625,14 @@ export function firstReview(r, { repo, files, load = () => pickReviewer() }) {
     if (files.length && files.every(forCoordinator)) return { note: "no pick for a docs, spec or notebook PR: it goes to the coordinator" };
     const found = load();
     if (found.ask) return { note: `ask the desk for a reviewer (${found.ask})` };
+    const unread = (r.mergeEdits || []).filter((m) => !m.read);
+    const reading = unread.length ? [
+        "These merges were edited by hand. Read each (`git show --remerge-diff <sha>`), then write its line, alone on a line, in your verdict or another post:",
+        ...unread.map((m) => `- ${m.sha} (${m.files.join(", ")}): \`Merge edits read: ${m.sha}\``),
+    ] : [];
     const message = [
         `Can you take the first review of #${r.pr} now? Answer yes or no.`,
+        ...reading,
         // the pasted copy has no `review` line under it to point at
         renderReport(r.checks, r.armLine).replace(FIRST_REVIEW_NOTE, "first review"),
         "End every turn with: REVIEW-QUEUE: active #n; waiting #n",
@@ -745,22 +738,24 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const gone = deletedTestFiles(files);
     checks.push(check("deleted tests", gone.length ? "flag" : "ok", gone.length ? "a test or spec file is removed, or renamed to a non-test name" : "none", gone));
 
-    checks.push(...gitInfo.commitChecks);
+    const list = commits.map((c) => ({ sha: c.sha, parents: c.parents, clean: gitInfo.clean[c.sha], ofMain: (gitInfo.ofMain || {})[c.sha] }));
+    const edits = mergeEditReads(list, comments, pr.body);
+    const merges = edits.merges.map((m) => ({ sha: m.sha, files: (gitInfo.edits || {})[m.sha] || [], read: m.by !== null, by: m.by }));
+    const unread = merges.filter((m) => !m.read);
+    // the `commits` check flags for hand-edited merges only, so with each one read it has nothing left to hold
+    checks.push(...gitInfo.commitChecks.map((c) => (c.name === "commits" && c.level === "flag" && merges.length && !unread.length ? { ...c, level: "info" } : c)));
 
     checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${firstLine(c.body)}`)));
-    const list = commits.map((c) => ({ sha: c.sha, parents: c.parents, clean: gitInfo.clean[c.sha], ofMain: (gitInfo.ofMain || {})[c.sha] }));
-    const edits = conflictEditReads(list, comments, pr.body);
-    if (edits.merges.length) {
-        const unread = edits.unread.map((sha) => ({ sha, files: (gitInfo.edits || {})[sha] || [] }));
-        checks.push({ ...check("conflict edit unread", unread.length ? "flag" : "ok",
-            unread.length ? `${unread.map((u) => `${u.sha.slice(0, 8)} (${u.files.join(", ")})`).join("; ")}; the reviewer's verdict must name the head at or after the merge`
-                : "none: each conflict-edit merge is at or before a named head, or named in a reviewer's or coordinator's post"), unread });
+    if (merges.length) {
+        checks.push({ ...check("merge edits unread", unread.length ? "flag" : "ok",
+            unread.length ? `${unread.map((u) => `${u.sha.slice(0, 8)} (${u.files.join(", ")})`).join("; ")}; a reviewer reads them and writes on its own line ${unread.map((u) => `\`Merge edits read: ${u.sha}\``).join(" and ")}`
+                : "none: each hand-edited merge has a reviewer's reading line"), merges });
     }
-    const v = resolveVerdict(comments, list.map((c) => ({ ...c, read: edits.readByPost.includes(c.sha) })), pr.headRefOid);
+    const v = resolveVerdict(comments, list.map((c) => ({ ...c, read: merges.some((m) => m.sha === c.sha && m.read) })), pr.headRefOid);
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
         const around = postsAroundNaming(comments, v.id);
-        // a post that reads a conflict edit the naming did not cover is what clears it, so it is not one to name again over
+        // a post with a reading line is what clears a hand-edited merge, so it is not one to name again over
         const after = around.after.filter((id) => !edits.readers.has(id));
         const read = [...around.read, ...around.after.filter((id) => edits.readers.has(id))];
         checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
@@ -870,7 +865,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
                 else {
                     level = "flag";
                     edits[c.sha] = edit.files;
-                    line += `  flag merge carries a conflict edit: ${edit.files.join(", ")}`;
+                    line += `  hand-edited merge: ${edit.files.join(", ")}`;
                 }
             }
             items.push(line);
@@ -916,8 +911,8 @@ function intake(n, repo, session, gh = GH, memo = {}) {
 export function finishReport(pr, files, checks, ci, { repo, session, gh = GH, memo = {} }) {
     if (ci.failedJobs.length) checks.push(ciVsMain(repo, ci.failedJobs, gh, memo, pr.headRefOid));
     const arm = armLine(checks, { pr: pr.number, session });
-    const unreadConflictEdits = (checks.find((c) => c.name === "conflict edit unread") || {}).unread || [];
-    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks: withDestinations(checks), unreadConflictEdits, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
+    const mergeEdits = (checks.find((c) => c.name === "merge edits unread") || {}).merges || [];
+    return { pr: pr.number, head: pr.headRefOid, class: classifyFiles(files.map((f) => f.filename)), checks: withDestinations(checks), mergeEdits, armLine: arm, _branch: pr.headRefName, _mergeState: pr.mergeStateStatus };
 }
 
 /** The board: a row per open PR (one PR's fetches at a time), then main's lines. */

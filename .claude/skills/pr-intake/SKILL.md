@@ -27,11 +27,13 @@ conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team fi
 post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
 backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
 
-A conflict-edit merge (its tree differs from a mechanical re-merge of its parents; every differing file is listed,
-conflicted or not) holds the arm line as `conflict edit unread` until it is read: a `Named` verdict at that merge or a
-later commit, or a post naming its sha (8 hex characters or more) that is a `Named` verdict or comes from a
-`reviews-<n>` or coordinator session other than the PR's own. Such a post also keeps an older verdict current across
-that merge and goes into `--read`, so the flag holds no first review.
+A hand-edited merge (its tree differs from a mechanical re-merge of its parents; every differing file is listed,
+conflicted or not) holds the arm line as `merge edits unread` until a reviewer says the edits were read, on a line of its
+own: `Merge edits read: <sha>` (8 to 40 hex characters of the merge). Only a `reviews-<n>` session other than the PR's
+own may write it, in its verdict comment or another post, never in a change-asked one; one post may hold several. A
+verdict alone does not cover a merge's hand edits, at whatever head it names, and neither does naming the sha in prose.
+A reading post keeps an older verdict current across that merge and goes into `--read`. It holds no first review: the
+message to the reviewer lists the merges. `--json` carries them as `mergeEdits`.
 
 The newer lines:
 
@@ -98,6 +100,7 @@ folders as flags, since a command that starts with the env vars is not that comm
 
 The reviewer posts its verdict as the first line of its comment (`Named <full sha>, no change asked.` or `Reviewed at
 <full sha>, change asked.`) and tells the lane.
+For each hand-edited merge it has read it also writes `Merge edits read: <sha>`.
 
 After a naming the lane runs the script again and arms the merge with exactly the arm line it prints. After the merge
 the lane sends the coordinator one line: the PR number and the merge sha.
@@ -120,8 +123,8 @@ These go to the coordinator FIRST, not to a reviewer:
 - any text a model or a person reads;
 - every spec, plan or notebook PR;
 - anything under a private finding;
-- any flag the script raises other than verdict and CI (a hand-merge file, a deleted test, a new test hook, a builder
-  edit in a red-team file, a merge with a conflict edit, a closing-keyword hit, a post after the naming);
+- any flag the script raises other than verdict, CI and `merge edits unread` (a hand-merge file, a deleted test, a new test hook, a builder
+  edit in a red-team file, a closing-keyword hit, a post after the naming);
 - a flipped row assertion;
 - a host-repo or fork PR;
 - any case where the script is wrong, crashes or leaves a mechanical step to a person.

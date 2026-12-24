@@ -922,70 +922,107 @@ test("the folder flags are parsed", () => {
     assert.deepEqual([o.pr, o.transcripts, o.sessions], [12, "t", "s"]);
 });
 
-// --- a conflict edit nobody has read withholds the arm line ---
+// --- a merge's hand edits nobody has read withhold the arm line ---
 
-const OLD = "1".repeat(40), EDIT = "5f295602".padEnd(40, "0"), TIP = "2".repeat(40);
-/** The report on a PR of an ordinary commit then a merge of main (hand-edited unless `clean`), then TIP when `tip`. */
-function mergeReport(comments, { clean = false, tip = false } = {}) {
-    const commits = [{ sha: OLD, parents: 1, message: "feat: x" }, { sha: EDIT, parents: 2, message: "Merge main" }, ...(tip ? [{ sha: TIP, parents: 1, message: "docs: y" }] : [])];
+const OLD = "1".repeat(40), EDIT = "5f295602".padEnd(40, "0"), EDIT2 = "abcdef12".padEnd(40, "0"), TIP = "2".repeat(40);
+const FILES = ["src/a.ts", "tests/b.test.mjs"];
+/** The report on a PR of an ordinary commit, then each of `merges` (hand-edited unless `clean`), then TIP when `tip`. */
+function mergeReport(comments, { clean = false, tip = false, merges = [EDIT] } = {}) {
+    const commits = [{ sha: OLD, parents: 1, message: "feat: x" }, ...merges.map((sha) => ({ sha, parents: 2, message: "Merge main" })), ...(tip ? [{ sha: TIP, parents: 1, message: "docs: y" }] : [])];
     const head = commits.at(-1).sha;
     const pr = { number: 9, state: "OPEN", headRefOid: head, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: harness=h work=lane session=lane-1 -->" };
     const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
     const ci = m.judgeCi([run(1, "tests", "completed", "success")], {}, []);
-    const checks = m.buildChecks(pr, commits, files, comments, ci, { commitChecks: [], clean: { [EDIT]: clean }, ofMain: { [EDIT]: true }, edits: clean ? {} : { [EDIT]: ["src/a.ts", "tests/b.test.mjs"] } });
-    return m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh: fakeGh({}) });
+    const gitInfo = {
+        commitChecks: [{ name: "commits", level: clean ? "ok" : "flag", detail: "d", items: [] }],
+        clean: Object.fromEntries(merges.map((sha) => [sha, clean])), ofMain: Object.fromEntries(merges.map((sha) => [sha, true])),
+        edits: clean ? {} : Object.fromEntries(merges.map((sha) => [sha, FILES])),
+    };
+    return m.finishReport(pr, files, m.buildChecks(pr, commits, files, comments, ci, gitInfo), ci, { repo: R, session: "s", gh: fakeGh({}) });
 }
-const verdictAt = (sha, id = 1, at = "2026-01-01") => ({ id, created_at: at, body: `Named ${sha}, no change asked.`, kind: "issue" });
 const from = (work, session, body, id = 2, at = "2026-01-02") => ({ id, created_at: at, body: `${body}\n<!-- agent-post: harness=h work=${work} session=${session} -->`, kind: "issue" });
-const unreadOf = (r) => r.checks.find((c) => c.name === "conflict edit unread");
-const FLAG_LINE = "flag  conflict edit unread: 5f295602 (src/a.ts, tests/b.test.mjs); the reviewer's verdict must name the head at or after the merge -> reviewer";
+const verdictAt = (sha, extra = "", id = 1, at = "2026-01-01") => from("reviews-2", "rev-1", `Named ${sha}, no change asked.${extra}`, id, at);
+const reading = (sha = EDIT) => from("reviews-2", "rev-1", `Merge edits read: ${sha}`);
+const editsOf = (r) => r.checks.find((c) => c.name === "merge edits unread");
+const ARM_PREFIX = "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read ";
+const NOT_ARMED = /^not armable: (?:.*, )?merge edits unread$/;
 
-test("a verdict older than a conflict-edit merge: the flag names it, no arm line, exit 1", () => {
-    const r = mergeReport([verdictAt(OLD)]);
-    assert.ok(m.renderReport(r.checks, r.armLine).split("\n").includes(FLAG_LINE), m.renderReport(r.checks, r.armLine));
-    assert.match(r.armLine, /^not armable: .*conflict edit unread/);
-    assert.deepEqual(r.unreadConflictEdits, [{ sha: EDIT, files: ["src/a.ts", "tests/b.test.mjs"] }]);
-    assert.equal(m.exitCode(r.checks), 1);
-});
-
-test("a verdict at the merge or after it has read the edit: the arm line is printed", () => {
+test("a verdict at or after the merge with no reading line: the flag names it, no arm line, exit 1", () => {
     for (const r of [mergeReport([verdictAt(EDIT)]), mergeReport([verdictAt(TIP)], { tip: true })]) {
-        assert.equal(unreadOf(r).level, "ok");
-        assert.deepEqual(r.unreadConflictEdits, []);
-        assert.equal(r.armLine, "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read 1");
+        assert.match(r.armLine, NOT_ARMED);
+        const line = m.renderReport(r.checks, r.armLine).split("\n").find((l) => l.includes("  merge edits unread: "));
+        assert.equal(line, `flag  merge edits unread: 5f295602 (src/a.ts, tests/b.test.mjs); a reviewer reads them and writes on its own line \`Merge edits read: ${EDIT}\` -> reviewer`);
+        assert.deepEqual(r.mergeEdits, [{ sha: EDIT, files: FILES, read: false, by: null }]);
+        assert.equal(m.exitCode(r.checks), 1);
     }
 });
 
-test("an older verdict and a later reviewer or coordinator post naming the merge: the arm line, with that post read", () => {
-    for (const [work, sha] of [["reviews-2", EDIT], ["coordinator", "5f295602"], ["repl-specs", "`5f295602`"]]) {
-        const r = mergeReport([verdictAt(OLD), from(work, "other", `Read the edit in ${sha}.`)]);
-        assert.equal(r.armLine, "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read 1,2", work);
+test("the reading line in the verdict comment or in a separate post arms the head and exits 0", () => {
+    const cases = [
+        [[verdictAt(EDIT, `\n\nMerge edits read: ${EDIT}`)], "1", 1],
+        [[verdictAt(EDIT), reading("`5f295602`")], "1,2", 2],
+        [[verdictAt(EDIT), reading("5f295602\r")], "1,2", 2],
+    ];
+    for (const [posts, ids, by] of cases) {
+        const r = mergeReport(posts);
+        assert.equal(r.armLine, ARM_PREFIX + ids);
+        assert.equal(editsOf(r).level, "ok");
+        assert.equal(r.checks.find((c) => c.name === "commits").level, "info");
+        assert.deepEqual(r.mergeEdits, [{ sha: EDIT, files: FILES, read: true, by }]);
+        assert.equal(m.exitCode(r.checks), 0);
     }
 });
 
-test("a post by the lane, by the PR's own session, or naming under 8 characters or inside a longer token, reads nothing", () => {
-    const posts = [from("lane", "other", `Merged in ${EDIT}.`), from("reviews-2", "lane-1", `Read ${EDIT}.`), from("reviews-2", "other", "Read 5f29560."),
-        from("reviews-2", "other", "Read 5f295602zz and x5f295602.")];
+test("an older verdict and a later reading post: the arm line, with that post read", () => {
+    const r = mergeReport([verdictAt(OLD), reading("5f295602")]);
+    assert.equal(r.armLine, ARM_PREFIX + "1,2");
+    assert.equal(m.exitCode(r.checks), 0);
+});
+
+test("prose naming the sha, a short, quoted or indented line, and a change-asked post holding the line read nothing", () => {
+    const bodies = [`I read the edit in ${EDIT}.`, `Read it. Merge edits read: ${EDIT}`, `> Merge edits read: ${EDIT}`, `    Merge edits read: ${EDIT}`,
+        `Merge edits read: ${EDIT} not yet`, "Merge edits read: 5f29560", "Merge edits read: 5f295602zz", `Reviewed at ${OLD}, change asked.\nMerge edits read: ${EDIT}`];
+    for (const body of bodies) {
+        const r = mergeReport([from("reviews-2", "rev-1", body, 0, "2025-12-31"), verdictAt(EDIT)]);
+        assert.equal(editsOf(r).level, "flag", body);
+        assert.match(r.armLine, NOT_ARMED, body);
+    }
+});
+
+test("the reading line from the PR's own session, a non-reviewer or no agent-post line reads nothing", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    const posts = [from("reviews-2", "lane-1", line), from("coordinator", "other", line), from("repl-specs", "other", line), from("lane", "other", line),
+        { id: 2, created_at: "2026-01-02", body: line, kind: "issue" }];
     for (const p of posts) {
-        const r = mergeReport([verdictAt(OLD), p]);
-        assert.equal(unreadOf(r).level, "flag", p.body);
-        assert.match(r.armLine, /^not armable: /, p.body);
+        const r = mergeReport([verdictAt(EDIT), p]);
+        assert.equal(editsOf(r).level, "flag", p.body);
+        assert.match(r.armLine, /^not armable: .*merge edits unread/, p.body);
     }
 });
 
-test("a clean merge of main behind an older verdict is as before: armed, and no conflict-edit line", () => {
-    const r = mergeReport([verdictAt(OLD)], { clean: true });
-    assert.equal(unreadOf(r), undefined);
-    assert.deepEqual(r.unreadConflictEdits, []);
-    assert.equal(r.armLine, "node scripts/merge-when-green.mjs 9 --wait --merge --session s --read 1");
+test("one post reads two merges; a post reading one leaves the other flagged", () => {
+    const merges = [EDIT, EDIT2];
+    const both = mergeReport([verdictAt(EDIT2), from("reviews-3", "rev-2", `Merge edits read: ${EDIT}\nMerge edits read: abcdef12`)], { merges });
+    assert.equal(both.armLine, ARM_PREFIX + "1,2");
+    assert.deepEqual(both.mergeEdits.map((e) => e.by), [2, 2]);
+    const one = mergeReport([verdictAt(EDIT2), reading()], { merges });
+    assert.match(one.armLine, NOT_ARMED);
+    assert.match(editsOf(one).detail, /^abcdef12 \(/);
 });
 
-test("no verdict yet: the reviewer is still named, and there is no arm line", () => {
+test("a clean merge of main behind an older verdict is as before: armed, and no merge-edits line", () => {
+    const r = mergeReport([verdictAt(OLD)], { clean: true });
+    assert.equal(editsOf(r), undefined);
+    assert.deepEqual(r.mergeEdits, []);
+    assert.equal(r.armLine, ARM_PREFIX + "1");
+});
+
+test("no verdict yet: the reviewer is still named, and the message lists the merges and the line to write", () => {
     const r = mergeReport([]);
-    assert.equal(unreadOf(r).level, "flag");
-    assert.match(r.armLine, /^not armable: .*conflict edit unread/);
+    assert.match(r.armLine, /^not armable: .*merge edits unread/);
     const review = m.firstReview(r, { repo: "wanderdev0/window-ml", files: ["src/a.ts"], load: () => ({ pick: "reviews-2", stale: false, ask: null }) });
     assert.equal(review.pick, "reviews-2");
+    assert.ok(review.message.split("\n").includes(`- ${EDIT} (src/a.ts, tests/b.test.mjs): \`Merge edits read: ${EDIT}\``), review.message);
 });
 
 test("a merge's edit in a file with no conflict is listed with the conflicted one", () => {
