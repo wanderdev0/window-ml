@@ -63,6 +63,19 @@ function drawn(root) {
 }
 
 const noop = () => {};
+/** A row's source block, as the shared highlighter draws it. */
+const codeBlock = (root) => root.querySelector(".pol-row pre.code");
+/** Press every closed node and "show all" of a row's manifest tree, until none is left. */
+async function openTree(root) {
+    for (;;) {
+        const shut = [...root.querySelectorAll(".pol-tree .jt-branch")].filter((r) => !r.querySelector(".tri.open"));
+        const cut = [...root.querySelectorAll(".pol-tree .jt-more")].filter((b) => b.getAttribute("aria-expanded") !== "true");
+        if (!shut.length && !cut.length) return root;
+        for (const el of [...shut, ...cut]) await press(el);
+    }
+}
+/** The open tree as the JSON text it reads as, a row a line. */
+const treeText = (root) => [...root.querySelectorAll(".pol-tree .jt-row")].map((r) => [...r.childNodes].filter((n) => !n.classList?.contains("jt-more")).map((n) => n.textContent).join("")).join("\n");
 const policy = (over = {}) => ({ id: "p1", scope: "global", consumer: "fetch", effect: "allow", source: "(c) => true", label: "fetch a page", origin: "proposed", created: 1760000000000, ...over });
 const rule = (over = {}) => ({ id: "f1", scope: "global", consumer: "files", effect: "hide", source: "/w/key-*", label: "hide /w/key-*", origin: "proposed", created: 1760000000000, ...over });
 const COMMAND = { effects: ["read"], paths: "operands", flags: {} };
@@ -109,15 +122,111 @@ test("every member of the product's own class, over 140,000 code points, is draw
     assert.ok(members.length > 140_000, `the class has ${members.length} members`);
     assert.equal(POINTS.length, 32);
     assert.deepEqual(POINTS.filter((p) => !members.includes(p)).map(hex), [], "each of the 32 is a member");
-    const text = mount(TEXTS["a library's source"](members.map((p) => String.fromCodePoint(p)).join("x"))).querySelector(".pol-code").textContent;
+    const text = codeBlock(mount(TEXTS["a library's source"](members.map((p) => String.fromCodePoint(p)).join("x")))).textContent;
     assert.ok(text === members.map((p) => `⟨U+${hex(p)}⟩`).join("x"), "each member is its marker, in order, and nothing else is there");
 });
 
-test("a manifest's JSON block shows such a character as a JSON escape, and the block still parses to the stored manifest", () => {
+test("a manifest's tree shows such a character as a JSON escape, and its open rows still parse to the stored manifest, every key and value", async () => {
     const m = { program: "node", entrypoint: { path: "a\u202eb\u200bc", sha256: "c".repeat(64) }, command: COMMAND };
-    const code = mount(h(ManifestRow, { entry: manifest({ manifest: m }), onRemove: noop })).querySelector("pre.pol-code");
-    assert.deepEqual([...code.querySelectorAll(".ctl-mark")].map((x) => x.textContent), ["\\u202e", "\\u200b"]);
-    assert.deepEqual(JSON.parse(code.textContent), m);
+    const root = await openTree(mount(h(ManifestRow, { entry: manifest({ manifest: m }), onRemove: noop })));
+    assert.equal(root.querySelector(".pol-row pre"), null, "a tree, not a block of text");
+    assert.deepEqual([...root.querySelectorAll(".pol-tree .ctl-mark")].map((x) => x.textContent), ["\\u202e", "\\u200b"]);
+    assert.deepEqual(JSON.parse(treeText(root)), m);
+});
+
+test("a manifest's tree with such characters in a key and in a long string: each is marked or escaped, none left raw, and nothing is lost", async () => {
+    const m = { program: "mytool", version: { range: "*", args: [HOSTILE], pattern: "p".repeat(300) + HOSTILE }, command: { ...COMMAND, flags: { [HOSTILE]: { effects: [HOSTILE] } } } };
+    const root = await openTree(mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop })));
+    const tree = root.querySelector(".pol-tree");
+    assert.deepEqual(rawIn(tree.textContent), []);
+    assert.ok(tree.querySelector(".jt-key .ctl-mark"), "marked in a key");
+    assert.ok(tree.querySelector(".jt-string .ctl-mark"), "marked in a string");
+    assert.deepEqual(JSON.parse(treeText(root)), m);
+});
+
+test("a manifest's tree starts open down to a marked key in a flag, and that flag closed again marks it in its preview", async () => {
+    const m = { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { ...COMMAND, flags: { "--all": { ["a\u202eb"]: 1 } } } };
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.equal(root.querySelector(".pol-tree .jt-key .ctl-mark")?.textContent, "\\u202e", "seen without pressing anything");
+    await press([...root.querySelectorAll(".pol-tree .jt-branch")].find((r) => r.textContent.startsWith('"--all":')));
+    const preview = root.querySelector(".pol-tree .jt-preview");
+    assert.equal(preview.textContent, "{ a\\u202eb }");
+    assert.equal(preview.querySelector(".ctl-mark").textContent, "\\u202e");
+});
+
+/** The largest shipped manifest, thousands of rows when open. */
+const bigManifest = async () => JSON.parse((await import("node:fs")).readFileSync(new URL("../src/shell/manifests/gh.json", import.meta.url), "utf8"));
+const treeRows = (root) => root.querySelectorAll(".pol-tree .jt-row").length;
+
+test("a large manifest's tree starts with its top levels open, not as a wall", async () => {
+    const m = await bigManifest();
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.ok(treeRows(root) > 20 && treeRows(root) <= 48, `${treeRows(root)} rows`);
+});
+
+test("a large manifest's tree opens to a marked string however deep, past the string cut and past the page", async () => {
+    const m = await bigManifest();
+    const late = "x".repeat(300) + "\u200b";
+    m.command.subcommands.api.flags["--cache"].values = [...Array(250).fill("a"), late];
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.equal(root.querySelector(".pol-tree .jt-string .ctl-mark")?.textContent, "\\u200b");
+});
+
+test("a small manifest's tree starts whole, down to a flag's effects", () => {
+    const m = { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { ...COMMAND, flags: { "--out": { effects: ["write"] } } } };
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.deepEqual(JSON.parse(treeText(root)), m);
+});
+
+// --- one row per renderer: a control, a direction and an invisible character ---
+
+/** A control, a direction and an invisible character. `\u007f` is a control JSON.stringify leaves raw, so the tree marks it. */
+const THREE = "a\u007fb\u202ec\u200bd";
+
+test("the manifest tree draws a control, a direction and an invisible character in a flag's string as markers, unpressed", () => {
+    const m = { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { ...COMMAND, flags: { "--out": { values: [THREE] } } } };
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.deepEqual([...root.querySelectorAll(".pol-tree .jt-string .ctl-mark")].map((x) => x.textContent), ["\\u007f", "\\u202e", "\\u200b"]);
+    assert.deepEqual(rawIn(root.querySelector(".pol-tree").textContent), []);
+});
+
+const MARKS = ["⟨U+007F⟩", "⟨U+202E⟩", "⟨U+200B⟩"];
+for (const [name, draw, source] of [
+    ["a policy's source", (source) => h(PolicyRow, { policy: policy({ source }), onEdit: noop, onRemove: noop }), `// ${THREE}\nconst a = "${THREE}";`],
+    ["a library's source", (source) => h(LibraryRow, { entry: library({ source }), onRemove: noop }), `# ${THREE}\na = "${THREE}"`],
+]) test(`${name}, highlighted, draws a control, a direction and an invisible character as markers in a comment and in a string`, () => {
+    const block = codeBlock(mount(draw(source)));
+    for (const kind of ["comment", "string"]) assert.deepEqual([...block.querySelectorAll(`.hljs-${kind} .ctl-mark`)].map((x) => x.textContent), MARKS, kind);
+    assert.deepEqual(rawIn(block.textContent), []);
+});
+
+// --- the highlighted source of a policy and a library ---
+
+/** A source with a mark inside a comment and inside a string, for each language. */
+const CODE_ROWS = {
+    "a policy's JavaScript": { source: '// no\u202ete https://example.com/x @tool:abc123\nconst a = (c) => c.host === "a\u200bb";', draw: (source) => h(PolicyRow, { policy: policy({ source }), onEdit: noop, onRemove: noop }) },
+    "a library's Python": { source: '# no\u202ete https://example.com/x @tool:abc123\ndef f():\n    return "a\u200bb"', draw: (source) => h(LibraryRow, { entry: library({ source }), onRemove: noop }) },
+};
+const shownSource = (s) => s.replaceAll("\u202e", "⟨U+202E⟩").replaceAll("\u200b", "⟨U+200B⟩");
+
+for (const [name, { source, draw }] of Object.entries(CODE_ROWS)) test(`${name} is highlighted, whole, with a mark inside its comment and its string, and no link or control`, () => {
+    const block = codeBlock(mount(draw(source)));
+    assert.ok(block.querySelector(".hljs-keyword"), "keywords are highlighted");
+    assert.equal(block.querySelector(".hljs-comment .ctl-mark")?.textContent, "⟨U+202E⟩");
+    assert.equal(block.querySelector(".hljs-string .ctl-mark")?.textContent, "⟨U+200B⟩");
+    assert.equal(block.textContent, shownSource(source), "the stored source, not reformatted");
+    assert.equal(block.querySelectorAll("a, button, input, .tt").length, 0);
+});
+
+for (const [name, { source, draw }] of Object.entries(CODE_ROWS)) test(`${name} with line numbers on keeps its marks and its lines`, async () => {
+    const { codeLineNumbers } = await import("../src/sidebar/store.ts");
+    codeLineNumbers.value = true;
+    try {
+        const block = codeBlock(mount(draw(source)));
+        assert.equal([...block.querySelectorAll(".lcode")].map((l) => l.textContent).join("\n"), shownSource(source));
+        assert.ok(block.querySelector(".hljs-comment .ctl-mark") && block.querySelector(".hljs-string .ctl-mark"));
+        assert.equal(block.querySelectorAll("a, button, input").length, 0);
+    } finally { codeLineNumbers.value = false; }
 });
 
 /** The texts drawn as blocks, where a line feed and a tab are layout; every other text is one line. */
@@ -138,7 +247,7 @@ for (const [name, draw] of Object.entries(ONE_LINE)) test(`${name}: a line feed 
 });
 
 for (const name of BLOCKS) test(`${name}: its lines and tabs stay as they are`, () => {
-    assert.equal(mount(TEXTS[name]("a\n\tb")).querySelector(".pol-code").textContent, "a\n\tb");
+    assert.equal(codeBlock(mount(TEXTS[name]("a\n\tb"))).textContent, "a\n\tb");
 });
 
 // --- the whole row at once ---
@@ -154,7 +263,7 @@ const ROWS = {
 };
 
 /** The fewest text nodes, spoken labels and tips a whole row has with plain text in it: a row drawn empty or collapsed has fewer. */
-const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [10, 1, 1], "program manifest": [9, 1, 1], library: [18, 1, 1], secret: [13, 4, 2] };
+const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [54, 1, 1], "program manifest": [49, 1, 1], library: [18, 1, 1], secret: [13, 4, 2] };
 
 for (const [name, draw] of Object.entries(ROWS)) test(`${name} row, every field hostile: no text node, spoken label or tip holds a raw character`, () => {
     // Counted with plain text: a marker is a text node of its own, so a hostile row has many more.

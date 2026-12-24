@@ -4,7 +4,7 @@
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
-import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
@@ -1250,7 +1250,7 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                         <button class="test-btn" onClick={() => setEditing(false)}>Cancel</button>
                     </div>
                   </div>
-                : <pre class="pol-code"><code><VisibleText text={policy.source} /></code></pre>}
+                : <Code text={policy.source} lang="javascript" visible="prose" noLinks />}
         </div>
     );
 }

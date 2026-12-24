@@ -4,12 +4,13 @@
 // docs/spec/PROGRAM_MANIFEST.md, "Registering a program": one page lists them, like the policy page: shipped, the
 // person's, the model's, each with its source, its pin and the measured evidence. What it adds is the person's; the
 // worker has the host resolve it and pins it (`MANIFESTS`, background.ts), so nothing here names a fingerprint or hash.
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { SCRIPT_RUNS_CODE_WARNING, scriptLacksRunsCode } from "../../shell/program-manifest";
 import type { StoredManifest } from "../../shell/stored-manifests";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { JsonNode, jtOpenSet } from "../transcript/json-tree";
 
 /** What the worker's `MANIFESTS` answers (`manifestView`, src/sw/sw-manifests.ts), with why B3 forced an add's scope. */
 export interface ManifestView { global: StoredManifest[]; workspace: { root: string; manifests: StoredManifest[] }[]; shipped: string[]; forced?: string }
@@ -18,6 +19,10 @@ const MANIFEST_STORAGE_KEYS = ["ml_manifests_global", "ml_manifests_workspace"];
 
 /** The manifest a new entry starts from: a reader whose operands are paths, any version. */
 const MANIFEST_STARTER = JSON.stringify({ program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { effects: ["read"], paths: "operands", flags: {} } }, null, 2);
+
+/** How many rows of a manifest's tree start open: a small one whole, a large one (`gh`'s is thousands) by its top
+ *  levels. What holds a marked character opens whatever this says (`jtOpenSet`). */
+const MANIFEST_ROWS = 48;
 
 /**
  * Ask the worker for the stored manifests (`MANIFESTS`), applying an add or remove first when one is given.
@@ -79,6 +84,7 @@ export function evidenceOf(s: Pick<StoredManifest, "manifest" | "origin" | "evid
 export function ManifestRow({ entry, onRemove }: { entry: StoredManifest; onRemove?: () => void }) {
     const name = manifestName(entry);
     const ev = evidenceOf(entry);
+    const opened = useMemo(() => jtOpenSet(entry.manifest, MANIFEST_ROWS), [entry.manifest]);
     return (
         <div class="pol-row man-row" data-manifest-id={entry.id}>
             <div class="pol-head">
@@ -92,7 +98,7 @@ export function ManifestRow({ entry, onRemove }: { entry: StoredManifest; onRemo
             {scriptLacksRunsCode(entry.manifest) ? <div class="set-warn man-runs-code-warn">{SCRIPT_RUNS_CODE_WARNING}</div> : null}
             <details>
                 <summary class="set-hint">The manifest</summary>
-                <pre class="pol-code"><code><VisibleText text={JSON.stringify(entry.manifest, null, 2)} form="json" /></code></pre>
+                <div class="pol-tree"><JsonNode v={entry.manifest} opened={opened} inert /></div>
             </details>
         </div>
     );

@@ -6,7 +6,7 @@
 // (background.ts).
 import { useEffect, useState } from "preact/hooks";
 import type { StoredLibrary } from "../../shell/stored-libraries";
-import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
 
@@ -56,7 +56,7 @@ export function LibraryRow({ entry, onRemove }: { entry: StoredLibrary; onRemove
             <div class="set-hint">Read from <VisibleText text={entry.path} line /> on {new Date(entry.created).toLocaleString()} ({bytes} bytes, sha256 <VisibleText text={entry.sha256.slice(0, 12)} line />). This is the source as it was then: a change to the file needs a new proposal.</div>
             <details>
                 <summary class="set-hint">The source</summary>
-                <pre class="pol-code"><code><VisibleText text={entry.source} /></code></pre>
+                <Code text={entry.source} lang="python" visible="prose" noLinks />
             </details>
         </div>
     );
