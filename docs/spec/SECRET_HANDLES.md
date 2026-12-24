@@ -381,6 +381,27 @@ on real captured output in its PR.
   output's delta, the loop's appended lines, the run log's `key`) shows nothing, or a held-back line, until it is done.
   A store that cannot be read fails each waiting crossing closed and is read again by the next one, and a change the
   store reports while the first read is in flight wins over that read.
+- **A stored form the code does not know is never "no secrets".** The one form ever written is a list of
+  `{ name, value }`, both strings, with no further key; an absent key is an empty list. Anything else makes the WHOLE
+  store unreadable (`readStoredRegistry`, [`secret-registry.ts`](../../src/secret-registry.ts)): one entry of another
+  form among good ones too, since what it hides is not known, and an entry with a further key, since a later form may
+  keep `name` and mean something else by the rest. Every crossing then fails closed as above. This holds for the first
+  read and for a change while the worker runs, which makes a store that was read unreadable from that moment. The last
+  good entries stay in memory, for a caller that does not ask. A change back to a good form opens it with no restart.
+  Nothing rewrites the store on its own, and `secrets`/`registry-unreadable` is recorded once per stored content. A
+  build from before this rule (2026-12-24) reads a form it does not know as an empty list and scrubs nothing, so a
+  later form must not be put in front of one.
+- **Only the person repairs it, in Settings, Secrets.** An extension page's `list` answer carries `unreadable`: the
+  names of the entries that cannot be read, given only when they have a registered name's shape, how many have none,
+  and whether the stored thing is not a list at all. No value and no other stored text. `add` and `remove` work on the
+  stored list itself, so the entries they do not name stay as they are; `drop-unreadable` removes the entries with no
+  usable name, or everything when the stored thing is not a list, and an `add` is refused there, since it would
+  delete the rest unasked. Changes run one at a time, each on what storage holds then, so two sent together both land.
+- **Who is told.** A person's refused message names Settings, Secrets. A run the worker built reads, after the
+  sentence that replaces every tool result, "The registered secrets could not be read. The person can repair them in
+  Settings, Secrets." A run a page built reads the sentence alone, and nothing a page can read changes.
+- **In the clear beside it.** The backend's API key (`chrome.storage.sync`) and the fakes' key (`ml_fake_key`) are
+  stored as they are, like the registry's values.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
   `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
@@ -404,7 +425,8 @@ on real captured output in its PR.
   are unbounded, so any value the model can enumerate (a dictionary word, a default credential, a name plus a year, a
   known-format token) is recoverable in a single call: the 8-character floor is a dictionary bound, not a length bound
   (Shane, 2026-11-25, under ruling 113, whose mask widens the values this tests and not the mechanism); the model's own
-  tool arguments, which are not scrubbed; an approved page that drives a model can confirm a full guess it already holds
+  tool arguments, which are not scrubbed, and the name it gives a tool call, which reaches the page that started the
+  run as the model wrote it; an approved page that drives a model can confirm a full guess it already holds
   if the model repeats the marker, and learns no name; the page-world tool results of a page-hosted run stay the page's
   own and are not scrubbed for the page; a page whose own text comes back in an error (a refusal that quotes what it
   refused) can confirm that a guess equals a registered value, by seeing `[REDACTED]` where its text was, though never
@@ -2137,3 +2159,257 @@ The rule: mask the source whole before any transform.
   `textChars` is the masked length. An unpiped read is masked the same way: it fails closed as a pipe does and carries
   `scrubbed`, not `redactions`. The stored value stays raw; a read for code still gets its fakes (ruling 133).
 - **Rows:** `tests/scrub-pipe-mask.test.mjs`.
+
+### A secret field in a view instance (PROPOSED, 2026-12-24; nothing built)
+
+**Status.** The direction is accepted, and so is where the value is held (below). Password fields wait until masked
+`input`/`getpass` in Python is in (coordinator, 2026-12-24). They reuse its masked box, its session registration and its
+scrub ([`SHELL_INTERACTIVE.md`](SHELL_INTERACTIVE.md), "A masked answer"; "A session secret", above). The view instance
+spec, not written yet, links here. Until this is built, a template with a password input does not compile.
+
+**The rule:** the value never resolves to a string unless the person approves it. Holding and passing the handle
+is free. Sending it is a use, and a use asks.
+
+#### What a handle is to code
+
+Submitting the form registers the value, then sets the field's property on the instance to a handle. A handle is the
+empty, frozen, null-prototype object of "Shape", tagged on the wire as `{ "$secret": "<name>" }`.
+
+- **Free:** pass it to a function, store it in a variable or a list,
+  and ask whether two handles are the same entry (`is` in Python, `===` in JavaScript).
+- **Everything else either throws or gives a constant.** The constant is the same for every handle, so it carries
+  nothing; only the last row of the table names the entry, by its generated name. JavaScript's half is measured on
+  `Object.freeze(Object.create(null))` in strict mode. Python's is a class to be written.
+
+  | Operation | JavaScript | Python |
+  | --- | --- | --- |
+  | to text: `` `${h}` ``, `String(h)`, `h + "x"`, `join`; `str(h)`, `f"{h}"`, `h + "x"`, `"".join([h])` | throws | throws |
+  | to a number, order (`h < "x"`), use as an object key (`{ [h]: 1 }`) | throws | throws; a `dict` key is allowed, by identity |
+  | equality with a string | `==` throws, `===` is `false` | `False` |
+  | truth | `true` | `True` |
+  | length | `h.length` is `undefined` | `len(h)` throws |
+  | iteration, slice, index | `[...h]` throws, `h[0]` is `undefined` | throws |
+  | encode: `encodeURIComponent`, `TextEncoder`, `URLSearchParams`; `bytes(h)`, `h.encode()` | throws | throws |
+  | JSON | `{}` | throws |
+  | copy: `{ ...h }`, `structuredClone(h)`; `copy.copy`, `pickle` | an empty object that is not a handle | throws |
+  | its own keys or attributes | none | none |
+  | `repr(h)`, and a handle inside a value that leaves the kernel or the script | `[secret: <name>]` | `[secret: <name>]` |
+
+Where JavaScript throws, the words are the engine's ("Cannot convert object to primitive value"); the read-only dialect
+and Python use one fixed sentence of ours. Each row of the table is a test in each language.
+- **The tagged form never reaches a page.** `{ "$secret": "<name>" }` exists only between our own script world or kernel
+  and the worker, which knows a handle by identity, not by its content. A handle that code posts to the page, or hands
+  to a function of the page, arrives as the empty object. An approved `exec` that names an instance's secret property
+  runs in an isolated world, or is refused (threat 4).
+- **Identity compares entries, never values.** The same password typed in two fields gives two different handles. Were
+  it otherwise, code could test a guess by registering it.
+- **A handle carries no authority.** Its name resolves only among the entries of its own session, in a run the worker
+  hosts. A name the model writes itself reaches nothing the run does not have, and still asks. A page-hosted run gets no
+  secret fields, and no page-started message takes a handle.
+
+#### Where the value is typed
+
+- The field is the masked box of the `getpass` card, drawn by us inside the instance. The template gives it a label and
+  a position, never its look, and no template code sees its input events.
+- It takes a value only in a document of the extension's own origin. A remote renderer (web build, phone) shows the
+  field and says the answer is typed on the computer, as ruling 33 has it.
+- The label is the model's words. Beneath it stands our own line: the value stays hidden from the model, and each use
+  will ask.
+- On submit the value goes from that document to the worker and the box is emptied. It is never part of the instance's
+  state, a snapshot, the "changed" event, a session row, the run log or an export. Those hold the handle, or nothing.
+
+#### Uses, each its own approval
+
+The worker makes the use. The card's sentences are ours, built from facts the worker checked. Words from the page or the
+model appear only as quoted text. The use is by a session entry that keeps its value ("Where the value is held", below).
+
+| Use | Facts on the card | Strength | When |
+| --- | --- | --- | --- |
+| A page field | the page's origin; the document; the field; the submit origin, as the page's claim | the page gets the value and nothing else does | first PR, the only use in it |
+| A program's environment | the resolved program, the variable, the host | the value never enters the model's Python; the program can print it, and only the scrub stands there | later, with the handles slice for `ml.sh` |
+| A Python object | the class by identity from its installed library, and the attribute | weak: any later cell in that kernel can read it, and the card says so | last, or never; a kernel that lives for one cell is the alternative |
+
+**A page field.**
+
+- `type` takes the handle as the WHOLE value of one field. A handle inside longer text is refused.
+- The field must be password-class (ruling 30's definition). A plain text field is refused: it would show the value on
+  screen, and a page could ask for a password under any name.
+- The approval says what it gives: "fill <name> into a password field on <origin>". A page that holds a value can send
+  it anywhere, whatever its form says. So the card never promises where it goes next.
+- The form's submit origin is read from the page's DOM. The card shows it as the page's claim at that moment, in our
+  words: "the page says this form goes to <origin>". When that is another origin than the field's, the card says so.
+- **Where the field may be (first PR):** the tab's top document, its open shadow roots included. A field in any child
+  frame, same-origin or not, or in a closed shadow root is refused by name. A frame's field comes later, with its own
+  document pinned.
+- **Needs ruling 30's channel mask first.** The scrub matches a value, so a survey that reads the filled field one
+  character at a time gets past it. Until every read path of ruling 30 answers `"filled"`, this use is not built.
+- Ruling 30's exemption for what the run typed does not apply: a field filled from a handle is held.
+- While the field is held, an approved main-world `exec` on that tab asks and names the field (ruling 30). Its stated
+  residual stands: an approved script can read the value and re-encode it.
+
+#### Between the card and the fill
+
+The page can change after the person read the card, so the approval is for facts, and the facts are read again.
+
+1. When the card is raised, the worker records the top frame's document id and its origin, both from the browser. The
+   content script records the field element, its class and its form's submit origin.
+2. After the approval, the worker checks the document id and the origin again. A difference refuses.
+3. The value goes to that one document's content script, with the recorded facts. It runs in the extension's isolated
+   world, and the value enters the page's main world only by the write itself. In one synchronous step it compares the
+   element (the same node, connected, still password-class) and the submit origin, and writes with its own world's value
+   setter, which a page cannot patch. Only then are the `input` and `change` events sent, which the page's handlers see.
+   Any difference writes nothing, drops the value and says the field changed.
+4. A field that changed asks again. It is never filled under the old answer.
+
+After the write the page owns the value. Nothing later (a changed form, a script, a redirect) is prevented, and the
+card's wording is written for that.
+
+#### A permission the model proposes
+
+The model may propose a permission with the use: "fill <name> on <origin>, this field, for this run".
+
+- It is a policy of the run, accepted on a card like any proposed policy, and it ends with the run. It pins the entry,
+  the origin and the field (its `name` and form). It takes no wildcard and no list of origins.
+- The proposal holds facts, not sentences. The worker rebuilds them and writes the card. What it cannot check it drops
+  or quotes.
+- A permission removes the question, not the checks: "Between the card and the fill" runs at every fill.
+
+**Keeping it for good.** The model may also propose adding the value to the person's secrets store, and only the person's
+card carries it out. The card follows [`POLICIES.md`](POLICIES.md), "A setting offered on a card, at the moment it is
+needed". What is particular to a secret field:
+
+- Keeping gives no permission to use. Each new destination still asks.
+- The person can edit the name and choose the kind. The value is never shown.
+- A name already in the store is never replaced silently. The card says it replaces, to the person only: the model learns
+  accepted or declined.
+
+#### Registration, scrub, end of life
+
+- **Before any use.** The worker registers the value before the submit is answered and before the handle exists. If
+  registration fails, or the session is at its 256 values, the submit is refused and nothing is kept.
+- **The scrub is the registry's**, with its forms and crossings: `[REDACTED:<NAME>]` to the model, logs and exports, and
+  the same-length fake to code (ruling 133). The name is generated (`VIEW_SECRET_<n>`). The template's field name is the
+  model's word, so it is only the property.
+- **Under 8 characters** the entry is kept, but the scrub does not match it (the floor). It can still fill a page field,
+  where ruling 30's channel mask does not depend on length. If the page repeats it outside the field, nothing masks it,
+  and the masked box tells the person so as they type. To settle before any second use exists: a use that refused a
+  short value would tell the model it is short.
+- **Screenshots.** A filled field is blanked by ruling 30's channel mask. The value printed elsewhere on a page is
+  painted over by ruling 134's mask, which covers a `use` entry as it covers a `detail` entry (the coordinator's ruling,
+  2026-12-24).
+- **Dropped, but still recognised.** The value is removed at each moment listed under "Where the value is held". What
+  stays until the browser closes is a hash-only entry (ruling 32): the form's length, the filter hash and the slow
+  confirm hash, and no value, so a late echo is still masked. Both hashes are keyed: HMAC-SHA-256 under a key of their
+  own, non-extractable and held as the encryption key is, and for the confirm the slow hash runs over that HMAC. A plain
+  digest of a short secret could be guessed, so none is stored. The entry is encrypted like the value. Without ruling
+  32's matcher there is no such entry, and the gap is stated.
+- **Privacy mode.** A covered tab refuses the fill at the same gate as any other tool, before the card, with that gate's
+  own answer. In a privacy session nothing is offered for the store.
+
+#### What the model reads
+
+- The property reads `[secret: <name>]`. An unfilled field reads as not set.
+- A fill answers filled, declined, or that the field changed. A refused operation gets its one fixed sentence.
+- Never: the value, its length, whether it was under the floor, whether it equals another value, whether a store name
+  was taken, or how the scrub matches.
+
+#### Where the value is held
+
+Ruling 97 makes a session secret kind `mask`, which can end up stored without its value. A `getpass` answer can live
+with that, since the cell already has the plaintext. A view field's value has to be there at the later use. So it needs
+a session entry of kind `use`.
+
+The entry is held ENCRYPTED in `chrome.storage.session`, which Chrome keeps in memory. A model's turn is often longer
+than the worker lives (about 30 s idle), so a value in worker memory alone would be lost at most pauses. One module
+writes, reads and removes it.
+
+**The envelope.** AES-256-GCM through WebCrypto. A record is `{ v, purpose, keyId, iv, data }`:
+
+- `iv` is 96 random bits, new at every write.
+- `data` is the value's UTF-8 bytes behind a two-byte length, padded with zeros to 2,048 bytes, then encrypted. The
+  longest value (512 characters) takes 1,536 bytes, so every record has one size and shows no length.
+- The purpose, the version, the session and the entry's name are the additional authenticated data. A record copied to
+  another entry, session or purpose does not decrypt.
+- There is no plain form, encoded or not, and no fallback to one. If the key cannot be made or stored, the submit is
+  refused and nothing is kept. A record that does not decrypt is removed, and the field reads as not set.
+
+**The key.** Non-extractable (`exportKey` throws), usages `encrypt` and `decrypt`, one per purpose. It lives in an
+IndexedDB database of its own in the extension's origin, and no copy goes into any `chrome.storage` area. The write of
+the key has committed before the first record is written.
+
+- An eviction of the worker loses neither half: the next worker reads the key and the records again.
+- **A fresh key per browser session.** Session storage carries a mark holding the current `keyId`. A worker that starts
+  and finds no mark is in a new browser session, or after an extension reload: it deletes the key an earlier session
+  left before anything else here runs. A submit waits for that, then makes a new key with a new `keyId`, commits it and
+  writes the mark. If the old key cannot be deleted, the submit is refused.
+- The hash key of the hash-only entries is made, marked and deleted by the same rule.
+- **Where the bytes are.** Non-extractable stops script from exporting the key. Its bytes sit in the browser profile, in
+  the files IndexedDB writes, and a deleted key's bytes can stay there until the store is compacted. The ciphertext lives
+  only in session storage, so after the browser closes the key on disk decrypts nothing.
+
+*Method.* A known key was imported as non-extractable and stored in IndexedDB in a throwaway profile. After the browser
+closed, the profile's files were searched for its bytes, and they were in the store's log file. One browser (Chromium
+151) on one platform.
+
+**What this protects.** Whatever shows that storage's content (a log, an export, the state inspector, a bug that hands
+an entry to the wrong reader) shows ciphertext.
+
+**What it does not protect.**
+
+- Code running inside the extension. The worker, and a script injected into one of our own pages, can ask for the key to
+  be used. Non-extractable stops the key being copied, not being used.
+- The worker's memory. While an entry lives, the worker holds its value to scrub by it, and a value being used exists
+  there in the clear.
+- While the browser runs, a reader of both the profile folder and the browser's memory gets the value: the key is in the
+  one, the ciphertext in the other.
+- What the page does with a value once it is filled.
+
+**Who can read it.** Session storage stays at Chrome's default access level, trusted extension contexts only: no content
+script and no page reads it. The check that no bundle calls `setAccessLevel` (`tests/redteam-answer.test.mjs`) covers it.
+No message answers with a value or a record.
+
+**In the state registry** the entries and the key are declared with audience `never`, which may not have a read. So the
+inspector lists no value and no record, and neither do the logs, the exports or anything a model reads.
+
+**When it is removed.** Each removes the record and the worker's copy in one step, before the answer that reports it:
+
+| Moment | Exactly |
+| --- | --- |
+| Used | the fill was written to the page. A fill that wrote nothing ("the field changed") is not a use. A later permission may keep the entry until the run ends, never past the 30 minutes |
+| Declined | the person declines the card of a use |
+| The view closes | the last extension document that showed the instance's session is closed. A worker that starts and finds none open counts as that |
+| Time limit | 30 minutes after the submit, not extended by anything. The stored entry carries the time, so a worker that slept past it removes it before any read |
+| Replaced or deleted | the field is submitted again, or the instance or the session is deleted |
+
+After a removal the handle still exists and is the same entry, and the property reads as not set. A use of it is refused
+with one sentence, the same for every cause: the value is no longer held, and the person can type it again.
+
+**The Settings store is not changed here.** The values registered in Settings are in `chrome.storage.local`, on disk,
+as they were. The envelope and the key module above are written so that store can take them: `purpose` names the store,
+each purpose has its own key and database record, and `v` and `keyId` let a reader tell an old record from a new one.
+Two things differ there and belong to its own plan: its key must outlive the browser session, and the values already
+stored must be read by the new code and rewritten without a moment in which the scrub has none.
+
+#### The first PR, and the red-team pass
+
+**First PR:** the masked field in an instance, registration, the handle with its refusals, `type` into a password-class
+page field with a card each time. Not in it: proposed permissions, keeping in the store, a program's environment, a
+Python object, a phone.
+
+**It needs, in order:** view instances with plain fields; masked `getpass`; ruling 30's value scrub and channel mask.
+
+**Red team (e4), with the first code PR, its list to the coordinator first.** At least: every row of the operations
+table in both languages and through the dialects, error text included; a handle posted to the page; a forged name,
+another session's name, a page-started message with a handle; the field swapped, moved to another form, retyped or
+navigated between the card and the fill; a child frame of either kind and a closed shadow root; a label, a page title
+and a field name that imitate our own line; the filled field read back through each path of ruling 30; the value in a
+session row, a snapshot, the run log, both exports and the "changed" event; the worker evicted between submit and use; a
+value under the floor; the 257th value; a covered tab. And for the stored entry, one row each: the bytes in session
+storage hold the value in none of the forms the scrub derives, and, decrypted, a hash-only entry holds neither the
+value nor an unkeyed digest of it; records of a short and a long value have one size; no
+storage area holds the key; a content script reads neither the entry nor the key; a record moved to another entry,
+session or purpose does not decrypt; a failed key write refuses the submit and stores nothing; the inspector, the logs
+and both exports hold no value and no record; each removal moment in the table, read from the store itself, with a
+control that shows the record was there; after a browser restart the old encryption key is absent and an entry stored
+before it cannot be opened; the same for the hash key, where an entry from before confirms nothing; a submit made while
+the worker starts waits until the old keys are deleted.

@@ -68,7 +68,7 @@ export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number
     }
     for (let attempt = 0; ; attempt++) {
         refuseIfStopped(opts.stopped ?? null);
-        try { return sized(await captureOwnTab(tabId)); }
+        try { return sized(await captureOwnTab(tabId, undefined, opts.stopped ?? null)); }
         catch (e) {
             const msg = (e as Error)?.message || String(e);
             if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test(msg) && attempt < CAPTURE_RETRIES) { await new Promise((r) => setTimeout(r, CAPTURE_RETRY_MS)); continue; }

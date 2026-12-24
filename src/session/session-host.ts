@@ -12,6 +12,7 @@ import type { NeutralMessage, TokenUsage } from "../contract/contract-chat";
 import type { MlDebugEvent, TaskBackground } from "../contract/contract-debug";
 import type { FolderState } from "../archive/archive-folder";
 import type { FilesDeleted } from "./files-manage";
+import type { FileRange } from "./files-read";
 
 /* ------------------------------ versioning ------------------------------ */
 
@@ -163,6 +164,9 @@ export interface RuntimeCapabilities {
     /** `files.delete` and `files.rename`: the person deletes, renames and moves files under `/files/agent/`. Absent means
      *  the client offers none of them. */
     manageFiles?: boolean;
+    /** `files.read`: a file under a session's `/files/` is read out by range, for the person's Download. Absent means the
+     *  client offers none. */
+    readFiles?: boolean;
     /** the boxes this runtime uses */
     boxes?: BoxRef[];
     /** the long-term session archive, present while it is switched on (`sessionArchive`). Reachable through
@@ -738,6 +742,10 @@ export type Command =
     /** Rename or move a file or a folder under a session's `/files/agent/` (FILE_MANAGE.md, "The commands"): `to` must not
      *  exist and its folder must. Both are shown paths with no leading slash. Who may send it: as `files.delete`. */
     | { type: "files.rename"; session: SessionId; from: string; to: string }
+    /** One range of a file under a session's `/files/`, for the person's Download (FILE_MANAGE.md, "The commands"): at most
+     *  512 KiB, the bytes the model's reader gives (a hidden file refused, a masked value its fake). `version` is what the
+     *  range before answered: a file replaced since is a `conflict`. Who may send it: as `files.delete`. */
+    | { type: "files.read"; session: SessionId; path: string; offset: number; length: number; version?: string }
     /** A small model call on the client's behalf, for work the UI does about a session: its title, a block
      *  summary, `explain` notes. The runtime always uses its UTILITY model profile and caps `maxTokens`; the client
      *  cannot choose a model, so this cannot become a way to run arbitrary generations on someone's main model. */
@@ -892,6 +900,7 @@ export const COMMAND_SCOPE: { readonly [T in CommandType]: Scope } = {
     // Refused to every hub sender whatever its scopes; the scope keeps this table total (FILE_MANAGE.md, "Who may send them").
     "files.delete": "admin",
     "files.rename": "admin",
+    "files.read": "drive",
     "side.call": "drive",
 };
 
@@ -1125,6 +1134,7 @@ export interface CommandResultData {
     "files.preview": FilePreview;
     "files.delete": FilesDeleted;
     "files.rename": Record<string, never>;
+    "files.read": FileRange;
     /** `structured` is the parsed JSON when a `schema` was sent */
     "side.call": { content: string; structured?: unknown; usage?: TokenUsage | null };
 }

@@ -11,7 +11,7 @@
 
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { markdown } from "../format";
-import { linkTipFor } from "../links";
+import { linkKeys, linkTipFor } from "../links";
 import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { fileOpt } from "./file-links";
 import { cssDurationMs } from "../use-close";
@@ -135,5 +135,5 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     }, [html, live]);
     // `md-live`: a ```mermaid fence that closes in here closes in front of the reader, so it is drawn with its states
     // (mermaid-client.ts); anywhere else it simply appears drawn.
-    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={linkClick(msg)} />;
+    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={linkClick(msg)} {...linkKeys} />;
 }

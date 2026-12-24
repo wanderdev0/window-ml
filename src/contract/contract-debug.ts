@@ -191,6 +191,22 @@ export interface LiveToolCall {
  *  supersedes the earlier one. Cleared when the step lands. */
 export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: number; localStep?: number; phases?: GenPhase[]; }
 
+/** One tool a page offered a run (`ml.offerTools`): the fields the run keeps, the page's own words. */
+export interface DebugOfferedTool {
+    name: string;
+    description?: string;
+    summary?: string;
+    parameters?: JsonSchema;
+    capabilities?: string[];
+}
+
+/** The tools a page offered a run the person started on it, and the origin of the document that offered them. Page text
+ *  throughout `tools`, with registered secrets replaced: draw it as data, never as markup. */
+export interface DebugPageTools {
+    origin: string;
+    tools: DebugOfferedTool[];
+}
+
 /** ml.agent runs: a run-start, one event per step (a thought OR a tool call +
  *  result), then a result. `elements` is a COUNT — real DOM nodes can't cross the
  *  window bus (they reach the console via onStep instead).
@@ -198,7 +214,7 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
  *  `pageUrl`/`pageTitle` are where the run STARTED. Recorded because "which page" is close to a primary
  *  key when comparing runs, and was otherwise recoverable only by regexing it back out of the system
  *  prompt — prose, and only present when `env` was on. A run that navigates ends somewhere else. */
-export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
+export interface DebugAgentStart extends DebugBase { kind: "agent"; /** what the page offered this run, as a session keeps it; only the worker writes it, and only when there was an offer */ pageTools?: DebugPageTools; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
  *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often; `moved`: its cell detached while it waited, and the

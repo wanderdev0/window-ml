@@ -40,7 +40,8 @@ globalThis.chrome = {
     },
 };
 const { shRun, detachedText, SH_TAIL_ABSENT } = await import("../src/sw/sw-shell-call.ts");
-const { SH_LEASE_MS, SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-call.ts");
+const { SH_LEASE_MS } = await import("../src/shell/sh-call.ts");
+const { SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-limits.ts");
 const { taskOutputOf, taskAction, endTasks, closeTurnTasks, withTasks, openTasks, taskDrained, detachTask, cancelPageTasks, hydrateTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
 const { cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
 const { noteDispatch } = await import("../src/sw/sw-call-dispatch.ts");

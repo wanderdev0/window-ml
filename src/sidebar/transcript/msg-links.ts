@@ -89,12 +89,13 @@ export async function goToMsg(l: MsgLinker, n: number): Promise<void> {
 
 /**
  * The click handler for a view drawn from `markdown()`'s HTML: a `window-ml:` link opens its view, a
- * `/files/` button opens the files panel at its file, a `msg:-N` button scrolls to its answer, and nothing else happens. The count is read again from the button's own attribute.
+ * `/files/` one opens the files panel at its file, a `msg:-N` one scrolls to its answer, and nothing else happens. The count is read again from the link's own attribute.
+ * The view takes `linkKeys` (links.ts) beside it.
  * @param l the message that holds the links; absent where the view draws none
  */
 export const linkClick = (l?: MsgLinker) => (e: Event): void => {
     if (onAddressClick(e) || onFileLinkClick(e, l)) return;
-    const btn = l ? (e.target as Element | null)?.closest?.("button.md-msg") : null;
+    const btn = l ? (e.target as Element | null)?.closest?.("span.md-msg") : null;
     const n = btn?.getAttribute("data-msg") ?? "";
     if (!l || !/^[1-9][0-9]{0,2}$/.test(n)) return;
     e.preventDefault();

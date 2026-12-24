@@ -7033,7 +7033,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
         ] }]), POINTERS);
         const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
-        const link = reply.locator("button.md-link.md-file");
+        const link = reply.locator("span.md-link.md-file");
         await expect(link).toHaveText("the report");
         await expect(page.locator(".fp")).toHaveCount(0);
         await press(link);
@@ -7046,10 +7046,10 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
         expect(errors).toEqual([]);
     });
 
-    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
+    test(`file link, ${name}: a label too long for the line goes on from the start edge and widens nothing`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
-        const link = reply.locator("button.md-file").nth(1);
+        const link = reply.locator("span.md-file").nth(1);
         await expect(link).toHaveText(LONG_LABEL);
         const drawn = await link.evaluate((el) => {
             // every box from the link up to the root that scrolls or spills sideways
@@ -7058,10 +7058,10 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             const text = document.createRange();
             text.selectNodeContents(el);
             const rects = [...text.getClientRects()];   // one box per drawn line of the label
-            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+            return { lefts: [...new Set(rects.slice(1).map((r) => Math.round(r.left)))], edge: Math.round(el.parentElement.getBoundingClientRect().left), lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
         });
         expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
-        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
+        expect(drawn.lefts, "every line after the first starts at the paragraph's own edge").toEqual([drawn.edge]);
         expect(drawn.right).toBeLessThanOrEqual(drawn.width);
         expect(drawn.spills).toEqual([]);
         await page.close();
@@ -7071,7 +7071,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
     test(`file link, ${name}: a folder that does not exist lists the nearest one and says the file is not there`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, "Saved [the report](/files/agent/nope/deeper/missing.csv).");
-        await press(reply.locator("button.md-file"));
+        await press(reply.locator("span.md-file"));
         await expect(page.locator(".fp").getByText("No file named missing.csv is listed here.")).toBeVisible();
         await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
         await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeVisible();
@@ -7084,7 +7084,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
 test("file link: hovering shows the decoded path in the panel's tooltip, Markdown and HTML in a name as literal text", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
     const reply = await emitFileReply(page, "See [spaced](/files/agent/a%20b.txt) and [marked](/files/agent/**x**%20%3Cb%3Ex%3Cb%3E.txt).");
-    const links = reply.locator("button.md-file");
+    const links = reply.locator("span.md-file");
     await expect(links).toHaveText(["spaced", "marked"]);
     const tip = page.locator(".tt-layer");
     // A hovered tip is dropped when the page scrolls, as a new reply's arrival does: move off and hover again until it holds.
@@ -7102,10 +7102,10 @@ test("file link: hovering shows the decoded path in the panel's tooltip, Markdow
     expect(errors).toEqual([]);
 });
 
-test("file link: Tab reaches the button and Enter opens the files panel at the file", async () => {
+test("file link: Tab reaches it and Enter opens the files panel at the file", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
     const reply = await emitFileReply(page, "Saved [the output](/files/agent/out.json).");
-    const link = reply.locator("button.md-file");
+    const link = reply.locator("span.md-file");
     await expect(link).toBeVisible();
     // Tab from the top of the page until the link has the focus; the bound is well past what the page holds.
     let reached = false;
@@ -7117,6 +7117,75 @@ test("file link: Tab reaches the button and Enter opens the files panel at the f
     await page.keyboard.press("Enter");
     await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
     await expect(page.getByRole("dialog", { name: "File out.json" })).toBeVisible();
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+for (const [size, name] of [[PHONE, "phone"], [DESKTOP, "desktop"]]) {
+    test(`file link: a label too long for its line wraps with the sentence around it (${name})`, async () => {
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+        const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" "), unbroken = "quarterly_revenue_".repeat(12) + "final.csv";
+        const reply = await emitFileReply(page, `Here is [${words}](/files/agent/out.json) too.\n\nSaved [${unbroken}](/files/agent/out.json).`);
+        await expect(reply.locator("span.md-file")).toHaveCount(2);
+        /** Where a link's first and last lines lie, and the text before and after it, each by its box. */
+        const boxes = (i) => reply.locator("span.md-file").nth(i).evaluate((el) => {
+            const at = (n) => { const r = document.createRange(); r.selectNodeContents(n); const c = [...r.getClientRects()]; return { first: c[0], last: c[c.length - 1] }; };
+            const own = [...el.getClientRects()], mid = (r) => r.top + r.height / 2;
+            const before = at(el.previousSibling).last, after = at(el.nextSibling).first;
+            return { lines: own.length, startsBeside: Math.abs(mid(before) - mid(own[0])) < 4 && own[0].left >= before.right - 1,
+                endsBeside: Math.abs(mid(after) - mid(own[own.length - 1])) < 4 && after.left >= own[own.length - 1].right - 1,
+                inside: own.every((r) => r.right <= el.parentElement.getBoundingClientRect().right + 1) };
+        });
+        const long = await boxes(0);
+        expect(long.lines).toBeGreaterThan(1);
+        expect(long, "it starts on the line of the word before it and the sentence goes on after its last word").toMatchObject({ startsBeside: true, endsBeside: true, inside: true });
+        const name = await boxes(1);
+        expect(name.lines).toBeGreaterThan(1);
+        expect(name, "the full stop stays beside the end of a name with no spaces").toMatchObject({ endsBeside: true, inside: true });
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("file link: Space opens it when the key comes up, and does not scroll the page", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const filler = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
+    const reply = await emitFileReply(page, `Saved [the output](/files/agent/out.json).\n\n${filler}`);
+    const link = reply.locator("span.md-file"), opened = page.getByRole("dialog", { name: "File out.json" });
+    // A new reply holds the transcript at its end, where no key can scroll it further: wheel up to let go of the end first.
+    const body = page.locator(".chat-transcript"), room = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await body.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await link.scrollIntoViewIfNeeded();
+    /** Where the link is once it has not moved for 15 frames running; rejects if it is still moving after 600. A scroll a
+     *  key starts is under way by the next frame. */
+    const settled = () => link.evaluate((el) => new Promise((done, fail) => {
+        let last = NaN, still = 0, frames = 0;
+        const look = () => {
+            const y = el.getBoundingClientRect().top;
+            still = y === last ? still + 1 : 0;
+            last = y;
+            if (still >= 15) done(y);
+            else if (++frames >= 600) fail(new Error(`the link never came to rest: still moving after ${frames} frames, last at ${y}px`));
+            else requestAnimationFrame(look);
+        };
+        look();
+    }));
+    // control: with the focus on plain text of the same reply, Space does scroll, and `settled` sees it
+    let was = await settled();
+    await reply.locator("p").first().evaluate((el) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+    await page.keyboard.press("Space");
+    await expect.poll(async () => Math.abs((await settled()) - was), { message: "Space scrolls the page from plain text" }).toBeGreaterThan(100);
+    await link.scrollIntoViewIfNeeded();
+    await link.focus();
+    was = await settled();
+    expect(await room(), "there is room below for Space to scroll into").toBeGreaterThan(100);
+    await page.keyboard.down("Space");
+    expect(await settled()).toBe(was);
+    await expect(opened).toHaveCount(0);
+    await page.keyboard.up("Space");
+    await expect(opened).toBeVisible();
     await page.close();
     expect(errors).toEqual([]);
 });
