@@ -139,15 +139,16 @@ test("a proposal of one rule carries its card, and of several each on its own en
     assert.deepEqual([two.card, two.rules[0].card, "card" in two.rules[1]], [undefined, card(p), false]);
 });
 
-test("the model's own text is on the card only where it differs from the rule that is stored, whole, with its unseen characters marked", async () => {
+test("a card names the rule's place in the call only where the model's text differs from the rule that is stored, and never holds that text", async () => {
     const { checkProposals } = await import("../src/sw/policy-proposal.ts");
-    const cardFor = (when) => { const r = checkProposals({ rules: [{ consumer: "sh", effect: "allow", when, label: "x" }] }, { shell: true }); assert.equal(r.error, undefined, r.error); return { p: r.proposals[0], card: CARD.shRuleCard(r.proposals[0], RECORD) }; };
-    const typed = "(c) => c.argv[0] == \"git\"\n  // reads \u202Eonly";
-    const one = cardFor(typed.replace("==", "==="));
-    assert.notEqual(one.p.source, typed);
-    assert.match(one.card.written, /^\(c\) => c\.argv\[0\] === "git"\n {2}\/\/ reads .*U\+202E.*only$/);
-    const again = cardFor(one.p.source);
-    assert.equal(again.p.source, one.p.source, "the stored form is its own stored form");
-    assert.equal("written" in again.card, false);
-    assert.ok(!CARD.shCardNote(one.p, RECORD).includes("reads"), "the prose does not carry it");
+    const { proposals: stored } = checkProposals({ consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "x" }, { shell: true });
+    const source = stored[0].source, typed = '(c) => c.argv[0] === "git"\n  // reads \u202Eonly';
+    assert.notEqual(source, typed);
+    const cards = (args) => { const r = checkProposals(args, { shell: true }); assert.equal(r.error, undefined, r.error); return r.proposals.map((p) => { assert.ok(!CARD.shCardNote(p, RECORD).includes("reads"), "the prose does not carry it"); return CARD.shRuleCard(p, RECORD); }); };
+    const row = (when) => ({ consumer: "sh", effect: "allow", when, label: "x" });
+    const many = cards({ rules: [row(source), row(typed), row(typed + " ")] });
+    assert.deepEqual(many.map((c) => c.written), [undefined, 1, 2]);
+    assert.equal("written" in many[0], false);
+    assert.equal(cards(row(typed))[0].written, 0, "the one-rule form is place 0");
+    assert.ok(!JSON.stringify(many).includes("reads"));
 });
