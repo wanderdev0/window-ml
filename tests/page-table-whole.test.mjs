@@ -8,6 +8,8 @@ import { castTableColumns } from "../src/table/table-data.ts";
 import { PAGE_TABLE_CAPS, PAGE_TABLE_WIRE_MAX, PAGE_WALK_MS, TableMeter, TableNotWhole, jsonBytes, notReadWhole, wholeHtml } from "../src/table/page-table-caps.ts";
 import { PAGE_READ_MS, PAGE_TABLE_SLOW, checkPageTable } from "../src/sw/worker-page-read.ts";
 
+/** A limit as the sentences write it. */
+const count = (n) => n.toLocaleString("en-US");
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 /** The first element of some HTML. */
 const el = (html) => new JSDOM(`<body>${html}</body>`).window.document.body.firstElementChild;
@@ -49,7 +51,7 @@ test("merged cells still go to the HTML reader, wherever in the table they are",
 
 test("a table past the row limit is refused after counting to it, with nothing else of it touched", () => {
     const { table, seen } = walked();
-    assert.equal(refusal(() => extractTable(table, () => 0)), "has more than 1,000,000 rows");
+    assert.equal(refusal(() => extractTable(table, () => 0)), `has more than ${count(PAGE_TABLE_CAPS.rows)} rows`);
     assert.equal(seen.nodes, PAGE_TABLE_CAPS.rows + 1);
     assert.deepEqual(seen.touches, []);
     // Control: at the limit the walk ends and the table is read.
@@ -74,24 +76,24 @@ test("a walk that takes too long is refused as that, soon after its limit, with 
 test("the column and cell-length limits: at them read, past them refused", () => {
     const { columns, cell } = PAGE_TABLE_CAPS;
     assert.equal(extractTable(el(`<table>${row(range(columns))}</table>`)).rows[0].length, columns);
-    assert.equal(refusal(() => extractTable(el(`<table>${row(range(columns + 1))}</table>`))), "has more than 2,000 columns");
+    assert.equal(refusal(() => extractTable(el(`<table>${row(range(columns + 1))}</table>`))), `has more than ${count(columns)} columns`);
     assert.equal(extractTable(el(`<table>${row(["x".repeat(cell)])}</table>`)).rows[0][0].length, cell);
-    assert.equal(refusal(() => extractTable(el(`<table>${row(["x".repeat(cell + 1)])}</table>`))), "has a cell of more than 100,000 characters");
+    assert.equal(refusal(() => extractTable(el(`<table>${row(["x".repeat(cell + 1)])}</table>`))), `has a cell of more than ${count(cell)} characters`);
 });
 
 test("the text limit and the cell limit are counted across the table", () => {
     const m = new TableMeter(() => 0), s = "x".repeat(100_000);
-    for (let i = 0; i < 160; i++) m.text(s);
-    assert.equal(refusal(() => m.text("x")), "has more than 16,000,000 characters of text");
+    for (let i = 0; i < PAGE_TABLE_CAPS.html / PAGE_TABLE_CAPS.cell; i++) m.text(s);
+    assert.equal(refusal(() => m.text("x")), `has more than ${count(PAGE_TABLE_CAPS.html)} characters of text`);
     const c = new TableMeter(() => 0);
     c.add(PAGE_TABLE_CAPS.cells);
-    assert.equal(refusal(() => c.add(1)), "has more than 4,000,000 cells");
+    assert.equal(refusal(() => c.add(1)), `has more than ${count(PAGE_TABLE_CAPS.cells)} cells`);
 });
 
 test("text that grows on the wire is refused by its size there, under the character limit", () => {
     const cell = "\u0001".repeat(100_000), rows = (n) => el("<table></table>").ownerDocument.createElement("table");
     const build = (n) => { const t = rows(n); for (let i = 0; i < n; i++) t.insertRow().insertCell().textContent = cell; return t; };
-    assert.equal(refusal(() => extractTable(build(81))), "takes more than 48,000,000 bytes to hand over");
+    assert.equal(refusal(() => extractTable(build(81))), `takes more than ${count(PAGE_TABLE_WIRE_MAX)} bytes to hand over`);
     const kept = extractTable(build(79));
     assert.equal(kept.rows.length, 79);
     assert.ok(checkPageTable({ label: "t", data: { kind: "rows", ...kept } }), "and the worker takes it");
@@ -123,8 +125,38 @@ test("the counted size is never under the message's, whatever the number cast tu
 test("the HTML of a merged-cell table: kept at the limit, refused past it and past the wire size", () => {
     const { html } = PAGE_TABLE_CAPS;
     assert.equal(wholeHtml("x".repeat(html)).length, html);
-    assert.equal(refusal(() => wholeHtml("x".repeat(html + 1))), "has merged or nested cells and more than 16,000,000 characters of HTML");
-    assert.equal(refusal(() => wholeHtml("\u0001".repeat(PAGE_TABLE_WIRE_MAX / 6 + 1))), "takes more than 48,000,000 bytes to hand over");
+    assert.equal(refusal(() => wholeHtml("x".repeat(html + 1))), `has merged or nested cells and more than ${count(html)} characters of HTML`);
+    assert.equal(refusal(() => wholeHtml("\u0001".repeat(PAGE_TABLE_WIRE_MAX / 6 + 1))), `takes more than ${count(PAGE_TABLE_WIRE_MAX)} bytes to hand over`);
+    // At the wire size: six bytes a character, exactly the limit.
+    assert.equal(wholeHtml("\u0001".repeat(PAGE_TABLE_WIRE_MAX / 6)).length, PAGE_TABLE_WIRE_MAX / 6);
+});
+
+test("the walk's time limit: at it the walk ends, one millisecond past it is refused", () => {
+    /** A clock that starts the walk at 0 and then stands at `ms`. */
+    const at = (ms) => { let reads = 0; return () => (reads++ ? ms : 0); };
+    const kept = walked(4096);
+    extractTable(kept.table, at(PAGE_WALK_MS));
+    assert.deepEqual(kept.seen.touches, ["tr"], "the walk ended and the table was read");
+    const late = walked(4096);
+    assert.equal(refusal(() => extractTable(late.table, at(PAGE_WALK_MS + 1))), "took too long to read");
+    assert.deepEqual(late.seen.touches, []);
+});
+
+test("the wire size in the page's own count: a table exactly at it is one the worker takes, one byte more is refused", () => {
+    const six = "\u0001".repeat(PAGE_TABLE_CAPS.cell);
+    /** Rows of one six-bytes-a-character cell, then a last row whose cell is `extra` bytes past what brings the count to the limit. */
+    const fill = (extra) => {
+        const m = new TableMeter(() => 0), rows = [];
+        for (let i = 0; i < 79; i++) { m.row(); rows.push([m.text(six)]); }
+        const room = PAGE_TABLE_WIRE_MAX - m.size - 6 + extra;   // 3 for the row, 3 around the cell
+        m.row();
+        rows.push([m.text("\u0001".repeat(Math.floor(room / 6)) + "x".repeat(room % 6))]);
+        return { m, rows };
+    };
+    const { m, rows } = fill(0);
+    assert.equal(m.size, PAGE_TABLE_WIRE_MAX);
+    assert.ok(checkPageTable({ label: "t", data: { kind: "rows", columns: [], rows } }), "the worker never refuses what the page's reader accepted");
+    assert.equal(refusal(() => fill(1)), `takes more than ${count(PAGE_TABLE_WIRE_MAX)} bytes to hand over`);
 });
 
 // --- the sentence ---

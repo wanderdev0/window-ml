@@ -18,7 +18,7 @@ import { topFrame } from "./top-frame";
 import { isNoTab } from "./no-tab";
 import { maskThenCut } from "./sw-secret-registry";
 import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
-import { PAGE_TABLE_CAPS } from "../table/page-table-caps";
+import { jsonBytes, PAGE_TABLE_CAPS, PAGE_TABLE_WIRE_MAX } from "../table/page-table-caps";
 
 /** How long the page has to answer. A table's own walk stops itself sooner (`PAGE_WALK_MS`). */
 export const PAGE_READ_MS = 15_000;
@@ -35,6 +35,8 @@ export const PAGE_READ_REFUSED = "the page's answer was malformed or too large, 
 export const PAGE_READ_SLOW = "the page did not answer in time, so nothing from it was used. Retry once the page settles.";
 /** The sentence for a page that did not hand over a table in time. No retry advice: the same table takes as long again. */
 export const PAGE_TABLE_SLOW = "the page took too long to hand over the whole table, so it was not read whole and nothing from it was used. Name a smaller table, or read the rows you need from the DOM.";
+/** The sentence for an answer that says anything but "whole" about its table: a part is never read as the table. */
+export const PAGE_TABLE_PART = "the page did not hand over the whole table, so it was not read whole and nothing from it was used. Name a smaller table, or read the rows you need from the DOM.";
 /** The sentence for a page that changed while it was asked. */
 export const PAGE_READ_MOVED = "the page changed while it was being read (it navigated, or was reloaded), so nothing from it was used. Run it again.";
 /** The sentence for a session render whose tab is no longer on the URL the call names. */
@@ -94,29 +96,45 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
 const pageError = (e: unknown): string | null => (typeof e === "string" ? maskThenCut(e, (s) => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " "), 300) : null);
 
 /**
- * Rebuild a page's table field by field: the shape `_resolveTable` returns, within {@link PAGE_TABLE_CAPS}, or null.
+ * Whether a page's answer says its table is a part. Our own reader never sends the key: it hands over a whole table or
+ * refuses, so any value but `false` is the page's own doing and refuses the answer.
+ * @param got the page's `pageRead.table`
+ * @returns true when `truncated` is there and is not `false`
+ */
+export function saysPart(got: unknown): boolean {
+    return !!got && typeof got === "object" && "truncated" in got && got.truncated !== false;
+}
+
+/**
+ * Rebuild a page's table field by field: the shape `_resolveTable` returns, within {@link PAGE_TABLE_CAPS} and
+ * `PAGE_TABLE_WIRE_MAX`, or null. The bytes are counted as the page's own reader counts them or lower, so a table it
+ * accepted is never refused here.
  * @param got the page's `pageRead.table`
  * @returns the table's label and data, or null for anything else
  */
-export function checkPageTable(got: unknown): { label: string; data: PageTableData; truncated?: true } | null {
+export function checkPageTable(got: unknown): { label: string; data: PageTableData } | null {
+    if (saysPart(got)) return null;
     if (!got || typeof got !== "object") return null;
-    const g = got as { label?: unknown; data?: unknown; truncated?: unknown };
+    const g = got as { label?: unknown; data?: unknown };
     const label = typeof g.label === "string" ? g.label.slice(0, 1000) : null;
     const d = g.data as { kind?: unknown; columns?: unknown; rows?: unknown; html?: unknown } | null;
     if (label === null || !d || typeof d !== "object") return null;
-    if (d.kind === "html") return typeof d.html === "string" && d.html.length <= PAGE_TABLE_CAPS.html ? { label, data: { kind: "html", html: d.html } } : null;
+    if (d.kind === "html") return typeof d.html === "string" && d.html.length <= PAGE_TABLE_CAPS.html && jsonBytes(d.html) <= PAGE_TABLE_WIRE_MAX ? { label, data: { kind: "html", html: d.html } } : null;
     if (d.kind !== "rows" || !Array.isArray(d.columns) || !Array.isArray(d.rows) || d.columns.length > PAGE_TABLE_CAPS.columns || d.rows.length > PAGE_TABLE_CAPS.rows) return null;
     if (!d.columns.every((c) => typeof c === "string" && c.length <= PAGE_TABLE_CAPS.cell)) return null;
     const cell = (v: unknown): boolean => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= PAGE_TABLE_CAPS.cell);
-    let cells = 0;
+    const size = (v: unknown): number => (typeof v === "string" ? jsonBytes(v) + 3 : String(v).length + 1);
+    let cells = 0, bytes = 0;
+    for (const c of d.columns) bytes += size(c);
     const rows: (string | number | boolean | null)[][] = [];
     for (const row of d.rows) {
         if (!Array.isArray(row) || row.length > PAGE_TABLE_CAPS.columns) return null;
         cells += row.length;
         if (cells > PAGE_TABLE_CAPS.cells || !row.every(cell)) return null;
+        for (const v of row) if ((bytes += size(v)) > PAGE_TABLE_WIRE_MAX) return null;
         rows.push(row as (string | number | boolean | null)[]);   // plain data, parsed from the message: a copy would hold the table twice
     }
-    return { label, data: { kind: "rows", columns: (d.columns as string[]).slice(), rows }, ...(g.truncated === true ? { truncated: true as const } : {}) };
+    return { label, data: { kind: "rows", columns: (d.columns as string[]).slice(), rows } };
 }
 
 /**
@@ -130,14 +148,15 @@ export function checkPageTable(got: unknown): { label: string; data: PageTableDa
  * @returns the table's label and data
  * @throws the page's own sentence (no match, an empty table), or this module's (slow, moved, malformed)
  */
-export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, stopped: StopCheck, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData; truncated?: true }> {
+export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, stopped: StopCheck, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData }> {
     const r = await ask(runId, tabId, { kind: "table", src, raw }, ms, stopped);
     const err = pageError(r.error);
     if (err !== null) throw new Error(err);
+    if (saysPart(r.table)) throw new Error(`ml.table: ${PAGE_TABLE_PART}`);
     const t = checkPageTable(r.table);
     if (!t) throw new Error(`pythonExec tables — ${PAGE_READ_REFUSED}`);
     // The worker names the source, as the page's own loader would (ml-python.ts `pageTable`): the page's label is not read.
-    return { label: src === "current" ? "current page table" : src, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
+    return { label: src === "current" ? "current page table" : src, data: t.data };
 }
 
 /**

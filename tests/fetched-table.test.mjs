@@ -2,8 +2,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fetchedTable, wholeSheet } from "../src/table/fetched-table.ts";
-import { tableFromDelimited, tableOf, tablePreview, MAX_TABLE_ROWS } from "../src/table/table-data.ts";
+import { asTable, storedColumns, tableFromDelimited, tableOf, tablePreview, MAX_TABLE_ROWS } from "../src/table/table-data.ts";
 import { derivedFetchFields } from "../src/ml/fetch-result.ts";
 
 const CALL = 'ml.table("https://a.example/t.csv")';
@@ -87,7 +88,61 @@ test("a Parquet table's own columns take no raw, delimiter or header; without th
 test("a Sheet is read up to the row cap, and past it refused with its own count", () => {
     const at = tableFromDelimited(lines(MAX_TABLE_ROWS), { delimiter: "," });
     assert.equal(wholeSheet(at, CALL), at);
-    assert.throws(() => wholeSheet(tableFromDelimited(lines(MAX_TABLE_ROWS + 1), { delimiter: "," }), CALL), /not read whole.*the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000/);
+    const count = (n) => n.toLocaleString("en-US");
+    assert.throws(() => wholeSheet(tableFromDelimited(lines(MAX_TABLE_ROWS + 1), { delimiter: "," }), CALL),
+        (e) => e.message === `${CALL}: it was not read whole, so nothing from it was used: the sheet has ${count(MAX_TABLE_ROWS + 1)} rows, and ml.table reads a sheet of at most ${count(MAX_TABLE_ROWS)}.`);
+});
+
+// --- the fetch's read cap: the figure the refusal names ---
+
+test("the read cap the refusal names is sw-fetch.ts's: a body at it is stored whole, one byte past it is refused as clipped there", async (t) => {
+    const { fetchUrlContent } = await import("../src/sw/sw-fetch.ts");
+    const source = readFileSync(new URL("../src/sw/sw-fetch.ts", import.meta.url), "utf8");
+    const max = Number(/const FETCH_TABLE_MAX = ([\d_]+);/.exec(source)[1].replaceAll("_", ""));
+    const kept = globalThis.fetch;
+    t.after(() => { globalThis.fetch = kept; });
+    /** `bytes` of CSV in 1,000-byte lines. */
+    const body = (bytes) => {
+        const b = new Uint8Array(bytes).fill(0x61);
+        for (let i = 999; i < bytes; i += 1000) b.set([0x2c, 0x31, 0x0a], i - 2);
+        return b;
+    };
+    const read = async (bytes) => {
+        const stored = [];
+        globalThis.fetch = async () => new Response(body(bytes), { headers: { "content-type": "text/csv" } });
+        const r = await fetchUrlContent("https://a.example/cap.csv", false, "markdown", (b) => stored.push(b.bytes.byteLength));
+        derivedFetchFields(r, { markdown: () => undefined, python: true });
+        if (stored.length) r.valueKey = "k-cap";
+        return { r, stored };
+    };
+    const at = await read(max);
+    assert.deepEqual(at.stored, [max], "the whole body is kept");
+    assert.equal(fetchedTable(at.r, CALL, {}).kind, "stored");
+    const past = await read(max + 1);
+    assert.deepEqual(past.stored, []);
+    assert.throws(() => fetchedTable(past.r, CALL, {}), (e) => e.message.includes(`the file was clipped at the ${(max / 1e6).toLocaleString("en-US")} MB a fetch reads of one`) && !/not kept/.test(e.message));
+});
+
+// --- page JavaScript: the refusal names the fetch's pointer, and that pointer reads every row ---
+
+test("page code asking for a table held as a prefix is told to read the fetch's pointer, and the same stored key read by it has every row", async () => {
+    const { table } = await import("../src/ml/ml-table.ts");
+    const { mlFetchCache } = await import("../src/ml/ml-fetch-cache.ts");
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "https://a.example/big.csv", n = 1000;
+    const r = csv(lines(50), { truncated: true, bodyLines: n + 1, valueKey: "k7", url });
+    mlFetchCache.set(url, r);
+    await assert.rejects(table.call({}, url), (e) => e.message === `ml.table("${url}"): it was not read whole, so nothing from it was used: the page holds only its first 49 rows. The whole table is stored: read it by the fetch's "@tool:<id>" pointer.`);
+    // What the pointer of that fetch holds: the preview, the whole size, and the stored body under the same key.
+    const body = new TextEncoder().encode(lines(n));
+    const preview = { ...r.table, shape: [n, 2], truncated: true };
+    const readColumns = (names, plan) => storedColumns(body.slice().buffer, "csv", names, {}, plan);
+    const t = await table.call({ dereference: async () => ({ table: asTable(preview, { readColumns }) }) }, "@tool:abc1234");
+    const ids = await t.col("id");
+    assert.deepEqual([t.shape[0], ids.length, ids.at(-1)], [n, n, n - 1]);
+    const a = await workerTableRead({ tabId: 1, tabUrl: () => "https://a.example/p", cache: new Map() }, "@tool:abc1234", {},
+        { holds: async (k) => k === "k7", deref: () => ({ value: "", meta: { id: "abc1234", kind: "table", value: "k7", table: preview } }) });
+    assert.deepEqual([a.data.kind, a.data.key, a.rowCount], ["value", "k7", n]);
 });
 
 // --- what fetch_url promises ---

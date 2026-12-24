@@ -173,6 +173,11 @@ that the source "was not read whole, so nothing from it was used", then its own 
   count it did not finish. The walk stops itself after `PAGE_WALK_MS`.
 - **The size that counts is the size of the message.** Chrome drops a message over 64 MiB with no word to its sender,
   and one character can take six bytes, so the text cap alone does not bound it. `PAGE_TABLE_WIRE_MAX` does.
+- **The worker checks a page's answer again.** It holds it to the same limits, counts its bytes while it checks and
+  refuses at the first cell past `PAGE_TABLE_WIRE_MAX`. The count is never above the page reader's own, so a table that
+  reader accepted is not refused there. An answer with a `truncated` key that is anything but `false` is refused
+  (`saysPart`, `worker-page-read.ts`): our reader never sends one.
+- **No refusal names a tool**, since a run may not offer it: "Fetch it again", never "Call fetch_url".
 - **No refusal advises a retry.** The same table is as large the next time.
 - **`raw`, `delimiter` and `header`** are honoured on a stored body as on a cached one, and refused on a fetched file
   that names its own columns and types (Parquet, Arrow).
@@ -303,7 +308,7 @@ out of steps and the cell asks, and no part of the table reaches the script; onc
 and nothing is charged.
 `_ml_table_frame` charges it again on the bytes of a stored value or a `/files/` file, which cross beside the JSON. A
 page table's answer is bounded by `PAGE_TABLE_CAPS` (`src/table/page-table-caps.ts`: 2,000 columns, 1,000,000 rows, 4,000,000
-cells, 100,000 characters a cell, 16,000,000 characters of HTML), and the charge applies up to that cap. At the HTML
+cells, 100,000 characters a cell, 16,000,000 characters of HTML; a header row is one of the rows), and the charge applies up to that cap. At the HTML
 cap one call costs about 8,000,000 steps, more than half the cell's 15,000,000, so two such calls exhaust the budget.
 Outside a run the charge is nothing.
 - **Known limit (2026-11-24): a Sheet's body is read whole.** `fetchSheetCsv` (`sw-fetch.ts`) reads the export with

@@ -3469,6 +3469,17 @@ test("python_exec tool: a LaTeX-STRING value auto-flags latex (a sympy.latex() r
     assert.ok(!out.render || !out.render.latex, "an ordinary string is NOT auto-latex");
 });
 
+test("_resolveTable: tables either side of the old 5,000-row cut are read whole, and one past a limit is refused by the caller's selector", async () => {
+    const { PAGE_TABLE_CAPS } = await import("../src/table/page-table-caps.ts");
+    const rows = (n) => "<tr><td>1</td></tr>".repeat(n);
+    const { ml } = loadDomWorld(`<table id="over"><tbody>${rows(5001)}</tbody></table><table id="at"><tbody>${rows(5000)}</tbody></table><table id="wide"><tr>${"<td>1</td>".repeat(PAGE_TABLE_CAPS.columns + 1)}</tr></table>`);
+    for (const [sel, n] of [["#over", 5001], ["#at", 5000]]) {
+        const t = ml._resolveTable(sel);
+        assert.deepEqual([t.rows.length, "truncated" in t], [n, false], sel);
+    }
+    assert.throws(() => ml._resolveTable("#wide"), (e) => e.message === `ml.table: "#wide" was not read whole, so nothing from it was used: it has more than ${PAGE_TABLE_CAPS.columns.toLocaleString("en-US")} columns. Name a smaller table, or read the rows you need from the DOM.`);
+});
+
 test("_resolveTable: throws for a selector that matches nothing", () => {
     const { ml } = loadDomWorld(`<div></div>`);
     assert.throws(() => ml._resolveTable("#nope"), /no table element matches/);
@@ -3598,12 +3609,12 @@ test("hoist: a stored preview with no row count is logged as only the first rows
     assert.equal("rowCount" in whole, false);
 });
 
-test("hoist: a page table past the row cap is logged as only the first rows, and the cell is sent no new field", async () => {
+test("hoist: a page reader's answer that says it is a part gets no such mark in the log or on the answer", async () => {
+    // The extension's own reader never says it: it reads a table whole or refuses.
     const { world, seen } = hoistWorld();
     world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows: [[1]], truncated: true });
     const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
-    assert.equal(r.inputTables[0].truncated, true);
-    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] });
+    assert.equal("truncated" in r.inputTables[0], false);
     assert.equal("truncated" in seen.py.hoisted[0].answer, false);
 });
 

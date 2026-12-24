@@ -80,7 +80,7 @@ export interface WorkerPyMedia {
     image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
     mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
     document?(url: string, stopped: StopCheck): Promise<string>;
 }
@@ -567,7 +567,7 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
         const t = await ctx.media.table(url, raw, deps.stopped);
-        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
+        return { source: { kind: "dom", label: t.label }, data: t.data };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
@@ -575,13 +575,13 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, { raw, ...delimited });
         if (t.kind === "rows") return { source, data: { kind: "rows", columns: t.table.columns, rows: t.table.rows } };
         // The cache holds a prefix: the stored whole body is read, under the check a pointer to it passes.
-        if (!(await deps.holds(t.key))) throw new Error(`${call}: it was not read whole, so nothing from it was used: its whole copy is no longer held by this run. Call fetch_url on it again, then read it here.`);
+        if (!(await deps.holds(t.key))) throw new Error(`${call}: it was not read whole, so nothing from it was used: its whole copy is no longer held by this run. Fetch it again, then read it here.`);
         return { source, preview: t.preview as Cell[][], ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
             data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
-        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches held now (a fetch with credentials or rendered is never held, and none outlives a restart of the extension). Call fetch_url on it, then read it here.`);
+        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches held now (a fetch with credentials or rendered is never held, and none outlives a restart of the extension). Fetch it, then read it here.`);
 }
 
 /**
