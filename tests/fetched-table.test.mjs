@@ -67,6 +67,15 @@ test("a stored body past the row cap: the log's columns, first row and count are
     }
 });
 
+test("a stored body with no header line: every line is counted as a record, and a header the caller names takes one away", () => {
+    const n = MAX_TABLE_ROWS + 101, r = csv("7,8\n".repeat(n), { valueKey: "k4" });
+    assert.equal(r.table.headerless, true, "the fetch's own parse takes no line as a header");
+    for (const [opts, columns, rowCount] of [[{}, ["0", "1"], n], [{ raw: true }, ["0", "1"], n], [{ header: false }, ["0", "1"], n], [{ header: true }, ["7", "8"], n - 1]]) {
+        const t = fetchedTable(r, CALL, opts);
+        assert.deepEqual([t.kind, t.columns, t.rowCount], ["stored", columns, rowCount], JSON.stringify(opts));
+    }
+});
+
 test("a clipped text's last record is a fragment: the log leaves it out when its parse got that far, and loses nothing when it did not", () => {
     const stored = (n) => csv(`${lines(n)}\n${n},f`, { truncated: true, bodyLines: 9001, valueKey: "k6" });
     // n whole records and the fragment; the log keeps at most LOG_TABLE_ROWS of them.

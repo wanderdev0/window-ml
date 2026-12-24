@@ -3633,6 +3633,15 @@ test("hoist: a page reader's answer that says it is a part gets no such mark in 
     assert.equal("truncated" in seen.py.hoisted[0].answer, false);
 });
 
+test("hoist: \"current\" and an element read the same way: a page reader's mark that its answer is a part is left out", async () => {
+    const { document, ml } = loadDomWorld("<table id='t'><tr><th>a</th></tr><tr><td>1</td></tr></table>");
+    let reads = 0;
+    ml._resolveTable = () => { reads++; return { kind: "rows", columns: ["a"], rows: [[1]], truncated: true }; };
+    for (const src of ["current", document.querySelector("#t")])
+        assert.deepEqual((await ml._hoistTable(src)).data, { kind: "rows", columns: ["a"], rows: [[1]] }, String(src));
+    assert.equal(reads, 2, "both went through the page's reader");
+});
+
 test("hoist: the log keeps the first 5,000 rows of a longer table with its whole count, and the cell gets every row", async () => {
     const { world, seen } = hoistWorld();
     const rows = Array.from({ length: 5001 }, (_, i) => [i]);
