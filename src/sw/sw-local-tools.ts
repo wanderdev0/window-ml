@@ -82,7 +82,7 @@ export function dropAllLocalTools(): void { localToolsets.clear(); }
 export async function ensureLocalTools(runId: string, p: StartRunPayload, tabId: number, tabUrl: () => string, media?: WorkerPyMedia): Promise<void> {
     if (localToolsets.has(runId)) return;
     const offered = new Set(p.tools.filter((t) => t.remote).map((t) => t.name));
-    const builtin = buildWorkerTools(runId, tabId, tabUrl, p.tools.map((t) => t.name), media);
+    const builtin = buildWorkerTools(runId, tabId, tabUrl, p.tools.map((t) => t.name), media, p.shell === true);
     if (!offered.size && !builtin.length) return;
     const bundleIds = [...new Set(p.tools.flatMap((t) => (t.remote ? [t.remote.toolId] : [])))];
     const bundles = offered.size ? await listServerTools().catch(() => []) : [];
@@ -121,7 +121,7 @@ export function workerFacing(runId: string, p: StartRunPayload): StartRunPayload
  * @returns name → the description and parameters the model reads; a worker tool the worker builds none of is absent
  */
 export function workerTexts(runId: string, p: StartRunPayload): Map<string, { description: string; parameters: MlTool["parameters"] }> {
-    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name));
+    const built = workerToolTexts(runId, p.tools.filter((t) => !t.remote).map((t) => t.name), p.shell === true);
     if (!built.length) return new Map();
     const ours = new Set(built.map((t) => t.name));
     // The stored descriptors stand in for the rest: the chain reads which tools the set holds (agent_api_docs, exec).

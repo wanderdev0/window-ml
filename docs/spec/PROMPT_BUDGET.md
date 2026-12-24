@@ -459,6 +459,18 @@ description, the fields a setting rule reads, and `"setting"` in the `consumer` 
 "For act"/"true for navigate" to "Act"/"a navigate". The `usage.prompt_tokens` delta is measured at the next prompt
 review with the rest.
 
+## `propose_policy` names consumer `sh` in a run with the shell (2026-12-22)
+
+`propose_policy` gains consumer `sh` (POLICIES.md, "An `sh` proposal") only in a run that has `ml.sh`: one clause in the
+description, the facts and the two extra forms an `sh` rule may use, and `"sh"` in the `consumer` enum. In such a run it
+is 1,410 characters as sent (name, description, parameters), from 1,244; the test's measure (description and parameters)
+is 1,359 under a cap of 1,360 for this form. In a run without the shell the text is unchanged, byte for byte, under its
+cap of 1,200.
+
+`usage.prompt_tokens` was measured on an earlier wording, 121 characters longer than the form without the shell where
+the final one is 166 longer: +37 on dsv4-flash:q4kxl, +39 on gemma4:31b, +36 on qwen4:latest and +36 on
+qwen3.8-flash-next:latest (one request each way per model, `num_ctx` 16384). The final wording is not measured.
+
 ## Round 3, first finding: glm-4.7-flash's csv-total was the tool, not the prompt (2026-10-14)
 
 Round 2 left the `python_exec` cut unshipped because glm-4.7-flash lost csv-total under it. Reading its steps showed

@@ -45,6 +45,7 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { previewRows } from "../table/table-preview";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
@@ -78,14 +79,17 @@ export interface WorkerPyMedia {
     image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
     mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
     document?(url: string, stopped: StopCheck): Promise<string>;
 }
 
 /** What one run's worker tools share: the tab they act for, its fetch cache, and the spend of their model calls. */
 interface RunCtx {
-    runId: string; tabId: number; tabUrl: () => string; python: boolean; cache: Map<string, FetchResult>; spent: SubcallUsage;
+    runId: string; tabId: number; tabUrl: () => string; python: boolean;
+    /** The run was started with the shell (its payload's `shell`): propose_policy then accepts an "sh" rule. */
+    shell?: boolean;
+    cache: Map<string, FetchResult>; spent: SubcallUsage;
     /** URLs the person approved this run's fetch_url to read, remembered for the run (a repeat auto-approves). */
     consented: Set<string>;
     /** As-you (credentialed) fetches the person approved, each spent by the one call it was approved for. */
@@ -558,23 +562,23 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
         const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
-        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
+        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
     if (!/^https?:\/\//i.test(url)) {
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
         const t = await ctx.media.table(url, raw, deps.stopped);
-        return { source: { kind: "dom", label: t.label }, data: t.data };
+        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
             const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
+            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows }, ...(t.truncated ? { truncated: true as const } : {}) };
         }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows } };
+        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows }, ...(cached.table.truncated ? { truncated: true as const } : {}) };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
@@ -684,7 +688,7 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : l.data.kind === "file" ? { path: l.data.path } : { html: true }),
+        ...previewRows(l),
     }));
     return { ...res, ...extra };
 }
@@ -696,14 +700,16 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
  * @param tabUrl the tab's URL now (read at each call: the run navigates)
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
  * @param media python_exec's image and cast in the worker (none: an `image` is refused)
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools to register as the run's local tools
  */
-export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia): MlTool[] {
+export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia, shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
     const ctx: RunCtx = runs.get(runId) ?? newRunCtx(runId, tabId, tabUrl, false);
     // State made earlier (by ensureRunState, for a verify) learns the run's tools here.
     ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec");
+    ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
     return makeWorkerTools(runId, ctx, wanted);
@@ -715,12 +721,15 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
  * tools only for their texts: no run state is made or changed.
  * @param runId the run
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools, as built, to read their texts from
  */
-export function workerToolTexts(runId: string, names: readonly string[]): MlTool[] {
+export function workerToolTexts(runId: string, names: readonly string[], shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
-    return makeWorkerTools(runId, newRunCtx(runId, -1, () => "", names.includes("python_exec")), wanted);
+    const ctx = newRunCtx(runId, -1, () => "", names.includes("python_exec"));
+    ctx.shell = shell;
+    return makeWorkerTools(runId, ctx, wanted);
 }
 
 /**
@@ -764,7 +773,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
     return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
-        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: checkProposals, added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label })
+        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })
         : n === "propose_files_rule" ? proposeFilesRuleTool(defineTool, { outcome: (a) => filesRuleOutcome(runId, a) })

@@ -91,6 +91,10 @@ function policyRoot(): Record<string, unknown> {
     return root;
 }
 
+/** Facts the judge reads about a call and no predicate may: left out of `c`, so reading one is reading a field the call
+ *  does not have. `annotated`: whether an `sh` call's program has a manifest (`ShFacts.annotated`). */
+const JUDGE_ONLY: ReadonlySet<string> = new Set(["annotated"]);   // state: fixed
+
 /** Build `c` from the consumer's facts: a deep, frozen copy whose every object and array is a STRICT facade, so
  *  reading a field the call does not have is a refusal. A list holding a `null` marks the evaluation as having read one. `effects`, when present, is the effect set's policy view
  *  (effects.ts), whose `has` and `uses` are the only callables `c` holds. The caller's facts are never touched. */
@@ -121,7 +125,7 @@ function buildFacade(ev: Evaluator, facts: Record<string, unknown>): Record<stri
     };
     const { effects, ...rest } = facts;
     const c = Object.create(null) as Record<string, unknown>;
-    for (const k of Object.keys(rest)) c[k] = copy(rest[k], 1);
+    for (const k of Object.keys(rest)) if (!JUDGE_ONLY.has(k)) c[k] = copy(rest[k], 1);
     if (effects !== undefined) {
         const s = effectSet(effects as EffectsData);
         const view: Record<string, unknown> = Object.create(null);

@@ -206,7 +206,7 @@ test("a policy is evaluated only over calls of its own consumer: an sh policy ne
 
 test("an ALLOW that read a null fact does not decide the call, a DENY that did still refuses it (POLICIES.md, 2026-10-21)", () => {
     P.addRunPolicy("h-null", { consumer: "sh", effect: "allow", source: '(c) => c.argv[0] === "git" && !c.repoConfigRunsCode', label: "git", origin: "proposed" });
-    const git = (repoConfigRunsCode) => ({ argv: ["git", "status"], repoConfigRunsCode, effects: [{ op: "exec", res: { kind: "process" } }] });
+    const git = (repoConfigRunsCode) => ({ argv: ["git", "status"], described: true, repoConfigRunsCode, effects: [{ op: "exec", res: { kind: "process" } }] });
     assert.equal(P.judgeCall("h-null", "sh", git(false)).decision, "allow", "the control: the fact is known");
     assert.equal(P.judgeCall("h-null", "sh", git(null)).decision, undefined, "unknown: the call asks");
     P.addRunPolicy("h-null-deny", { consumer: "sh", effect: "deny", source: "(c) => c.repoConfigRunsCode !== false", label: "only a known-clean repo", origin: "person" });
