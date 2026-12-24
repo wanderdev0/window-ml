@@ -63,3 +63,21 @@ test("a four-backtick fence still open is closed with four backticks, and an inn
     assert.equal(closeStreaming("````\n```\nx"), "````\n```\nx\n````");
     assert.equal(closeStreaming("~~~\nx"), "~~~\nx\n~~~");
 });
+
+// --- a block closed already is left as it is ---
+
+test("a bare fence line that closes a block opened mid-line opens nothing, and the text of a closed block is never changed", () => check([
+    ["    ```\na\n```", "    ```\na\n```"], ["here: ```js\na\n```", "here: ```js\na\n```"], ["here: ```js\na\n```\n\nthen **b", "here: ```js\na\n```\n\nthen **b**"],
+    // The page pairs the two whole-line fences with each other, so nothing is open.
+    ["here: ```js\na\n```\n\nthen\n```\nb", "here: ```js\na\n```\n\nthen\n```\nb"], ["a **b\r\n\r\nc *d", "a **b\r\n\r\nc *d*"],
+    ["```js\na[0\n```", "```js\na[0\n```"], ["```\na **b `c\n```\nx **y", "```\na **b `c\n```\nx **y**"],
+]));
+
+test("text after a second closed block is drawn whole, whatever that block holds", () => {
+    // An odd `$$` in the last block is code: read as display math, it would hold back everything after it.
+    const src = "```\na\n```\n\n```sh\necho $$\n```\ndone";
+    check([[src, src], [`${src} **b`, `${src} **b**`]]);
+    // The second one opened mid-line, found after the first is set aside at its full length.
+    const mid = "```\na longer line\n```\nhere: ```sh\necho $$\n```\ndone";
+    check([[mid, mid], [`${mid} **b`, `${mid} **b**`]]);
+});

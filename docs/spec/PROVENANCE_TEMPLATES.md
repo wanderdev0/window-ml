@@ -1034,8 +1034,9 @@ is a grammar change; the alternative forms are open ([Open](#open)).
   record of this run only, and drawn over the output the record names, as if the embed had cited it. An id no step of
   this run minted (unknown, forged, another run's, another session's) draws the not-in-session line; a record whose
   output is no longer in the run draws as an unresolved citation. Both forms count toward the same
-  `VIEW_EMBEDS_PER_ANSWER`. Inside code, inside a link's text, inside an image's alt text, or mixed with `| view:`, it
-  stays prose; so does a `| view:` embed inside a link's text or an image's alt text.
+  `VIEW_EMBEDS_PER_ANSWER`. Mixed with `| view:` it stays prose. Where
+  either view form is only mentioned, and so stays prose: the one rule for every citation,
+  [`TOOL_TOKENS.md`](TOOL_TOKENS.md), "Token model".
 - `compile_view` takes `@tool:<tool name>` for that tool's latest output, resolved as `TokenStore` resolves the
   alias. The record keeps the resolved `@tool:<id>`, never the name, so a later output of the same tool does not
   change what an existing view draws. `ml.view.compile` takes an id only.
