@@ -244,7 +244,6 @@ async function execRun() {
             return undefined;
         },
     });
-    run.bg.context.chrome.debugger.onDetach.removeListener ??= () => {};
     run.freeScript = () => { for (const r of held) r(undefined); };
     return run;
 }
@@ -618,25 +617,60 @@ test("Stop between a python_exec call's dispatch and its send: no PY_RUN is sent
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
-test("Stop between an exec call's dispatch and its script: nothing is sent to the tab", T, async () => {
-    const scripts = [];
-    const run = await stoppedRun({ name: "exec", args: { js: "return await ml.sh.run([\"ls\"])", expect_ms: 30 } }, {
-        config: { autoApproveReadonly: false },
-        wire: (stop) => ({
-            onDebuggerCommand: (method, params) => {
-                if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("__mlIsoStarted")) scripts.push(params);
-                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
-                if (method === "Page.createIsolatedWorld") return stop().then(() => ({ executionContextId: 11 }));
-                return undefined;
-            },
-        }),
-    });
+/**
+ * A run whose model makes one exec call, held at the last command before its script (the isolated world's making), with a
+ * Stop placed there or none. The call stays under a lease that does not run out here, and the hold ends in the step the
+ * Stop's abort lands, so no timer decides the order.
+ * @param stops whether the Stop is sent
+ * @returns the run, with `seen`: the scripts sent, how many had been sent when the abort landed, and whether the hold was reached
+ */
+async function heldExec(stops) {
+    const seen = { scripts: [], atAbort: null, held: false };
+    const abort = AbortController.prototype.abort;
+    let bg, hash, landed, go;
+    const abortLands = new Promise((r) => { landed = r; });
+    // The model's next answer, which would end the turn, waits until the Stop has landed or the script was sent.
+    const placed = new Promise((r) => { go = r; });
+    const stop = () => {
+        AbortController.prototype.abort = function (...a) { abort.apply(this, a); if (seen.atAbort === null) { seen.atAbort = seen.scripts.length; landed(); go(); } };
+        void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
+    };
     try {
-        assert.ok(run.sent(), "control: the Stop landed there");
-        assert.equal(scripts.length, 0, "the script was not evaluated");
+        const run = await wireRun(async () => {}, {
+            stopped: () => seen.atAbort !== null,
+            calls: [{ name: "exec", args: { js: "return await ml.sh.run([\"ls\"])" } }],
+            openTabs: [SITE], local: LISTS(), configExtra: { ...ON, autoApproveReadonly: false }, bodies: { [OTHER]: "{}" },
+            onEvent: (e) => { hash ??= e?.id; },
+            beforeModel: async (n, b) => { bg ??= b; if (n > 0) await placed; },
+            onDebuggerCommand: (method, params) => {
+                if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("__mlIsoStarted")) { seen.scripts.push(params); go(); return undefined; }
+                if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+                if (method !== "Page.createIsolatedWorld") return undefined;
+                seen.held = true;
+                if (stops) stop();
+                return (stops ? abortLands : Promise.resolve()).then(() => ({ executionContextId: 11 }));
+            },
+        });
+        assert.ok(seen.held, "the call never reached the making of its isolated world");
+        if (stops) await abortLands;
+        await sleep(300);
+        return Object.assign(run, { seen });
+    } finally { AbortController.prototype.abort = abort; }
+}
+
+test("Stop between an exec call's dispatch and its script: nothing is sent to the tab", T, async () => {
+    const run = await heldExec(true);
+    try {
+        assert.equal(run.seen.atAbort, 0, "control: the Stop landed before any script");
+        assert.equal(run.seen.scripts.length, 0, "the script was not evaluated");
         assert.equal(run.bg.tabMessages.filter((a) => a[1]?.type === "RUN_TOOL_IN_PAGE" && a[1].payload?.name === "exec" && !a[1].payload.precheck && !a[1].payload.renderOnly && !a[1].payload.geometry).length, 0, "nor sent to the page");
         await noTask(run);
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("control: with no Stop, the held exec call's script is sent once", T, async () => {
+    const run = await heldExec(false);
+    try { assert.equal(run.seen.scripts.length, 1); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
 test("Stop between an exec call's dispatch and its lease, while its route is decided: nothing is sent to the tab", T, async () => {

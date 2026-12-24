@@ -31,7 +31,7 @@ const GENRES = {
     // Text shown as it is (src/sidebar/visible-text.tsx): hidden characters marked wherever a person approves.
     visible: {
         about: "text on an approval surface: control, direction and invisible characters marked, in arguments, names, reasons, rendered Markdown and tips",
-        files: ["visible-text.test.mjs", "visible-approval-text.test.mjs", "visible-rendered-text.test.mjs", "visible-site-reason.test.mjs"],
+        files: ["visible-text.test.mjs", "visible-approval-text.test.mjs", "visible-rendered-text.test.mjs", "visible-site-reason.test.mjs", "visible-settings-rows.test.mjs"],
     },
     // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
     // review's age, and notebooks committed without the evidence they were run.

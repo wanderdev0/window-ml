@@ -538,7 +538,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     return r;
                 },
                 detach: async (target) => { debuggerCalls.push(["detach", target]); },
-                onDetach: { addListener: () => {} },   // the SW listens for an external detach (DevTools opened, target gone)
+                onDetach: { addListener: () => {}, removeListener: () => {} },   // the SW listens for an external detach (DevTools opened, target gone)
                 // CDP EVENTS (Runtime.bindingCalled — how a strict-page exec streams its console out live).
                 // Tests fire one with bg.emitDebuggerEvent(target, method, params).
                 onEvent: {
