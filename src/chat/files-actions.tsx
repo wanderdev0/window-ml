@@ -212,13 +212,13 @@ export interface ActNote { name?: string; sentence: string }
 export interface MaskedSave { name: string; says: "masked" }
 
 /** What a person is told after saving a file in which registered secret values were replaced. */
-export const MASKED_SAYS = "Secret values in this file were replaced with made-up ones in the saved copy.";
+export const MASKED_SAYS = "Secret values in this file were replaced with placeholders in the saved copy.";
 
 /**
  * One line of the panel's notes, under the path bar: a refusal, or with `onDismiss` information that stays until the person closes it.
  *
  * @group chat
- * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with made-up ones in the saved copy."}
+ * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with placeholders in the saved copy."}
  */
 export function PanelNote({ name, sentence, onDismiss }: { name?: string; sentence: string; onDismiss?: () => void }) {
     const text = <>{name != null ? <><bdi><VisibleText text={name} line /></bdi>: </> : null}<VisibleText text={sentence} line /></>;

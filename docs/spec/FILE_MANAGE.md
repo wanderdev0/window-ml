@@ -390,7 +390,7 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   - `The session's files could not be changed.` (the store failed, or any answer
     not listed here); for one row among several, `It could not be changed.`
 - Download: a failure reads `The file could not be read.` A save with a value replaced reads, after the file's name,
-  `Secret values in this file were replaced with made-up ones in the saved copy.`
+  `Secret values in this file were replaced with placeholders in the saved copy.`
 
 The model-facing inbox lines, for the coordinator's prompt review:
 
