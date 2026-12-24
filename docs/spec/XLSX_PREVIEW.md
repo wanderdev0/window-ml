@@ -1,10 +1,9 @@
 # Spec: an `.xlsx` file in the file overlay, as a table of its cell values
 
-**Status: PROPOSED (2026-12-24). Nothing built.** Written from the code at main b5133dac. It extends the file preview
+**Status: design ACCEPTED by the coordinator (2026-12-24). Nothing built.** Slices 2 and 3 each have a condition,
+under "Slices". Written from the code at main b5133dac. It extends the file preview
 ([FILE_ATTACHMENTS.md](FILE_ATTACHMENTS.md), "The preview, as built" and "The overlay"); every rule there holds unless
 this file says otherwise.
-
-A rule marked **(proposed)** is this spec's choice, not yet ruled.
 
 ## What it is for
 
@@ -18,7 +17,7 @@ framework for others: a further format needs its own spec.
 
 It is for the person. The model gains no tool, no text and no new read: it opens a workbook with Python, as now.
 
-## No library (proposed)
+## No library
 
 A workbook is a zip of XML parts. The candidates, measured 2026-12-24:
 
@@ -32,19 +31,23 @@ A workbook is a zip of XML parts. The candidates, measured 2026-12-24:
 The second row decides it: the library's row limit cuts what it returns and not what it unpacks. The repo already
 reads an untrusted zip under bounds (`src/python/pkg-archive.ts`: end record, central directory, local header, a
 byte-counted inflate). Its zip half moves to a module both callers import, with the wheel's behaviour and its tests
-unchanged; the sheet needs one addition, an inflate that hands over pieces and can stop early.
+unchanged; the sheet needs one addition, an inflate that hands over pieces. It is the one JavaScript reader of a
+workbook in the repo: any later use takes this module.
 
 ## Where each step runs
 
-1. **Read.** The offscreen document reads the file through the preview's own ranged reader, so the hide rule and the
-   byte mask apply first, and a hidden file is refused before a byte is read, as today.
+1. **Read.** The offscreen document reads the file through the preview's own ranged reader, so a hidden file is
+   refused before a byte is read, as today. The reader's secret mask runs on these bytes too; "The mask on a zip's own
+   bytes" says what that does.
 2. **Parse.** A dedicated worker, one job at a time, gets the bytes, the sheet number, the bounds and one length (step
    3). It gets no session, no path and no registered value. It is killed at the deadline, and a crash fails that
    preview only (the shape `src/image-workers.ts` has).
-3. **Mask, then cut.** The offscreen document masks every string that will be shown: each cell and each sheet name.
-   The byte mask cannot see into a compressed part, so this is the mask that covers a workbook. The worker returns
-   each string cut at the shown length PLUS the longest registered form's overlap (`maskOverlap`), so a value that
-   crosses the cut is whole when it is masked; the document then cuts to the shown length.
+3. **Mask, then cut.** The offscreen document masks every string that will be shown: sheet names, text, and the
+   renderings of numbers, dates, booleans and errors. It is the function a text preview's bytes go through
+   (`fakeSecretBytes` in `src/secret-fake.ts`, by its text form) with the same session's forms, so a value reads the
+   same in a workbook as in a text file: the session's stand-in of the same length, or `*`. The worker returns each
+   string cut at the shown length PLUS the reader's own overlap (the larger of `fakeOverlap` and `maskOverlap`), so a
+   value that crosses the cut is whole when it is masked; the document then cuts to the shown length.
 4. **Answer.** Only masked strings leave the offscreen document. If the registered forms cannot be read, the answer is
    `unavailable`, never unmasked cells.
 
@@ -52,6 +55,26 @@ Nothing is stored, cached or logged at any step, and the overlay drops the table
 
 **What the mask does not cover:** a value split across two cells, and a value Excel stored as a rounded number, whose
 digits are then no longer the value. The first is also true of a CSV.
+
+## The mask on a zip's own bytes
+
+The ranged reader replaces each match of a registered form in the bytes it serves, in place and at the same length. It
+does not know the file is a zip. A value inside a compressed part is not there as its own bytes, so it is not found:
+step 3 is the mask that covers a workbook. Two cases remain where the replacement does change the zip:
+
+- A part stored without compression holds its text as it is, so a registered value in it is replaced.
+- A form can match compressed bytes, a header or the directory by chance. That is rare, since a registered value has
+  at least 8 characters.
+
+Inflating does not notice such a change. Measured 2026-12-24 on one generated sheet (1.0 MB, 232 KB compressed), 4
+bytes overwritten with `*` at a random place, 400 times: 18 gave an inflate error, 373 a wrong length, and 9 the right
+length with wrong content. The size check `pkg-archive.ts` makes would pass those 9, and the person would read wrong
+figures.
+
+So the reader checks the CRC-32 the directory declares for every part it reads, to the part's last byte, before
+anything from that part is answered. A mismatch gives the binary answer. A changed header or directory gives the
+binary answer through the checks under "The zip", or through that CRC. A workbook with a registered value in an
+uncompressed part it reads is therefore not previewed.
 
 ## The command
 
@@ -70,20 +93,24 @@ table?: {
     columns: number;                             // the widest row drawn, at most the column cap
     cut: ("rows" | "columns" | "cells" | "sheets")[];   // which bounds were met; empty = the whole sheet
 };
-type Cell = string | { formula: true } | null;   // null: an empty cell
+type Cell = string
+    | { date: string; stored: string }   // a number drawn as a date, and the number as stored; both masked
+    | { formula: true }                  // no stored result
+    | null;                              // an empty cell
 ```
 
 - A workbook is tried when the extension is `.xlsx` and the bytes start as a zip. Any refusal by the reader (not a
   workbook, encrypted, malformed, over a bound that cannot be cut) gives today's answer for a binary file: size, no
   `text`, no `table`. The person sees "Not a text file", never a parser's message.
-- `sheet` past the last sheet, or sent for a file that is not a workbook, is `invalid` with a fixed sentence.
+- `sheet` past the last sheet, or sent for a file that is not a workbook, is `invalid` with a fixed
+  sentence that repeats nothing from the file or the request.
 - `read` is the bytes read and `stopped` is false: the whole file was read. `cut` says what was not drawn.
 - The worker's relay rebuilds `table` field by field, as it does the rest of the answer
   (`src/sw/sw-files-preview.ts`).
 - Who may ask is unchanged: an extension page of this browser. A hub client is refused before any lookup, and no
   page-started message leads here.
 
-## Bounds (proposed)
+## Bounds
 
 | Bound | Value | Past it |
 | --- | --- | --- |
@@ -91,7 +118,7 @@ type Cell = string | { formula: true } | null;   // null: an empty cell
 | Entries in the zip | 2,000 | binary answer |
 | Unpacked, `workbook.xml`, its rels, `styles.xml` | 2 MiB each | binary answer |
 | Unpacked, `sharedStrings.xml` | 64 MiB, streamed | binary answer |
-| Unpacked, the sheet | 64 MiB, streamed; stops as soon as a cap below is met | binary answer |
+| Unpacked, the sheet | 64 MiB, streamed | binary answer |
 | Sheets listed | 100 | `cut: sheets` |
 | Rows drawn | 500 | `cut: rows` |
 | Columns drawn | 50 | `cut: columns` |
@@ -106,6 +133,25 @@ whole: that is why the file has its own, larger bound. For scale, a generated sh
 The sheet is read first, and `sharedStrings.xml` after it, keeping only the strings the drawn cells name. A large
 strings part therefore costs time and not memory.
 
+Meeting a cap stops what is kept, not the read: the rest of the sheet still goes through the CRC and the reference
+checks below, and nothing is built from it. "The first 500 rows" is only true if no earlier row comes later.
+
+The values are subject to the measurement in slice 2. The deadline is tested with an injected clock: no test ends by
+real time.
+
+## The zip
+
+The binary answer is given for:
+
+- an entry with the encrypted flag, zip64, a multi-part archive, or a method other than stored or deflate;
+- two entries with the name of a part that is read, letters in any case;
+- an entry whose range (local header to the end of its data) overlaps another entry's or the directory;
+- a local header whose name is not the directory's;
+- a part whose unpacked size or CRC-32 is not what the directory declares.
+
+`readEntries` already refuses the first group. The rest are the workbook reader's own checks, so the wheel's behaviour
+does not change.
+
 ## Reading the XML
 
 - A small scanner of our own over the inflated text: elements, attributes, text, CDATA, the five named entities and
@@ -114,6 +160,10 @@ strings part therefore costs time and not memory.
   reference.
 - Part paths come from the workbook's rels and must name an entry of the same zip. An external target is refused.
   Nothing is ever fetched.
+- A malformed reference refuses the workbook (the binary answer) and is never drawn as an absent cell: a row number
+  that repeats or descends, a cell reference that is outside its row, repeats or descends in it, or is past
+  `XFD1048576`, and a drawn cell whose shared-string index is out of range. A row or cell with no reference, which the
+  format allows, takes the next position.
 
 ## What a cell shows
 
@@ -134,6 +184,9 @@ A figure a person reads is true or absent.
   format with a `y` or `d` outside quotes, brackets and escapes. The workbook's 1904 flag is honoured. A count below
   61 in the 1900 system (where Excel has a day that did not exist), a negative one, and every time-only or elapsed
   format are drawn as the stored number.
+- **A date's tip is the number as stored.** The date is our reading of a style, so the number behind it can be seen.
+  The tip is plain text (`cursorTipPlain`). When the mask changes the stored number, the cell shows that masked number
+  and no date: the date would give the value back.
 - **"Not calculated".** A formula has no stored result when its `<v>` is absent, or is empty in a cell not typed as text.
   An empty `<v>` in a cell typed `t="str"` is a result: the empty text. openpyxl 3.1.5 writes every formula with an
   empty, untyped `<v>` and never a result (read in its source, `openpyxl/cell/_writer.py`; no saved file inspected). So
@@ -164,9 +217,14 @@ Written by a red-team session and not by the builder, before the build lands:
 - the worker is sent no registered value, no path and no session;
 - a sheet or strings part that unpacks past its bound, or past the size it declares, stops at the bound, and a part
   that never ends is ended by the deadline;
-- a `<!DOCTYPE`, a custom entity, deep nesting, a cell reference such as `XFD1048576`, a repeated or descending row
-  number and a shared-string index out of range give the binary answer or an absent cell, never an unbounded
-  allocation;
+- a `<!DOCTYPE`, a custom entity, deep nesting, and each malformed reference under "Reading the XML" give the binary
+  answer, never an absent cell or an unbounded allocation, also when the bad row comes after the last row drawn;
+- each refusal under "The zip" gives the binary answer, and so does a part changed at the same length after its CRC
+  was written;
+- a registered all-digit value stored in a numeric cell does not reach the client, nor does it as a date or in a
+  date's tip; a registered value in a hidden sheet's name is masked;
+- the `table` reaches no model, no log, no export and no run record;
+- the `invalid` sentence echoes nothing from the file or the request;
 - a rels target that is external, absolute or climbs with `..` is not followed;
 - a hidden file is refused with no byte read, a hub client is refused, and a page cannot send `sheet`;
 - a cell holding markup, a `javascript:` link or direction-changing characters is inert text.
@@ -175,15 +233,17 @@ Written by a red-team session and not by the builder, before the build lands:
 
 1. The zip half of `pkg-archive.ts` moved to a shared module. No behaviour change.
 2. The reader, its worker, the command's two fields and the overlay's table, for a file in `/files/`. One change: any
-   part alone would be code only tests reach. Before it merges, 20,000 rows by 10 columns is measured against the 10 s
-   bound twice: with shared strings, as Excel writes text, and with inline strings, as openpyxl does.
-3. The same for a file in a folder on disk, whose bytes come through the host (`src/session/files-mounts.ts`). Until
-   then it keeps "Not a text file".
+   part alone would be code only tests reach. It does not start until the owner confirms the preview is wanted now.
+   The fields are new wire members, so the red-team rows are on the branch before it merges. Also before it merges,
+   20,000 rows by 10 columns is measured against the 10 s bound twice: with shared strings, as Excel writes text, and
+   with inline strings, as openpyxl does.
+3. The same for a file in a folder on disk, whose bytes come through the host (`src/session/files-mounts.ts`). Its own
+   plan goes to the coordinator before any code. Until then it keeps "Not a text file".
 
-## Questions for the ruling
+## Ruled (2026-12-24)
 
-1. Own reader, no library: agreed?
-2. Two optional fields on `files.preview`, or a command of its own? Proposed: the fields, because who may ask, the
-   hide rule and the refusals are then the same code.
-3. "Not calculated" for a formula with no stored result. The alternative is to show the formula itself.
-4. The bounds, the 16 MiB file above all.
+1. An own reader, no library.
+2. Two optional fields on `files.preview`, not a command of its own: who may ask, the hide rule and the refusals are
+   then the same code.
+3. "Not calculated" for a formula with no stored result, the empty untyped `<v>` included. The formula is not shown.
+4. The bounds as listed, 16 MiB for the file included, subject to slice 2's measurement.
