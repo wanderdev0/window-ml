@@ -334,3 +334,10 @@ export function free(effects: EffectsData, bound: readonly BoundPair[]): boolean
     if (effects === "unknown") return false;
     return effects.every((e) => isReadInRoots(e) || bound.some((b) => covers(b, e)));
 }
+
+/**
+ * Whether a shell policy's source looks at an `api` resource, for the policies page's note that such a scope is decided and
+ * not enforced. A reading of the text, for display only: nothing is decided by it.
+ * @param source the policy's source
+ */
+export const mentionsApi = (source: string): boolean => /(["'`])api\1|\.(?:family|target)\b/.test(source);

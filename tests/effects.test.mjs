@@ -388,3 +388,8 @@ test("a policy reads an api resource's scope, family and target, and other kinds
     assert.equal(s.has("write", "api"), true);
     assert.equal(effectSet(fromProgramEffect(merge)).writes[0].target, null, "null survives: an allow that reads it never fires");
 });
+
+test("mentionsApi: a source that looks at an api resource by kind, family or target, and no other", () => {
+    for (const s of ['(c) => c.effects.writes.every((r) => r.kind === "api")', "(c) => c.effects.writes.some((r) => r.kind === 'api')", "(c) => c.effects.writes[0].target === 'o/r'", "(c) => c.effects.writes[0].family.startsWith('pr.')"]) assert.equal(effectsModule.mentionsApi(s), true, s);
+    for (const s of ['(c) => c.argv[1] === "apis"', '(c) => c.effects.has("write")', "(c) => c.credential.held"]) assert.equal(effectsModule.mentionsApi(s), false, s);
+});

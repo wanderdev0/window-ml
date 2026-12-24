@@ -1074,15 +1074,23 @@ layers, not a store of its own.
 A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
 on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
 ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
-are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+are by Shane, in the coordinator's session, on 2026-12-20. Built: `judgeCall` (`src/sw/sw-policies.ts`), with the rows
+in `tests/sh-credential-policy.test.mjs`.
 
-- **An allow may answer a credentialed call, under three conditions.**
-  - The call is described.
-  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
-    "Resources").
-  - The allow's evaluation READ the `credential` fact (below).
+- **An allow may answer a credentialed call, under four conditions.**
+  1. The call is described.
+  2. Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+     "Resources").
+  3. A call that writes to the network also carries an `api` write (coordinator, 2026-12-23): a call with no `api` term
+     names no target to scope.
+  4. The allow's evaluation READ the `credential` fact (below).
 
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **What the four conditions leave to the policy.**
+  - A credentialed call that writes only outside the network (a file, say) needs no `api` write. The allow reads that
+    write in `c.effects.writes`, and the sandbox's write roots bound it.
+  - A credentialed read needs no `api` resource at all.
+  - gh's manifest declares no resources yet, so a saved allow can answer gh's reads, and its network writes ask.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
   `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
   - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
@@ -1099,8 +1107,8 @@ are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
 - The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
   fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
 - These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
-  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
-  answer.
+  `"credential" in c`. A miss there asks, never allows. Destructuring the call by name (`({ credential }) => …`) counts,
+  since it is read as a member read is.
 - The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
 - There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
   asking with no migration.
@@ -1118,7 +1126,8 @@ The reads case and the one scoped write look like this:
     : r.kind === "fs" && r.inRoot === true)
 ```
 
-A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+The second allow holds for a network write that carries no `api` element, and the gate does not let it answer one
+(condition 3). A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
 breaks the allow; a broken allow is no opinion. Either way the call asks.
 
 **Decided, not enforced: what the card and the policies page say.**

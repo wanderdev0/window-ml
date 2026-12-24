@@ -17,8 +17,9 @@ import { effectSet, EffectsData } from "../effects";
 export type PolicyEffect = "allow" | "deny" | "ask";
 
 /** One evaluation: the decision, or `undefined` for no opinion, why the policy is broken when it is, and, for an ALLOW
- *  that held over a fact that is `null` (unknown) and so did not fire, which fact. */
-export type PolicyResult = { decision: PolicyEffect | undefined; broken?: string; unknown?: string };
+ *  that held over a fact that is `null` (unknown) and so did not fire, which fact. `readCredential` is there when the
+ *  evaluation decided and read `c.credential` by name, without which an allow does not answer a call that sends one. */
+export type PolicyResult = { decision: PolicyEffect | undefined; broken?: string; unknown?: string; readCredential?: true };
 
 /** The step budget of one policy evaluation. Policies run on every gated call, often several per call, so this is a
  *  fraction of a survey's: a predicate over an argv or an effect set uses a few hundred. */
@@ -150,6 +151,7 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         const ast = parse(source);
         ev = new Evaluator(null, opts.stepBudget ?? POLICY_STEPS, "policy");
         const c = buildFacade(ev, facts);
+        ev.factsRoot = c;
         const fn = runSync(ev.eval(ast, Object.create(policyRoot())));
         const out = runSync(ev.callOwn(fn, [c]));
         spent();
@@ -157,7 +159,7 @@ export function evalPolicy(source: string, facts: Record<string, unknown>, effec
         // A fact that is null is UNKNOWN, and an ALLOW over an unknown never fires; a DENY or an ASK over one does, the narrow
         // direction (POLICIES.md, the tree's ruling of 2026-10-21). The deciding layer's rule, not one a writer must remember.
         if (out && effect === "allow" && ev.nullRead !== undefined) return { decision: undefined, unknown: ev.nullRead };
-        return { decision: out ? effect : undefined };
+        return { decision: out ? effect : undefined, ...(out && ev.credentialRead ? { readCredential: true as const } : {}) };
     } catch (e) {
         spent();
         return { decision: undefined, broken: brokenReason(e) };

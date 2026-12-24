@@ -126,3 +126,57 @@ test("a call that is not described names no target", () => {
 });
 
 test("the manifest the rows above use is valid", () => assert.deepEqual(validateManifest(M), []));
+
+// --- the work a long argument can cost ---
+
+/**
+ * Why a pattern could cost more than one pass over an argument, or null when it cannot: it starts at one place (`^`), no
+ * group repeats, and the character after an unbounded run is never one the run takes, so a match never has a second way
+ * to split the text. Patterns of literals, classes, groups and alternations only.
+ */
+function backtracks(pattern) {
+    if (!pattern.startsWith("^")) return "not anchored, so every start is tried";
+    const tokens = pattern.slice(1).match(/\[(?:\\.|[^\]])*\]|\\.|\(\?:|\{\d+(?:,\d*)?\}|[^]/g);
+    if (tokens.some((t, i) => tokens[i - 1] === ")" && /^[+*?{]/.test(t))) return "a group repeats";
+    const ascii = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+    for (let i = 0; i < tokens.length; i++) {
+        const unbounded = /^(?:[+*]|\{\d+,\})$/.test(tokens[i]);
+        if (!unbounded) continue;
+        let j = i + 1;
+        while (tokens[j] === ")") j++;
+        if (tokens[j] === "$" || tokens[j] === undefined) continue;
+        if (/^(?:\(|\(\?:|\|)$/.test(tokens[j])) return "a run is followed by a choice";
+        const [run, next] = [new RegExp(`^${tokens[i - 1]}$`), new RegExp(`^${tokens[j]}$`)];
+        if (ascii.some((c) => run.test(c) && next.test(c))) return `the run ${tokens[i - 1]} takes what follows it`;
+    }
+    return null;
+}
+
+/** Every resource the shipped manifests declare, and the spec's three patterns. */
+const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+const SPECS = [
+    ...Object.values(SHIPPED_MANIFESTS).flatMap((m) => Object.entries(m.resources ?? {}).map(([k, r]) => [`${m.program} ${k}`, r])),
+    ["the spec's repo", REPO], ["the spec's apiRepo", { pattern: PATTERN, from: [{ operand: { pattern: "^repos/([^/]+/[^/]+)/" } }] }],
+];
+
+test("no pattern a shipped manifest declares can backtrack over an argument", () => {
+    for (const bad of ["^(a+)+$", "^a+a+$", "^[^/]+[a-z]+/", "a+/", "^a+(?:b|a)$"]) assert.ok(backtracks(bad), `control: ${bad}`);
+    for (const [name, r] of SPECS) for (const p of [r.pattern, ...r.from.flatMap((s) => "operand" in s ? [s.operand.pattern] : [])]) assert.equal(backtracks(p), null, `${name}: ${p}`);
+});
+
+test("a long adversarial argument is matched once per operand pattern, and one past the cap is never matched", () => {
+    const real = RegExp.prototype.exec;
+    const count = (r, a) => {
+        const ours = new Set(r.from.flatMap((s) => "operand" in s ? [s.operand.pattern] : []));
+        let n = 0;
+        RegExp.prototype.exec = function (s) { if (ours.has(this.source.replaceAll("\\/", "/"))) n++; return real.call(this, s); };
+        try { resolveTarget(r, { flags: [], operands: [a] }, null); } finally { RegExp.prototype.exec = real; }
+        return [n, ours.size];
+    };
+    for (const [name, r] of SPECS) for (const head of ["", "repos/", "https://github.com/"]) for (const unit of ["a", "a/", "/", "0", "a/b/pull/1", "."]) {
+        const long = (n) => (head + unit.repeat(n)).slice(0, n);
+        const [hits, patterns] = count(r, `${long(2047)}!`);
+        assert.equal(hits, patterns, `${name}: ${head}${unit}…`);
+        assert.equal(count(r, `${long(2048)}!`)[0], 0, `${name}: past the cap`);
+    }
+});

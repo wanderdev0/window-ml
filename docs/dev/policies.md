@@ -80,6 +80,10 @@ dropped.
    loop goes on past a broken policy, so a clean `deny` after it still wins.
 4. Otherwise the first `ask` returns `decision: "ask"` with the policy in `by`, ahead of any `allow` and of the built-in
    default ("The `ask` answer" below). Otherwise the first `allow` returns, with the policy that gave it in `by`.
+   Over a call that sends the person's credential, only an `allow` whose evaluation read `c.credential` counts
+   (`evalPolicy`'s `readCredential`, set by the evaluator on a read by name off the root facade), wherever it stands in
+   the list, and only when the call says what it acts on (`credentialScopeKnown`); the built-in default never answers
+   one. The rule: `docs/spec/POLICIES.md`, "A call that sends the person's credential".
 5. With no answer from the person, the built-in default applies: `free(facts.effects, boundFor(placement))` from
    `src/effects.ts` allows the call when its effects are inside what the placement bounds, and `by` is `"builtin"`.
    That never allows a network fetch, so for `fetch_url` the default is always "nothing".
