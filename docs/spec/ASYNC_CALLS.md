@@ -1201,6 +1201,9 @@ the coordinator first:
    - Its lease and its start bound start when the kernel frees.
    - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
    - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+   - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
+     when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
+     level, policy and privacy checks are still repeated at the cell's start.
    - The queue does not take "no cell is running" to mean the kernel is idle: under item 3 a cell's Tasks run on after it.
 2. **Call handles** (form C below).
    - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the

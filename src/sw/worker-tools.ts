@@ -103,15 +103,27 @@ interface RunCtx {
      *  one call (`grantRunPython`), never on the tab. `inside`: the call is the host's try of the cell INSIDE the dialect,
      *  before its gate, and `refused` is where the fork refused it (`takePyRefusal`). `facts`: what the worker saw of the
      *  cell once it answered, for its recorded facts (`takePyFacts`), read by no decision. */
-    pyCall?: { sheets: Set<string>; code: string | null; step?: { seq: number; local: { step: number; seq: number } };
-        /** The abort of the turn the call belongs to. */
-        turn?: AbortSignal; inside?: boolean; refused?: string; bridges?: boolean; facts?: PyCellFacts;
-        /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
-        read?: { src: string; answer: TableAnswer }[];
-        /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
-        approveSheet?: (id: string) => void };
+    pyCall?: PyGrant;
     /** Its python_exec's image and cast (none: a call with an `image` is refused). */
     media?: WorkerPyMedia;
+}
+
+/** What one python_exec call was approved for (`RunCtx.pyCall`). Taken by its cell as the call is made and carried on the
+ *  cell's wire client, so a cell is judged on its own call's approval whichever call the run is making now. */
+export interface PyGrant {
+    sheets: Set<string>;
+    code: string | null;
+    step?: { seq: number; local: { step: number; seq: number } };
+    /** The abort of the turn the call belongs to. */
+    turn?: AbortSignal;
+    inside?: boolean;
+    refused?: string;
+    bridges?: boolean;
+    facts?: PyCellFacts;
+    /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
+    read?: { src: string; answer: TableAnswer }[];
+    /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
+    approveSheet?: (id: string) => void;
 }
 
 /** What the worker saw of one python_exec cell (docs/spec/CELL_FACTS.md): the `ml` members it called over the wire, whether it
@@ -121,12 +133,14 @@ export interface PyCellFacts { wire?: { member: string; calls: number }[]; markS
 const runs = new Map<string, RunCtx>();   // state: plumbing — per run, dropped with its local tools
 
 /**
- * What `ml.table` reads for a run: its tab, fetch cache, page reader and the python_exec call now running, or undefined
- * for a run with no worker tools (one the worker did not build, or one whose tools were dropped).
+ * What `ml.table` reads for one cell of a run: the run's tab, fetch cache and page reader, and the cell's own approval, or
+ * undefined for a run with no worker tools (one the worker did not build, or one whose tools were dropped).
  * @param runId the run
+ * @param grant the approval of the call the cell came from (its wire client's); absent, nothing is approved
  */
-export function tableCtxOf(runId: string): Pick<RunCtx, "tabId" | "tabUrl" | "cache" | "pyCall" | "media"> | undefined {
-    return runs.get(runId);
+export function tableCtxOf(runId: string, grant: PyGrant | undefined): Pick<RunCtx, "tabId" | "tabUrl" | "cache" | "pyCall" | "media"> | undefined {
+    const ctx = runs.get(runId);
+    return ctx && { tabId: ctx.tabId, tabUrl: ctx.tabUrl, cache: ctx.cache, media: ctx.media, pyCall: grant };
 }
 
 /** The sub-call spend of a run's worker tools so far, for the delta a tool call reports (`subUsage`). */
@@ -610,8 +624,10 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     // which would put the next cell's start bound on the detached one. Cells inside the dialect included.
     const busy = pyKernelBusy(ctx.runId);
     if (busy) throw new Error(busy);
+    // The call's own approval, taken now: everything the cell does is judged on it, and a late answer's facts land on it.
+    const pyCall = ctx.pyCall;
     // The image first, as the page's pythonExec shoots it before loading its tables: from the worker's own capture.
-    const turn = ctx.pyCall?.turn ?? turnSignal(ctx.runId, ctx.pyCall?.step?.seq);
+    const turn = pyCall?.turn ?? turnSignal(ctx.runId, pyCall?.step?.seq);
     const stopped: StopCheck = () => turn?.aborted === true;
     let shot: { image: string; imageBox: ShotBox | null; documentId: string } | null = null;
     if (opts.image != null && opts.image !== "") {
@@ -620,7 +636,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         shot = await ctx.media.image(opts.image, typeof opts.margin === "number" && Number.isFinite(opts.margin) ? opts.margin : 0, stopped);
     }
     // Filled by the cell's own `ml.table` calls as it runs (`runTable`); a late result reads the same list.
-    const loaded: { src: string; answer: TableAnswer }[] = ctx.pyCall ? (ctx.pyCall.read = []) : [];
+    const loaded: { src: string; answer: TableAnswer }[] = pyCall ? (pyCall.read = []) : [];
     // Not derived from anything the page knows (the run id reaches it): a stream id it cannot name.
     const requestId = `wpy-${crypto.randomUUID()}`;
     // A LEASED cell: the tool handed its own formatter (`late`) for a result that arrives after the call detached. Its id
@@ -632,19 +648,17 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     // The cell's wire client, marked as the task's at the detach: its later asks are the task's, not the step's.
     let wireHandle: string | undefined;
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
-    // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
-    const pyCall = ctx.pyCall;
     const call = runPython({
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
         ownSurface: false, tabId: ctx.tabId, disclose: false,
         // A run with no tab is on no page: the site it was on lends the cell no trust.
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
-        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
-        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}), ...(turn ? { wireTurn: turn } : {}),
+        pyCodeOk: (c) => pyCall?.code === c, runGated: true, edits: true,
+        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(pyCall?.step ? { wireStep: pyCall.step } : {}), ...(pyCall ? { wireGrant: pyCall } : {}), ...(turn ? { wireTurn: turn } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
-        ...(ctx.pyCall?.inside ? { inside: true } : {}),
-        ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
+        ...(pyCall?.inside ? { inside: true } : {}),
+        ...(pyCall?.bridges ? { bridges: true } : {}),
         stopped,
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
