@@ -257,12 +257,12 @@ test("a dataclass in an approved cell adds nothing to the interpreter's builtins
     test.setTimeout(180000);
     await withRun(async (r) => {
         const define = "import builtins\nfrom dataclasses import dataclass\nhad = set(vars(builtins))\n@dataclass\nclass P:\n    x: int = 1\np = P(2)\np.x";
-        const read = "'ADDED=' + ','.join(sorted(set(vars(builtins)) - had)) + '. MODULE=' + P.__module__ + '. NAME=' + __name__ + '.'";
+        const read = "'names: ' + ('as before' if set(vars(builtins)) == had and P.__module__ == __name__ == '__main__' else 'other')";
         r.script([SETUP, define, "1 + 1", read]); await r.start();
         await r.answer(() => true, () => r.fake.calls().length >= 5);
         expect(r.order, "the approved cell and every one after it asked").toEqual([define, "1 + 1", read]);
         expect(r.cause("1 + 1")).toBe("sandbox-marked");
-        expect(toolResults(r.fake).at(-1)).toContain("ADDED=. MODULE=__main__. NAME=__main__.");
+        expect(toolResults(r.fake).at(-1).includes("names: as before"), "the builtins are as they were, and the cell and its class are named __main__").toBe(true);
     });
 });
 
