@@ -71,6 +71,15 @@ export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEnt
 /** The name a row shows: the stored name when the entry has one, else the shown name. */
 export const rowLabel = (e: FileListEntry): string => (e.realName != null && e.realName !== "" ? e.realName : e.name);
 
+/** A shown path written with the names its rows show, for a person to edit: a segment no open listing holds stays as it is. */
+export function labelPath(dirs: ReadonlyMap<string, DirState>, path: string): string {
+    const segs = path.split("/").filter(Boolean);
+    return segs.map((s, i) => {
+        const e = dirs.get(segs.slice(0, i).join("/"))?.entries.find((x) => x.name === s);
+        return e ? rowLabel(e) : s;
+    }).join("/");
+}
+
 /** Whether an element's text is cut off, for a tip that only shows then. */
 export const truncated = (el: Element) => el.scrollWidth > el.clientWidth;
 
