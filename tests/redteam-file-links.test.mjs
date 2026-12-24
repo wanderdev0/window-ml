@@ -689,3 +689,272 @@ test("drawing and clicking a file link touch no page, run or model channel and c
         cleanup(root);
     }
 });
+
+// --- 11. keyboard on the span drawn as a button ---
+
+/** Dispatch one keyboard event on `el` and return it (bubbles, cancelable, so defaultPrevented is meaningful). */
+const keyEvent = (el, type, key, init = {}) => {
+    const e = new dom.window.KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init });
+    el.dispatchEvent(e);
+    return e;
+};
+
+test("Enter and Space on the focused file span open the file once each, exactly as a click, and no other key opens anything", () => {
+    const got = [];
+    recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
+    const root = mount();
+    try {
+        render(h(ReplyBubble, { content: `[report](/files/agent/report.csv)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
+        const btn = root.querySelector("span.md-file");
+        assert.ok(btn, "the reply draws the file link");
+        assert.equal(btn.getAttribute("role"), "button");
+        assert.equal(btn.getAttribute("tabindex"), "0");
+        assert.equal(btn.hasAttribute("type"), false);
+        btn.focus();
+        assert.equal(document.activeElement, btn, "the span is the focused element");
+
+        // -- control: the click on the same element --
+        btn.click();
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "control: the click opens the file once");
+        got.length = 0;
+
+        // docs/spec/LINKS.md rule 4: Enter and Space do what a click does; Enter as the key goes down, Space as it comes up (the sentence ml-fs adds); a key held down acts once.
+        // -- Enter: keydown opens once, exactly as the click; keyup opens nothing --
+        const enterDown = keyEvent(btn, "keydown", "Enter");
+        assert.equal(enterDown.defaultPrevented, true, "Enter keydown's default is prevented");
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "Enter opens the file once with the click's opener and argument");
+        got.length = 0;
+        keyEvent(btn, "keyup", "Enter");
+        assert.deepEqual(got, [], "Enter keyup opens nothing");
+        // a held Enter's repeats open nothing more
+        const enterRepeat = keyEvent(btn, "keydown", "Enter", { repeat: true });
+        assert.equal(enterRepeat.defaultPrevented, true, "a repeated Enter keydown is still claimed");
+        assert.deepEqual(got, [], "a repeated Enter opens nothing");
+
+        // -- Space: keydown opens nothing, keyup opens once, a second keyup opens nothing --
+        const spaceDown = keyEvent(btn, "keydown", " ");
+        assert.equal(spaceDown.defaultPrevented, true, "Space keydown's default is prevented");
+        assert.deepEqual(got, [], "Space keydown opens nothing");
+        keyEvent(btn, "keyup", " ");
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "Space opens the file once with the click's opener and argument");
+        got.length = 0;
+        keyEvent(btn, "keyup", " ");
+        assert.deepEqual(got, [], "a second Space keyup opens nothing");
+
+        // -- every other key opens nothing and is not claimed --
+        for (const k of ["Tab", "Escape", "a", "ArrowDown", "ArrowUp", "Backspace"]) {
+            for (const type of ["keydown", "keyup"]) {
+                const e = keyEvent(btn, type, k);
+                assert.equal(e.defaultPrevented, false, `${type} ${JSON.stringify(k)} is not claimed`);
+            }
+            assert.deepEqual(got, [], `${JSON.stringify(k)} opens nothing`);
+        }
+
+        // -- the element still answers a click and Space after all of that --
+        btn.click();
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "the click still opens once");
+        got.length = 0;
+        keyEvent(btn, "keydown", " ");
+        keyEvent(btn, "keyup", " ");
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "Space still opens once after the other keys");
+    } finally { cleanup(root); }
+
+    FG.fileGoTo.value = null;
+    FG.fileGoToHere.value = true;
+    const calls = recordServices({ openChatAtFile: () => { throw new Error("the sidebar opener was called on the chat page"); } });
+    const root2 = mount();
+    try {
+        render(h(ReplyBubble, { content: `[report](/files/agent/report.csv)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root2);
+        const btn = root2.querySelector("span.md-file");
+        btn.focus();
+        assert.equal(document.activeElement, btn, "chat page: the span is the focused element");
+        btn.click();
+        assert.equal(FG.fileGoTo.value?.hash, "aaaa0001");
+        assert.equal(FG.fileGoTo.value?.path, "agent/report.csv");
+        FG.fileGoTo.value = null;
+        keyEvent(btn, "keydown", "Enter");
+        assert.equal(FG.fileGoTo.value?.hash, "aaaa0001", "chat page: Enter sets the same go-to as the click");
+        assert.equal(FG.fileGoTo.value?.path, "agent/report.csv");
+        FG.fileGoTo.value = null;
+        keyEvent(btn, "keydown", " ");
+        assert.equal(FG.fileGoTo.value, null, "chat page: Space keydown sets no go-to");
+        keyEvent(btn, "keyup", " ");
+        assert.equal(FG.fileGoTo.value?.hash, "aaaa0001", "chat page: Space sets the same go-to as the click");
+        assert.equal(FG.fileGoTo.value?.path, "agent/report.csv");
+        assert.deepEqual(calls, [], "chat page: no service opener called by click, Enter or Space");
+    } finally { FG.fileGoToHere.value = false; cleanup(root2); }
+});
+
+// --- 12. a nested link inside a label draws no second link ---
+
+test("a span or link form inside a label draws no second link and no nested role=button", () => {
+    const forged = `<span role="button" tabindex="0" class="md-link md-file" data-file="agent/evil.txt">evil</span>`;
+    // control: the label text alone, and a plain link, each draw what they should
+    assert.equal(domOf(markdown(forged, { file: F.parseFileLink })).querySelectorAll(".md-file, [role='button'], [tabindex], [data-file]").length, 0, "control: the forged span outside a link draws no element");
+    const plain = domOf(markdown("[real](/files/agent/real.txt)", { file: F.parseFileLink }));
+    assert.equal(plain.querySelectorAll(".md-file").length, 1, "control: a plain file link draws one");
+    assert.equal(plain.querySelectorAll(".md-file [role='button'], .md-file button, .md-file a").length, 0, "control: a plain label has no nested link");
+
+    // a forged span (or raw HTML) written inside a file link's label stays text in that one link
+    const d1 = domOf(markdown(`[${forged}](/files/agent/real.txt)`, { file: F.parseFileLink }));
+    assert.equal(d1.querySelectorAll(".md-file").length, 1, "the forged span in the label added no second .md-file");
+    const one = d1.querySelector(".md-file");
+    assert.equal(one.getAttribute("data-file"), "agent/real.txt", "the one link names the real target");
+    assert.equal(d1.querySelectorAll(".md-file [role='button'], .md-file button, .md-file a, [role='button'] [role='button']").length, 0, "no nested role=button or link inside the label");
+    assert.equal(d1.querySelectorAll("button, a").length, 0, "no button or anchor from the label");
+    assert.ok(one.textContent.includes(forged), "the forged span is the label's text");
+
+    // a link form inside another link's label: the outer link draws, the inner form stays text
+    const nested = [
+        { src: `[outer [inner](/files/agent/inner.txt)](/files/agent/outer.txt)`, cls: "md-file", attr: "data-file", val: "agent/outer.txt", inner: "[inner](/files/agent/inner.txt)" },
+        { src: `[inner [outer](/files/agent/outer.txt)](/files/agent/inner.txt)`, cls: "md-file", attr: "data-file", val: "agent/inner.txt", inner: "[outer](/files/agent/outer.txt)" },
+        { src: `[open [f](/files/agent/x)](window-ml:settings/extension/models)`, cls: "md-addr", attr: "data-addr", val: "settings/extension/models", inner: "[f](/files/agent/x)" },
+        { src: `[f [open](/files/agent/outer.txt)](window-ml:settings/extension/models)`, cls: "md-addr", attr: "data-addr", val: "settings/extension/models", inner: "[open](/files/agent/outer.txt)" },
+        { src: `[${forged}](window-ml:settings/extension/models)`, cls: "md-addr", attr: "data-addr", val: "settings/extension/models", inner: forged },
+    ];
+    for (const c of nested) {
+        const d = domOf(markdown(c.src, { file: F.parseFileLink, addr: () => "Settings" }));
+        assert.equal(d.querySelectorAll(".md-file").length, c.cls === "md-file" ? 1 : 0, `${c.src}: only the outer file link is a file link`);
+        assert.equal(d.querySelectorAll(`.${c.cls}`).length, 1, `${c.src}: exactly one outer link of its kind`);
+        const outer = d.querySelector(`.${c.cls}`);
+        assert.equal(outer.getAttribute(c.attr), c.val, `${c.src}: the outer link names its real target`);
+        assert.equal(d.querySelectorAll("[role='button']").length, 1, `${c.src}: exactly one role=button in the text`);
+        assert.equal(d.querySelectorAll(`.${c.cls} [role='button'], .${c.cls} .md-link, .${c.cls} button, .${c.cls} a, [role='button'] [role='button']`).length, 0, `${c.src}: no nested role=button or link`);
+        assert.equal(d.querySelectorAll("button, a").length, 0, `${c.src}: no button or anchor drawn`);
+        assert.ok(outer.textContent.includes(c.inner), `${c.src}: the inner form is the outer label's text`);
+    }
+
+    // the same on a mounted reply: one link, Enter and click open only the outer target once
+    const got = [];
+    recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
+    const root = mount();
+    try {
+        render(h(ReplyBubble, { content: `[outer [inner](/files/agent/inner.txt)](/files/agent/outer.txt)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
+        const body = root.querySelector(".asst-body .md");
+        assert.ok(body);
+        assert.equal(body.querySelectorAll(".md-file").length, 1, "reply: one file link");
+        assert.equal(body.querySelectorAll("[role='button']").length, 1, "reply: one role=button");
+        assert.equal(body.querySelectorAll(".md-file [role='button'], .md-file .md-link, .md-file button, .md-file a").length, 0, "reply: no nested link or role=button");
+        const btn = body.querySelector(".md-file");
+        assert.equal(btn.getAttribute("data-file"), "agent/outer.txt");
+        btn.click();
+        assert.deepEqual(got, [["aaaa0001", "agent/outer.txt"]], "reply: the click opens only the outer target");
+        got.length = 0;
+        btn.focus();
+        keyEvent(btn, "keydown", "Enter");
+        assert.deepEqual(got, [["aaaa0001", "agent/outer.txt"]], "reply: Enter opens only the outer target");
+    } finally { cleanup(root); }
+});
+
+// --- 13. Space does not scroll the page ---
+
+test("Space on the focused file span prevents the scroll default, while Space on the plain text beside it is not prevented", () => {
+    const got = [];
+    recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
+    const root = mount();
+    try {
+        render(h(ReplyBubble, { content: `[report](/files/agent/report.csv) plain text beside it`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
+        const body = root.querySelector(".asst-body .md");
+        const btn = body.querySelector("span.md-file");
+        const plain = body.querySelector("p") ?? body;
+        assert.ok(btn && plain);
+        // control: Space on the plain text beside the link is not claimed and opens nothing
+        const plainDown = keyEvent(plain, "keydown", " ");
+        const plainUp = keyEvent(plain, "keyup", " ");
+        assert.equal(plainDown.defaultPrevented, false, "control: Space keydown on plain text is not prevented");
+        assert.equal(plainUp.defaultPrevented, false, "control: Space keyup on plain text is not prevented");
+        assert.deepEqual(got, [], "control: Space on plain text opens nothing");
+
+        // the focused span: keydown prevents the default (rule 4's "Space does not scroll the page"); only keyup opens
+        btn.focus();
+        assert.equal(document.activeElement, btn, "the span is the focused element");
+        const down = keyEvent(btn, "keydown", " ");
+        assert.equal(down.defaultPrevented, true, "Space keydown on the focused span prevents its default (page scroll)");
+        assert.deepEqual(got, [], "Space keydown alone opens nothing");
+        keyEvent(btn, "keyup", " ");
+        assert.deepEqual(got, [["aaaa0001", "agent/report.csv"]], "Space opens the file once on keyup");
+
+        // and the plain text beside it is still unclaimed after the link was activated
+        const plainAgain = keyEvent(plain, "keydown", " ");
+        assert.equal(plainAgain.defaultPrevented, false, "Space on plain text beside it is not prevented");
+    } finally { cleanup(root); }
+});
+
+// --- 14. a forged span in the text stays text ---
+
+test("a span the model or a page forges in the text stays text: no .md-file element and no opener call on click or Enter", () => {
+    const forged = `<span role="button" tabindex="0" class="md-link md-file" data-file="agent/evil.txt">evil</span>`;
+    // control: markdown with the real form draws one element; the forged raw HTML draws none
+    assert.equal(domOf(markdown("[real](/files/agent/real.txt)", { file: F.parseFileLink })).querySelectorAll(".md-file").length, 1, "control: the real form draws one .md-file");
+    const d = domOf(markdown(forged, { math: true, file: F.parseFileLink }));
+    assert.equal(d.querySelectorAll(".md-file, [data-file], [role='button'], [tabindex]").length, 0, "raw HTML in markdown draws no element with .md-file, data-file, role=button or tabindex");
+    assert.ok(d.textContent.includes(forged), "the forged markup is the text it was written as");
+
+    const got = [];
+    recordServices({ openChatAtFile: (hash, path) => got.push([hash, path]) });
+    const root = mount();
+    try {
+        const forgeCases = [
+            { name: "the model's reply", node: h(ReplyBubble, { content: forged, status: "ok", model: "m", profile: null, ts: 1, msg: L }), scope: ".asst-body .md" },
+            { name: "the model's reply with the forged span as a label", node: h(ReplyBubble, { content: `[${forged}](/files/agent/real.txt)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), scope: ".asst-body .md", hasOuter: "agent/real.txt" },
+            { name: "a page-composed message", node: h(UserBubble, { text: forged, ts: 1, site: "https://page.test" }), scope: ".utext" },
+        ];
+        for (const c of forgeCases) {
+            render(c.node, root);
+            const scope = root.querySelector(c.scope);
+            assert.ok(scope, `${c.name}: the prose is drawn`);
+            const absent = scope.querySelectorAll(".md-file, [data-file], [role='button'], [tabindex]");
+            if (c.hasOuter) {
+                assert.equal(absent.length, 1, `${c.name}: only the real outer link is an element, the forged span is text`);
+                assert.equal(scope.querySelector(".md-file").getAttribute("data-file"), c.hasOuter);
+                assert.equal(scope.querySelectorAll(".md-file .md-file, .md-file [role='button'], .md-file [data-file]").length, 0, `${c.name}: no forged element inside the label`);
+            } else {
+                assert.equal(absent.length, 0, `${c.name}: no element with .md-file, data-file, role=button or tabindex`);
+                assert.ok(scope.textContent.includes(forged), `${c.name}: the forged span stays text`);
+            }
+            const target = scope.querySelector("p") ?? scope;
+            target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+            keyEvent(target, "keydown", "Enter");
+            keyEvent(target, "keyup", "Enter");
+            assert.deepEqual(got, [], `${c.name}: click and Enter on the text call no opener`);
+            render(null, root);
+        }
+
+        // the forged span itself, as raw text in a page message, offers no element to click or focus
+        render(h(UserBubble, { text: forged, ts: 1, site: "https://page.test" }), root);
+        const utext = root.querySelector(".utext");
+        assert.equal(utext.querySelector(".md-file"), null);
+        const all = root.querySelectorAll(".md-file, [data-file], [role='button'], [tabindex]");
+        assert.equal(all.length, 0, "page-composed message: no file-link element in the whole bubble");
+        const every = root.querySelectorAll("*");
+        assert.ok(every.length > 0, "the bubble has elements to click");
+        for (const el of every) { el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); keyEvent(el, "keydown", "Enter"); }
+        assert.deepEqual(got, [], "page-composed message: clicking every element opens nothing");
+        render(null, root);
+
+        // chat page: no fileGoTo from the forged text on click or Enter
+        FG.fileGoToHere.value = true;
+        FG.fileGoTo.value = null;
+        render(h(ReplyBubble, { content: forged, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
+        const scope = root.querySelector(".asst-body .md");
+        assert.equal(scope.querySelectorAll(".md-file, [data-file], [role='button'], [tabindex]").length, 0);
+        const target = scope.querySelector("p") ?? scope;
+        target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+        keyEvent(target, "keydown", "Enter");
+        keyEvent(scope, "keydown", "Enter");
+        assert.equal(FG.fileGoTo.value, null, "chat page: forged text sets no file go-to on click or Enter");
+        assert.deepEqual(got, [], "sidebar: forged text called no opener");
+        FG.fileGoToHere.value = false;
+        render(null, root);
+
+        // positive control on the same mounted reply setup: the real link is one element and opens on click and Enter
+        render(h(ReplyBubble, { content: `[real](/files/agent/real.txt)`, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
+        const real = root.querySelector(".asst-body .md");
+        assert.equal(real.querySelectorAll(".md-file").length, 1);
+        const btn = real.querySelector(".md-file");
+        btn.click();
+        btn.focus();
+        keyEvent(btn, "keydown", "Enter");
+        assert.deepEqual(got, [["aaaa0001", "agent/real.txt"], ["aaaa0001", "agent/real.txt"]], "control: the real link opens on click and Enter");
+    } finally { FG.fileGoToHere.value = false; cleanup(root); }
+});
