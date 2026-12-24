@@ -97,6 +97,7 @@ import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { compileView, heldValues, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -1757,7 +1758,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const head = f ? `${f}\n\nError: ` : "Error: ";
                 return { result: `${head}${body.text}`, render: { type: "exec-out", error: body.text } as import("../contract").RenderDescriptor, redactions: [...(c?.redactions ?? []), ...shiftCuts(body.cuts, head.length)] };
             };
-            const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message } };
+            const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message + (r.stop === "threw" ? fetchFieldHint(r.message, js) : "") } };
             const shaped = shape(await Promise.all(raw.logs.map((l) => scrub(l.text))), await scrub(raw.body.text));
             // The execution-log record is the hook's (its `forModel` below), one for the call: this scrub's names and key
             // ride to it on the result, and the hook adds what its own scrub cut (a value spanning two parts). The key is
@@ -2351,7 +2352,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), cut), seen } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) } };
                             }
                             // An error the page's world shaped (the script threw in it) carries the page-world heading like a result does.
-                            const failure = `${env.result || ""}\n\n${r.error}`;
+                            const failure = `${env.result || ""}\n\n${r.error}${fetchFieldHint(r.error, approvedSource)}`;
                             return { result: "pageShaped" in r && r.pageShaped ? pageWorldResult(failure) : failure, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // The verify of a click/type/wait in a run whose vision is the worker's: the page asked for it as data, and
