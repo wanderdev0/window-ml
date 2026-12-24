@@ -1201,6 +1201,7 @@ async function driveCdpShadowClick({ cdp, resolveEmpty = false }) {
     await bg.context.__mlStartUserRunForTest(8, { task: "click it", surface: "hud" });
     for (let i = 0; i < 3000 && toolResult === null; i++) await new Promise((r) => setTimeout(r, 0));
     await new Promise(r => setTimeout(r, 0));   // let the run's .finally (releaseDebugger) settle
+    assert.notEqual(toolResult, null, "control: the model read the call's result");
     return { toolResult, clicks, attached: bg.debuggerCalls.some(c => c[0] === "attach") };
 }
 
@@ -1270,6 +1271,7 @@ async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, 
         model: "m", think: null, maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 8 } });
     await new Promise(r => setTimeout(r, 0));
+    assert.notEqual(toolResult, null, "control: the model read the call's result");
     return { toolResult, keys, mouse, attached: bg.debuggerCalls.some(c => c[0] === "attach") };
 }
 

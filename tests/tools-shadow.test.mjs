@@ -50,8 +50,10 @@ test("describeElement: any other caller is told the root cannot be entered, and 
 });
 
 test("sealedDescribe: what the worker resolved is listed with indices and how to act on one, or the setting is named", () => {
-    const listed = sealedDescribe("sealed-box >>> .inner", [{ line: 'button.inner "Go"' }]);
+    const listed = sealedDescribe("sealed-box >>> .inner", [{ line: 'button.inner "Go"' }, { line: 'span "x"' }]);
+    assert.match(listed, /reached via the debugger/, "flags the CDP reach");
     assert.match(listed, /#0: button\.inner "Go"/);
+    assert.match(listed, /#1: span "x"/);
     assert.match(listed, /click\(\{ selector: "sealed-box >>> \.inner", index: N \}\)/);
     assert.match(sealedDescribe("sealed-box >>> .inner", null), /SEALED[\s\S]*Debugger-based actions \(CDP\)/);
 });
