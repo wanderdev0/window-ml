@@ -43,6 +43,7 @@ import { SettingLbl } from "./settings-label";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
+import { RowHead, WarnCard } from "./settings-row";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -1228,18 +1229,18 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
     };
     return (
         <div class="pol-row" data-policy-id={policy.id}>
-            <div class="pol-head">
-                <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>
-                <span class="pol-label"><VisibleText text={policy.label} line /></span>
-                {policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null}
-                {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
-                {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
-                {notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null}
+            <RowHead name={<VisibleText text={policy.label} line />} actions={<>
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
-            </div>
+            </>} chips={[
+                <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>,
+                policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null,
+                policy.origin === "card" ? <span class="pol-tag">from a card</span> : null,
+                policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
+                notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null,
+            ]} />
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
-            {broken ? <div class="set-err pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</div> : null}
+            {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
             {editing
                 ? <div class="pol-edit">
                     <select aria-label="Effect" value={effect} onChange={(e: any) => setEffect(policyEffectOf(e.target.value))}>
@@ -1270,21 +1271,20 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
 export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: PolicyRecord; exposes?: string[]; onRemove: (confirm: boolean) => void; onCancel?: () => void }) {
     return (
         <div class="pol-row" data-policy-id={policy.id}>
-            <div class="pol-head">
-                <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>
-                <span class="pol-label"><VisibleText text={policy.source} line /></span>
-                <span class="pol-tag">files</span>
-                {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
-                <button class="perm-x" aria-label={visibleControlsLine(`Remove hiding rule ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove hiding rule ${policy.label}`))} onClick={() => onRemove(false)}>✕</button>
-            </div>
+            <RowHead name={<VisibleText text={policy.source} line />}
+                actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove hiding rule ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove hiding rule ${policy.label}`))} onClick={() => onRemove(false)}>✕</button>}
+                chips={[
+                    <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>,
+                    <span class="pol-tag">files</span>,
+                    policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
+                ]} />
             {exposes
-                ? <div class="pol-confirm">
-                    <div class="set-warn">{exposes.length ? <VisibleText text={`Removing it lets these decide instead: ${exposes.join("; ")}.`} line /> : "Removing it lets the files it hides be read."} Remove it?</div>
-                    <div class="pol-actions">
-                        <button class="test-btn" onClick={() => onRemove(true)}>Remove</button>
-                        <button class="test-btn" onClick={onCancel}>Cancel</button>
-                    </div>
-                  </div>
+                ? <WarnCard tone="amber" title="Warning: files may become readable" class="pol-confirm" actions={<>
+                    <button class="test-btn" onClick={() => onRemove(true)}>Remove</button>
+                    <button class="test-btn" onClick={onCancel}>Cancel</button>
+                  </>}>
+                    {exposes.length ? <VisibleText text={`Removing it lets these decide instead: ${exposes.join("; ")}.`} line /> : "Removing it lets the files it hides be read."} Remove it?
+                  </WarnCard>
                 : null}
         </div>
     );
@@ -1376,7 +1376,7 @@ function Policies() {
             </div>
             <div class="set-hint">Built-in: always in force, and not editable.</div>
             <div class="pol-row pol-builtin">
-                <div class="pol-head"><span class="pol-label">{view.builtin.label}</span></div>
+                <RowHead name={view.builtin.label} />
                 <pre class="pol-code"><code>{view.builtin.source}</code></pre>
             </div>
             {view.runs.length
