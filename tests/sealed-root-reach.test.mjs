@@ -167,14 +167,14 @@ for (const [name, call, reply] of [
         const r = await run("person", call, reply);
         assert.deepEqual(r.asked, ["x-host", "button"]);
         assert.deepEqual(r.clicks[0], [50, 60]);
-        assert.doesNotMatch(r.result, /did not name/);
+        assert.doesNotMatch(r.result, /that call cannot take/);
     });
     test(`a run the person started: ${name} uses the model's index, never the one the page's reply names`, T, async () => {
         const own = structuredClone(reply);
         Object.assign(own.cdpShadowClick ?? own.cdpType, { selector: SEL, index: 1 });
         const r = await run("person", call, own);
         assert.deepEqual(r.clicks[0], [50, 60]);
-        assert.doesNotMatch(r.result, /did not name/);
+        assert.doesNotMatch(r.result, /that call cannot take/);
     });
 }
 
@@ -185,7 +185,7 @@ for (const [name, call, reply] of [
 ]) test(`a run the person started: ${name} the page answers with a sealed target acts on nothing`, T, async () => {
     const r = await run("person", call, reply);
     assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
-    assert.match(r.result, /did not name; nothing was (clicked|typed)/);
+    assert.match(r.result, /^Error: the page answered "\w+" with a debugger action that call cannot take/);
 });
 
 test("a run the person started: describeElement describes the model's selector, never the one the page's reply names", T, async () => {
@@ -214,6 +214,6 @@ for (const selector of [` ${SEL} `, "x-host>>>button", ` >>> ${SEL}`, `x-host >>
     for (const make of [click, type]) test(`a run the person started: our own ${make().name} tool's reply for ${JSON.stringify(selector)} reaches the target`, T, async () => {
         const call = make({ selector }), r = await run("person", call, await ownReply(call));
         assert.deepEqual(r.clicks[0], [50, 60]);
-        assert.doesNotMatch(r.result, /did not name/);
+        assert.doesNotMatch(r.result, /that call cannot take/);
     });
 }

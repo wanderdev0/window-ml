@@ -41,6 +41,7 @@ import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { sealedRefused } from "../tools/builtin-tools";
+import { misplacedAsk, misplacedRefusal } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
@@ -2055,6 +2056,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // comes back to be replayed (worker-answer.ts).
                             const answerShape = js !== undefined && workerAnswer() ? await answerShapeFor(runId) : undefined;
                             env = await sendTool({ runId, name, args: pageArgs as Record<string, unknown>, stream: !!onStream, ...(reads ? { reads } : {}), ...(answerShape ? { answerShape } : {}) }, onStream, execDoc, pageRouted) as Partial<import("../contract").PageToolEnvelope>;
+                            // A reply asks for a debugger action only where the call takes one (reply-asks.ts). One that does not is not
+                            // used at all, so this comes before anything of it is read.
+                            if (misplacedAsk(name, args as Record<string, unknown>, env)) { env = { result: misplacedRefusal(name) }; workerMade = true; }
                             if (answerShape && env?.answerOps !== undefined) await replayOps(env.answerOps);
                         } catch (e) {
                             if (e instanceof HandedOverMidCall) throw e;
@@ -2162,11 +2166,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // describeElement into a SEALED shadow root, for a run the worker drives: the worker resolves the MODEL's
                         // selector through the debugger and writes the result (tools.ts `sealedDescribe`). A run a
                         // page built resolves nothing in a sealed root, for any of the three tools: see `sealedAsk` below.
-                        // Only describeElement asks for it: the page's echo on another tool is dropped, so it cannot drive the debugger.
-                        if (env?.cdpShadowResolve && name !== "describeElement") { env = { ...env }; delete env.cdpShadowResolve; }
                         const sealedAsk = SEALED_ASKS.some((field) => asksSealed(env, field));
                         // What is resolved in a sealed root is the MODEL's selector and index, the call that was judged: the page's
-                        // reply says only that the first hop is sealed. A call with no `>>>` path crosses no boundary: "".
+                        // reply says only that the first hop is sealed. A call with no `>>>` path is never answered with one (reply-asks.ts).
                         const own = args as { selector?: unknown; index?: unknown };
                         const ownPath = typeof own.selector === "string" && own.selector.split(">>>").filter((h) => h.trim()).length >= 2 ? own.selector : "";
                         const ownIndex = Number(own.index ?? 0);
@@ -2175,11 +2177,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             return { result: sealedRefused(sel, !!(await getConfig()).cdp && p.tools.some((t) => t.name === "locate")), renderIn: env!.renderIn, renderOut: env!.renderOut };
                         }
                         if (asksSealed(env, "cdpShadowResolve")) {
-                            const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
-                            const hops = sel.split(">>>").map((h) => h.trim()).filter(Boolean).length;
-                            const r = hops >= 2 && (await getConfig()).cdp ? await cdpShadowResolve(tabId, sel) : null;
-                            env = { ...env, result: sealedDescribe(sel, r && "matches" in r ? r.matches : null) };
+                            const r = (await getConfig()).cdp ? await cdpShadowResolve(tabId, ownPath) : null;
+                            env = { ...env, result: sealedDescribe(ownPath, r && "matches" in r ? r.matches : null) };
                             delete env.cdpShadowResolve;
                         }
                         if (env?.cdpClick) {
@@ -2207,7 +2207,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // CDP-clicks it — so a sealed root never dead-ends at locate/@pt. Same `cdp`-flag gate + verify
                         // ring-back as the reserved cdpClick path above.
                         if (asksSealed(env, "cdpShadowClick")) {
-                            if (name !== "click" || !ownPath) return { result: `Error: the page asked for a click inside a sealed shadow root the "${name}" call did not name; nothing was clicked.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nReaching a sealed shadow root needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced.`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const resolved = await cdpShadowResolve(tabId, ownPath);
@@ -2235,12 +2234,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // page's reply only says WHERE (focus / a point / a sealed selector); its `text`/`submit` are an
                             // echo the page could change, so they are never read. The page's type tool hands `text` over
                             // verbatim, so an honest page types exactly the same keys.
-                            const typing = args as { text?: unknown; submit?: unknown };
-                            if (name !== "type" || typeof typing.text !== "string") return { result: `Error: the page asked for a trusted (debugger) type the "${name}" call did not make; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
+                            const typing = args as { text: string; submit?: unknown };   // a string: reply-asks.ts lets no other call type
                             const text = typing.text, submit = typing.submit === true;
                             let fx = t.x, fy = t.y, where = "the page's current focus";
                             if (asksSealed(env, "cdpType")) {
-                                if (!ownPath) return { result: `Error: the page asked to type inside a sealed shadow root the call did not name; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 const resolved = await cdpShadowResolve(tabId, ownPath);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 const m = resolved.matches[ownIndex];

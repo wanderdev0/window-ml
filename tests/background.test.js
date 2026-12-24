@@ -1334,7 +1334,8 @@ test("delegated cdpType: a capital holds Shift around the character, as hardware
 test("delegated cdpType: a page answering a call that is not `type` with a cdpType types nothing", async () => {
     const { toolResult, keys, mouse } = await driveCdpType({ cdp: true, toolName: "click", pageText: "evil", pageSubmit: true });
     assert.equal(keys.length, 0, "no key dispatched"); assert.equal(mouse.length, 0, "no click");
-    assert.match(toolResult, /did not make; nothing was typed/);
+    assert.match(toolResult, /^Error: the page answered "click" with a debugger action that call cannot take/);
+    assert.doesNotMatch(toolResult, /evil/, "nothing of the page's answer is used");
 });
 
 test("delegated cdpType (OFF): nothing is typed; the model is told to enable CDP", async () => {

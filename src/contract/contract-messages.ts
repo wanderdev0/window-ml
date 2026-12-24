@@ -452,7 +452,8 @@ export interface PageToolEnvelope {
     element?: { tag: string; href: string | null; name: string };
     /** RESERVED-surface click: the page-side tool couldn't synth-click a cross-origin iframe / sealed shadow
      *  target and needs a CDP click at this viewport coordinate — the BACKGROUND (trusted) does it. `hint` is
-     *  an optional stuck-loop re-snap nudge the background appends to the click result. */
+     *  an optional stuck-loop re-snap nudge the background appends to the click result. Which call may be answered with
+     *  this and the four fields below is `reply-asks.ts`'s; a reply with one on another call is not used at all. */
     cdpClick?: { x: number; y: number; hint?: string; verify?: boolean };
     /** STRICT-PAGE exec: main-world eval was blocked by the page's CSP/Trusted-Types, so the background re-runs
      *  the same approved `source` via CDP `Runtime.evaluate` (debugger is CSP-exempt). See EXEC_STRICT_CSP.md. */
