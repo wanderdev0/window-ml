@@ -80,10 +80,10 @@ The model's `exec` script runs in a context the page cannot rewrite: the isolate
 QuickJS when it has none. That is the home context. It has the whole `ml` and, with a tab, the DOM (shared with the
 page), and not the page's JavaScript variables. This is "one executor that cannot be hijacked".
 
-A browser with no isolated world keeps today's rule at every stage, stage 5 included: a script that names no
-privileged member falls back to the main world with a note, and one that names `ml.sh`, `ml.fs`, `ml.current`,
-`ml.vars` or `ml.page`, or runs on an unapproved page, is refused with the reason. The fallback is not removed
-when `world: "page"` goes.
+A browser with no isolated world keeps the routing it has today (`src/sw/exec-routing.ts`; `docs/dev/site-access.md`,
+the `world` rules) at every stage, stage 5 included: what falls back to the main world there still does, and what
+is refused there still is. The one addition is that a script naming `ml.vars` or `ml.page` is refused there with
+the reason. The fallback is not removed when `world: "page"` goes.
 
 ### 3. Page code is something the script calls, not the place it lives
 
@@ -102,13 +102,17 @@ when `world: "page"` goes.
   page world. So the reach DOES grow, and the rule for it is this, proposed and Shane's to confirm (open list):
   - A pointer or a handle never crosses as an argument; only copied data does. A registered secret is faked to code
     as today, so its real value is never there to pass.
-  - The worker keeps, per cell, its own record of whether it has answered a privileged read to that cell. Before the
-    first such answer, an `ml.page` call is judged as an `exec` in the page world is today: the function's source
-    is part of the script the card showed, and its arguments can come only from the script's own text and the DOM.
-  - After the first such answer, every `ml.page` call of that cell asks, on a card that shows the arguments as they
+  - The worker keeps, per RUN, its own record of whether it has answered any `ml` call to the run's code, in either
+    language, other than a short list of calls named as free in the stage 3 plan. Per run and not per cell, because
+    a value outlives its cell: in the isolated world's `state`, in the store, in a Python name, in a kept JS name
+    (section 9). Before the first such answer, an `ml.page` call is judged as an `exec` in the page world is today:
+    the function's source is part of the script the card showed, and its arguments can come only from script text
+    and the DOM.
+  - After the first such answer, every `ml.page` call of that run asks, on a card that shows the arguments as they
     are sent and says in words that the page will receive them. A saved policy may allow it (Shane: "If somebody
     wants to allow the thing to do unsafe things they should be able to let it do unsafe things by policy.").
-- Stage 3 lands with red-team rows for both: the unapproved page, and each privileged read followed by `ml.page`.
+- Stage 3 lands with red-team rows for both: the unapproved page, and each privileged read followed by `ml.page`,
+  in the same cell and in a later cell or a cell of the other language that got the value through the store.
 
 This removes fact 1. One script reads a page global and calls `ml.sh` with it.
 
@@ -138,7 +142,8 @@ How a value gets from JS to Python and back, and from one script to a later one.
   `ml.state`" bridge `PYTHON_DIALECT.md` describes. Python's namespace stays what it is, live objects in the
   kernel; the store is what crosses out of it. `ml.state` on a page stays for page-hosted runs. The upgrade row: a
   run started on the old build keeps working.
-- It is the `names` member of `ML_WIRE.md` (ruling 99, not built) under its working name: one member, not two.
+- `ml.vars.keys()` lists the store's names. It is not `names()` of `ML_WIRE.md` (ruling 99, not built), which lists
+  the Python namespace; that member stays as specified there.
 - Reading a name is free in both dialects (no effect). Writing one is an effect only on the run's own store, so it
   is proposed to stay inside the read-only dialect too; that is a dialect extension and gets adversarial rows.
 - A pointer (`@tool:`) stays what the MODEL cites. A name in the store is what CODE reads. One is not the other,
@@ -253,7 +258,7 @@ sweep kept as a notebook.
 
 ## Open
 
-- For Shane, the trust model of `ml.page` arguments (section 3): the per-cell record and the card after a privileged
+- For Shane, the trust model of `ml.page` arguments (section 3): the per-run record and the card after a privileged
   read, or something stricter or looser.
 - For Shane: a rule relayed through the async lane on 2026-12-24 would reverse `ASYNC_CALLS.md` "(b)", item 3, so
   that an ordinary `ml.sh` process dies with its cell and only one started explicitly as background belongs to the
