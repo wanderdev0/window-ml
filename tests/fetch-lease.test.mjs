@@ -93,6 +93,7 @@ function hold(url) {
 
 const { buildWorkerTools, ensureRunState, grantRunFetch, dropWorkerTools, retabWorkerRun, noteRunFetchSeq, workerToolTexts } = await import("../src/sw/worker-tools.ts");
 const { taskAction, endTurnTasks, closeTurnTasks, openTasks, endTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
+const { leaseFetch } = await import("../src/sw/sw-fetch-task.ts");
 const { runInboxes, runControllers } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const FL = await import("../src/agent/fetch-lease.ts");
@@ -637,6 +638,27 @@ for (const [kind, spec] of Object.entries(LATER)) {
         await r.close();
     });
 }
+
+// The call's own promise is the test's, so its end and the Stop land in one step, whatever the fetch takes to get there.
+for (const [what, finish, end] of [
+    ["a finished result is recorded done, once", (c) => c.resolve("the body"), "done"],
+    ["control: a result that is an error is the stop's, recorded cancelled once", (c) => c.resolve("Error: HTTP 500"), "cancelled"],
+    ["control: a call that failed is the stop's, recorded cancelled once", (c) => c.reject(new Error("network down")), "cancelled"],
+]) test(`a detached fetch that ends in the step its turn's Stop lands: ${what}`, T, async () => {
+    const r = run(), call = Promise.withResolvers();
+    const late = (text) => ({ status: text.startsWith("Error:") ? "failed" : "done", text, result: null });
+    const { detached } = await leaseFetch({ runId: r.runId, url: r.url("same-step"), expectMs: 5, run: () => call.promise, late });
+    assert.match(detached.id, TASK_ID, "control: it detached");
+    finish(call);
+    r.ctl.abort();
+    for (let i = 0; i < 200; i++) await flush();
+    assert.deepEqual(r.inbox().map((x) => x.text.replace(/ after .*/, "")), end === "done" ? [`[task ${detached.id} done`] : [], "what was told before the turn's end");
+    closeTurnTasks(r.runId);
+    await endTurnTasks(r.runId);
+    const log = (await r.log()).filter((e) => e.subsystem === "task" && e.detail?.id === detached.id);
+    assert.deepEqual(log.map((e) => e.kind).filter((x) => x !== "dropped"), [end === "done" ? "ended" : end], "one end");
+    await r.close();
+});
 
 test("the 5 min cap aborts a detached plain fetch and parks the cap's own line; the cancel's words stand over the aborted call's", T, async () => {
     const r = run();
