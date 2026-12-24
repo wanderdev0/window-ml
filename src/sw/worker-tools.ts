@@ -61,6 +61,7 @@ import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun } from "./sw-runs";
 import { isNoTab } from "./no-tab";
 import { forModelMessages } from "./sw-scrub";
+import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
@@ -700,7 +701,8 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
     ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec");
     if (media) ctx.media = media;
     runs.set(runId, ctx);
-    return makeWorkerTools(runId, ctx, wanted);
+    // The tool that runs checks its arguments against its own schema, so it knows the `on_ask` an attended run is offered.
+    return withOnAsk(makeWorkerTools(runId, ctx, wanted), false);
 }
 
 /**

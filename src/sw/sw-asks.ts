@@ -45,6 +45,13 @@ export interface AskOutcome { allowed: boolean; state: Exclude<AskState, "pendin
      *  (`StepAsk.refused`). `note` then says which, and nobody declined this call. */
     refused?: StepAsk["refused"] }
 
+/**
+ * How a call's error words an ask that was not allowed, after "was": `declined` only when somebody or a policy answered
+ * no. An ask refused with no card (`refused`: the task's `on_ask`, its denied rest, a limit) names that reason instead.
+ * @param o the ask's outcome
+ */
+export const unapprovedWords = (o: AskOutcome): string => (o.state === "denied" && !o.refused ? "declined" : `not approved (${o.note ?? o.state})`);
+
 /** How long an ask waits for the person before it is denied (the wall clock runs while a script waits; its step budget
  *  does not). Five minutes, the `ml` wire's ASK_TIMEOUT_MS. */
 export const ASK_WAIT_MS = 5 * 60_000;

@@ -16,7 +16,7 @@
 
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
-import { raiseAsk, noteAskOutcome } from "./sw-asks";
+import { raiseAsk, noteAskOutcome, unapprovedWords } from "./sw-asks";
 import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
@@ -104,7 +104,7 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     if (!ctx.step) throw new WireError("Denied", `ml.dynamicTools: ${label} needs the person's approval, and this code has no step to ask on`);
     const facts: ServerAskFacts = { bundle, fn, args, card };
     const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
-    if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
+    if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${unapprovedWords(o)}`);
     const t0 = Date.now();
     let r: Awaited<ReturnType<typeof tool.run>>;
     try { r = await tool.run({ ...args }); } catch (e) { r = `Error: ${(e as Error)?.message || String(e)}`; }

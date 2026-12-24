@@ -349,6 +349,38 @@ for (const [member, argsOf, consumer] of MEMBERS) {
     }
 }
 
+// --- a policy decides before the task's on_ask: "refuse" only refuses a call that would otherwise ask ---
+
+for (const [member, argsOf, consumer] of MEMBERS) {
+    test(`${member} from a task detached with on_ask "refuse": a policy that allows it runs it, with no ask of either kind`, async () => {
+        native = host().onNative;
+        putExists = false;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "allow", source: "() => true", label: "allow it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error, undefined, JSON.stringify(a));
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { putExists = true; c.close(); }
+    });
+
+    test(`${member} from a task detached with on_ask "refuse": a policy that denies it gives the policy's own reason, not the option's`, async () => {
+        native = host().onNative;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "deny", source: "() => true", label: "deny it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+                // Each consumer's own words for a policy's refusal, as an attached call reads them.
+                assert.match(a.error.message, consumer === "sh" ? /the policy "deny it" refuses it/ : /is refused by a policy \(deny it\)/);
+                assert.doesNotMatch(a.error.message, /on_ask/);
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { c.close(); }
+    });
+}
+
 // --- the Sheet ask: marked, a task ask; unmarked, a step ask ---
 
 for (const marked of [true, false]) {

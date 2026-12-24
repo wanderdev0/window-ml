@@ -1970,9 +1970,10 @@ ask under another task's id, or make the card render its text as ours.
 
 ### Open points
 
-- **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
-  the detach sentence 77 or 80 once per detach, a refusal 67 to 110 once (the two limits' texts the longest), and the restart text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system prompt. The
-  PROMPT_BUDGET.md entry for the refusals lands with slice 1; the parameter and the detach sentence get theirs with the PR that offers them.
+- **The budget.** The parameter costs 782 characters (about 196 tokens) per request where it is offered (two tools), the
+  detach sentence 75 to 89 once per detach, a refusal 67 to 110 once (the two limits' texts the longest), and the restart
+  text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system
+  prompt. Both parts have their entries in PROMPT_BUDGET.md.
 - **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
   carded under its originating step, or refused, never under another step.
 
