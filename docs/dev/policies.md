@@ -433,6 +433,14 @@ both values over those facts. The tree evaluator and the cell generator that tes
 (ruled #927). A source added to the corpus with a `tree` field is checked by the same test, so a new kind of rewrite
 lands with the entry that needs it.
 
+Inside a quantifier over `argv` the element is one argument: text, with a character prefix as its only test. Its length, an
+index into it and any other method keep the source code, and so does a prefix test of `argv` itself, which is a list. A
+quantifier's parameter hides the function's when the two share a name, as in JavaScript.
+
+`tests/policy-lift-meaning.test.mjs` compares three forms on generated calls: the source as written, the source
+`renderPredicate` stores, and the tree. A new op, field or kind of list must be reached by its generator (the row that reads
+them from the lifter's own tables fails until it is).
+
 A lifted tree's verdict obeys the realm's null rule: `treeVerdict` in the cells fixture does not fire an `allow` whose
 evaluation read a `null`, and the cell generator builds the `null` cell of every nullable field it constrains, so the
 agreement test compares there (it did not before 2026-10-21).

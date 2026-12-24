@@ -176,7 +176,7 @@ const made = Object.fromEntries(TABLES.map((name) => {
 
 // --- a source, the source rendered from its tree, and the tree, on every call ---
 
-test("a source that lifts, the source stored for it and its tree say the same, except where a text test reads a missing value (both exceptions end with the next change)", () => {
+test("a source that lifts, the source stored for it and its tree say the same, except where a prefix or suffix test reads a missing value: both throw, only the stored source throws, or a regex reads the text undefined (the three exceptions end with the next change)", () => {
     for (const name of TABLES) {
         const { rand, root, lifted } = made[name], over = calls(rand, root, 40), count = { compared: 0, "both throw": 0, "only the stored source throws": 0, "a missing value read as text": 0 };
         for (const { src, tree, rendered } of lifted) {
@@ -198,6 +198,9 @@ test("a source that lifts, the source stored for it and its tree say the same, e
         console.log(`  ${name}: ${lifted.length} sources that lift, ${JSON.stringify(count)}`);
         assert.ok(lifted.length > 2_000, `${name}: ${lifted.length}`);
         const floors = name === "sh" ? { "both throw": 500, "only the stored source throws": 50, "a missing value read as text": 5 } : { "both throw": 500, "only the stored source throws": 50 };
+        // On fetch no fact is opaque text: a prefix of a url or a path lifts only when it ends at a segment, starting with a
+        // scheme or a slash, and a host has no prefix test at all, so no regex that lifts there matches the text "undefined".
+        if (name === "fetch") assert.equal(count["a missing value read as text"], 0);
         for (const [k, n] of Object.entries(floors)) assert.ok(count[k] >= n, `${name}: ${k}, ${count[k]} of at least ${n}`);
     }
 });
@@ -295,7 +298,7 @@ test("the length, an index and a whole-list reading of an argument stay code, ne
     }
     for (const m of ["some", "every"]) for (const inner of ["some", "every"]) {
         assert.ok(why(`(c) => c.argv.${m}((x) => x.${inner}((y) => y.startsWith("g")))`).op === undefined, "a quantifier over an argument");
-        assert.equal(why(`(c) => c.argv.${m}((x) => c.argv.${inner}((y) => y.startsWith("g")))`), "a quantifier inside a quantifier");
+        for (const [list, body] of [["argv", 'y.startsWith("g")'], ["paths", "y.inRoot"], ["effects.reads", 'y.kind === "fs"']]) assert.equal(why(`(c) => c.argv.${m}((x) => c.${list}.${inner}((y) => ${body}))`), "a quantifier inside a quantifier");
     }
     for (const not of ["", "!"]) for (const t of ['c.argv.startsWith("g")', "/^g/.test(c.argv)", "/^(?:g|l)/.test(c.argv)"]) assert.match(why(`(c) => ${not}${t}`), LIST);
     // Controls: the tests of an argument and of the list that the fragment has.
