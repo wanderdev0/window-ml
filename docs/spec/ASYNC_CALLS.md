@@ -1200,7 +1200,20 @@ the coordinator first:
    - A `python_exec` sent while a cell runs or is detached waits for the kernel.
    - Its lease and its start bound start when the kernel frees.
    - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
-   - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+   - One cell waits per run; a further one is refused at once. A waiting cell was written before the model saw the running
+     cell's result, and a second would also be written before the first one's.
+   - The call is judged first, with its card in the turn. It then waits attached for up to `PY_LEASE_MS` and runs attached
+     when the kernel frees in that time. Past it, the call answers with a task id and the cell starts detached.
+   - How the running cell ended decides: `done`, and `cancelled` with its names kept, start the waiting one. A failure, or
+     names that were lost, end it `failed`, "Not run".
+   - An approved cell may start between turns. The longest time between an approval and the start is the running cell's
+     cap plus the wait's few steps: `detachedTaskMaxMin`, 60 min at most (Shane, 2026-12-22).
+   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
+     policy let it run with no card) is judged on those again; a cancel or a lost agent level is read in the step that
+     sends it.
+   - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
+     found outside the dialect after its wait ends "Not run" and raises no card.
+   - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.
    - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
      when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
      level, policy and privacy checks are still repeated at the cell's start.

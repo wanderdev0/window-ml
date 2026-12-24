@@ -1290,7 +1290,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     const held = !!runPrincipals.get(run)?.size;
     // The count is of the names the run's last cell reported (`runNsVars`); absent when no cell reported any.
     const vars = held ? runNsVars.get(run)?.vars : undefined;
-    sendResponse({ held, ...(vars ? { count: vars.length } : {}) });
+    const own = workers.get(`run:${run}`)?.w;
+    sendResponse({ held, ...(vars ? { count: vars.length } : {}), ...(own && outsideMarks.has(own) ? { marked: true } : {}) });
     return undefined;
 });
 

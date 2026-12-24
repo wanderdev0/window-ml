@@ -221,7 +221,7 @@ test("a python_exec Detached text leads with ending the turn where its finish st
     for (const t of [wake, quiet]) {
         assert.ok(t.includes(` An await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), `the await's cap, read from its constant: ${t}`);
         assert.ok(t.includes(" It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at 60 min. "), t);
-        assert.ok(t.includes(" Until it is done or cancelled, another python_exec in this run is refused. "), t);
+        assert.ok(t.includes(" Until it ends, one more python_exec in this run can wait behind it; any after that is refused. "), t);
         assert.ok(t.includes(" You expected ~45 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
     }
     assert.equal(pyDetachedText("tabc123", 15_000, 45_000, ""), quiet, "no wake argument: the text promises none");

@@ -10,11 +10,11 @@
 
 import { moveStepAsks } from "./sw-asks";
 import { onAskOf, onAskSentence } from "./sw-on-ask";
-import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
+import { detachTask, firstLine, levelLossMark, notRunText, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_STARTED, taskStarted, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
-import { turnSignal } from "./sw-call-dispatch";
+import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
@@ -31,8 +31,13 @@ export interface PyDetached { detached: { id: string; elapsedMs: number; tail: s
 /** The run's cell that is running detached, by run: the kernel is locked while it runs, into the next turns. */
 const detachedCells = new Map<string, string>();   // state: plumbing — run id → the task id of its detached cell, until it ends (across turns)
 
-/** Forget which runs' kernels are locked: what a worker eviction does (the eviction test hook). */
-export function dropPyTaskMemory(): void { detachedCells.clear(); }
+/** The one cell of a run that waits for its kernel: attached to its call, or a task once `task` is set. */
+interface WaitingCell { holder: string; task: string | null; freed: (why: string | null) => void; leave: () => void }
+
+const waitingCells = new Map<string, WaitingCell>();   // state: plumbing — run id → the cell queued behind its detached one; gone with the worker (its stored row then ends "not run")
+
+/** Forget which runs' kernels are locked and which cells wait: what a worker eviction does (the eviction test hook). */
+export function dropPyTaskMemory(): void { for (const w of [...waitingCells.values()]) w.leave(); detachedCells.clear(); }
 
 /**
  * The sentence a second python_exec reads while the run's detached cell still runs (the kernel lock), or null.
@@ -41,6 +46,16 @@ export function dropPyTaskMemory(): void { detachedCells.clear(); }
 export function pyKernelBusy(runId: string): string | null {
     const id = detachedCells.get(runId);
     return id ? `busy: task ${id} is still running in this run's Python; await or cancel it first (the task tool).` : null;
+}
+
+/**
+ * The sentence a python_exec reads when the run's kernel is held and another cell already waits for it, or null when it
+ * may run or wait.
+ * @param runId the run
+ */
+export function pyQueueFull(runId: string): string | null {
+    const id = detachedCells.get(runId), next = waitingCells.get(runId);
+    return id && next ? `busy: task ${id} is running in this run's Python and ${next.task ? `task ${next.task}` : "another cell"} is queued behind it; await or cancel one first (the task tool).` : null;
 }
 
 const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
@@ -83,7 +98,7 @@ export function pyDetachedText(id: string, leaseMs: number, expectMs: number | n
             ? `You expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
             : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
     return `Detached: python_exec detached as task ${id} after ${secs(leaseMs)}. ${wakeLead(id, wake)} ${why} use the task tool (await, tail, cancel). An await waits at most ${secs(TASK_AWAIT_MAX_MS)}. `
-        + `It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}. Until it is done or cancelled, another python_exec in this run is refused. ${asks ? `${asks} ` : ""}${SIGN_IN_HINT}`
+        + `It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}. Until it ends, one more python_exec in this run can wait behind it; any after that is refused. ${asks ? `${asks} ` : ""}${SIGN_IN_HINT}`
         + (tail ? `\nOutput so far:\n${tail}` : "");
 }
 
@@ -102,17 +117,36 @@ export function pyTailText(ring: string, lines: number, cap: number, cut?: RawCu
 }
 
 /**
- * Lock the run's kernel for a detached cell until it settles (`pyKernelBusy`).
+ * Lock the run's kernel for a detached cell until it settles (`pyKernelBusy`), then hand it to the cell that waits for it,
+ * in the same step, so no other call finds it free in between.
  * @param runId the run
  * @param task the task's id
- * @param settled settles when the cell ends
- * @returns a function that frees the lock now
+ * @param ended settles when the cell ends, with why the cell behind it may not run, or null when it may ({@link blocksNext})
+ * @returns a function that frees the lock now, told the same
  */
-function holdKernel(runId: string, task: string, settled: Promise<unknown>): () => void {
+function holdKernel(runId: string, task: string, ended: Promise<string | null>): (why: string | null) => void {
     detachedCells.set(runId, task);
-    const release = () => { if (detachedCells.get(runId) === task) detachedCells.delete(runId); };
-    void settled.finally(release);
+    const release = (why: string | null) => {
+        if (detachedCells.get(runId) !== task) return;
+        detachedCells.delete(runId);
+        const next = waitingCells.get(runId);
+        if (next?.holder === task) next.freed(why);
+    };
+    void ended.then(release, () => release(`how task ${task} ended is not known`));
     return release;
+}
+
+/**
+ * Why the cell queued behind a task may not run once that task has ended, or null: it was written for the names a cell that
+ * is done, or was interrupted, leaves; after a failure, or with the names lost, it would run on something else.
+ * @param task the task that ended
+ * @param status how it ended
+ * @param cancelled the sandbox's answer when it was cancelled, null when it was not
+ */
+export function blocksNext(task: string, status: TaskOutcome["status"], cancelled: CellCancelAnswer | null): string | null {
+    if (cancelled?.how === "killed") return `task ${task} was cancelled and this run's names were lost with it`;
+    if (cancelled || status === "done") return null;
+    return `task ${task} ${status === "failed" ? "failed" : "did not finish"}`;
 }
 
 /**
@@ -144,11 +178,11 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
     const settled = new Promise<TaskOutcome>((done) => {
         settle = (out) => done(cancelled ? { ...out, status: "cancelled", text: `${pyCancelText(cancelled)} ${out.text}` } : out);
     });
-    const release = holdKernel(runId, row.id, settled);
+    const release = holdKernel(runId, row.id, settled.then((o) => blocksNext(row.id, o.status, cancelled)));
     return { settle, exec: {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
-        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(); return { confirmed: true, text: pyCancelText(answer) }; },
+        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return { confirmed: true, text: pyCancelText(answer) }; },
         tail: pyTail(cell), tailAbsent: "", settled,
     } };
 };
@@ -231,7 +265,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             } });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
             if (o.seq !== undefined) moveStepAsks(o.runId, o.seq, task);
-            holdKernel(o.runId, task, settled);
+            holdKernel(o.runId, task, settled.then((out) => blocksNext(task, out.status, cancelled)));
             o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
             const ring = await tailPyCell(o.cell).catch(() => null);
@@ -250,4 +284,142 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             if ("ok" in x) resolve(x.ok as R); else reject(x.err);
         });
     });
+}
+
+/** A cell that may have to wait for the run's kernel. */
+export interface QueuedCell<R> {
+    runId: string;
+    /** The cell's id, as its PY_RUN will carry it. */
+    cell: string;
+    seq?: number;
+    code: string;
+    expectMs: number | null;
+    /** The model's `on_ask`, as it gave it at the call. */
+    onAsk?: unknown;
+    /** The cap its PY_RUN will carry, in ms. Absent: the ceiling. */
+    detachedMaxMs?: number;
+    /** Judged again right before it starts as a task (its turn may be long over): null, or the whole sentence the model
+     *  reads in place of a result when it may no longer run. */
+    recheck: () => Promise<string | null>;
+    /** Send it as the task's cell. `stopped` is read right before the send and refuses it; `error` is a refusal or a failure. */
+    send: (o: { task: string; stopped: StopCheck }) => Promise<R & { error?: string }>;
+    /** The result as the task's outcome, through the tool's own formatter. */
+    late: (r: R) => Promise<TaskOutcome>;
+}
+
+/**
+ * Take the run's kernel for a cell (ASYNC_CALLS.md, "The cell queue"). Free: at once. Held by a detached cell: wait attached
+ * for up to {@link PY_LEASE_MS}; past it the call becomes a task that waits on, and starts detached when the kernel frees.
+ * One cell waits per run. Nothing of a waiting cell is sent, so removing it leaves the running one alone.
+ * @param o the cell
+ * @returns null when the kernel is the caller's, which runs the cell attached; else the queued task's answer
+ * @throws when another cell already waits, when the turn is stopped while this one waits attached, and when the cell it
+ *   waited for ended in a way it may not follow
+ */
+export async function takeKernel<R>(o: QueuedCell<R>): Promise<null | PyDetached> {
+    const holder = detachedCells.get(o.runId);
+    if (!holder) return null;
+    const full = pyQueueFull(o.runId);
+    if (full) throw new Error(full);
+    const lostAt = levelLossMark(o.runId);
+    const queuedMs = Date.now();
+    const signal = turnSignal(o.runId, o.seq);
+    const task = await new Promise<string | null>((resolve, reject) => {
+        const onAbort = () => { me.leave(); reject(new Error(TURN_STOPPED)); };
+        const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(waitAsTask(o, me, lostAt)); }, PY_LEASE_MS);
+        const me: WaitingCell = {
+            holder, task: null,
+            leave: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); if (waitingCells.get(o.runId) === me) waitingCells.delete(o.runId); },
+            freed: (why) => { me.leave(); if (why === null) resolve(null); else reject(new Error(notRunText(why))); },
+        };
+        waitingCells.set(o.runId, me);
+        if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    if (task === null) return null;
+    const text = pyQueuedText(task, holder, await wakesOnFinish(o.runId), onAskSentence(o.runId, onAskOf(o.onAsk)));
+    return { detached: { id: task, elapsedMs: Date.now() - queuedMs, tail: "", text } };
+}
+
+/**
+ * The text a python_exec answers when it is queued as a task.
+ * @param id its task
+ * @param holder the task it waits for
+ * @param wake whether its finish starts a turn
+ * @param asks the sentence on what its calls that need approval do ({@link onAskSentence})
+ */
+export function pyQueuedText(id: string, holder: string, wake: boolean, asks: string): string {
+    return `Queued: python_exec is task ${id}, waiting for task ${holder} to end. Nothing of it has run. It starts on its own when ${holder} is done or cancelled, with the names ${holder} leaves; if ${holder} fails, it is not run. `
+        + `${wakeLead(id, wake)} The task tool awaits or cancels either one. ${asks}`.trimEnd();
+}
+
+/**
+ * Turn a cell waiting attached into a task that waits, and run it when the kernel is handed to it.
+ * @param o the cell
+ * @param me its place in the queue
+ * @param lostAt the run's level-loss mark when the call was made
+ * @returns the task's id
+ */
+function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undefined): string {
+    const capMs = o.detachedMaxMs ?? PY_DETACHED_MAX_MS;
+    let sent = false, dropped = false;
+    // Sent is not running: the offscreen document may still be reading the run's installs, or be gone and sent the cell again.
+    // `begun` settles when the cell starts, or with the answer of one that never did.
+    let started = false, cancelAsked = false, begin!: () => void;
+    const begun = new Promise<void>((done) => { begin = done; });
+    let cancelled: CellCancelAnswer | null = null;
+    let settle!: (out: TaskOutcome) => void;
+    const settled = new Promise<TaskOutcome>((done) => { settle = done; });
+    const log = (kind: string, reason: string) => recordRunLog(o.runId, { subsystem: "python", kind, reason, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, behind: me.holder } });
+    const notRun = (text: string) => { log("queue-ended", "not-run"); settle({ status: "failed", text, result: null }); };
+    const task: string = detachTask(o.runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: Math.min(o.expectMs ?? PY_LEASE_MS, PY_LEASE_MAX_MS), expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), what: firstLine(o.code), queuedBehind: me.holder,
+        ...(o.seq !== undefined ? { step: o.seq } : {}), cell: o.code, ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
+            pageBound: false,
+            cancel: async () => {
+                if (!sent) { dropped = true; me.leave(); settle({ status: "cancelled", text: TASK_NOT_STARTED, result: null }); return { confirmed: true, text: TASK_NOT_STARTED }; }
+                cancelAsked = true;
+                let answer = await cancelPyCell(o.cell);
+                // The offscreen document does not have it yet: it is stopped as it starts.
+                if (answer.how === "ended" && !started) { await begun; if (started) answer = await cancelPyCell(o.cell); else if (dropped) return { confirmed: true, text: TASK_NOT_STARTED }; }
+                if (answer.how !== "ended") cancelled = answer;
+                return { confirmed: true, text: pyCancelText(answer) };
+            },
+            tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
+            tailAbsent: "", settled,
+        } });
+    // Cancelled as it was made (its site lost the agent level meanwhile): it is out of the queue already.
+    if (dropped) return task;
+    me.task = task;
+    log("queued", "kernel-held");
+    me.freed = (why) => {
+        me.leave();
+        if (why !== null) { notRun(notRunText(why)); return; }
+        // The kernel is this task's before anything is awaited. One cancelled before its send touched no name.
+        holdKernel(o.runId, task, settled.then((out) => (dropped ? null : blocksNext(task, out.status, cancelled))));
+        void start().catch((e) => settle({ status: "failed", text: `python_exec failed: ${(e as Error)?.message || String(e)}`, result: null }));
+    };
+    const start = async (): Promise<void> => {
+        const refused = await o.recheck();
+        if (dropped) return;
+        if (refused !== null) { notRun(refused); return; }
+        // Read in the step that sends it: a cancel, or a level lost since the call, keeps it from being sent.
+        const stopped: StopCheck = () => {
+            if (dropped) return true;
+            // Asked again before a second send of the same cell, which a cancel since the first one keeps back.
+            if (sent) { dropped = cancelAsked; return dropped; }
+            // The loss's own cancel ({@link cancelLevelLostTasks}) ends the task, with its words.
+            if (levelLossMark(o.runId) !== lostAt) { dropped = true; return true; }
+            sent = true;
+            taskStarted(o.runId, task);
+            log("queue-started", "kernel-free");
+            return false;
+        };
+        const forget = onPyCellStarted(o.cell, () => { started = true; begin(); taskStarted(o.runId, task); });
+        let r: R & { error?: string };
+        try { r = await o.send({ task, stopped }); } finally { forget(); begin(); }
+        if (sent && dropped) { settle({ status: "cancelled", text: TASK_NOT_STARTED, result: null }); return; }
+        if (!sent) { if (!dropped) notRun(notRunText((r.error ?? "it could not be sent").replace(/\.$/, ""))); return; }
+        const out = await o.late(r);
+        settle(cancelled ? { ...out, status: "cancelled", text: `${pyCancelText(cancelled)} ${out.text}` } : out);
+    };
+    return task;
 }

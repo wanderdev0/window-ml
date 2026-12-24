@@ -110,6 +110,8 @@ export interface TaskSpec {
     /** One line of what the call runs, as the call named it (the command line; the cell's or the script's first non-blank
      *  line): scrubbed and cut by {@link summaryText} before it is kept, and only ever shown in the person's task list. */
     what?: string;
+    /** The task this one waits for: nothing of it has run ({@link StoredTask.queuedBehind}). */
+    queuedBehind?: string;
     /** The step seq the call was made in, when the executor has one. */
     step?: number;
     /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
@@ -136,6 +138,15 @@ const cellOf = (v: unknown): string | undefined => (typeof v === "string" && v.l
 /** What the person's Stop really does to a task (the task list's words for each are the chat page's). */
 export type TaskStopCost = "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
 
+/** What a cancel of a task that was still queued says. */
+export const TASK_NOT_STARTED = "it had not started; nothing of it ran.";
+
+/**
+ * What the model reads of a queued call that is not started.
+ * @param reason why, with no full stop
+ */
+export const notRunText = (reason: string): string => `Not run: ${reason}. Nothing of it ran; send it again if you still need it.`;
+
 /** Every {@link TaskStopCost}, for reading a stored row. */
 const STOP_COSTS: readonly TaskStopCost[] = ["kills-process", "may-reset-python", "aborts-request", "stops-waiting"];
 
@@ -156,6 +167,10 @@ export interface StoredTask {
     kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
     cuts?: RedactionCut[];
+    /** The task of the same run it waits for before it starts (a queued python_exec cell): nothing of it has run, and `startedMs`
+     *  is when it was queued. Removed as it starts ({@link taskStarted}), before its cell is sent, so a stored row that has it
+     *  never ran. Absent on every other row. */
+    queuedBehind?: string;
     /** Set when a release (the closed tab's deadline, the person's Stop) kept this ended row and cleared its `result` pointer. */
     releasedAt?: number;
     /** What it runs, one line, scrubbed for a page and of registered values, at most {@link SUMMARY_MAX} characters. Absent on
@@ -529,6 +544,27 @@ async function keepSummary(runId: string, t: Task, what: string | undefined): Pr
     if (tasks.get(runId)?.get(t.id) === t) persist(runId);
 }
 
+/**
+ * A queued task starts: its row no longer waits, and its time counts from now. Called in the step that sends its cell, before
+ * the send, so the stored row never says nothing ran of a cell that did; called again when the sandbox reports the start.
+ * @param runId the run
+ * @param id the task
+ */
+export function taskStarted(runId: string, id: string): void {
+    const t = tasks.get(runId)?.get(id);
+    if (!t || t.status !== "running") return;
+    delete t.queuedBehind;
+    t.startedMs = Date.now();
+    persist(runId);
+}
+
+/**
+ * The mark of the run's last lost agent level, to compare with a later read: a queued cell whose mark changed while it
+ * waited does not start.
+ * @param runId the run
+ */
+export function levelLossMark(runId: string): number | undefined { return levelLost.get(runId); }
+
 /** Collect a running task's outcome when its executor settles. */
 function watch(runId: string, t: Task): void {
     void t.exec.settled.then((o) => finish(runId, t, o), (e) => finish(runId, t, { status: "failed", text: `${t.tool} failed: ${(e as Error)?.message || String(e)}`, result: null }));
@@ -567,7 +603,7 @@ function rowOf(t: Task): StoredTask {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.queuedBehind !== undefined && t.status === "running" ? { queuedBehind: t.queuedBehind } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
@@ -819,6 +855,19 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
+        if (typeof r.queuedBehind === "string") {
+            // It waited for another cell and was never sent: its approval was this worker's memory, so it is not started later.
+            let settle!: (o: TaskOutcome) => void;
+            const settled = new Promise<TaskOutcome>((res) => { settle = res; });
+            const t: Task = { ...base, exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: TASK_NOT_STARTED }), tail: () => null, tailAbsent: TASK_NOT_STARTED, settled } };
+            mine.set(r.id, t);
+            watch(runId, t);
+            // A Stop or a lost level the dead worker had not finished ends it as it would have; otherwise the model is told.
+            if (t.personStopped) void stopClaimed(runId, t);
+            else if (t.levelLost) void stopClaimed(runId, t, LEVEL_LOST_STOP);
+            else settle({ status: "failed", result: null, text: notRunText("the extension's service worker restarted while it was queued") });
+            continue;
+        }
         if (r.ref?.kind === "sh") {
             orphan("worker-restart", "the service worker restarted and this call's connection to the host was lost, so its outcome is not known.");
             continue;
@@ -1478,6 +1527,7 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
             t.waiter = (x) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); resolve(x); };
         });
         if (o) return answered(t, `task ${t.id} ${o.status} after ${secs(Date.now() - t.startedMs)}: `, "", o.text, o.cuts);
+        if (t.queuedBehind !== undefined) return `task ${t.id} has not started: it is queued behind task ${t.queuedBehind}. Await or cancel that one, or cancel this one.`;
         const still = `task ${t.id} is still running, ${secs(Date.now() - t.startedMs)} after it started; `;
         if (ranOut && given > TASK_AWAIT_MAX_MS) {
             const next = t.exec.turnBound === true ? "It ends when you answer: await again if you need its result."
@@ -1504,7 +1554,7 @@ const COLUMNS = ["id", "kind", "tool", "status", "started", "elapsed_ms", "lease
  */
 function rowsOf(runId: string, now: number, tails?: ReadonlyMap<string, string | null>): (string | number | null)[][] {
     return [...(tasks.get(runId)?.values() ?? [])].map((t) => [
-        t.id, "call", t.tool, t.status, t.startedMs, now - t.startedMs, t.leaseMs, t.expectMs,
+        t.id, "call", t.tool, ...(t.status === "running" && t.queuedBehind !== undefined ? ["queued", null, null] : [t.status, t.startedMs, now - t.startedMs]), t.leaseMs, t.expectMs,
         t.status === "running" ? tails?.get(t.id) ?? null : null, t.result,
     ]);
 }

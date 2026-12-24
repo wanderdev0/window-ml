@@ -744,13 +744,15 @@ export function pythonBundlePresent(): Promise<boolean> {
  * names its last cell reported. With no offscreen document open there is none, and none is opened to ask.
  * @param runId the run
  * @returns `held` true when some worker holds a dict for it, false when none does or the sandbox did not answer;
- *   `count` when held and a cell reported its names
+ *   `count` when held and a cell reported its names; `marked` when a cell outside the dialect ran, or is running, in its
+ *   sandbox, which then runs no cell inside (py-mark.ts)
  */
-export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number }> {
+export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number; marked?: true }> {
     if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false };
-    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown } | undefined;
-    if (res?.held !== true) return { held: false };
-    return { held: true, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
+    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown; marked?: unknown } | undefined;
+    const marked = res?.marked === true ? { marked: true as const } : {};
+    if (res?.held !== true) return { held: false, ...marked };
+    return { held: true, ...marked, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
 }
 
 /** A namespace loss the session's record holds and its run has not been told, as a cell carries it to the offscreen document. */

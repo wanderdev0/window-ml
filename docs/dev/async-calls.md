@@ -116,8 +116,13 @@ offscreen document:
   does not depend on the reply (below). The cap is the `detachedTaskMaxMin` setting (1 to 60 min, default 60), sent on
   the cell's `PY_RUN` as `detachedMaxMs`, read at the call, and clamped by the offscreen document to the 60 min ceiling;
   it is honoured only on the worker's own leased cell, as `cell` is.
-- **The kernel is locked while a cell is detached.** A second `python_exec` of the run is REFUSED (`pyKernelBusy`), not
-  queued: queued behind the worker's chain, its 120 s start bound would kill the worker and the detached cell with it.
+- **The kernel is locked while a cell is detached, and one more cell waits for it** (`takeKernel`, `waitingCells`). The wait
+  is in the service worker and no `PY_RUN` is sent during it: queued behind the offscreen document's chain, its 120 s start
+  bound would kill the worker and the detached cell with it. It waits attached for `PY_LEASE_MS`; past that `waitAsTask`
+  makes it a task row with `queuedBehind`, which `taskStarted` removes in the step before the send, so a stored row that
+  still has it never ran (`mergeStored` ends it "Not run"). `holdKernel` hands the lock over in the step it frees, told by
+  `blocksNext` whether the next cell may follow. The send's own `stopped` callback is the last check: a cancel or a lost
+  agent level keeps the cell from being sent. A further cell is refused (`pyQueueFull`), before any card.
 - **The result goes through the tool's own formatter** (`format` in `python-tool.ts`): the output cap and the hints, then
   `finish`'s scrub. A whole longer than the text is stored, and its key, length and figure travel with it, so the loop
   mints a `@tool:` pointer with the step's cut line and the figure reaches the model as an image (#1730). `verify` is
@@ -138,7 +143,7 @@ offscreen document:
 - **Stop reaches an attached cell.** The run's abort interrupts it by the same `interruptCell`. Before this, nothing on
   the Python path read the abort and a runaway cell ran to its 15 s kill. Once detached, neither a Stop nor the
   turn's end touches the cell: the model cancels it with `task cancel`, and `endTasks` does at session release. The
-  kernel lock (`detachedCells`) holds into the next turn, whose `python_exec` is refused with `pyKernelBusy`. The turn's
+  kernel lock (`detachedCells`) holds into the next turn, whose `python_exec` waits behind it. The turn's
   end (`PY_END_TURN`) arms the idle reap, which never fires on a worker with a running message (`armReap` and
   `reapWorker` both check `pending`).
 - **The tail is kept in the offscreen document**, beside the worker: the last `PY_TAIL_RING_CHARS` of the cell's
