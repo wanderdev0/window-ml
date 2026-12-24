@@ -3578,6 +3578,47 @@ test("hoist: a preview whose WHOLE table is stored crosses by key, with no rows,
     assert.deepEqual(JSON.parse(JSON.stringify(r.inputTables[0])), { name: PTR, source: { kind: "pointer", label: PTR }, columns: ["a", "b"], rows: [[1, 2], [3, 4]], rowCount: 300000 });
 });
 
+// ---- the panel's input table says when its rows are only the source's first part (TablePreview.truncated) ----
+
+test("hoist: a stored preview with no row count is logged as only the first rows; with one, the count is given instead", async () => {
+    const value = { columns: ["a"], rows: [[1], [2]], truncated: true, pointer: PTR, value: "v0123456789abcdef" };
+    const run = async (table) => {
+        const { world } = hoistWorld();
+        const r = await world.ml.pythonExec(`return len(ml.table("${PTR}"))`, { _pointers: { [PTR]: table } });
+        return JSON.parse(JSON.stringify(r.inputTables[0]));
+    };
+    const unknown = await run(value);
+    assert.equal(unknown.truncated, true);
+    assert.equal("rowCount" in unknown, false);
+    const known = await run({ ...value, shape: [500, 1] });
+    assert.equal(known.rowCount, 500);
+    assert.equal("truncated" in known, false);
+    const whole = await run({ columns: ["a"], rows: [[1], [2]], shape: [2, 1], pointer: PTR });
+    assert.equal("truncated" in whole, false);
+    assert.equal("rowCount" in whole, false);
+});
+
+test("hoist: a page table past the row cap is logged as only the first rows, and the cell is sent no new field", async () => {
+    const { world, seen } = hoistWorld();
+    world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows: [[1]], truncated: true });
+    const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.equal(r.inputTables[0].truncated, true);
+    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] });
+    assert.equal("truncated" in seen.py.hoisted[0].answer, false);
+});
+
+test("hoist: the log keeps the first 5,000 rows of a longer table with its whole count, and the cell gets every row", async () => {
+    const { world, seen } = hoistWorld();
+    const rows = Array.from({ length: 5001 }, (_, i) => [i]);
+    world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows });
+    const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.equal(seen.py.hoisted[0].answer.data.rows.length, 5001);
+    assert.deepEqual([r.inputTables[0].rows.length, r.inputTables[0].rowCount, "truncated" in r.inputTables[0]], [5000, 5001, false]);
+    rows.pop();
+    const at = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.deepEqual([at.inputTables[0].rows.length, "rowCount" in at.inputTables[0]], [5000, false]);
+});
+
 test("hoist: a pointer the loop did not resolve is left out (the call raises), and one it faulted carries the fault", async () => {
     const { world, seen } = hoistWorld();
     await world.ml.pythonExec(`a = ml.table("${PTR}")\nb = ml.table("@tool:def5678")\nreturn 1`, { _pointers: { "@tool:def5678": { error: "@tool:def5678 is an image, not a table" } } });

@@ -160,3 +160,32 @@ test("the page's loader and the worker's give the same answer for the same sourc
         assert.equal(inWorker, want, `worker: ${src}`);
     }
 });
+
+// --- rows that are only the source's first part: the answer says so, for the panel's input table ---
+
+test("the log's copy of a read: cut by rows or by cells, counted, and the read itself untouched", async () => {
+    const { logRead, LOG_TABLE_ROWS, LOG_TABLE_CELLS } = await import("../src/table/table-preview.ts");
+    const read = (n, cols, extra = {}) => ({ source: { kind: "dom", label: "#t" }, data: { kind: "rows", columns: Array.from({ length: cols }, (_, i) => `c${i}`), rows: Array.from({ length: n }, () => [1]) }, ...extra });
+    const fits = read(LOG_TABLE_ROWS, 2);
+    assert.equal(logRead(fits), fits);
+    const long = read(LOG_TABLE_ROWS + 1, 2), cut = logRead(long);
+    assert.deepEqual([cut.data.rows.length, cut.rowCount, long.data.rows.length, "rowCount" in long], [LOG_TABLE_ROWS, LOG_TABLE_ROWS + 1, LOG_TABLE_ROWS + 1, false]);
+    assert.deepEqual([logRead(read(501, 2000)).data.rows.length, logRead(read(501, 2000)).rowCount], [LOG_TABLE_CELLS / 2000, 501]);
+    // Rows that are only a source's first part have no whole count to give.
+    assert.equal("rowCount" in logRead(read(LOG_TABLE_ROWS + 1, 1, { truncated: true })), false);
+    const stored = { source: { kind: "fetch", label: "u" }, data: { kind: "value", key: "v", label: "u", columns: ["a"] }, preview: [[1]], rowCount: 9 };
+    assert.equal(logRead(stored), stored);
+});
+
+test("a page table's cut travels beside its data, never in what the cell gets", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const data = { kind: "rows", columns: ["a"], rows: [["1"]] };
+    const ml = { _resolveTable: () => ({ ...data, truncated: true }) };
+    const onPageSide = await _hoistTable.call(ml, "#t");
+    assert.deepEqual(onPageSide.data, data);
+    assert.equal(onPageSide.truncated, true);
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map(), media: { table: async () => ({ label: "#t", data, truncated: true }) } };
+    const a = await workerTableRead(ctx, "#t", {}, noDeps);
+    assert.deepEqual(a.data, data);
+    assert.equal(a.truncated, true);
+});

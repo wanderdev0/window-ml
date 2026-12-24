@@ -3715,6 +3715,10 @@
         },
         "rowCount": {
           "type": "number"
+        },
+        "truncated": {
+          "description": "The rows are only the source's first part and its row count is not known.",
+          "type": "boolean"
         }
       },
       "required": [

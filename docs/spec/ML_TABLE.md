@@ -155,6 +155,31 @@ A cell has two hosts, and they read at different times.
   nothing runs (`staleTableArgs`, `src/python/table-literals.ts`). The sentence names `ml.table("<source>")` and
   `raw=True`. It is checked before the gate, so no card is shown for a call that cannot run.
 
+## Whole or refused
+
+`ml.table` hands over a whole table, or refuses and says why. It never hands over a part marked as one: code that sums
+a part gets a confident wrong number, and a mark beside the data is a mark the code does not read. Every refusal says
+that the source "was not read whole, so nothing from it was used", then its own reason and what to do instead.
+
+| Source | Read whole up to | Past it |
+| --- | --- | --- |
+| A page table | `PAGE_TABLE_CAPS`, `PAGE_TABLE_WIRE_MAX` and `PAGE_WALK_MS` (`src/table/page-table-caps.ts`) | refused naming the limit passed |
+| A fetched URL whose cached parse is a prefix | the stored body, which this run must still hold | Python reads the stored body. JavaScript refuses and names the fetch's `@tool:` pointer, which reads any column or row of it |
+| A fetched URL whose body was cut at the fetch's own read cap, or was not kept | nothing: only a prefix exists | refused, with the reason that applies |
+| A Google Sheet | 200,000 rows (`MAX_TABLE_ROWS`) | refused with the sheet's row count |
+
+- **A page table is counted before it is read.** `extractTable` walks the elements once and stops at the first limit
+  passed, so a refused table costs no more than the walk up to that limit, and the refusal says "more than N", never a
+  count it did not finish. The walk stops itself after `PAGE_WALK_MS`.
+- **The size that counts is the size of the message.** Chrome drops a message over 64 MiB with no word to its sender,
+  and one character can take six bytes, so the text cap alone does not bound it. `PAGE_TABLE_WIRE_MAX` does.
+- **No refusal advises a retry.** The same table is as large the next time.
+- **`raw`, `delimiter` and `header`** are honoured on a stored body as on a cached one, and refused on a fetched file
+  that names its own columns and types (Parquet, Arrow).
+- **The log keeps less than the cell got.** A step keeps the first 5,000 rows of a table its cell read (fewer when the
+  rows are wide: `LOG_TABLE_ROWS`, `LOG_TABLE_CELLS`, `src/table/table-preview.ts`) with the source's row count, and the
+  panel and the exports say that the rows are only the first ones.
+
 ## Ownership (ruling 57, amended by ruling 89)
 
 The JS `Table` that `ml.table` returns is read-only exactly when something else still holds the same arrays, and it is
@@ -275,13 +300,13 @@ event loop, where the dialect counts nothing, so a charge made there was silentl
 `tests/python-table-charge.test.mjs`; two answers at the cap cost about 4,400 steps). The decode itself then runs on the
 cell's stack and is counted too, a few steps a cell.
 `_ml_table_frame` charges it again on the bytes of a stored value or a `/files/` file, which cross beside the JSON. A
-page table's answer is bounded by `PAGE_TABLE_CAPS` (`worker-page-read.ts`: 2,000 columns, 1,000,000 rows, 4,000,000
+page table's answer is bounded by `PAGE_TABLE_CAPS` (`src/table/page-table-caps.ts`: 2,000 columns, 1,000,000 rows, 4,000,000
 cells, 100,000 characters a cell, 16,000,000 characters of HTML), and the charge applies up to that cap. At the HTML
 cap one call costs about 8,000,000 steps, more than half the cell's 15,000,000, so two such calls exhaust the budget.
 Outside a run the charge is nothing.
 - **Known limit (2026-11-24): a Sheet's body is read whole.** `fetchSheetCsv` (`sw-fetch.ts`) reads the export with
-  `res.text()` and no size cap before it is parsed to at most `MAX_TABLE_ROWS` (200,000) rows, with no column or cell
-  cap. The charge bills what crosses to the cell, but the service worker holds the whole body first. A fetched table is
+  `res.text()` and no size cap before it is parsed, and refuses it past `MAX_TABLE_ROWS` (200,000) rows, with no column or
+  cell cap. The charge bills what crosses to the cell, but the service worker holds the whole body first. A fetched table is
   held to the fetch cap and parsed to the same 200,000 rows. Capping the Sheet's body at the fetch cap, refused past it
   with a sentence naming the size, is its own change after this one.
 
@@ -305,6 +330,8 @@ Outside a run the charge is nothing.
   would move the materialise cap. A cell that needs them byte for byte copies them with `ml.fs.cp` and reads the file.
 
 ## A fetched table (rulings 82, 83)
+
+What `ml.table` does with a fetched table past a limit is built ("Whole or refused"); the deferred parse below is not.
 
 - A CSV fetch keeps detection and a summary computed from a bounded prefix: the first 64 KB, plus a newline count of
   the rest for the row total. It does not parse the whole body.
@@ -438,7 +465,7 @@ Today a stored table's `col`, `select`, `records` and a long `head` each re-pars
     over the RSS before it, a lower bound because that RSS (285 to 903 MB) holds the generator's garbage; every stored
     read paid it before slice A. The peak in the real service worker is a separate measurement, not slice A's.
   - `table-data.ts`'s `MAX_TABLE_ROWS` (200,000) caps the preview a fetch keeps, not the stored table, which has no
-    row cap of its own. `dom.ts` has its own `MAX_TABLE_ROWS` (5,000), for a page table, which is never stored.
+    row cap of its own. A page table is never stored: it is read whole or refused ("Whole or refused").
   - A view's rows in hand are never more than its source's rows in hand. A whole read (`col`, `records`) answers at
     most `MAX_STORED_READ_CELLS`, and past it is refused with the count, as today. In the dialect, a script's stored
     reads also count against `MAX_STORED_CELLS`.

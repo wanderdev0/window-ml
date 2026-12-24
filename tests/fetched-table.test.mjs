@@ -44,6 +44,30 @@ test("a body past the text cap: raw, delimiter and header go with the stored rea
     assert.deepEqual([semi.columns, semi.delimiter], [["id,v"], ";"]);
 });
 
+// --- the worker's read of a stored body: the check a pointer to it passes, and no request ---
+
+test("a stored body is read only while this run holds it, with the caller's raw, and nothing is fetched or asked of the page", async (t) => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "https://a.example/t.csv", asked = [], outside = [];
+    const kept = globalThis.fetch;
+    t.after(() => { globalThis.fetch = kept; });
+    globalThis.fetch = async (u) => { outside.push(["fetch", String(u)]); throw new Error("no request"); };
+    const cached = csv(lines(50), { truncated: true, bodyLines: 1001, valueKey: "k9" });
+    const ctx = { tabId: 1, tabUrl: () => "https://a.example/p", cache: new Map([[url, cached]]), media: { table: async (s) => { outside.push(["page", s]); throw new Error("no page read"); } } };
+    const deps = (held) => ({ file: () => ({ error: "none" }), holds: async (k) => { asked.push(k); return held; }, sheet: async () => { throw new Error("no ask"); } });
+    const a = await workerTableRead(ctx, url, { raw: true }, deps(true));
+    assert.deepEqual([a.data.kind, a.data.key, a.data.raw, a.data.rows, a.rowCount], ["value", "k9", true, undefined, 1000]);
+    await assert.rejects(workerTableRead(ctx, url, {}, deps(false)), (e) => /not read whole/.test(e.message) && /no longer held by this run/.test(e.message));
+    assert.deepEqual(asked, ["k9", "k9"], "the holder is asked each time, by the stored key");
+    // Another run's cache does not have it, held or not.
+    await assert.rejects(workerTableRead({ ...ctx, cache: new Map() }, url, {}, deps(true)), /not among this run's fetches/);
+    assert.deepEqual(outside, []);
+    // Control: a body the cache holds whole asks no holder.
+    ctx.cache.set(url, csv(lines(3)));
+    assert.equal((await workerTableRead(ctx, url, {}, deps(false))).data.rows.length, 3);
+    assert.equal(asked.length, 2);
+});
+
 // --- refused, each for its own reason ---
 
 test("a prefix with no stored copy is refused: over the read cap, or not kept", () => {

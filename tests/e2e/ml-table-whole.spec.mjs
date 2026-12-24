@@ -9,7 +9,7 @@ import { startFakeLlm } from "./fake-llm.mjs";
 test.describe.configure({ mode: "default" });
 
 /** What a refusal has to say to count: an unrelated failure (a denied gate, a timeout, a boot error, a URL that is not
- *  in the fetch cache) is not one. TEMPORARY: the final refusal sentence replaces this pattern. */
+ *  in the fetch cache) is not one. */
 const NOT_READ_WHOLE = /not read whole/i;
 
 const SMALL = 50, LONG = 12_340, WIDE = 250, CSV_ROWS = 200_100, FAT_ROWS = 100_000;

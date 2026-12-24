@@ -153,6 +153,19 @@ test("an answer of PAGE_TABLE_CAPS.html characters costs about half of that in s
     assert.match(String(two.refused), /^not in dialect: the step budget \(15000000\) ran out/, `the cell was stopped by the budget (steps ${two.steps}, error ${two.error})`);
 });
 
+// --- the longest page table: many small cells, where the decode's own counted steps matter most ---
+
+test("a 1,000,000 x 4 answer reads inside the dialect; a second one in the same cell is stopped by the budget", { timeout: 600000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ans = rowsAns(["c0", "c1", "c2", "c3"], Array.from({ length: 1_000_000 }, (_, i) => [0, 1, 2, 3].map((c) => (i + c) % 10000)));
+    const one = await run(CELL, { t: ans });
+    t.diagnostic(`S=${one.sent[0]} steps=${one.steps}`);
+    assert.deepStrictEqual([one.refused, one.error, one.value], [undefined, undefined, 1_000_000]);
+    const two = await run("a = ml.table('t')\nb = ml.table('t')\nreturn 1", { t: ans });
+    assert.strictEqual(two.value, null);
+    assert.match(String(two.refused), /^not in dialect: the step budget \(15000000\) ran out/);
+});
+
 // --- the same answer outside the dialect is not charged ---
 
 test("read outside the dialect, the same big answer is not stopped and nothing is charged", { timeout: 600000 }, async (t) => {

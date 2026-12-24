@@ -17,6 +17,7 @@ import { tableFromDelimited, castTableColumns } from "../table/table-data";
 import { TableNotWhole, notReadWhole, wholeHtml } from "../table/page-table-caps";
 import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import type { FetchResult, TableLike } from "../contract/contract-fetch";
+import { logRead, previewRows } from "../table/table-preview";
 
 /** Is this a table handed over BY VALUE (see {@link TableValue})? The `Table` facade throws on keys it does not have, so
  *  it is recognised by its brand before anything probes it. */
@@ -26,7 +27,7 @@ export const isTableValue = (v: unknown): v is TableValue =>
 
 // `value`: the whole table is in the value store under `key`, and the sandbox reads it there; only its preview rows (for the
 // render) stay page-side, and they never travel with the run.
-type LoadedTable = { source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } };
+type LoadedTable = { source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; truncated?: true; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } };
 
 /**
  * Run a sandboxed Python snippet (Pyodide/WASM in an offscreen doc) with numpy, pandas and
@@ -77,7 +78,7 @@ export const pythonExec = async function(this: MlApi, code: string, { image = nu
     });
     if (read.length) extra.inputTables = read.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : { html: true }),
+        ...previewRows(logRead(l)),
     }));
     const { tablesRead: _read, ...answer } = r as typeof r & { tablesRead?: unknown };
     return Object.keys(extra).length ? { ...answer, ...extra } : answer;
@@ -209,12 +210,19 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
         const source: TableSource = isCurrent
             ? { kind: "sheet-current", label: (typeof document !== "undefined" && document.title) ? document.title : "current sheet" }
             : { kind: "sheet-external", label: googleSheetId(String(src)) || String(src), name: sheetName };   // label = id (for the link), name = the real title (chip)
-        return { source, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
+        return { source, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
     }
     notDelimited("a page table");
     if (typeof src === "string") return pageTable(this, src, raw);
-    return { source: { kind: "dom", label: elPath(src) }, data: this._resolveTable(src, raw) };
+    return { source: { kind: "dom", label: elPath(src) }, ...besideData(this._resolveTable(src, raw)) };
 };
+
+/** A page table's read with its cut said BESIDE the data: the data is what the cell is sent, and takes no new field. */
+function besideData(read: ReturnType<MlApi["_resolveTable"]>): Pick<LoadedTable, "data" | "truncated"> {
+    if (read.kind !== "rows" || !read.truncated) return { data: read };
+    const { truncated, ...data } = read;
+    return { data, truncated };
+}
 
 /**
  * A table of THIS page, read from its DOM: a CSS selector's first match, or `"current"` (the page's one non-empty
@@ -227,11 +235,11 @@ export const _hoistTable = async function(this: MlApi, src: string | Element | T
  * @returns the table's provenance and data
  * @throws a sentence naming what is wrong (no match, no table, an empty or ambiguous one)
  */
-export function pageTable(ml: Pick<MlApi, "_resolveTable">, src: string, raw = false): Pick<LoadedTable, "source" | "data"> {
-    if (src !== "current") return { source: { kind: "dom", label: src }, data: ml._resolveTable(src, raw) as LoadedTable["data"] };
+export function pageTable(ml: Pick<MlApi, "_resolveTable">, src: string, raw = false): Pick<LoadedTable, "source" | "data" | "truncated"> {
+    if (src !== "current") return { source: { kind: "dom", label: src }, ...besideData(ml._resolveTable(src, raw)) };
     // 0 or >1 → say so, steer to a selector.
     const tables = typeof document !== "undefined" ? nonEmptyTables(document) : [];
-    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, data: ml._resolveTable(tables[0], raw) as LoadedTable["data"] };
+    if (tables.length === 1) return { source: { kind: "dom", label: "current page table" }, ...besideData(ml._resolveTable(tables[0], raw)) };
     throw new Error(tables.length === 0
         ? "ml.table('current') — this page is neither a Google Sheet nor has a table with data. Pass a CSS selector."
         : `ml.table('current') — this page has ${tables.length} tables (ambiguous). Pass a CSS selector to pick one.`);

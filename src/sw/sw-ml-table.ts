@@ -17,10 +17,11 @@ import { valueHolders } from "./sw-values";
 import { raiseAsk } from "./sw-asks";
 import { clientTurnStopped } from "./sw-call-dispatch";
 import { tableCtxOf, workerTableRead } from "./worker-tools";
+import { logRead } from "../table/table-preview";
 import { hoistKey, tableOpts, UNHOISTED_TABLE, type TableAnswer } from "../python/table-answer";
 
-/** An answer as it crosses: the log's preview and row count stay here. */
-const crossing = ({ preview: _p, rowCount: _r, ...a }: TableAnswer): Omit<TableAnswer, "preview" | "rowCount"> => a;
+/** An answer as it crosses: what is for the log (preview, row count, whether it was cut) stays here. */
+const crossing = ({ preview: _p, rowCount: _r, truncated: _t, ...a }: TableAnswer): Omit<TableAnswer, "preview" | "rowCount" | "truncated"> => a;
 
 /**
  * The `table` member this client has, or undefined when it has none: a client bound to a run the worker built, or one
@@ -44,7 +45,7 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
                 stopped: () => clientTurnStopped(client),
                 offersFilesRule: runOffersTool(run, "propose_files_rule"),
             });
-            ctx.pyCall?.read?.push({ src: String(src), answer });
+            ctx.pyCall?.read?.push({ src: String(src), answer: logRead(answer) });
             return crossing(answer);
         };
         return { run: (src: unknown, opts?: unknown) => read(undefined, src, opts), at: (site, src: unknown, opts?: unknown) => read(site, src, opts) };

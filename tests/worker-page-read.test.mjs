@@ -383,3 +383,11 @@ test("a page's error sentence holding no registered value reads exactly as befor
         assert.ok(String(r.answers[0]?.error?.message).includes(plainErr(error)), JSON.stringify(r.answers[0]?.error?.message));
     }
 });
+
+// --- a page table the page itself cut: the word crosses beside the data ---
+
+test("checkPageTable keeps `truncated` only when it is exactly true, and never inside the data", () => {
+    const data = { kind: "rows", columns: ["a"], rows: [[1]] };
+    assert.deepEqual(plain(checkPageTable({ label: "t", data, truncated: true })), { label: "t", data, truncated: true });
+    for (const truncated of [false, "true", 1, {}, null]) assert.deepEqual(plain(checkPageTable({ label: "t", data, truncated })), { label: "t", data }, JSON.stringify(truncated));
+});
