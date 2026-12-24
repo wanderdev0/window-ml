@@ -3726,6 +3726,28 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .rule-deny { color: var(--err); }
 /* The effect word of an ask rule. */
 .rule-ask { color: var(--warn); }
+/* A several-rule proposal drawn as a deck: the list of its rules, then the shown rule's card. */
+.rule-proposal { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The list above the deck, one line per rule, always in sight. */
+.rule-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+/* One rule's line: number, effect, what it does, and under that its marks. A press shows its card. */
+.rule-line { display: grid; grid-template-columns: 1.2em 4.8em minmax(0, 1fr); column-gap: 8px; align-items: baseline; text-align: start; background: none; border: 0; padding: 6px 9px; color: var(--fg); font: inherit; font-size: .85em; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.rule-line + .rule-line { border-top: 1px solid var(--border); }
+.rule-line:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+.rule-line[aria-current="true"] { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); }
+.rule-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A line's "carries a warning" and whether its card was seen, under what the rule does. */
+.rule-line-marks { grid-column: 3; display: flex; flex-wrap: wrap; column-gap: 10px; font-size: .92em; }
+.rule-line-warn { color: var(--warn-text); font-weight: 600; }
+/* Whether a rule's card was shown yet: quiet once it was. */
+.rule-line-seen { color: var(--fg-faint); }
+.rule-line-seen.unseen { color: var(--fg-dim); font-style: italic; }
+/* The proposal's deck: arrows the size of the task-ask deck's, and the shown card in a frame of its own. */
+.rule-deck { margin: 2px 0 0; }
+.rule-deck > .rulec { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+.rule-deck-prev, .rule-deck-next { min-width: 28px; min-height: 28px; align-items: center; justify-content: center; border-radius: 6px; }
+.rule-deck-prev:hover:not(:disabled), .rule-deck-next:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.rule-deck-prev svg, .rule-deck-next svg { width: 16px; height: 16px; }
 /* The print boundary's notes, after a part of an exec's output: each names, in JSONPath, what the print showed as a
    view rather than as the value. A cell of their own just under the output, so they read as part of it. */
 /* An exec's print notes, inside its output cell after the output: a code block of their own, spaced off the output. */
@@ -5260,8 +5282,23 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* A proposed policy rule drawn as fields (rule-card-view.tsx): title, a label/value table, the "also" box, the rule's
    code and the rule in words. Nothing scrolls sideways: every long value, path and flag breaks. */
 .rulec { display: flex; flex-direction: column; gap: 6px; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
+/* The card's title line: what the rule does, and the switch to its code side. */
+.rulec-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 /* The card's first line: what the rule does. */
-.rulec-title { font-weight: 600; font-size: 1.08em; }
+.rulec-title { flex: 1 1 auto; min-width: 0; font-weight: 600; font-size: 1.08em; }
+/* The "code" switch: a small pill at the title's end, filled while the code side shows. */
+.rulec-switch { flex: 0 0 auto; background: none; border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; min-height: 24px; color: var(--fg-dim); font-family: var(--mono); font-size: .82em; cursor: pointer; }
+.rulec-switch:hover { color: var(--fg); background: var(--panel-2); }
+.rulec-switch[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--fg-dim); }
+/* The two buttons over the rule's code where the model wrote it differently: which of the two texts the block draws. */
+.rulec-which { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; }
+.rulec-which button { background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 8px; min-height: 24px; color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
+.rulec-which button:hover { color: var(--fg); background: var(--panel-2); }
+.rulec-which button[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--border); }
+/* The model's own text of the rule, in the code block's place: a dashed edge tells it from the code that runs. */
+.rulec-written .code { border-style: dashed; border-color: var(--fg-faint); }
+/* A comment is often the part that differs, so it is drawn at the readable grey, not the code theme's fainter one. */
+.rulec-written .hljs-comment { color: var(--fg-dim); }
 /* A line under the title (how far the rule reaches), and the count of matched calls. */
 .rulec-under, .rulec-matches, .rulec-name { color: var(--fg-dim); }
 /* The model's own name for the rule, told from the words that say it is the model's. */
@@ -5291,10 +5328,12 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-code { min-width: 0; }
 .rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A strip of its own above the first line for the toolbar: over the line, it covers part of the rule being approved. */
-.rulec-code pre.code { padding-top: 16px; }
+.rulec-code:has(.code-tools) pre.code { padding-top: 16px; }
 .code-block.finding .rulec-code .code-tools { display: none; }
 /* The rule in words, inside its disclosure. */
 .rulec-sentence { color: var(--fg-dim); padding: 2px 0 2px 18px; }
+/* The quiet line above the answers that says why Accept does nothing yet. */
+.appr-wait { display: block; color: var(--fg-dim); font-size: .84em; line-height: 1.4; }
 /* The corner card's question above its answers, for a tool whose approval has its own words. */
 .card-foot-appr .appr-ask { align-self: flex-start; }
 

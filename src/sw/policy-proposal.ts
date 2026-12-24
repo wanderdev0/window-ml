@@ -25,6 +25,8 @@ export interface PolicyProposal {
     effect: PolicyEffect;
     source: string;
     label: string;
+    /** For an "sh" rule, whose `source` is written back from its tree: the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run. */
+    written?: number;
     /** An "sh" rule's tree and what it admits, for the card the person reads (sh-proposal.ts); the store keeps `source`. */
     sh?: { tree: PolicyTree; breadth: ShRule["breadth"] };
 }
@@ -125,7 +127,7 @@ export function checkProposal(args: Record<string, unknown>, run: ProposalRun = 
     if (consumer === "sh") {
         const r = checkShRule(when, effect);
         if ("error" in r) return r;
-        return { proposal: { consumer, effect, source: r.source, label: label.trim(), sh: { tree: r.tree, breadth: r.breadth } } };
+        return { proposal: { consumer, effect, source: r.source, label: label.trim(), ...(when !== r.source ? { written: 0 } : {}), sh: { tree: r.tree, breadth: r.breadth } } };
     }
     // Evaluated once over a probe: a policy that cannot be read, or reads a field a fetch call does not have, is
     // refused here rather than shown to the person as a rule that would never answer anything.
@@ -161,7 +163,8 @@ export function checkProposals(args: Record<string, unknown>, run: ProposalRun =
         if (!r || typeof r !== "object" || Array.isArray(r)) return { error: `Error: rule ${i + 1} must be an object { effect, when, label }.` };
         const c = checkProposal(r as Record<string, unknown>, run);
         if ("error" in c) return { ...c, error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
-        proposals.push(c.proposal);
+        // The row's own place: repeats are dropped later, so the card's place in the deck is not this.
+        proposals.push(c.proposal.written === undefined ? c.proposal : { ...c.proposal, written: i });
     }
     return { proposals };
 }

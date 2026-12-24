@@ -43,6 +43,8 @@ import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
 import { RuleCardRender } from "../card/rule-card-view";
+import { RuleDeck } from "../card/rule-deck";
+import { deckRules } from "../card/rule-seen";
 import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
@@ -1810,7 +1812,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}} */
-export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
     // source it will draw is derived here rather than assumed to be `d.text`.
@@ -1822,15 +1824,22 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
-    // A several-rule proposal draws one section per rule. `text` stays the whole proposal (the raw view and the export
-    // read it); the sections are the same rules, each under its own effect and its own measured note.
+    // A several-rule proposal is a deck, one card at a time, where there is a step to keep what was shown under and each
+    // rule has a card; otherwise one section per rule, all at once. `text` stays the whole proposal (the raw view and the
+    // export read it); either way these are the same rules, each under its own effect and its own measured note.
+    const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
+    if (deckGate && deckRules(d)) return (
+        <div class="code-block rule-sections" data-cite="in">
+            <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} args={args} />
+        </div>
+    );
     if (d.rules && d.rules.length > 1) return (
         <div class="code-block rule-sections" data-cite="in">
             {d.rules.map((r, i) => (
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
                     {r.card
-                        ? <RuleCardRender card={r.card}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
+                        ? <RuleCardRender card={r.card} args={args}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
                         : <>
                             <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
                             <div class="rp-note"><SurfaceText text={r.note} /></div>
@@ -1858,7 +1867,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 notes={notesForBlock(ctx, rv)} />
     </>;
     const inner = d.card
-        ? <RuleCardRender card={d.card}><div class="code-body">{tools}{body}</div></RuleCardRender>
+        ? <RuleCardRender card={d.card} args={args}><div class="code-body">{tools}{body}</div></RuleCardRender>
         : <>{tools}{body}</>;
     return (
         <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
@@ -2092,7 +2101,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2101,7 +2110,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
                 <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
-        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
         case "files-rule": return <FilesRuleCardRender d={d} />;

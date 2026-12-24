@@ -8,6 +8,7 @@ import { Dialog } from "../dialog";
 import { IconInfo, IconChevron } from "../icons";
 import { cursorTipOn } from "../ui-kit";
 import type { RenderDescriptor } from "../../contract";
+import { deckRules, unseenRules } from "../card/rule-seen";
 
 /**
  * The words a tool's approval is asked in, where "Approve running <tool>?" would misname the answer: the question, the
@@ -25,6 +26,17 @@ export function approvalWords(tool: string | undefined, render?: RenderDescripto
     return n > 1
         ? { ask: more ? `Accept the ${n} new policies?` : `Accept these ${n} policies?`, yes: "Accept", does: `One Accept adds ${more ? "the" : "these"} ${n} ${more}policies to this session. They stay, a resume included, until you remove them ${until}` }
         : { ask: more ? "Accept the new policy?" : "Accept this policy?", yes: "Accept", does: `Accept adds ${more ? "the new policy" : "what is proposed here"} to this session. It stays, a resume included, until you remove it ${until}` };
+}
+
+/**
+ * The line beside a disabled Accept: why it does nothing yet, with how many rules of the deck were not shown. Undefined
+ * once each was, and for a call drawn without a deck.
+ * @param gate the step the deck is drawn for ({@link unseenRules})
+ */
+export function acceptWait(gate: string | undefined, tool: string | undefined, render?: RenderDescriptor): string | undefined {
+    const left = unseenRules(gate, render);
+    if (!left) return undefined;
+    return `See every policy to ${(approvalWords(tool, render)?.yes ?? "Approve").toLowerCase()}. ${left} of ${deckRules(render)!.length} not seen yet.`;
 }
 
 /**
@@ -67,7 +79,7 @@ export function approvalMechanics({ grants, arrival, always, filesRule, tool, re
  * to something you read once. A dialog costs nothing until it is asked for and nothing after it is dismissed. The
  * control is deliberately not a warning colour: nothing is wrong, there is simply more to know.
  */
-export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
+export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held, wait, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
     /** The program a third answer, "Always allow", lists in `shellRevealsAllow` before approving; absent draws no such answer. */
     always?: { program: string; allow: () => void };
     /** A hiding rule's card (`filesRuleAnswers`): Approve reads "This session", and "Always" (approve with `persist`) is
@@ -84,6 +96,8 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     tips?: { approve: string; deny: string; rest?: string };
     /** The answers ignore input and say so (`aria-disabled`, `.held`): the deck's card just changed under the pointer. */
     held?: boolean;
+    /** Accept alone ignores input and says so: a rule of the proposal's deck was not shown yet. Deny keeps working. */
+    wait?: boolean;
     /** Gates every answer press: `down` on pointerdown, and a click answers only when `ok` says so. */
     guard?: { down: (e: PointerEvent) => void; ok: (e: MouseEvent) => boolean } }) {
     const [why, setWhy] = useState(false);
@@ -92,12 +106,12 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     const lines = approvalMechanics({ grants, arrival, ...(always ? { always: always.program } : {}), ...(filesRule ? { filesRule } : {}), ...(tool ? { tool } : {}), ...(render ? { render } : {}) });
     const list = <ul class="appr-why-list">{lines.map((l) => <li key={l}>{l}</li>)}</ul>;
     // An answer button's gate: held or refused by the guard, a press does nothing.
-    const gated = (extra: string, tip: string | undefined, act: () => void) => ({
-        class: `appr-btn ${extra}${held ? " held" : ""}`,
-        ...(held ? { "aria-disabled": "true" as const } : {}),
+    const gated = (extra: string, tip: string | undefined, act: () => void, off = held) => ({
+        class: `appr-btn ${extra}${off ? " held" : ""}`,
+        ...(off ? { "aria-disabled": "true" as const } : {}),
         ...(tip ? cursorTipOn(tip) : {}),
         ...(guard ? { onPointerDown: guard.down } : {}),
-        onClick: (e: MouseEvent) => { if (held || (guard && !guard.ok(e))) return; act(); },
+        onClick: (e: MouseEvent) => { if (off || (guard && !guard.ok(e))) return; act(); },
     });
     return (
         <>
@@ -120,7 +134,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                     <button {...gated("no", tips?.deny, () => decide(false))}>Deny</button>
                     <button {...gated("no appr-deny-more", undefined, () => setSaying(true))} aria-label="Deny with a message" aria-haspopup="dialog"><IconChevron /></button>
                 </span>
-                <button {...gated("yes", tips?.approve, () => decide(true))}>{filesRule ? "This session" : approvalWords(tool, render)?.yes ?? "Approve"}</button>
+                <button {...gated("yes", tips?.approve, () => decide(true), held || wait)}>{filesRule ? "This session" : approvalWords(tool, render)?.yes ?? "Approve"}</button>
                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                 {grants ? <button class="appr-btn yes remember" onClick={() => decide(true, true)}>Keep</button> : null}
                 {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow <VisibleText text={always.program} line /></button> : null}

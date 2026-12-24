@@ -2689,8 +2689,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                         // the answer stores nothing; a held rule beside a new one joins its group and is not logged as added.
                                         const rules = newToRun(runId, proposal), anyNew = rules.some((d) => !d.held);
                                         for (const { rule: q, held } of anyNew ? rules : []) {
-                                            // The store keeps main's fields: an sh rule's tree and breadth are the card's, never stored.
-                                            const { sh: _card, ...stored } = q;
+                                            // The store keeps main's fields: an sh rule's tree, breadth and the place of its text are the card's, never stored.
+                                            const { sh: _card, written: _place, ...stored } = q;
                                             const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
                                             if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", reason: added.label, detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }

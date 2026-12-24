@@ -269,6 +269,8 @@ export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
         rows: p.effect === "allow" ? rows : rows.map(({ wide: _, ...x }) => x),
         ...(effects.size || lines.size ? { also: { title: SH_CARD.also[p.effect].replace(/:$/, ""), effects: [...effects].map(([label, f]) => ({ label, flags: [...f] })), lines: [...lines.values()] } } : {}),
         matches: matches(p, record), label: { title: SH_CARD.label, text: plain(p.label) }, sentence: inWords(tree), sentenceOpen: !rowsSayAll(tree, rows),
+        // A place in the call's arguments, never the model's text: the drawing reads that from the step's own arguments.
+        ...(p.written !== undefined ? { written: p.written } : {}),
     };
 }
 

@@ -3840,8 +3840,8 @@
           "type": "boolean"
         },
         "written": {
-          "description": "the model's own text of the rule, sent only where it is not character for character the rule that is stored and run",
-          "type": "string"
+          "description": "the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run",
+          "type": "number"
         }
       },
       "required": [

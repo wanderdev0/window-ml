@@ -145,8 +145,8 @@ export interface RuleCard {
     sentence: string;
     /** whether the sentence is drawn open: false only when the rows already say every fact in it */
     sentenceOpen: boolean;
-    /** the model's own text of the rule, sent only where it is not character for character the rule that is stored and run */
-    written?: string;
+    /** the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run */
+    written?: number;
 }
 
 /** A serializable description of how to render a tool step in the debug sidebar.
