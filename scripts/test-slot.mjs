@@ -9,7 +9,7 @@
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
-//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>   wait for the slot in the FOREGROUND, then run it here
+//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
 // them, and the laptop swapped 27 GB; a suite that takes 40 s alone ran for ten minutes. A rule each lane had to
@@ -91,6 +91,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
+import { attemptBoxJob, boxFailureLine } from "./test-slot-box.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -1427,6 +1428,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const dash = rest.indexOf("--"), cmd = dash >= 0 ? rest.slice(dash + 1) : [];
     const opts = dash >= 0 ? rest.slice(0, dash) : rest;
     const kind = opts.includes("--kind") ? opts[opts.indexOf("--kind") + 1] : "unit";
+    const boxArg = opts.includes("--box") ? opts[opts.indexOf("--box") + 1] ?? "" : null;
+    const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
     const wArg = opts.includes("--workers") ? opts[opts.indexOf("--workers") + 1] ?? "" : null;
     const workers = wArg == null ? 1 : /^\d+$/.test(wArg) ? Number(wArg) : 0;
     const tArg = opts.includes("--max-time") ? opts[opts.indexOf("--max-time") + 1] ?? "" : null;
@@ -1437,11 +1440,29 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
+        if ((boxArg != null || commitArg != null) && op !== "run") {
+            console.error("test-slot.mjs: --box and --commit are for run only");
+            process.exit(2);
+        }
         if (op === "submit") {
             const { ticket, shared, refused } = submit({ cmd, kind, workers, maxTimeMs: maxTime });
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
             console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : ""}`);
         } else {
+            if (boxArg != null || commitArg != null) {
+                if (boxArg == null || commitArg == null) {
+                    console.error("test-slot.mjs: refused: --box <build|unit> and --commit <full sha> must be given together");
+                    process.exit(2);
+                }
+                const boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd() });
+                if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
+                if (boxed.ok) {
+                    console.log(boxed.summary);
+                    console.error(`raw log: ${boxed.rawLogPath}`);
+                    process.exit(boxed.exit);
+                }
+                console.error(boxFailureLine(boxed.reason));
+            }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
             if (r.supervised) process.exit(r.code);
             const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(r.jobs ? { TEST_SLOT_JOBS: String(r.jobs) } : {}) } });
@@ -1460,5 +1481,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
 }
