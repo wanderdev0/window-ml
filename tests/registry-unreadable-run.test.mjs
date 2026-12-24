@@ -19,6 +19,10 @@ const CALL = { name: `no_such_tool_${VALUE}`, args: {} };
 /** What the model read back for its tool calls, in the last request it was sent. */
 const toolTexts = (w) => plain(w.state.bodies.at(-1)).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
 
+/** Where in a value the registered value stands, as paths. */
+const placesOf = (v, path = "") => typeof v === "string" ? (v.includes(VALUE) ? [path] : [])
+    : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => placesOf(x, `${path}.${k}`)) : [];
+
 /** Holds a run at its first model call, lets `during` act on the worker, then lets it end. */
 async function heldRun(kind, during, calls = [CALL]) {
     const w = world({ local: { [KEY]: GOOD }, script: [...calls] });
@@ -54,7 +58,11 @@ test("a worker-built run is told who can repair the list; a page-built run reads
             const page = JSON.stringify([bad.read, bad.answer, bad.w.bg.tabMessages]);
             for (const word of ["Settings, Secrets", "registered secrets", "OTHER", "ACME_TOKEN"]) assert.ok(!page.includes(word), `the page's run carries "${word}"`);
         }
-        assert.ok(!JSON.stringify([bad.read, bad.answer]).includes(VALUE), kind);
+        assert.ok(!JSON.stringify(bad.read).includes(VALUE), kind);
+        // The name the model itself gave its call is the one place the value stands, with a readable list as without.
+        const held = placesOf(plain(bad.answer));
+        assert.deepEqual(held, placesOf(plain(good.answer)), `${kind}: the page's answer holds it nowhere new`);
+        assert.ok(held.every((at) => /\.(tool|tool_calls\.\d+\.name)$/.test(at)), held.join());
         assert.deepEqual(plain(bad.w.bg.localStore[KEY]), BAD, `${kind}: the store is untouched`);
     }
 });
