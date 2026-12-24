@@ -1235,7 +1235,9 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    table that failed to load — where the same empty space below an unbordered grid reads as what it is. The
    cap becomes the pane instead of the log's fixed 320px, so a long frame still uses everything you gave it
    and scrolls inside. */
-.bench-outbody > .r-df > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bench-outbody > .r-df > .r-df-body > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body > .r-df-pages { flex: 0 0 auto; }
 .bench-outpane .r-ranfor { flex: 0 0 auto; margin-top: 4px; }
 .sp { flex: 1; }
 .tag { font-size: 0.75em; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 999px; text-transform: uppercase; }
@@ -1780,6 +1782,13 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+/* The page control under a grid longer than one page (PageControl): previous, next, and which rows are on screen. */
+.r-df-pages { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
+.r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
+.r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
+/* Which rows of a long table are on screen, "201-400 of 50,000", or what a sort covered. */
+.r-df-range { font-size: 0.8em; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 /* The table view's SUMMARY mode (TableSummary): one row per column. `.r-df-basis` says what it was computed over (all
    rows, or only the preview), because a prefix summary must never pass for the table's. */
 .r-df-basis { padding: 4px 8px; font-size: 0.8em; border-bottom: 1px solid var(--border); position: sticky; left: 0; }
