@@ -127,6 +127,22 @@ test("the tab holds another document when the turn ends: the one that asked gets
     for (const w of NOTHING) assert.ok(!has(reply, w), w);
 });
 
+/** From now on the browser names no document for any tab, as for one that has closed. */
+const noDocumentNow = (s) => { s.bg.context.chrome.webNavigation.getFrame = async () => null; };
+test("the browser names no document for the tab when the turn ends: with the site as it was, the page is answered (the control)", T, async () => {
+    const s = session(); await s.turn([call("EARLIER")], "first");
+    const reply = await s.turn([call("INTURN")], "THE-ANSWER", { during: noDocumentNow });
+    assert.equal(reply.error, undefined);
+    assert.ok(has(reply, "THE-ANSWER"));
+});
+for (const [what, change] of [["the site's approval is gone", removedQuiet], ["its agent level is off", levelOffQuiet], ["privacy mode covers the tab", cover]])
+    test(`the browser names no document for the tab when the turn ends, and ${what}: the other gates still refuse the page`, T, async () => {
+        const s = session(); await s.turn([call("EARLIER")], "first");
+        const reply = await s.turn([call("INTURN")], "THE-ANSWER", { during: (x) => { noDocumentNow(x); change(x); } });
+        assert.deepEqual(Object.keys(reply), ["error"]);
+        for (const w of NOTHING) assert.ok(!has(reply, w), w);
+    });
+
 // --- what our own surfaces keep of a turn the page was refused ---
 
 // --- what a page's steer of its running run is answered ---
