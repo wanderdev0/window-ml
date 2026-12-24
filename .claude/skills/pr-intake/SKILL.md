@@ -27,6 +27,12 @@ conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team fi
 post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
 backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
 
+A conflict-edit merge (its tree differs from a mechanical re-merge of its parents; every differing file is listed,
+conflicted or not) holds the arm line as `conflict edit unread` until it is read: a `Named` verdict at that merge or a
+later commit, or a post naming its sha (8 hex characters or more) that is a `Named` verdict or comes from a
+`reviews-<n>` or coordinator session other than the PR's own. Such a post also keeps an older verdict current across
+that merge and goes into `--read`, so the flag holds no first review.
+
 The newer lines:
 
 - `closing keywords` flags only what GitHub closes on: close/fix/resolve and their forms, an optional colon, whitespace,
