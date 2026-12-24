@@ -251,9 +251,9 @@ export const shellClause = (docs: boolean, current: boolean): string =>
  */
 export const HEAVY_COMPUTE_CLAUSE =
     "\n\nFor heavy computation (minutes of work, or several cores), run a script through `ml.sh` instead of a `python_exec` cell: " +
-    "a cell is one thread in WebAssembly, while a program is its own process on their machine, and several can run at once. " +
+    "a cell is one thread in WebAssembly, while a program is its own process on their machine. " +
     "Each run is decided or asked as above. A program sees neither your cell's variables nor `/files/`: pass code and input " +
-    "in the argv (`[\"python3\", \"-c\", code]`) or name a file in their workspace folder, and read the result from its stdout. " +
+    "in the argv (`[\"python3\", \"-c\", code]`) and read the result from its stdout. " +
     "Check that a package is installed there before relying on it.";
 
 /** The python section: compute with a script, never in your head, and RETURN the value. Appended when python_exec is wired. */

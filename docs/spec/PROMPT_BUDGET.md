@@ -845,9 +845,9 @@ after the parameter.
 - The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
   `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
 
-## 2026-12-23: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
+## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
 
-One paragraph in the system prompt, straight after the shell clause: 541 characters, ~135 tokens, on every request of a
+One paragraph in the system prompt, straight after the shell clause: 470 characters, ~118 tokens, on every request of a
 run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is unchanged.
 
 - It says "heavy computation", so short sums stay in `python_exec`, as the Python clause asks.
