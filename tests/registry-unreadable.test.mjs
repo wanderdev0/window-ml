@@ -3,6 +3,7 @@
 // (docs/spec/SECRET_HANDLES.md, "The scrub as built").
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 
 const KEY = "ml_secret_registry";
 const NAME = "ACME_TOKEN", VALUE = "Zq9SecretValue7731", MARK = `[REDACTED:${NAME}]`;
@@ -25,6 +26,7 @@ globalThis.chrome = {
 const R = await import("../src/sw/sw-secret-registry.ts");
 const P = await import("../src/secret-registry.ts");
 const S = await import("../src/sw/sw-scrub.ts");
+const { upgradeSettings } = await import("../src/backup/backup-settings.ts");
 const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
 
 /** The bytes of what is stored. */
@@ -279,4 +281,129 @@ test("the cap counts the unreadable ones, and replacing one of them is not one m
     cold([...Array.from({ length: 63 }, (_, i) => ({ name: `N_${i}`, value: `value-number-${i}` })), { name: "OTHER" }]);
     assert.match((await R.secretRegistryOp({ op: "add", name: "MORE", value: "one-too-many" })).error, /At most 64/);
     assert.equal((await R.secretRegistryOp({ op: "add", name: "OTHER", value: "typed-again-1" })).data.count, 64);
+});
+
+// --- a value holding half of a character ---
+
+const HALVES = { "a high half": "abcdefgh\ud83dijkl", "a low half": "abcdefgh\ude00ijkl", "at the start": "\ude00abcdefgh", "at the end": "abcdefgh\ud83d", "two halves the wrong way round": "abcd\ude00\ud83defgh" };
+const LATER = { name: "LATER_KEY", value: "later-Secret-4417" };
+
+test("half of a surrogate pair is the one thing in a string that valueForms cannot encode", () => {
+    for (const [what, v] of Object.entries(HALVES)) assert.throws(() => P.valueForms(v), { name: "URIError" }, what);
+    let tried = 0;
+    // Every UTF-16 unit on its own between letters: it throws exactly where the unit is a surrogate.
+    for (let c = 0; c <= 0xffff; c++) {
+        const v = `abcd${String.fromCharCode(c)}efgh`, half = c >= 0xd800 && c <= 0xdfff;
+        let threw = false;
+        try { P.valueForms(v); } catch { threw = true; }
+        if (threw !== half || P.isStoredEntry({ name: "A", value: v }) === half || (P.entryRefusal([], { name: "A", value: v }) !== null) !== half) assert.fail(`U+${c.toString(16)}: threw ${threw}`);
+        tried++;
+    }
+    assert.equal(tried, 0x10000);
+    assert.ok(P.valueForms("x".repeat(300_000)).length > 0, "a stored value far past the cap still has its forms");
+    assert.equal(P.entryRefusal([], { name: "A", value: "pass-🔑🔑🔑-word" }), null, "whole emoji are admitted");
+});
+
+test("an add of such a value is refused before anything is stored, and a secret added after it is scrubbed", async () => {
+    for (const [what, value] of Object.entries(HALVES)) {
+        cold(GOOD);
+        await R.registryReady();
+        const before = stored();
+        const r = await R.secretRegistryOp({ op: "add", name: "HALF", value });
+        assert.match(r.error, /half of a character/, what);
+        assert.ok(!r.error.includes("abcd"), "the refusal quotes none of the value");
+        assert.equal(stored(), before, `${what}: the store is unchanged`);
+        assert.equal(R.registryIsReady(), true, what);
+        await R.secretRegistryOp({ op: "add", ...LATER });
+        assert.equal((await S.forModel(`${VALUE} ${LATER.value}`)).text, `${MARK} [REDACTED:LATER_KEY]`, what);
+    }
+});
+
+test("an add whose write fails leaves the store and the scrub as they were, and a secret added after it is scrubbed", async () => {
+    cold(GOOD);
+    await R.registryReady();
+    const before = stored(), subs = R.registrySubsNow();
+    store.gateSet = async () => { throw new Error("disk full"); };
+    await assert.rejects(R.secretRegistryOp({ op: "add", name: "OTHER", value: "other-secret-value" }));
+    store.gateSet = null;
+    assert.equal(stored(), before);
+    assert.equal(R.registrySubsNow(), subs);
+    await R.secretRegistryOp({ op: "add", ...LATER });
+    assert.equal((await S.forModel(`${VALUE} ${LATER.value}`)).text, `${MARK} [REDACTED:LATER_KEY]`);
+});
+
+test("entering a name again with such a value leaves the old entry and its substitutions as they were", async () => {
+    for (const [what, value] of Object.entries(HALVES)) {
+        cold(GOOD);
+        await R.registryReady();
+        const before = stored(), subs = R.registrySubsNow();
+        assert.match((await R.secretRegistryOp({ op: "add", name: NAME, value })).error, /half of a character/, what);
+        assert.equal(stored(), before, what);
+        assert.equal(R.registrySubsNow(), subs, what);
+        assert.equal((await S.forModel(TEXT)).text, `before ${MARK} after`, what);
+    }
+});
+
+// It matches text: a writer that builds the key from parts would pass it.
+test("one place in the source writes the stored list, and it is the change every add, repair and remove goes through", () => {
+    const root = new URL("../src/", import.meta.url);
+    // Generated files (git-ignored) hold copies of the source, so they are left out.
+    const files = readdirSync(root, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/\.gen\.ts$/.test(f));
+    assert.ok(files.length > 300, `the source was read: ${files.length} files`);
+    const naming = files.filter((f) => /ml_secret_registry|SECRET_REGISTRY_KEY/.test(readFileSync(new URL(f, root), "utf8"))).sort();
+    assert.deepEqual(naming, ["backup/backup-inventory.ts", "sidebar/settings/secrets-section.tsx", "sw/sw-secret-registry.ts"]);
+    const writes = (f) => readFileSync(new URL(f, root), "utf8").match(/storage\.local\.(set|remove|clear)\(|storage\.local\[/g) ?? [];
+    assert.deepEqual(naming.map((f) => writes(f).length), [0, 0, 1]);
+});
+
+test("a restore drops the list from a settings payload that carries it, whatever its values", () => {
+    const u = upgradeSettings({ sync: {}, local: { [KEY]: [{ name: "HALF", value: HALVES["a high half"] }, LATER] } });
+    assert.ok(!(KEY in u.local));
+    assert.deepEqual(u.dropped.map((d) => [d.area, d.key]), [["local", KEY]]);
+});
+
+// Half a pair as it was typed, as the store would hold it if it kept the half. Chrome's does not (the next fixture).
+const OLD_STORE = [...GOOD, { name: "HALF", value: HALVES["a high half"] }, LATER];
+
+test("upgrade: a store an earlier version wrote with such a value stays closed, names it for the person, scrubs the rest, and removing it heals", async () => {
+    cold(OLD_STORE);
+    await assert.rejects(R.registryReady(), { name: "RegistryUnreadable" });
+    assert.equal(R.registryNeedsRepair(), true, "the person is pointed at Settings");
+    assert.ok(!(await S.forModel(TEXT)).text.includes("before "), "a checked crossing stays closed");
+    for (const v of [VALUE, LATER.value]) assert.ok(R.registrySubsNow().some((s) => s.find === v), "every other value is matched for a caller that does not ask");
+    const { data } = await R.secretRegistryOp({ op: "list" });
+    assert.deepEqual(data, { names: [NAME, LATER.name], count: 3, unreadable: { names: ["HALF"], unnamed: 0, whole: false } });
+    assert.deepEqual(store.data[KEY], OLD_STORE, "reading and listing rewrote nothing");
+    await R.secretRegistryOp({ op: "remove", name: "HALF" });
+    assert.equal(R.registryNeedsRepair(), false);
+    assert.equal((await S.forModel(`${VALUE} ${LATER.value}`)).text, `${MARK} [REDACTED:LATER_KEY]`);
+});
+
+// What Chrome's storage holds after the same add: the half became U+FFFD on the way in (read back in a real browser).
+test("upgrade: the store Chrome kept, a replacement character for the half, reads as an ordinary secret and the rest are scrubbed", async () => {
+    const kept = "abcdefgh\ufffdijkl";
+    cold([...GOOD, { name: "HALF", value: kept }, LATER]);
+    await R.registryReady();
+    assert.equal(R.registryNeedsRepair(), false);
+    assert.deepEqual((await R.secretRegistryOp({ op: "list" })).data, { names: [NAME, "HALF", LATER.name], count: 3 }, "the person sees three ordinary rows");
+    assert.equal((await S.forModel(`${VALUE} ${kept} ${LATER.value}`)).text, `${MARK} [REDACTED:HALF] [REDACTED:LATER_KEY]`);
+});
+
+test("upgrade: entering such a secret again with a whole value heals too", async () => {
+    cold(OLD_STORE);
+    await S.forModel(TEXT);
+    await R.secretRegistryOp({ op: "add", name: "HALF", value: "abcdefgh🔑ijkl" });
+    assert.equal(R.registryNeedsRepair(), false);
+    assert.equal((await S.forModel(`a abcdefgh🔑ijkl ${VALUE}`)).text, `a [REDACTED:HALF] ${MARK}`);
+});
+
+test("a list that changes to one with an unknown entry: its readable entries join the last good ones in memory", async () => {
+    cold(GOOD);
+    await R.registryReady();
+    change([LATER, 7]);
+    assert.equal(R.registryIsReady(), false);
+    assert.equal(R.registryNeedsRepair(), true);
+    const out = (await S.forModel(TEXT)).text;
+    assert.ok(!out.includes("before ") && !out.includes(VALUE), `a checked crossing stays closed: ${out}`);
+    for (const v of [VALUE, LATER.value]) assert.ok(R.registrySubsNow().some((s) => s.find === v), v);
 });
