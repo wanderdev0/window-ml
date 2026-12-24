@@ -151,4 +151,4 @@ export function doneSummary(name, runs, { report, page = null, retried = 0, held
 }
 
 /** The final line: `BENCH DONE <name> key=value …`, stable so a poller can grep for `^BENCH DONE`. */
-export const doneLine = (d) => `BENCH DONE ${d.name} runs=${d.runs} ran=${d.ran} cached=${d.cached} ok=${d.ok} errors=${d.errors} rate_limited=${d.rateLimited ?? 0} correct=${d.correct} wrong=${d.wrong} held=${d.held?.length ?? 0} report=${d.report} page=${d.page ?? "none"}${d.paused ? " paused=memory-budget" : ""}`;
+export const doneLine = (d) => `BENCH DONE ${d.name} runs=${d.runs} ran=${d.ran} cached=${d.cached} ok=${d.ok} errors=${d.errors} rate_limited=${d.rateLimited ?? 0} correct=${d.correct} wrong=${d.wrong} held=${d.held?.length ?? 0} report=${d.report} page=${d.page ?? "none"}${d.paused ? " paused=memory-budget" : ""}${d.stopped ? ` stopped=${d.stopped}` : ""}`;

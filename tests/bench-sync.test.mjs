@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 
 import os from "node:os";
 import path from "node:path";
 import { signV4 } from "../tests/e2e/bench/s3.mjs";
-import { push, pull, status, openStore, storeFromEnv, viewsSql, pushAndRecord, lastPush, lastPushLine, scheduleJob, SCHEDULE_S, isLooseRun, looseDirs, syncRecordFor, sweepRecord, syncableRuns, adopt, SYNC_FILE, refreshPool } from "../tests/e2e/bench/sync.mjs";
+import { push, pull, status, openStore, storeFromEnv, viewsSql, pushAndRecord, lastPush, lastPushLine, scheduleJob, SCHEDULE_S, isLooseRun, looseDirs, syncRecordFor, sweepRecord, syncableRuns, adopt, SYNC_FILE, refreshPool, cloneName, machineName } from "../tests/e2e/bench/sync.mjs";
 import { openScores, logRuns, readRuns } from "../tests/e2e/bench/scores.mjs";
 import { openBoxLog, logFrames } from "../tests/e2e/bench/box-stream.mjs";
 
@@ -89,6 +89,59 @@ test("a push sends only what this clone has not pushed; a second push sends noth
     assert.ok(objects.has("scores/a-1-2.parquet"));
     assert.ok(objects.has("views.sql"));
     assert.deepEqual(unsigned, []);
+});
+
+test("a clone's cursor is its own: a sibling whose folder name begins with this one's does not hide this clone's new rows", async () => {
+    objects.clear();
+    const many = Array.from({ length: 5 }, (_, i) => row(`b${i}`, 1));
+    await push(store(), { clone: "mac-window-ml-bench", scoresDb: await scoresWith(many), boxDb: "/x", sweeps: [] });
+    const scoresDb = await scoresWith([row("r1", 1), row("r2", 0)]);
+    const at = { clone: "mac-window-ml", scoresDb, boxDb: "/x" };
+    assert.equal((await status(store(), { ...at, root: tmp() })).logs.scores.unpushed, 2);
+    assert.equal((await push(store(), { ...at, sweeps: [] })).scores, 2);
+    assert.ok(objects.has("scores/mac-window-ml-1-2.parquet"));
+});
+
+test("rows pushed while the Mac's name was capitalised count as pushed under the lowercase name", async () => {
+    objects.clear();
+    const scoresDb = await scoresWith([row("r1", 1), row("r2", 0)]);
+    await push(store(), { clone: "Some-Laptop-window-ml", scoresDb, boxDb: "/x", sweeps: [] });
+    const at = { clone: "some-laptop-window-ml", scoresDb, boxDb: "/x" };
+    assert.equal((await status(store(), { ...at, root: tmp() })).logs.scores.unpushed, 0);
+    assert.equal((await push(store(), { ...at, sweeps: [] })).scores, 0);
+});
+
+test("rows pushed under a host name the network gave are sent once more under the Mac's own name, and read back once", async () => {
+    objects.clear();
+    const all = [row("r1", 1), row("r2", 0)];
+    const scoresDb = await scoresWith(all);
+    await push(store(), { clone: "dhcp-12-window-ml", scoresDb, boxDb: "/x", sweeps: [] });
+    const at = { clone: "some-laptop-window-ml", scoresDb, boxDb: "/x" };
+    // Nothing ties the two names together, so the cursor starts again; the reader keeps one of each run.
+    assert.equal((await push(store(), { ...at, sweeps: [] })).scores, 2);
+    assert.equal((await status(store(), { ...at, root: tmp() })).logs.scores.unpushed, 0, "once only");
+    const into = tmp();
+    await pull(store(), { into });
+    const db = await openScores(path.join(into, "scores.sqlite"));
+    const rows = readRuns(db);
+    db.close();
+    assert.equal(rows.length, 2, "each run once");
+    assert.equal(passRate(rows), passRate(all));
+});
+
+test("a clone's name is the same whichever network named the machine; BENCH_CLONE is taken as it is", () => {
+    const dir = path.basename(path.resolve(import.meta.dirname, "..")).replace(/[^\w.-]+/g, "-");
+    for (const host of ["some-mac.tail.ts.net", "Some-Mac.local", "Some-Mac"]) assert.equal(cloneName({}, host), `some-mac-${dir}`);
+    assert.equal(cloneName({ BENCH_CLONE: "My-Clone" }, "x"), "My-Clone");
+});
+
+test("the machine's name is the Mac's LocalHostName, and the network's name only when there is none or off a Mac", () => {
+    const hostname = () => "dhcp-12.example.net", none = () => { throw new Error("LocalHostName: not set"); };
+    assert.equal(machineName({ platform: "darwin", read: () => "Some-Laptop\n", hostname }), "Some-Laptop");
+    assert.equal(machineName({ platform: "darwin", read: none, hostname }), "dhcp-12.example.net");
+    assert.equal(machineName({ platform: "darwin", read: () => "\n", hostname }), "dhcp-12.example.net");
+    assert.equal(machineName({ platform: "linux", read: () => "Some-Laptop", hostname }), "dhcp-12.example.net");
+    assert.equal(cloneName({}), cloneName({}, machineName()), "and it is what a clone is named by");
 });
 
 test("overlapping pushes from two clones and a fresh clone read back as each run once, with the single-push pass rate", async () => {

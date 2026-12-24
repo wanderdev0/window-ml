@@ -2,6 +2,7 @@
 // `[…](` or `![…](` (docs/spec/TOOL_TOKENS.md, "Token model"). Every row that draws runs the real renderer, markdown().
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 const F = await import("../src/sidebar/format.ts");
 const { splitAnswer, hasTokens, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
 const { splitProse } = await import("../src/sidebar/transcript/prose.tsx");
@@ -16,15 +17,28 @@ const A = toolToken("citation-mention-a"), B = toolToken("citation-mention-b"), 
 /** Every token form, as the model writes it. */
 const TOKENS = { embed: `![x](@tool:${A})`, link: `[x](@tool:${A}:out)`, view: `![x](@tool:${A} | view:${V})`, bare: `![x](@view:${V})` };
 /** A target for each form the renderer draws. The FORMS are the renderer's own (`DRAWN_LINKS`); the row below fails for one with no target here. */
-const TARGETS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings" };
+const TARGETS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings", file: "/files/agent/a.txt" };
 const FORMS = Object.keys(F.DRAWN_LINKS ?? {});
-const OPTS = { math: true, addr: () => "tip", msg: () => true };
+const OPTS = { math: true, addr: () => "tip", msg: () => true, file: (path) => ({ path, tip: "tip" }) };
 /** The mark a cut-out citation leaves in the text the renderer gets (a private-use pair, as AnswerBody's). */
 const MARK = /\uE000\d+\uE001/;
 /** The reply as AnswerBody draws it: citations cut out for marks, then markdown(). */
 const draw = (md) => { let n = 0; return markdown(splitAnswer(md).map((s) => s.kind === "prose" ? s.text : `\uE000${n++}\uE001`).join(""), OPTS); };
-/** The inside of every link and button drawn. */
-const linked = (html) => [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]);
+const page = new JSDOM("").window.document.createElement("template");
+/** The inside of every link or button drawn: a web link is an `<a>`, the others are a `<span role="button">` with the link's class. */
+const linked = (html) => { page.innerHTML = html; return [...page.content.querySelectorAll(".md-link, a, button")].map((el) => el.innerHTML); };
+/** One link of each form, in a paragraph of its own. */
+const CONTROLS = ["msg", "address", "file", "web"].map((form) => `[control ${form}](${TARGETS[form]})`).join(" ") + "\n\n";
+/** The inside of every link `md` draws, for a row that says there is none, or none with a citation in it. It is drawn
+ *  after {@link CONTROLS}, which must be found: a helper that no longer knows the renderer's markup fails here. And it is
+ *  drawn alone, which must give the same links. */
+const linksIn = (md) => {
+    const found = linked(draw(CONTROLS + md));
+    assert.deepEqual(found.slice(0, 4), ["control msg", "control address", "control file", "control web"], `the controls are found on the page of ${JSON.stringify(md)}`);
+    const links = linked(draw(md));
+    assert.deepEqual(links, found.slice(4), `the controls change nothing in ${JSON.stringify(md)}`);
+    return links;
+};
 const tokens = (md) => splitAnswer(md).filter((s) => s.kind === "token");
 const prose = (md, why = md) => {
     assert.deepEqual(splitAnswer(md), [{ kind: "prose", text: md }], why);
@@ -47,7 +61,7 @@ test("a citation in the label of any drawn link or image stays prose, and no cit
         for (const label of [tok, `see ${tok} here`, `see ${tok} and ${tok}`, `a [b] ${tok}`, `a [b ${tok} c] d`]) {
             const md = `${bang}[${label}](${TARGETS[form]})`;
             prose(md, `${form}, ${name}: ${md}`);
-            assert.ok(!linked(draw(md)).some((h) => MARK.test(h)), md);
+            assert.ok(!linksIn(md).some((h) => MARK.test(h)), md);
         }
     }
 });
@@ -77,7 +91,8 @@ test("a bracket inside code or math does not count, and an escaped one does", ()
     }
     prose(`[a \\[ ${T} b${to}`, "an escaped [ opens");
     assert.equal(tokens(`[a \\] ${T} b${to}`).length, 1, "an escaped ] closes, so the last ] closes nothing");
-    assert.ok(!linked(draw(`[a \\] ${T} b${to}`)).some((h) => MARK.test(h)));
+    assert.deepEqual(linksIn(`[a \\] ${T} b${to}`), [], "the renderer draws no link there");
+    assert.match(draw(`[a \\] ${T} b${to}`), MARK, "the citation is drawn, outside any link");
 });
 
 test("a citation inside code is mentioned", () => {
@@ -101,7 +116,7 @@ const ENDS = ["a blank line", "a line of spaces", "a CRLF blank line", "an empty
 
 test("no drawn link spans a block boundary, so ending the pairing at a paragraph's end is safe", () => {
     for (const [name, at] of Object.entries(SPLIT)) for (const form of FORMS)
-        assert.deepEqual(linked(markdown(at("tok", `](${TARGETS[form]})`), OPTS)), [], `${name}, ${form}`);
+        assert.deepEqual(linksIn(at("tok", `](${TARGETS[form]})`)), [], `${name}, ${form}`);
 });
 
 test("a citation is drawn when only a paragraph's end parts it from the closing bracket, and stays prose across any other line break", () => {
@@ -362,7 +377,7 @@ test("the name of a tool that ran only in another turn shows nothing of this one
 test("no mixture of brackets, code, math, quotes and links draws a citation inside a link", () => {
     let seed = 2614;
     const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
-    const bits = ["[", "[", "![", "]", "](https://e.co)", "](https://e.co)", "](msg:-1)", "](window-ml:settings)", "](url)", "`", "``", "$", "$", "$$", "\\[", "\\]", "\\(", "\\)", " ", " a ", "b", "\n", "\n\n", "\n> ", "\n>\n> ", "> ", "\n- ", "|", "```", "\n```\n", "~~~", "*", "1",
+    const bits = ["[", "[", "![", "]", "](https://e.co)", "](https://e.co)", "](msg:-1)", "](window-ml:settings)", "](/files/agent/a.txt)", "](url)", "`", "``", "$", "$", "$$", "\\[", "\\]", "\\(", "\\)", " ", " a ", "b", "\n", "\n\n", "\n> ", "\n>\n> ", "> ", "\n- ", "|", "```", "\n```\n", "~~~", "*", "1",
         ...Object.values(TOKENS), ...Object.values(TOKENS), `![$q](@tool:${A})`, `[\`q](@tool:${A})`, `![q$](@tool:${B})`, `![a\nb](@tool:${A})`, `![US$](@tool:nope)`, `[\`n](@tool:nope)`, `![$e](@tool:exec)`];
     const ran = (n) => n === "exec";
     let drawn = 0, inLink = 0;
@@ -370,7 +385,7 @@ test("no mixture of brackets, code, math, quotes and links draws a citation insi
         const md = Array.from({ length: 3 + rnd(12) }, () => bits[rnd(bits.length)]).join("");
         const html = draw(md);
         if (MARK.test(html)) drawn++;
-        const found = linked(html);
+        const found = linksIn(md);
         if (found.length) inLink++;
         assert.ok(!found.some((h) => MARK.test(h)), `drawn inside a link: ${JSON.stringify(md)}`);
         const ids = new Set(tokens(md).filter((t) => t.id).map((t) => t.id));

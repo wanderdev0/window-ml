@@ -11,8 +11,9 @@
 
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { markdown } from "../format";
-import { linkTipFor } from "../links";
+import { linkKeys, linkTipFor } from "../links";
 import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
+import { fileOpt } from "./file-links";
 import { cssDurationMs } from "../use-close";
 import { closeStreaming } from "./stream-close";
 import { splitAnswer } from "../../pointers/answer-tokens";
@@ -125,7 +126,7 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     // state: ui (which word of THIS bubble appeared when; dies with the bubble, and a redraw then shows it at once)
     const starts = useRef<number[]>([]);
     const { md, restore } = setAsideTokens(content, undefined, live);
-    const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg) }));
+    const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }));
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el) return;
@@ -135,5 +136,5 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     }, [html, live]);
     // `md-live`: a ```mermaid fence that closes in here closes in front of the reader, so it is drawn with its states
     // (mermaid-client.ts); anywhere else it simply appears drawn.
-    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={linkClick(msg)} />;
+    return <div class={live ? "md md-live" : "md"} ref={ref} onClick={linkClick(msg)} {...linkKeys} />;
 }

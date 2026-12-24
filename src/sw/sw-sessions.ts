@@ -716,7 +716,7 @@ export function configureSessionCommands(run: RunDeps): void {
         title: shownTitle,
         captureTab: async (tabId, opts) => {
             for (let attempt = 0; ; attempt++) {
-                try { return await captureOwnTab(tabId, opts); }
+                try { return await captureOwnTab(tabId, opts, null); }
                 catch (err) {
                     if ((err as Error)?.message === NOT_SHOWING) return null;
                     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test((err as Error)?.message || "") && attempt < CAPTURE_RETRIES) {

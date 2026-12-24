@@ -671,6 +671,40 @@ test("the message-links sentence ships on, once, in every default prompt and nev
     assert.equal(siteInstructions(withDocs, ["agent_api_docs", "exec", "read_page"]), "");
 });
 
+test("the file-links sentence ships only where the run's code can name a /files/ path, and never on a page-hosted run (LINKS.md, Slice 4a)", async () => {
+    const { FILE_LINKS_CLAUSE, MSG_LINKS_CLAUSE } = await import("../src/agent/prompts.ts");
+    const { composeSystemPrompt, withoutCurrentClause } = await import("../src/agent/run-assembly.ts");
+    const { siteInstructions } = await import("../src/agent/site-instructions.ts");
+    // The coordinator's wording, whole: an edit to it is a model-read change and must fail here.
+    assert.equal(FILE_LINKS_CLAUSE, " To point the person at a file under `/files/`, link its path, as `[label](/files/agent/<name>)`.");
+    assert.doesNotMatch(FILE_LINKS_CLAUSE, / {2}/, "no run of two spaces");
+    const count = (f) => composeSystemPrompt(f).split(FILE_LINKS_CLAUSE).length - 1;
+    assert.equal(count({ names: ["exec"] }), 1, "an attended exec has ml.fs");
+    assert.equal(count({ names: ["exec"], unattended: true }), 0, "an unattended exec is the read-only dialect, with no ml.fs");
+    assert.equal(count({ names: ["python_exec"], unattended: true }), 1, "a read-only cell reads /files/");
+    assert.equal(count({ names: ["exec", "python_exec"], unattended: true }), 1, "once");
+    assert.equal(count({ names: ["read_page", "agent_api_docs"] }), 0, "no code tool");
+    assert.equal(count({ names: ["exec"], system: "You are a pirate." }), 0, "a site's own prompt is left alone");
+    for (const names of [["exec"], ["exec", "python_exec", "agent_api_docs"], ["read_page"]]) {
+        const p = composeSystemPrompt({ names }), page = withoutCurrentClause(p, names.map((name) => ({ name })));
+        assert.equal(page, p.split(FILE_LINKS_CLAUSE).join(""), "a page-hosted prompt is what it was before the sentence");
+        assert.equal(siteInstructions(p, names), "", "the start card knows the sentence is ours");
+    }
+    const p = composeSystemPrompt({ names: ["exec"] });
+    assert.ok(p.includes(MSG_LINKS_CLAUSE + FILE_LINKS_CLAUSE), "after the message-links sentence");
+});
+
+test("the read-only dialect's `ml` has no fs, so an unattended exec reads no /files/ path", async () => {
+    const { evalReadonly } = await import("../src/readonly-exec.ts");
+    let reads = 0;
+    const ml = { getModel: () => "m", fs: { readFile: () => { reads++; return "x"; }, readdir: () => { reads++; return []; } } };
+    assert.equal((await evalReadonly("ml.getModel()", {}, ml)).value, "m", "control: `ml` is there");
+    for (const js of ["ml.fs.readFile('/files/agent/x')", "ml.fs.readdir('/files/agent')", "await ml.fs.readFile('/files/agent/x')"])
+        await assert.rejects(async () => evalReadonly(js, {}, ml), js);
+    assert.equal((await evalReadonly("typeof ml.fs", {}, ml)).value, "undefined");
+    assert.equal(reads, 0, "the real one is never reached; the gate then asks the person (isolated-exec.test.mjs), whom an unattended run has not got");
+});
+
 test("the tool-output-tokens section keeps every behaviour the bench measured it on (prompt budget step 3)", async () => {
     const { tooltokensClause } = await import("../src/agent/prompts.ts");
     const [withAnswer, without] = [tooltokensClause(true), tooltokensClause(false)];

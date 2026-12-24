@@ -256,6 +256,12 @@ test("the page answers a table question from its DOM with the page loader's read
         assert.match(d.pageRead.html, /^<!DOCTYPE html>\n<html><head><\/head><body><table id="t">/);
         const unknown = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "cookies" } });
         assert.ok(unknown.pageRead.error);
+        // Past the row cap the answer says so beside the data; `t` above, a short table's answer, carries no mark.
+        win.document.body.insertAdjacentHTML("beforeend", `<table id="over"><tbody>${"<tr><td>1</td></tr>".repeat(5001)}</tbody></table>`);
+        const over = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "table", src: "#over", raw: false } });
+        assert.equal(over.pageRead.table.data.rows.length, 5000);
+        assert.equal(over.pageRead.table.truncated, true);
+        assert.equal("truncated" in t.pageRead.table, false);
     } finally {
         for (const [k, d] of Object.entries(before)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
         win.close();
@@ -382,4 +388,12 @@ test("a page's error sentence holding no registered value reads exactly as befor
         const r = await pageErr(error, local);
         assert.ok(String(r.answers[0]?.error?.message).includes(plainErr(error)), JSON.stringify(r.answers[0]?.error?.message));
     }
+});
+
+// --- a page table the page itself cut: the word crosses beside the data ---
+
+test("checkPageTable keeps `truncated` only when it is exactly true, and never inside the data", () => {
+    const data = { kind: "rows", columns: ["a"], rows: [[1]] };
+    assert.deepEqual(plain(checkPageTable({ label: "t", data, truncated: true })), { label: "t", data, truncated: true });
+    for (const truncated of [false, "true", 1, {}, null]) assert.deepEqual(plain(checkPageTable({ label: "t", data, truncated })), { label: "t", data }, JSON.stringify(truncated));
 });

@@ -20,6 +20,7 @@ import type { GroundCache } from "../tools/builtin-tools";
 import { defineState } from "../state-registry";
 import { refuseIfCovered } from "./sw-privacy";
 import { topFrame } from "./top-frame";
+import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /**
  * How long a debugger screenshot may take before the own-tab capture is tried instead. A shot of a showing tab, attach
@@ -48,11 +49,11 @@ const cdpFailedNotShowing = (err: string): string => `Can't screenshot this tab:
  * shoots that tab even in the background, bounded by `cdpTimeoutMs`; when it fails or runs out, and with the setting
  * off, `captureOwnTab` shoots it only while it is the one showing, and refuses otherwise. Never switches tabs.
  * @param tabId the run's tab
- * @param opts `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS})
+ * @param opts `cdpTimeoutMs`: the debugger shot's bound ({@link CDP_SHOT_MS}); `stopped`: the check of the shot's turn, read before each capture
  * @returns the PNG data URL and its pixel size, read from its header
  * @throws {@link NOT_SHOWING} (or its debugger-failed variant) for a tab not showing; the browser's error otherwise
  */
-export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number } = {}): Promise<Required<Shot>> {
+export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
     // Privacy mode (gates 2 and 3) first: a refusal is the fixed text, never folded into "the debugger failed, and the
     // tab is not showing", which would say whether the covered tab is in front.
     await refuseIfCovered("capture", tabId);
@@ -61,12 +62,13 @@ export async function captureRunTab(tabId: number, opts: { cdpTimeoutMs?: number
     if (cfg.cdp) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<{ error: string }>((r) => { timer = setTimeout(() => r({ error: "it did not finish in time" }), opts.cdpTimeoutMs ?? CDP_SHOT_MS); });
-        const shot = await Promise.race([cdpScreenshot(tabId).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
+        const shot = await Promise.race([cdpScreenshot(tabId, opts.stopped ?? null).catch((e) => ({ error: String((e as Error)?.message || e) })), timeout]).finally(() => clearTimeout(timer));
         if ("ok" in shot) return sized(shot.dataUrl);
         cdpErr = shot.error;
     }
     for (let attempt = 0; ; attempt++) {
-        try { return sized(await captureOwnTab(tabId)); }
+        refuseIfStopped(opts.stopped ?? null);
+        try { return sized(await captureOwnTab(tabId, undefined, opts.stopped ?? null)); }
         catch (e) {
             const msg = (e as Error)?.message || String(e);
             if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test(msg) && attempt < CAPTURE_RETRIES) { await new Promise((r) => setTimeout(r, CAPTURE_RETRY_MS)); continue; }
@@ -95,17 +97,18 @@ export async function topDocument(tabId: number): Promise<string | null> {
  * @param tabId the run's tab
  * @param documentId the document the shot is of
  * @param ms the bound ({@link SHOT_RECTS_MS})
+ * @param stopped the check of the shot's turn, read as the question is sent; none for an "end", which a Stop does not hold
  * @param watch "begin" starts the shell watching the UI for this shot; "end" answers every place it saw since
  * @returns the shell's answer, or null for none
  * @throws {@link RECTS_SLOW} when the shell is there and did not answer in time
  */
-async function askRects(tabId: number, documentId: string, ms: number, watch: { watch: "begin" | "end"; id: string }): Promise<ShotRects | null> {
+async function askRects(tabId: number, documentId: string, ms: number, watch: { watch: "begin" | "end"; id: string }, stopped?: StopCheck): Promise<ShotRects | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const SLOW = Symbol("slow");
     const r = await Promise.race([
         // Only "nothing is listening" means no content script. Any other failure (the shell threw, the port closed) is
         // not an answer, and is refused below as one that can't be read rather than read as "no UI".
-        Promise.resolve().then(() => chrome.tabs.sendMessage(tabId, { type: "SHOT_RECTS", ...watch }, { frameId: 0, documentId }))
+        Promise.resolve().then(() => stopped?.() ? { stopped: true } : chrome.tabs.sendMessage(tabId, { type: "SHOT_RECTS", ...watch }, { frameId: 0, documentId }))
             .then((a) => ({ a: a ?? {} }), (e) => (/Receiving end does not exist/i.test(String((e as Error)?.message ?? e)) ? null : { a: {} })),
         new Promise<typeof SLOW>((res) => { timer = setTimeout(() => res(SLOW), ms); }),
     ]).finally(() => clearTimeout(timer));
@@ -121,11 +124,11 @@ async function askRects(tabId: number, documentId: string, ms: number, watch: { 
  * to the top frame's document: a commit during the shot, or a different document after it, refuses the shot.
  * @param tabId the run's tab
  * @param opts `rectsMs`: the bound on each of the shell's answers ({@link SHOT_RECTS_MS}); `cdpTimeoutMs` as
- *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another)
+ *   {@link captureRunTab}; `documentId`: the document the shot must be of (refused when the tab holds another); `stopped`: the check of its turn
  * @returns the masked capture
  * @throws when the document changed, the shell did not answer in time or unreadably, or the mask covers most of the shot
  */
-export async function workerShot(tabId: number, opts: { rectsMs?: number; cdpTimeoutMs?: number; documentId?: string } = {}): Promise<Required<Shot>> {
+export async function workerShot(tabId: number, opts: { rectsMs?: number; cdpTimeoutMs?: number; documentId?: string; stopped?: StopCheck } = {}): Promise<Required<Shot>> {
     // Privacy mode, before the shell of a covered tab is asked anything (SHOT_RECTS is a send of its own, outside gate 1).
     await refuseIfCovered("capture", tabId);
     const doc = await topDocument(tabId);
@@ -138,7 +141,8 @@ export async function workerShot(tabId: number, opts: { rectsMs?: number; cdpTim
     chrome.webNavigation.onCommitted.addListener(onCommitted);
     try {
         const ms = opts.rectsMs ?? SHOT_RECTS_MS;
-        const before = await askRects(tabId, doc, ms, { watch: "begin", id });
+        const before = await askRects(tabId, doc, ms, { watch: "begin", id }, opts.stopped);
+        refuseIfStopped(opts.stopped);   // the shell was not asked, or nothing is to be captured
         // Refused before the capture when the page has already tampered with the UI: nothing to take.
         if (before?.tampered) throw new Error(TAMPERED);
         const shot = await captureRunTab(tabId, opts);

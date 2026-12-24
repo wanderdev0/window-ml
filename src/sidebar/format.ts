@@ -143,6 +143,10 @@ function linkTip(url: string): string {
     return `Opens ${where} in a new tab`;
 }
 
+/** {@link escapeHtml} undone, for a rule that reads what was written (one pass, so `&amp;lt;` is `&lt;`). */
+const unescapeHtml = (s: string): string =>
+    s.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" }[e]!));
+
 /** What may stand between a link's brackets, for every form {@link markdown} draws: no bracket, or a closed pair one level
  *  deep. So a label starts at its own `[`, and an unclosed one before it (`on [0, 1) see [docs](…)`) stays text. */
 const LINK_LABEL = String.raw`((?:[^\[\]]|\[[^\[\]]*\])+)`;
@@ -151,6 +155,7 @@ const LINK_LABEL = String.raw`((?:[^\[\]]|\[[^\[\]]*\])+)`;
 export const DRAWN_LINKS = {
     msg: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(msg:-([1-9][0-9]{0,2})\)`, "g"),
     address: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\(window-ml:([A-Za-z0-9_/-]+)\)`, "g"),
+    file: new RegExp(String.raw`(?<!!)\[${LINK_LABEL}\]\((/files/(?:agent|attached)/[^\s()]+)\)`, "g"),
     web: new RegExp(String.raw`\[${LINK_LABEL}\]\((https?:\/\/[^)\s]+)\)`, "g"),
 } as const;
 
@@ -161,7 +166,7 @@ export const DRAWN_LINKS = {
  * alone and an undrawn one stays code. `links: false` leaves every link as the text it was written as (a code line's
  * gloss, whose writer read a tool's output: ruling 163); the default draws them.
  */
-export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; links?: boolean } = {}): string {
+export function markdown(src: string, opts: { math?: boolean; diagrams?: "light" | "dark"; addr?: (address: string) => string | null; msg?: (n: number) => boolean; file?: (target: string) => { path: string; tip: string } | "label" | null; links?: boolean } = {}): string {
     const codeBlocks: string[] = [];
     // Pull fenced code from the RAW source first (highlighted, not double-escaped),
     // stashed behind an ASCII placeholder restored at the end.
@@ -197,7 +202,8 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
         .replace(/(?<![*\w])\*(?!\s)([\s\S]+?)(?<!\s)\*(?![*\w])/g, (_m, c: string) => `<em>${emph(c)}</em>`)
         .replace(/(?<![_\w])_(?!\s)([\s\S]+?)(?<!\s)_(?![_\w])/g, (_m, c: string) => `<em>${emph(c)}</em>`);
     // `opts.addr` is given only for the MODEL'S OWN reply (docs/spec/LINKS.md, threat 4): a `window-ml:` link there
-    // becomes a button naming its address, which `onAddressClick` (links.ts) parses again and opens; `addr` says
+    // becomes a span with the button role (rule 4: a `<button>` is laid out as one box, so its label would not wrap with
+    // the sentence) naming its address, which `onAddressClick` (links.ts) parses again and opens; `addr` says
     // whether it resolves here and with what tip, and null leaves the label. Inside a `>` quote, and everywhere
     // `addr` is absent (a tool's output, a description), it stays the text it was written as.
     const inline = (t: string, quoted = false): string => {
@@ -222,12 +228,23 @@ export function markdown(src: string, opts: { math?: boolean; diagrams?: "light"
                 if (!opts.msg || quoted) return m;
                 const label = emph(txt.replace(/@@IS(\d+)@@/g, span).replace(/<[^>]*>/g, ""));
                 if (!opts.msg(+n)) return stash(label);
-                return stash(`<button type="button" class="md-link md-msg" data-msg="${n}">${label}</button>`);
+                return stash(`<span role="button" tabindex="0" class="md-link md-msg" data-msg="${n}">${label}</span>`);
             })
             .replace(DRAWN_LINKS.address, (m: string, txt: string, address: string) => {
                 const tip = opts.addr && !quoted ? opts.addr(address) : null;
                 if (tip === null) return opts.addr && !quoted ? emph(txt) : m;
-                return stash(`<button type="button" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</button>`);
+                return stash(`<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="${address}" data-tip="${escapeHtml(tip)}">${putBack(emph(txt))}</span>`);
+            })
+            // `opts.file` is given where `opts.msg` is (LINKS.md, "Slice 4a"): a `/files/` target file-links.ts accepts is a button
+            // that opens the files panel at it. A target holding one of our own placeholders (code or math was drawn inside
+            // it) stays text; a decoded name that spells one is written with its `@` escaped, so no later pass fills it in.
+            .replace(DRAWN_LINKS.file, (m: string, txt: string, target: string) => {
+                const f = opts.file && !quoted && !/@@[A-Z]+\d+@@/.test(target) ? opts.file(unescapeHtml(target)) : null;
+                if (!f) return m;
+                const label = putBack(emph(txt));
+                if (f === "label") return stash(label);
+                const attr = (s: string): string => escapeHtml(s).replace(/@/g, "&#64;");
+                return stash(`<span role="button" tabindex="0" class="md-link md-file tt" data-file="${attr(f.path)}" data-tip="${attr(f.tip)}">${label}</span>`);
             })
             .replace(DRAWN_LINKS.web, (m: string, txt: string, url: string) => opts.links === false ? stash(putBack(m))
                 : stash(`<a class="md-link tt" href="${url}" target="_blank" rel="noopener" data-tip="${linkTip(url)}">${putBack(emph(txt))}</a>`));

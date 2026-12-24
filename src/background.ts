@@ -871,7 +871,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            sendResponse(await cdpClick(tabId, p.x, p.y));
+            sendResponse(await cdpClick(tabId, p.x, p.y, null));
         })();
         return true;   // async
     }
@@ -889,7 +889,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { selector?: string; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;
             if (typeof tabId !== "number" || typeof p.selector !== "string") { sendResponse({ error: "CDP_SHADOW_RESOLVE needs a tab and a selector." }); return; }
-            const r = await cdpShadowResolve(tabId, p.selector);
+            const r = await cdpShadowResolve(tabId, p.selector, null);
             sendResponse("error" in r ? { error: r.error } : { data: r.matches });
         })();
         return true;   // async
@@ -1678,7 +1678,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // capture is of its OWN tab only (sw-capture.ts): captureVisibleTab shoots
         // whatever its window shows, which for a tab in the background is another site.
         const doCapture = () => sender.tab
-            ? (sender.tab.id != null ? captureOwnTab(sender.tab.id) : Promise.reject(new Error(NOT_SHOWING)))
+            ? (sender.tab.id != null ? captureOwnTab(sender.tab.id, undefined, null) : Promise.reject(new Error(NOT_SHOWING)))
             : captureShowingTab();
         (async () => {
             const cfg = await getConfig();
@@ -1690,7 +1690,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // once per run (reused), so a multi-look run shows the infobar steadily rather than per-shot.
             let cdpErr = "";
             if (cfg.cdp && tabId != null) {
-                const shot = await cdpScreenshot(tabId);
+                const shot = await cdpScreenshot(tabId, null);
                 if ("ok" in shot) { sendResponse({ data: shot.dataUrl }); return; }
                 cdpErr = shot.error;   // attach conflict (real DevTools open) / no debugger permission → fall back below
             }
