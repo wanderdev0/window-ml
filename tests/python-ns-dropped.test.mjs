@@ -291,6 +291,6 @@ test("PY_HAS_RUN answers the count of the names the last cell reported, and {hel
     assert.deepEqual(await has("h-nocount"), { held: true, marked: true }, "held, no cell reported names: no count");
     const w = await cellWith("h-gone", ["x"]);
     await release("h-gone", w, "person");
-    assert.deepEqual(await has("h-gone"), { held: false });
+    assert.deepEqual(await has("h-gone"), { held: false, marked: true }, "the names are gone, the marked sandbox is not");
     assert.deepEqual(await send({ type: "PY_HAS_RUN", run: "h-two" }, { id: "test", tab: { id: 1 } }), undefined, "a tab sender is not answered");
 });

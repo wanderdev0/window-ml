@@ -1211,6 +1211,8 @@ the coordinator first:
    - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
      policy let it run with no card) is judged on those again; a cancel or a lost agent level is read in the step that
      sends it.
+   - An approval given by the external channel (`__mlApprovals`) is kept across the wait as a person's is, and stands in
+     for no person's click: what only a person may grant stays refused.
    - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
      found outside the dialect after its wait ends "Not run" and raises no card.
    - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.

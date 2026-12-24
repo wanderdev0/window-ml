@@ -684,7 +684,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         recheck: async () => {
             if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
             if (pyCall?.approved) return null;
-            if (pyCall?.inside ? !(await getConfig()).autoApprovePython : !pythonCellInDialect(code) && await untrusted()) return notRunText("it had run without asking when it was queued, and now needs the person's approval");
+            if (pyCall?.inside ? !(await getConfig()).autoApprovePython : !pythonCellInDialect(code) && await untrusted()) return notRunText("it needed no approval when it was queued, and now needs the person's approval");
             return null;
         },
         send: ({ task, stopped: held }) => { attached = false; return send({ task, stopped: held }); },

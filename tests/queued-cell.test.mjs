@@ -15,7 +15,7 @@ globalThis.indexedDB = new IDBFactory();
 const T = { timeout: 20000 };
 const EXT = "ext-id";
 const sent = [], answers = new Map(), session = {};
-let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, namespace = { held: true };
+let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, onLocal = null, namespace = { held: true };
 globalThis.chrome = {
     runtime: {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
@@ -32,7 +32,7 @@ globalThis.chrome = {
     },
     offscreen: { hasDocument: async () => true },
     storage: {
-        local: { get: async (k) => (typeof k === "string" && k in local ? { [k]: local[k] } : {}), set: async () => {}, remove: async () => {} },
+        local: { get: async (k) => { onLocal?.(k); return Object.fromEntries([k].flat().filter((x) => x in local).map((x) => [x, local[x]])); }, set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}), chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", ...sync }), set: async () => {} },
         session: {
             get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])); },
@@ -197,8 +197,8 @@ test("blocksNext: done and interrupted let the next cell run; a failure, lost na
     assert.equal(blocksNext("t1", "cancelled", { how: "interrupted" }), null);
     assert.match(blocksNext("t1", "cancelled", { how: "killed" }), /names were lost/);
     assert.equal(blocksNext("t1", "failed", null), "task t1 failed");
-    assert.equal(blocksNext("t1", "orphaned", null), "task t1 did not finish");
-    assert.equal(blocksNext("t1", "cancelled", null), "task t1 did not finish");
+    assert.equal(blocksNext("t1", "orphaned", null), "how task t1 ended is not known");
+    assert.equal(blocksNext("t1", "cancelled", null), "how task t1 ended is not known");
 });
 
 test("the running cell cancelled with its names kept starts the waiting one; cancelled with them lost, or failed, does not", T, async () => {
@@ -381,6 +381,24 @@ test("a cell no one approved is judged again at its start: a setting turned off,
             assert.match(run.row(id).text, /^Not run: .*needs the person's approval\. Nothing of it ran/);
             assert.equal(run.sent(code).length, 0);
         } finally { sync = {}; await run.done(); }
+    }
+});
+
+test("a queued cell with no approval of its own, or another cell's, is refused at the send when its site lost its trust since the start's check", T, async () => {
+    const code = "import js\nb()", key = "ml_site_selfapprove";
+    // `passes`: how many reads of the trusted sites still find this one. The start's check makes the first, for a cell no
+    // one approved, and the send's own check the next.
+    for (const [grant, passes, goes] of [[{ approved: false }, Infinity, true], [{ approved: false }, 1, false], [{ code: "import js\nother()" }, 0, false]]) {
+        const run = newRun(); await hold(run);
+        try {
+            const { id } = await queue(run, code, {}, grant);
+            let reads = 0;
+            onLocal = (k) => { if ([k].flat().includes(key)) local = { ml_site_always: ["https://x.example"], [key]: reads++ < passes ? ["https://x.example"] : [] }; };
+            run.end("hold()");
+            await until(() => run.sent(code).length === 1 || run.row(id).status !== "running");
+            assert.equal(run.sent(code).length, goes ? 1 : 0, JSON.stringify([grant, passes, run.row(id).text]));
+            if (!goes) { assert.match(run.row(id).text, /^Not run: /); assert.equal(reads, passes + 1, "refused by the send's own check"); }
+        } finally { onLocal = null; local = {}; await run.done(); }
     }
 });
 

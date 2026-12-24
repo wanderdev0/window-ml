@@ -146,7 +146,7 @@ function holdKernel(runId: string, task: string, ended: Promise<string | null>):
 export function blocksNext(task: string, status: TaskOutcome["status"], cancelled: CellCancelAnswer | null): string | null {
     if (cancelled?.how === "killed") return `task ${task} was cancelled and this run's names were lost with it`;
     if (cancelled || status === "done") return null;
-    return `task ${task} ${status === "failed" ? "failed" : "did not finish"}`;
+    return status === "failed" ? `task ${task} failed` : `how task ${task} ended is not known`;
 }
 
 /**
