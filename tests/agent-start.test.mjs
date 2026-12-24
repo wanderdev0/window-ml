@@ -116,7 +116,9 @@ test("heavy computation is sent to a program only in a run that has both ml.sh a
     assert.match(heavy, /in the argv/, "the one route that needs no file");
     assert.ok(!/stdin|GPU/i.test(heavy), "ml.sh.run takes no stdin, and nothing checks for a GPU");
     assert.ok(!/  /.test(heavy), "no run of two spaces");
-    assert.ok(heavy.length < 500, `kept short (${heavy.length} chars)`);
+    const { SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-limits.ts");
+    assert.ok(heavy.includes(`Set \`timeoutMs\` to the time it needs: without it the call is stopped after ${SH_HOST_TIMEOUT_MS / 1000} s.`), "minutes of work outlive the host's default limit");
+    assert.ok(heavy.length < 600, `kept short (${heavy.length} chars)`);
 });
 
 // --- what an approval is bound to (Q3) ---

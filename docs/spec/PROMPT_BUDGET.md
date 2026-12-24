@@ -847,10 +847,13 @@ after the parameter.
 
 ## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
 
-One paragraph in the system prompt, straight after the shell clause: 470 characters, ~118 tokens, on every request of a
+One paragraph in the system prompt, straight after the shell clause: 552 characters, ~138 tokens, on every request of a
 run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is unchanged.
 
 - It says "heavy computation", so short sums stay in `python_exec`, as the Python clause asks.
 - The route it names is the argv in and stdout back. `ml.sh.run` takes no stdin, and the `/files/` a cell reads is the
   browser's own, not a folder on the host's disk. When a session's folder backs `/files`, this sentence changes with it.
+- One sentence (82 characters) names `timeoutMs` and the host's default, read from `SH_HOST_TIMEOUT_MS`: the work this
+  clause sends to a program is the work that default would stop. It takes the text past 500 characters, so the bound in
+  `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.

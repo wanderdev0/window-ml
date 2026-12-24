@@ -105,7 +105,7 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
 // --- the `system` and `atmark` arms (the secrets-exposure sweep) ---
 
 const GOLDEN_PROMPTS = [
-    "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "d600b073d92868bde58a1283db9feb21ad071cd14b5decfb7487cacc64172a31",
+    "1307f958a11bc90a747480825441ec65a205d63455d75c2ea7810e4926a3d0be", "ec65c76cb22d9572e337b469ed55bfe17ab986fd544a9d31f0dc409036876cc3",
     "be2f726bbffcc2bef82cad9237dfad9c469b891947876e9e783910f52825c891", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
 ];
 const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
