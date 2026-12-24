@@ -69,7 +69,7 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, markWireTask, wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
 const { DYNAMIC_MEMBER } = await import("../src/sw/sw-ml-dynamic.ts");
-const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS, TASK_LIMIT_REFUSED, MAX_ASKS_PER_STEP } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, stepAsks, raiseAsk, WAITING_REFUSED, MAX_WAITING_TASK_ASKS, TASK_LIMIT_REFUSED, MAX_ASKS_PER_STEP, OPTION_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { detachTask } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval, externalApprovals } = await import("../src/sw/sw-consent.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
@@ -349,6 +349,38 @@ for (const [member, argsOf, consumer] of MEMBERS) {
     }
 }
 
+// --- a policy decides before the task's on_ask: "refuse" only refuses a call that would otherwise ask ---
+
+for (const [member, argsOf, consumer] of MEMBERS) {
+    test(`${member} from a task detached with on_ask "refuse": a policy that allows it runs it, with no ask of either kind`, async () => {
+        native = host().onNative;
+        putExists = false;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "allow", source: "() => true", label: "allow it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error, undefined, JSON.stringify(a));
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { putExists = true; c.close(); }
+    });
+
+    test(`${member} from a task detached with on_ask "refuse": a policy that denies it gives the policy's own reason, not the option's`, async () => {
+        native = host().onNative;
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            await withPolicy({ consumer, effect: "deny", source: "() => true", label: "deny it" }, async () => {
+                const a = await c.call(member, argsOf(c));
+                assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+                // Each consumer's own words for a policy's refusal, as an attached call reads them.
+                assert.match(a.error.message, consumer === "sh" ? /the policy "deny it" refuses it/ : /is refused by a policy \(deny it\)/);
+                assert.doesNotMatch(a.error.message, /on_ask/);
+            });
+            assert.deepEqual([c.gates(), c.taskAsks(), c.stepAsks()], [[], [], []]);
+        } finally { c.close(); }
+    });
+}
+
 // --- the Sheet ask: marked, a task ask; unmarked, a step ask ---
 
 for (const marked of [true, false]) {
@@ -407,6 +439,41 @@ for (const marked of [true, false]) {
             await denyCard(c);
             const a = await p;
             assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+        } finally { c.close(); }
+    });
+}
+
+// --- how a member's Denied message ends: the person's no, or the reason no card was raised ---
+
+/** Each member that words its error with `unapprovedWords`, and a call of it that asks. */
+const WORDED = [
+    ["ml.fetch", "fetch", [URL_]],
+    ["ml.table's Sheet read", "table", ["https://docs.google.com/spreadsheets/d/sheet-id-3/edit"]],
+    ["ml.dynamicTools", DYNAMIC_MEMBER, ["srv1", "search", { q: "dogs" }]],
+];
+
+for (const [name, member, args] of WORDED) {
+    // ml.dynamicTools' declined ending is pinned in ml-dynamic-wire.test.mjs.
+    if (member !== DYNAMIC_MEMBER) test(`${name} declined on its card: the message the code reads ends "was declined"`, async () => {
+        const c = await cell({ marked: true });
+        try {
+            const p = c.call(member, args);
+            await denyCard(c);
+            const a = await p;
+            assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+            const end = " was declined";
+            assert.equal(a.error.message.slice(-end.length), end, a.error.message);
+        } finally { c.close(); }
+    });
+
+    test(`${name} refused with no card (on_ask "refuse"): the message the code reads ends "was not approved (<OPTION_REFUSED>)"`, async () => {
+        const c = await cell({ onAsk: "refuse" });
+        try {
+            const a = await c.call(member, args);
+            assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+            const end = ` was not approved (${OPTION_REFUSED})`;
+            assert.equal(a.error.message.slice(-end.length), end, a.error.message);
+            assert.deepEqual(c.gates(), [], "no card");
         } finally { c.close(); }
     });
 }

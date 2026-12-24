@@ -45,6 +45,8 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { fetchedTable, wholeSheet } from "../table/fetched-table";
+import type { TableLike } from "../contract/contract-fetch";
 import { previewRows } from "../table/table-preview";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
@@ -63,6 +65,7 @@ import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun } from "./sw-runs";
 import { isNoTab } from "./no-tab";
 import { forModelMessages } from "./sw-scrub";
+import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
@@ -79,7 +82,7 @@ export interface WorkerPyMedia {
     image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
     mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
     document?(url: string, stopped: StopCheck): Promise<string>;
 }
@@ -445,7 +448,7 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
         _queryAll: () => [],
         // fetch_url's whole body past its preview, kept in the value store for the pointer the step mints.
         _keepText: storeText satisfies KeepText,
-        pythonExec: (code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> } = {}) => workerPython(ctx, code, opts),
+        pythonExec: (code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; onAsk?: unknown; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> } = {}) => workerPython(ctx, code, opts),
         // A cast's token goes into the page's registry, where a click resolves it (python-tool.ts `MintToken`).
         _mintToken: ((q, documentId, ofTask) => {
             if (!ctx.media) return Promise.reject(new Error("no page to mint the token in."));
@@ -561,28 +564,29 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
             if (id) { ctx.pyCall?.sheets.add(id); ctx.pyCall?.approveSheet?.(id); }
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
-        const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
-        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
+        const sheet = wholeSheet(tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) }), `ml.table(${JSON.stringify(s)})`);
+        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
     if (!/^https?:\/\//i.test(url)) {
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
         const t = await ctx.media.table(url, raw, deps.stopped);
-        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
+        return { source: { kind: "dom", label: t.label }, data: t.data };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
-        // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
-        if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
-            const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows }, ...(t.truncated ? { truncated: true as const } : {}) };
-        }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows }, ...(cached.table.truncated ? { truncated: true as const } : {}) };
+        const call = `ml.table(${JSON.stringify(url)})`, source = { kind: "fetch" as const, label: cached.url };
+        const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, { raw, ...delimited });
+        if (t.kind === "rows") return { source, data: { kind: "rows", columns: t.table.columns, rows: t.table.rows } };
+        // The cache holds a prefix: the stored whole body is read, under the check a pointer to it passes.
+        if (!(await deps.holds(t.key))) throw new Error(`${call}: it was not read whole, so nothing from it was used: its whole copy is no longer held by this run. Fetch it again, then read it here.`);
+        return { source, preview: t.preview as Cell[][], ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
+            data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
-        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches. Call fetch_url on it, then read it here.`);
+        : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches held now (a fetch with credentials or rendered is never held, and none outlives a restart of the extension). Fetch it, then read it here.`);
 }
 
 /**
@@ -606,7 +610,7 @@ export function filesTablePath(src: string): string {
 /** `ml.pythonExec` for a run's python_exec in the worker: `runPython` with the run as the caller (a cell outside the
  *  dialect only for the code this call was approved for), live stdout straight to the call's output. The cell reads its
  *  tables itself, with `ml.table` (sw-ml-table.ts), and each one it read is listed with the result. */
-async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> }) {
+async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; onAsk?: unknown; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> }) {
     // The kernel is locked while the run's detached cell runs (sw-python-task.ts): refused, never queued behind it,
     // which would put the next cell's start bound on the detached one. Cells inside the dialect included.
     const busy = pyKernelBusy(ctx.runId);
@@ -661,7 +665,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
         late: async (x) => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
@@ -712,7 +716,8 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
     ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
-    return makeWorkerTools(runId, ctx, wanted);
+    // The tool that runs checks its arguments against its own schema, so it knows the `on_ask` an attended run is offered.
+    return withOnAsk(makeWorkerTools(runId, ctx, wanted), false);
 }
 
 /**

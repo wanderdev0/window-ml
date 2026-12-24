@@ -50,7 +50,7 @@ import { deepestUserLine } from "../../python/py-format";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
-import { ApprovalSurface, VisibleText } from "../visible-text";
+import { ApprovalSurface, VisibleText, visibleHtml } from "../visible-text";
 import { visibleControls } from "../../agent/security";
 import { LiveCall } from "./live-call";
 import { HeldLive, HeldStep, foldPauseOwed, noteFold } from "./live-hold";
@@ -812,12 +812,12 @@ export function ToolDefCard({ t }: { t: DebugAgentConfig["tools"][number] }) {
     return <div class="tooldef">
         <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
             {hasBody ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
-            <b class="tooldef-name">{t.name}</b>
+            <b class="tooldef-name"><VisibleText text={t.name} line /></b>
             {t.requiresApproval ? <span class="tt tooldef-warn"><IconWarn /><span class="tt-pop wrap left" role="tooltip">Calling this tool requires your approval.</span></span> : null}
             {t.vision ? <span class="tt tooldef-badge">vision<span class="tt-pop wrap left" role="tooltip">A vision tool — it sends a screenshot to a vision-capable model (the agent's own model if it sees, else the OCR/vision reader). Only wired when such a model resolves.</span></span> : null}
         </div>
         {open ? <>
-            {t.description ? <div class="tooldef-desc md" dangerouslySetInnerHTML={{ __html: markdown(t.description) }} /> : null}
+            {t.description ? <div class="tooldef-desc md" dangerouslySetInnerHTML={{ __html: visibleHtml(markdown(t.description)) }} /> : null}
             {t.parameters ? <div class="tooldef-params"><JsonNode k="parameters" v={t.parameters} defaultOpen={false} /></div> : null}
         </> : null}
     </div>;
@@ -863,7 +863,7 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
     if (c.systemAppend) lines.push(`systemAppend: ${truncate(c.systemAppend, 140)}`);
     // The full-defs viewer below lists every tool; only fall back to a one-line names summary when
     // those defs aren't available (older events), so the two don't duplicate.
-    if (!hasToolDefs) lines.push(`tools (${c.tools.length}): ${c.tools.map(t => t.name + (t.requiresApproval ? " ⚠" : "")).join(", ")}`);
+    const toolsLine = hasToolDefs ? "" : `tools (${c.tools.length}): ${c.tools.map(t => t.name + (t.requiresApproval ? " ⚠" : "")).join(", ")}`;
     // Vision wasn't disabled, yet nothing vision-capable got wired → no reader
     // resolved, so look/locate silently aren't available. Flag it.
     const noVision = c.vision !== false && !c.tools.some(t => t.vision);
@@ -877,12 +877,12 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
             {open
                 ? <div class="tbody">
                     {noVision ? <div class="tt tt-row arg-issues"><IconWarn /><span>visual tools unavailable — no vision model (set an OCR/vision model in Settings → Models)</span><span class="tt-pop wrap left" role="tooltip">ml.agent couldn't resolve a vision reader, so look/locate weren't wired.</span></div> : null}
-                    <pre class="opts">{lines.join("\n")}</pre>
+                    <pre class="opts"><VisibleText text={lines.join("\n")} />{toolsLine ? <>{"\n"}<VisibleText text={toolsLine} line /></> : null}</pre>
                     {/* Sections that OPEN, not buttons that inject a box: same disclosure the rest of the
                         panel uses, so a chevron means the same thing everywhere. */}
                     <div class="sys-block">
                         <Disclosure label={<>system prompt{c.customSystem ? " (custom)" : ""}</>}>
-                            <Code text={c.system} lang="markdown" />
+                            <Code text={c.system} lang="markdown" visible="prose" />
                         </Disclosure>
                     </div>
                     {s.pageTools

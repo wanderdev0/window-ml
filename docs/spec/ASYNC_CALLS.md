@@ -753,10 +753,10 @@ One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task th
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
 
-A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
-cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
-has no task until mode 1 on a fetch is built, and will be turn-bound then. (Read from main by the async lane, not
-pinned by a test.)
+A turn-bound task still ends with the turn, as it does today: a detached `exec` (`sw-exec-task.ts`) and a detached
+`fetch_url` (`sw-fetch-task.ts`), whose executors are marked turn-bound, are cancelled by `endTurnTasks`. From the Stop
+on, before that cancel, an `exec` sends no script it had not sent, and each call its script makes is refused
+(`stopped`, `leaseExec`); a `fetch_url` is aborted, so it sends no request it had not sent (`leaseFetch`).
 
 ### Hold: Pause and Resume
 
@@ -1216,12 +1216,21 @@ the coordinator first:
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
      task registered explicitly.)
    - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
-     however many children; it ends when the last child has. Children get no rows of their own.
+     however many children; it ends when the last child has. An asyncio child gets no row of its own; an `ml.sh` process keeps the row
+     it has today, child or not.
    - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
-   - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
-     start a build and return, and cancelling the cell leaves the build running.
+   - An `ml.sh` process a cell started IS its child (Shane, 2026-12-24, reversing the rule of 2026-12-23): cancelling
+     the cell ends it, so a script that polls or loops over `ml.sh` stops whole. The rarer case is asked for: a
+     process started explicitly as background belongs to the RUN, has a row of its own, and its card says it outlives
+     the cell; cancelling the cell leaves it running. NOT built: today every `ml.sh` task belongs to the run. The
+     plan states the explicit form and the upgrade for a task started by the old build. It also settles a turn that
+     ends NORMALLY under a detached script: proposed, the script ends and its `ml.sh` processes pass to the run with
+     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them. And mode 1: an
+     `ml.sh` call that passes its lease hands the script `Detached` while the turn goes on; whether that process
+     stays the cell's child or passes to the run then, and what a Stop of the turn does to an ordinary process, are
+     the plan's to state.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
-     pending, `ml.sh` excepted. How far a cancel reaches depends on the engine:
+     pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
        ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
        of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
@@ -1399,23 +1408,34 @@ The arrival asks belong to the run's navigation, not to a cell.
 
 ### The option: `on_ask`
 
-The detaching call carries a tool argument, offered only where `expect_ms` is offered today (`python_exec` when the
-worker can lease it, `exec` in an isolated world); elsewhere the tool definitions are byte-identical, with a row.
+The detaching call carries a tool argument, offered on `python_exec` and `exec`, where they offer `expect_ms` (while the
+worker drives the run); elsewhere the tool definitions are byte-identical, with a row. `fetch_url` offers `expect_ms` and
+not this: its task runs no code, so it raises no task ask. An unattended run is not offered it: every task ask there is
+refused at once (ruled 2026-12-22).
 
 - `on_ask: "ask" | "refuse"`, default `"ask"`.
 - It only tightens. No value approves anything; `refuse` refuses a call that would otherwise ask, and a call a policy
   decides follows the policy under either value. An unattended run (a scheduled or delegated one) refuses every ask at
   once, as today.
+- Only the exact string `"refuse"` refuses. Any other value asks, so a misspelt one shows a card and approves nothing; the
+  value is compared and never converted.
+- Under `refuse`, an ask already waiting when the call detaches is refused at the move.
 - There is no `cancel` value: under `refuse`, an uncaught refusal already ends the cell, and the code decides whether
   to catch it.
 
-The parameter's description (256 characters):
+The parameter's description (`ON_ASK_PARAM`, `src/sw/sw-on-ask.ts`; the coordinator's text, 2026-12-22):
 
-> If this call detaches and its code then makes a call that needs the person's approval: "ask" (the default) shows them a card and that call waits for the answer; "refuse" refuses it without asking. A refused call fails the way a call the person denied does.
+> Only matters if this call detaches. "ask" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. "refuse": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does.
 
-The detach texts (`pyDetachedText`, `execDetachedText`) gain one sentence, before `SIGN_IN_HINT` where there is one:
-- under `ask`: "A call it makes that needs approval asks the person and waits for the answer."
+The detach texts (`pyDetachedText`, `execDetachedText`) gain one sentence, before `SIGN_IN_HINT` where there is one and
+before "Its result arrives as" in `execDetachedText`:
+- under `ask`: "A call it makes that needs approval asks the person and waits up to 5 min for the answer." The figure is
+  read from `ASK_WAIT_MS`.
 - under `refuse`: "A call it makes that needs approval is refused without asking (on_ask \"refuse\")."
+- in an unattended run, whatever the option: "A call it makes that needs approval is refused: this run has nobody to ask."
+
+A known limit: between turns a detached cell has no `ml.sh` until a policy-allowed `ml.sh` call can run there, so the
+`ask` sentence is not true of `ml.sh` between turns. The limit is stated here and not in the model's text.
 
 ### The order a task's call is decided in
 
@@ -1920,8 +1940,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 17. Nobody answers: the code reads "nobody answered in time" and the card settles `timeout`.
 18. An unattended run's detached cell: every ask refused at once, as today.
 19. Past 64 asks, one task's next call settles `limit`.
-20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
-21. The detach texts carry the one sentence for each value, and nothing else changes.
+20. The `on_ask` parameter is offered on `exec` and `python_exec` only where they offer `expect_ms`; elsewhere, on
+    `fetch_url` and in an unattended run the tool definitions are byte-identical.
+21. The detach texts carry the one sentence for each value and for an unattended run, and nothing else changes.
 22. The run log holds one `consent` `task-ask` record per settled ask, `reason` its state (row 2's Deny: `denied`);
     rows 5, 6 and 31 each hold `task-ask-refused` with their cause, one per refused call, and a person's Deny never
     does; read through `ml.current.log`, the record carries no `key`, tab, origin or run.
@@ -1960,9 +1981,10 @@ ask under another task's id, or make the card render its text as ours.
 
 ### Open points
 
-- **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
-  the detach sentence 77 or 80 once per detach, a refusal 67 to 110 once (the two limits' texts the longest), and the restart text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system prompt. The
-  PROMPT_BUDGET.md entry for the refusals lands with slice 1; the parameter and the detach sentence get theirs with the PR that offers them.
+- **The budget.** The parameter costs 782 characters (about 196 tokens) per request where it is offered (two tools), the
+  detach sentence 75 to 89 once per detach, a refusal 67 to 110 once (the two limits' texts the longest), and the restart
+  text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system
+  prompt. Both parts have their entries in PROMPT_BUDGET.md.
 - **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
   carded under its originating step, or refused, never under another step.
 

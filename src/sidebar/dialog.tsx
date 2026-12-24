@@ -23,7 +23,7 @@
 // `createPortal`, for the reason `panel-head.tsx` gives; context does not cross it, and no dialog's content uses any.
 
 import { render, type ComponentChildren } from "preact";
-import { useRef, useEffect, useLayoutEffect } from "preact/hooks";
+import { useRef, useLayoutEffect } from "preact/hooks";
 
 /**
  * A modal card over the page.
@@ -79,7 +79,9 @@ type DialogProps = {
 /** The card itself: the backdrop, the focus move on open and the Escape listener. */
 function DialogShell({ onClose, labelledBy, describedBy, alert, wide, initialFocus, children, onSubmit }: DialogProps) {
     const card = useRef<HTMLDivElement | HTMLFormElement>(null);
-    useEffect(() => {
+    // A LAYOUT effect, not a passive one: a passive effect runs a frame after the card is on the page, and an Escape pressed
+    // in that frame was lost, while a control the person had already moved to had its focus taken back.
+    useLayoutEffect(() => {
         (initialFocus?.current ?? card.current)?.focus();
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
         document.addEventListener("keydown", onKey);
