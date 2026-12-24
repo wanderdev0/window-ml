@@ -2425,46 +2425,68 @@ for the ways it could be reduced to be written down). This section is that list.
 number it can test. It finds the value with the total probability of its first `q` candidates: `q / 2^H` for a value
 drawn uniformly from `2^H`. One cell tests a whole list per call, so `q` is bounded only by time and memory; how many
 candidates one cell tests in a second is not measured. A value the attacker can enumerate is found, and a random
-32-character key is not. The oracle gives at most `log2(D)` bits about a list of `D` candidates, and it gives them only
-for a list that already holds the value.
+32-character key is not. With one registered value, a call over a list of `D` candidates has `D + 1` outcomes (which
+candidate matched, or none), so it gives at most `log2(D + 1)` bits. A list without the value informs too: it removes
+`D` candidates. Several registered values give more, since the outcome is then which subset matched.
 
 **Why the obvious budgets do not work.**
 
 - *A budget on redactions.* The attacker needs one hit. Every miss also informs it (one candidate fewer), and a miss is
   an ordinary string coming back as sent, which the worker cannot tell from honest data. A budget that counts hits
   stops nothing before the success.
-- *A budget on bytes served to code.* It bounds `q` at bytes over 8. Any budget that leaves room for ordinary work
-  (a file of some megabytes) leaves room for millions of candidates, so it protects only values that are safe already.
-- *Refusing instead of faking.* A refusal on a match is the same one bit.
-- *Slowing the check.* Ruling 32's slow confirm costs the attacker `c` per filter hit and the same for every honest
-  crossing. It moves the rate, not the bound, and the rate that keeps a crossing usable keeps a dictionary usable.
+- *A budget on bytes served to code.* It bounds `q` at about one candidate per byte: the matcher has no word boundary
+  and candidates may overlap, so a text of `N` characters holds up to `N − 7` eight-character candidates. Any budget
+  that leaves room for ordinary work (a file of some megabytes) leaves room for millions of candidates, so it protects
+  only values that are safe already.
+- *Refusing instead of faking.* With one candidate per call, a refusal on a match is the same one bit. With a list, a
+  marker or a fake shows which candidate matched and a refusal shows only that one did; halving the list then finds it
+  in about `log2(D)` further calls.
+- *Slowing the check.* Ruling 32's slow confirm is not built. By its own figures ("What it costs, and what a stolen
+  store gives") an honest crossing of `N` characters over `E` forms would pay about `N·E / 2^w` slow confirms at cost
+  `c` each, and a dictionary of `D` candidates would pay about `D / 2^w`. Most misses never reach the slow confirm, so
+  the filter runs at line rate for both. It would move the rate, not the bound, and the rate that keeps a crossing
+  usable keeps a dictionary usable.
 
 **What could reduce it.**
 
-1. *A hit on text the code supplied is an event.* Under ruling 133 code is only ever served fakes, so honest code does
-   not hold a registered value. The worker knows, at each crossing, whether a match lies in bytes it read from a masked
-   source (served by position) or in text the code or the page sent in. A match of the second kind means the value
-   reached code by another road: a guess, the page's own content, the model's arguments. The worker could record it
-   and tell the person once ("this run produced the value of NAME; change it if you did not expect that"), and end a
-   page-started call. This prevents nothing about the first hit: the reaction is itself the bit. It makes a silent
-   success visible and names the value to rotate. Its false positive is a page that shows the value legitimately (a
-   token on its own settings page), which is why it would tell and not block for a run the person started.
+1. *A hit on text the code supplied is an event.* Under ruling 133 code is served fakes, with the exceptions that
+   ruling states: a page-hosted run's pointers, the page's own `window.ml` in a main-world `exec`, columns that are not
+   searched (numbers, decimals, dates, booleans), a value no form matches, and the live page. Outside those, honest
+   code does not hold a registered value. The worker does not know today where a match came from: the scrub receives
+   text and no provenance, and the worker cannot tell a page's own `pythonExec` from a page-built run's python tool
+   (ruling 133). This option needs the worker to carry to each crossing which bytes it served by position from a
+   masked source and which the code or the page sent in. That bookkeeping is the option's cost, and "The scrub as
+   built" calls this detection not designed. With it, a match in sent-in text means the value reached code by another
+   road: a guess, the page's own content, the model's arguments, or one of the exceptions above. The worker could
+   record it and tell the person once ("this run produced the value of NAME; change it if you did not expect that"),
+   and end a page-started call. This prevents nothing about the first hit: the reaction is itself the bit. It makes a
+   silent success visible and names the value to rotate. Its false positives are every exception above (code that
+   holds a real value by one of those roads and prints it) and a page that shows the value legitimately (a token on
+   its own settings page), which is why it would tell and not block for a run the person started.
 2. *Say at registration when a value is guessable.* Settings cannot measure the entropy of one string, but it can
    refuse or warn on the cheap cases: a value on a common-password list, a value of one character class under some
    length, a value that is a dictionary word plus digits. This is advice with a floor, as the 8-character floor is
-   today. It does not reach a masked file's leaves or a config field, which the person never chose.
+   today. It could reach the config fields too (the chat server URL, the price service URL, the API key, the model
+   filter), since they are entered in Settings. It does not reach a masked file's leaves, which the person never
+   entered there.
 3. *Do not scrub an echo to its own sender.* Text that goes back to the world that sent it tells that world nothing
-   when it comes back unchanged. If the worker left such an echo alone, that surface would stop being an oracle. The
-   cost is exact bookkeeping of who sent what: the echo's reader must be the sender and nobody else (not the model,
-   not a stored row, not another page), and a value that code read from a served fake never matches anyway. A model
-   printing candidates and reading its own tool result is not covered, since the result is scrubbed for the model.
+   when it comes back unchanged. If the worker left such an echo alone, that surface would stop being an oracle.
+   Ruling 133 already decides against this for a cell a page started: the worker cannot tell a page's own `pythonExec`
+   from a page-built run's python tool, so exempting rows the page sent would leave e4's row 5 open. The option is
+   therefore limited to surfaces where the worker can identify the sender. The cost there is exact bookkeeping of who
+   sent what: the echo's reader must be the sender and nobody else (not the model, not a stored row, not another
+   page), and a value that code read from a served fake never matches anyway. A model printing candidates and reading
+   its own tool result is not covered, since the result is scrubbed for the model.
 4. *Make a confirmed value worth less.* A credential scoped to one origin and method, or one that expires, loses
    little when confirmed. This is the handle design of "The idea", not a change to the scrub.
 5. *Keep the gates on sending.* A confirmed value still has to leave: the fetch gate and the sandbox's allowlist stand
    between a model's or a cell's hit and a third party. They do not stand between a page and its own guess, since the
-   page holds the candidate list already; for a page only option 1 applies.
+   page holds the candidate list already. The other options bear on a page: 1 makes its hit visible, 2 lowers the
+   chance of a guess whoever makes it, 4 lowers what a confirmed value is worth, and 3 applies wherever the page can
+   be identified as the sender.
 
-**Order, if any of it is built.** Option 1 first: it needs no new input from the person and is the only one that covers
-a page. Option 2 second. Option 3 only with a red-team pass of its own, since a wrong "same sender" rule would turn a
-limit into a leak. Each needs its own plan and rows; a row that pins the limit today (the oracle rows of ruling 133)
+**Order, if any of it is built.** Option 1 first: it needs no new input from the person and makes a silent hit
+visible, a page's included; its price is the provenance described above. Option 2 second. Option 3 only with a
+red-team pass of its own, since a wrong "same sender" rule would turn a limit into a leak. Each needs its own plan and
+rows; the row that pins the limit today (row 11, the oracle row, of `tests/e2e/redteam-code-reads-fakes.spec.mjs`)
 changes with it.
