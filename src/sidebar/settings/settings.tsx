@@ -186,7 +186,7 @@ function ServerToolsSection() {
                 {/* An empty list is not an error and must not read as one: a bare-Ollama backend has no such
                     concept, and a stock OpenWebUI has none configured. Say which. */}
                 {state.status === "error"
-                    ? <div class="hint err">could not reach the backend: {state.error}</div>
+                    ? <div class="hint err">could not reach the backend: <VisibleText text={state.error || ""} /></div>
                     : state.status === "done" && !defs.length
                         ? <div class="hint">none — this backend has no server-side tools configured (a bare Ollama endpoint has no such concept).</div>
                         : null}
