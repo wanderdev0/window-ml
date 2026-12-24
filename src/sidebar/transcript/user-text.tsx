@@ -251,11 +251,11 @@ export function SentContext({ context }: { context?: readonly PromptContext[] | 
 /** The RENDERED ⇄ RAW switch: a view drawn for a person, or exactly what the model sent or got. One control for a tool
  *  step's In/Out and a user message whose text had context folded in, so "raw" means the same thing everywhere. A view
  *  with two other texts to choose from names its halves with `labels`, and may leave the tips out. */
-export function RawToggle({ raw, onRaw, tips, labels = { rendered: "rendered", raw: "raw" }, disabled }: { raw: boolean; onRaw: (raw: boolean) => void; tips?: { rendered: string; raw: string }; labels?: { rendered: string; raw: string }; disabled?: boolean }) {
+export function RawToggle({ raw, onRaw, tips, labels, disabled }: { raw: boolean; onRaw: (raw: boolean) => void; tips?: { rendered: string; raw: string }; labels?: { rendered: string; raw: string }; disabled?: boolean }) {
     return (
         <div class={`rr-toggle${disabled ? " reserved" : ""}`}>
-            <span class="tt"><button type="button" class={raw ? "" : "on"} aria-pressed={raw ? "false" : "true"} disabled={disabled} onClick={() => onRaw(false)}>{labels.rendered}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.rendered}</span> : null}</span>
-            <span class="tt"><button type="button" class={raw ? "on" : ""} aria-pressed={raw ? "true" : "false"} disabled={disabled} onClick={() => onRaw(true)}>{labels.raw}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.raw}</span> : null}</span>
+            <span class="tt"><button type="button" class={raw ? "" : "on"} aria-pressed={labels && !raw} disabled={disabled} onClick={() => onRaw(false)}>{labels?.rendered ?? "rendered"}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.rendered}</span> : null}</span>
+            <span class="tt"><button type="button" class={raw ? "on" : ""} aria-pressed={labels && raw} disabled={disabled} onClick={() => onRaw(true)}>{labels?.raw ?? "raw"}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.raw}</span> : null}</span>
         </div>
     );
 }
