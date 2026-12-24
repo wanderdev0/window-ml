@@ -151,9 +151,10 @@ A cell has two hosts, and they read at different times.
 - **A stored table's key from a page is refused unless a run on that page holds it.** The worker checks the holder before
   the cell starts, and a stored read of columns (`VALUE_COLUMNS`) the same way. Every other key gets one sentence,
   `TABLE_NOT_HELD` (`src/pointers/value-store.ts`), whatever the reason, a list of holders that could not be read
-  included. A value that goes away after that check, while the cell runs, gets the same sentence. The cost: a page whose
-  own stored table was evicted is told to run the step again, and not why it was evicted. The extension's own surfaces
-  keep the store's reason.
+  included. A value that goes away after that check, while the cell runs, gets the same sentence. The check is the
+  decision: a page that held the table at the check reads it even if its hold is released before the read, while another
+  run still holds it. The cost: a page whose own stored table was evicted is told to run the step again, and not why it
+  was evicted. The extension's own surfaces keep the store's reason.
 - **An `@tool:` literal** in a page-built run is resolved by the agent loop before the call (`resolveTablePointers`,
   `src/agent/agent-loop.ts`) into `args._tablePointers`. A pointer to something that is not a table, or one that does
   not resolve, becomes that entry's error, in the same words a bad pointer gets elsewhere.
