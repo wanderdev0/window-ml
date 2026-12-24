@@ -14,16 +14,22 @@ const OFFLINE = "const r = { text: 'body' };\nif (r.none) ml.fetch('https://a.ex
 
 // --- the words, and when they apply ---
 
-test("each field's sentence, whole", () => {
-    assert.equal(fetchFieldSentence("text"), " If this is an ml.fetch result, text is already the value, not a method: read it without the parentheses.");
-    assert.equal(fetchFieldSentence("json"), " If this is an ml.fetch result, json is already the value, not a method: read it without the parentheses. It is undefined when the body is not JSON or was cut short.");
-    assert.equal(fetchFieldSentence("markdown"), " If this is an ml.fetch result, markdown is already the value, not a method: read it without the parentheses. It is undefined when there is no Markdown form.");
+const MAIN = (field) => ` If this is an ml.fetch result, ${field} is already the value, not a method: read it without the parentheses.`;
+/** What JavaScript is told for each field: `json` and `markdown` also say when the field is undefined. */
+const HINT = {
+    text: MAIN("text"),
+    json: `${MAIN("json")} It is undefined when the body is not JSON or was cut short.`,
+    markdown: `${MAIN("markdown")} It is undefined when there is no Markdown form.`,
+};
+
+test("the sentence both languages share says nothing about a missing field", () => {
+    for (const field of ["text", "json", "markdown"]) assert.equal(fetchFieldSentence(field), MAIN(field));
 });
 
 test("the engine's and the dialect's wording both match, for each field, however the script spells the call", () => {
     for (const field of ["text", "json", "markdown"]) {
         for (const msg of [`TypeError: r.${field} is not a function`, `(intermediate value).${field} is not a function`, `${field} is not a function on this value`]) {
-            for (const js of [JS, "(await ml.fetch(u)).x()", "ml . fetch (u)", "window.ml.fetch(u)"]) assert.equal(fetchFieldHint(msg, js), fetchFieldSentence(field), `${msg} / ${js}`);
+            for (const js of [JS, "(await ml.fetch(u)).x()", "ml . fetch (u)", "window.ml.fetch(u)"]) assert.equal(fetchFieldHint(msg, js), HINT[field], `${msg} / ${js}`);
         }
     }
 });
