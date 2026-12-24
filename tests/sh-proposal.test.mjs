@@ -1347,6 +1347,7 @@ test("a call whose every rule the session holds: the card says so, and neither a
         const r = await w.run([{ name: "propose_policy", args }], first.hash);
         const { renderIn } = r.cards[0], words = approvalWords("propose_policy", renderIn);
         assert.ok((renderIn.rules ?? [renderIn]).every((x) => x.note.startsWith(CARD.HELD_RULE) && x.card.under[0] === CARD.HELD_RULE), "every drawn rule says it");
+        assert.equal(CARD.HELD_RULE, "Already in this session, so nothing is added for this one.");
         assert.deepEqual([words.ask, words.yes], ["Nothing new to accept. Continue?", "Continue"]);
         assert.match(approvalMechanics({ grants: false, tool: "propose_policy", render: renderIn })[0], /^Continue adds nothing: .* Deny does not remove it\.$/);
         assert.match(r.results.at(-1), told);

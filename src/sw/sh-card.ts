@@ -273,7 +273,7 @@ export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
 }
 
 /** What a proposed rule says when the session holds it already: accepting it adds nothing. */
-export const HELD_RULE = "Already in this session. Accept adds nothing for this one.";
+export const HELD_RULE = "Already in this session, so nothing is added for this one.";
 
 /**
  * A proposal's card: the one rule's code and note, or each rule its own section with its own note.

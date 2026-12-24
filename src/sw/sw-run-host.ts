@@ -2476,7 +2476,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const settings = !measured && proposal.some((q) => q.consumer === "setting") ? await settingMeasureDeps() : undefined;
                             const shCalls = shCallsOf(runId);
                             // One card, each rule its own section with its own measured note; one answer adds them all.
-                            // A repeat inside the call is drawn once, and a rule the session holds says that Accept adds nothing for it.
+                            // A repeat inside the call is drawn once, and a rule the session holds says that nothing is added for it.
                             const drawn = newToRun(runId, proposal), at = drawn.map((d) => proposal!.indexOf(d.rule));
                             renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
                                 : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
