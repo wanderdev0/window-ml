@@ -5251,6 +5251,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
 /* What a closed member of the tree is called (a tool's name), before its preview. */
 .jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
+/* A name may wrap: its arrow stays level with the first line. */
+.jt-row:has(> .jt-name) > .tri { align-self: flex-start; display: inline-flex; align-items: center; height: 1.55em; }
 /* Beside a name the preview takes only the room left on the line, so the name is what stays whole. */
 .jt-name ~ .jt-preview { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jt-name ~ .jt-hidden { flex: 0 0 auto; white-space: nowrap; }
