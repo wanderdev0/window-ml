@@ -242,20 +242,21 @@ async function entryOf(tool: Record<string, unknown>): Promise<string> {
  * `ml.dynamicTools("@page")`: the run's page tools as data, from what the run holds. Nothing is asked, judged or sent.
  * @param ctx the caller
  * @param name one tool, for its help alone; every tool when absent
- * @returns the text
+ * @returns the text, under the label line in both forms
  * @throws WireError with the sentence of a run that has none, or no tool of that name
  */
 export async function pageToolListing(ctx: DynamicCallCtx, name?: string): Promise<string> {
     const held = heldBy(ctx.runId, name);
+    const label = pageListingHeader(held.origin);
     let text: string;
     if (name !== undefined) {
         const tool = held.tools.find((t) => Object.hasOwn(t, "name") && t.name === name);
         if (!tool) throw refused(`ml.dynamicTools: ${pageToolLabel(name)} is not one of this run's tools`);
         const entry = await entryOf(tool);
-        const head = headBytes(entry, PAGE_LISTING_BYTES);
-        text = head.length === entry.length ? entry : head + pageHelpCut(bytesOf(entry) - bytesOf(head));
+        const head = headBytes(entry, PAGE_LISTING_BYTES - bytesOf(label) - 1);
+        text = `${label}\n${head}${head.length === entry.length ? "" : pageHelpCut(bytesOf(entry) - bytesOf(head))}`;
     } else {
-        const lines = [pageListingHeader(held.origin)];
+        const lines = [label];
         let used = bytesOf(lines[0]), counted = 0;
         for (const tool of held.tools) {
             const entry = await entryOf(tool);

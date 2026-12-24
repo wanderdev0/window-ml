@@ -56,7 +56,7 @@ export function answerCuts(): AnswerCuts {
 }
 
 /**
- * The listing's first line.
+ * The first line of the listing and of one tool's help.
  * @param origin the origin the run read the offer from
  */
 export function pageListingHeader(origin: string): string {
@@ -84,7 +84,7 @@ export function pageToolsNotListed(k: number): string {
 export const PAGE_LISTING_MAX_BYTES = PAGE_LISTING_BYTES + 1 + new TextEncoder().encode(pageToolsNotListed(256)).length;
 
 /**
- * What ends a tool's help cut at `PAGE_LISTING_BYTES`.
+ * What ends a tool's help cut at `PAGE_LISTING_BYTES`, the label line counted.
  * @param more the bytes left out
  */
 export function pageHelpCut(more: number): string {

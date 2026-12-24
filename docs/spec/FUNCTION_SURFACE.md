@@ -399,11 +399,18 @@ there was no set a person-started run could read. The new member `ml.offerTools(
   field on the run and on its snapshot (`ml_bgrun_<runId>`). A run stored without it resumes with an empty `"@page"`
   set and sends no read (an upgrade row).
 - **Reading what was offered.** `ml.dynamicTools("@page")` lists the set and `ml.dynamicTools("@page", "<name>")` gives
-  one tool's help, from what the run holds: nothing is sent to the page and no page-tool card is raised. The first line
-  labels it page-written data, with the origin. The page-written text is at most 8,192 UTF-8 bytes; an entry past the
-  budget shows as its name and byte count, a tool that does not fit even so is only counted, and a help text past the
-  budget ends in the bytes left out. The read-only dialect does not admit the call, so a script that lists asks like
+  one tool's help, from what the run holds: nothing is sent to the page and no page-tool card is raised. In both forms
+  the first line labels it page-written data, with the origin. That line and the page-written text are together at most
+  8,192 UTF-8 bytes; an entry past the budget shows as its name and byte count, a tool that does not fit even so is only
+  counted, and a help text past the budget ends in the bytes left out. The closing count and the help's closing note are
+  outside the budget. The read-only dialect does not admit the call, so a script that lists asks like
   any other `exec`; the dialect is unchanged. Any other bundle's listing answers `PAGE_LISTING_ONLY`.
+  A tool's name is data here too. Each tool shown is one line below the label, starting with its name: a plain
+  identifier of at most 64 characters as it is, any other name as a JSON string, because code can still call it as
+  `ml.dynamicTools["@page"]["<name>"]`. An offer with a name over 128 UTF-8 bytes is refused whole, so the listing never
+  cuts a name. In a quoted name JSON escapes the C0 controls and unpaired surrogates, and every other control, format,
+  line or paragraph separator, private-use or default-ignorable character shows as `⟨U+XXXX⟩`, so a name never starts a
+  line and never carries a direction control. The name counts against the budget as printed, quotes and escapes included.
 - **The prompt line.** A run that holds page tools and is offered `exec` or `python_exec` gets one more paragraph at the
   end of its system prompt (`pagePromptLine`): the count, the origin, at most 32 names and how to list the rest. Names
   only, and only those that are plain identifiers of at most 64 characters; the others are counted. It is composed at

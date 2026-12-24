@@ -839,8 +839,9 @@ zero characters, the same bytes. Measured with the origin `https://shop.example.
 | The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
 | The prompt line, five tools | the same | 333 | ~83 |
 | The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
-| The listing's first line | one listing call | 151 | ~38 |
+| The first line of the listing, and of one tool's help | one listing call | 151 | ~38 |
 | The listing at its bound, in UTF-8 bytes | one listing call | 8,219 | ~2,055 |
+| One tool's help at its bound, in UTF-8 bytes, its closing note included | one listing call | 8,215 | ~2,054 |
 | A refusal (`PAGE_REFUSAL`, a tool named `search`) | one refused call | 100 to 172 | 25 to 43 |
 
 The page chooses the names, so it chooses the line's length up to the bound: that is why the line has a bound of its own
