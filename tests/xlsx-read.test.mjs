@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { readWorkbook } from "../src/session/xlsx-read.ts";
 import { XLSX_BOUNDS } from "../src/session/xlsx-wire.ts";
+import { FILE_PREVIEW_MAX } from "../src/session/session-host.ts";
 import { dateOf, isDateFormat } from "../src/session/xlsx-dates.ts";
 import { xmlScanner } from "../src/session/xlsx-xml.ts";
 import { bookXml, parts, relsXml, sheetXml, stringsXml, stylesXml, xlsx, zipOf } from "./fixtures/xlsx-file.mjs";
@@ -60,6 +61,18 @@ test("an inline text is never lost to a type that does not match it", async () =
     assert.deepEqual(rowsOf(await read(xlsx('<row r="1"><c r="A1"><is><t>a</t></is></c><c r="B1" t="s"><is><t>b</t></is></c></row>'))), { 1: ["a", "b"] });
 });
 
+test("a line break in a text reads as one newline however the file writes it", async () => {
+    assert.deepEqual(rowsOf(await read(xlsx(`<row r="1">${c("A1", "a\r\nb\rc\nd", 't="str"')}</row>`))), { 1: ["a\nb\nc\nd"] });
+});
+
+test("an empty text is a value: a row that holds only one is kept", async () => {
+    assert.deepEqual(rowsOf(await read(xlsx('<row r="1"><c r="A1" t="str"><v></v></c></row><row r="2"><c r="A2"><v></v></c></row>'))), { 1: [""] });
+});
+
+test("a shared string's phonetic text is no part of it", async () => {
+    assert.deepEqual(rowsOf(await read(xlsx(`<row r="1">${c("A1", 0, 't="s"')}</row>`, { "xl/sharedStrings.xml": stringsXml('<t>a</t><rPh sb="0" eb="1"><t>phonetic</t></rPh>') }))), { 1: ["a"] });
+});
+
 test("a row and a cell with no reference take the next position, and empty rows are left out", async () => {
     const rows = '<row><c><v>1</v></c><c><v>2</v></c></row><row r="4"/><row r="6"><c r="C6"><v>3</v></c><c><v>4</v></c></row><row><c s="1"/></row>';
     assert.deepEqual(rowsOf(await read(xlsx(rows))), { 1: ["1", "2"], 6: [null, null, "3", "4"] });
@@ -97,6 +110,11 @@ test("the workbook's 1904 flag and its styles decide the date", async () => {
     assert.deepEqual(await at({}), [{ date: "2022-12-23", stored: "44918" }, "44918", "44918", "10"]);
 });
 
+test("the 1904 flag is read in both of the ways a file writes it", async () => {
+    const at = async (v) => rowsOf(await read(xlsx(`<row r="1">${c("A1", "44918", 's="1"')}</row>`, { "xl/workbook.xml": bookXml([["S", "rId1"]], `date1904="${v}"`) })))[1][0].date;
+    assert.deepEqual([await at("1"), await at("true"), await at("0"), await at("false")], ["2026-12-24", "2026-12-24", "2022-12-23", "2022-12-23"]);
+});
+
 // --- which sheet ---
 
 test("the first worksheet that is not hidden is drawn, another by its place, and one past the end is no sheet", async () => {
@@ -110,6 +128,14 @@ test("the first worksheet that is not hidden is drawn, another by its place, and
     assert.deepEqual([r.table.sheet, r.table.sheets, rowsOf(r)], [2, [{ name: "a", hidden: true }, { name: "b", hidden: true }, { name: "c" }], { 1: ["3"] }]);
     assert.deepEqual(rowsOf(await read(b, 0)), { 1: ["1"] });
     assert.deepEqual(await read(b, 3), { none: "no-sheet" });
+});
+
+test("a chart sheet that comes first is passed over for the first worksheet", async () => {
+    const r = await read(xlsx(`<row r="1">${c("A1", "5")}</row>`, {
+        "xl/workbook.xml": bookXml([["Chart", "rId4"], ["Data", "rId1"]]),
+        "xl/_rels/workbook.xml.rels": relsXml(["rId1", "worksheet", "worksheets/sheet1.xml"], ["rId4", "chartsheet", "chartsheets/sheet1.xml"]),
+    }));
+    assert.deepEqual([r.table.sheet, rowsOf(r)], [1, { 1: ["5"] }]);
 });
 
 test("a sheet's name reads up to its bound and refuses the workbook one character past it", async () => {
@@ -136,6 +162,14 @@ test("rows, columns and sheets past their caps are cut and said, and only when t
     const r = await read(xlsx("", { "xl/workbook.xml": bookXml(sheets) }));
     assert.deepEqual([r.table.sheets.length, r.table.cut], [XLSX_BOUNDS.sheets, ["sheets"]]);
     assert.deepEqual(await read(xlsx("", { "xl/workbook.xml": bookXml(sheets) }), XLSX_BOUNDS.sheets), { none: "no-sheet" });
+});
+
+test("a sheet stops at the row whose text passes the answer's bound, and says so", async () => {
+    const cell = 400, wide = 20, rows = (n) => Array.from({ length: n }, (_, r) => `<row r="${r + 1}">${Array.from({ length: wide }, (_, i) => c(`${String.fromCharCode(65 + i)}${r + 1}`, "x".repeat(cell), 't="str"')).join("")}</row>`).join("");
+    const last = Math.floor(FILE_PREVIEW_MAX / (cell * wide)) + 1;
+    const at = async (n) => { const { table } = await read(xlsx(rows(n))); return [table.rows.length, table.cut]; };
+    assert.deepEqual(await at(last), [last, []]);
+    assert.deepEqual(await at(100), [last, ["rows"]]);
 });
 
 test("a number longer than a cell shows is no date, and is cut like any other text", async () => {
@@ -184,9 +218,33 @@ test("a shared string that is not there refuses the workbook", async () => {
     assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", 0, 't="s"')}</row>`, { "xl/sharedStrings.xml": null })), REFUSED);
 });
 
+test("a part that contradicts itself, or is another kind of part, refuses the workbook", async () => {
+    const rows = `<row r="1">${c("A1", 0, 't="s"')}${c("B1", "46380", 's="1"')}</row>`, RELS = "xl/_rels/workbook.xml.rels";
+    const sheet = ["rId1", "worksheet", "worksheets/sheet1.xml"], strings = ["rId2", "sharedStrings", "sharedStrings.xml"], styles = ["rId3", "styles", "styles.xml"];
+    assert.deepEqual(rowsOf(await read(xlsx(rows, { [RELS]: relsXml(sheet, strings, styles) }))), { 1: ["shared", { date: "2026-12-24", stored: "46380" }] }, "the control reads");
+    for (const [why, more] of Object.entries({
+        "two relationships of one id": { [RELS]: relsXml(sheet, strings, styles, ["rId1", "worksheet", "worksheets/sheet1.xml"]) },
+        "two shared strings parts": { [RELS]: relsXml(sheet, strings, styles, ["rId4", "sharedStrings", "sharedStrings.xml"]) },
+        "a sheet with no relationship": { "xl/workbook.xml": bookXml([["S", "rId9"]]) },
+        "no sheets": { "xl/workbook.xml": bookXml([]) },
+        "styles of another root": { "xl/styles.xml": stylesXml([0, 14]).replaceAll("styleSheet", "other") },
+        "shared strings of another root": { "xl/sharedStrings.xml": stringsXml("<t>shared</t>").replaceAll("sst", "other") },
+    })) assert.deepEqual(await read(xlsx(rows, more)), REFUSED, why);
+});
+
+test("what an extension list holds is passed over wherever it stands, also when it is named as a cell", async () => {
+    const row = `<row r="1">${c("A1", 1)}</row>`;
+    for (const x of ["<c/>", "<v>7</v>", '<c r="B1"><v>7</v></c>', '<row r="9"><c r="A9"><v>7</v></c></row>']) {
+        const ext = `<extLst>${x}</extLst>`;
+        assert.deepEqual(rowsOf(await read(xlsx(row + ext))), { 1: ["1"] }, `after the rows: ${x}`);
+        assert.deepEqual(rowsOf(await read(xlsx(`${row}<row r="2">${ext}</row>`))), { 1: ["1"] }, `in a row: ${x}`);
+        assert.deepEqual(rowsOf(await read(xlsx(`<row r="1"><c r="A1"><v>1</v>${ext}</c></row>`))), { 1: ["1"] }, `in a cell: ${x}`);
+    }
+});
+
 test("an element among the rows that the reader does not know answers unread, and one that holds no value does not", async () => {
     const x = "<foo>9</foo>";
-    for (const rows of [x, `<row r="1">${x}</row>`, `<row r="1"><c r="A1">${x}</c></row>`, `<row r="1"><c r="A1" t="inlineStr"><is>${x}</is></c></row>`, `<row r="1"><c r="A1"><v>1${x}</v></c></row>`, `<mc:AlternateContent>${x}</mc:AlternateContent>`]) assert.deepEqual(await read(xlsx(rows)), UNREAD, rows);
+    for (const rows of [x, `<row r="1">${x}</row>`, `<row r="1"><c r="A1">${x}</c></row>`, `<row r="1"><c r="A1" t="inlineStr"><is>${x}</is></c></row>`, `<row r="1"><c r="A1"><v>1${x}</v></c></row>`, `<row r="1"><c r="A1" t="inlineStr"><is><t>a${x}</t></is></c></row>`, `<mc:AlternateContent>${x}</mc:AlternateContent>`]) assert.deepEqual(await read(xlsx(rows)), UNREAD, rows);
     assert.deepEqual(await read(xlsx(`<row r="1">${c("A1", 0, 't="s"')}</row>`, { "xl/sharedStrings.xml": stringsXml(`<t>a</t>${x}`) })), UNREAD);
     assert.deepEqual(rowsOf(await read(xlsx(`<row r="1"><c r="A1"><v>1</v><extLst><ext>${x}</ext></extLst></c><extLst/></row>`))), { 1: ["1"] });
     assert.deepEqual(rowsOf(await read(xlsx("", { "xl/worksheets/sheet1.xml": sheetXml(`<row r="1">${c("A1", 1)}</row>`, x) }))), { 1: ["1"] }, "outside the rows it holds no cell");
@@ -240,6 +298,9 @@ test("a zip that lies about a part refuses the workbook", async () => {
     assert.deepEqual(await read(zipOf([...entries, [S, sheet]])), REFUSED, "a part twice");
     assert.deepEqual(await read(zipOf([...entries, [S.toUpperCase(), sheet]])), REFUSED, "a part twice, in other letters");
     assert.deepEqual(await read(zipOf({ ...all, x: { data: "x", offset: 0, localName: "x" } })), REFUSED, "two entries over one range");
+    const name = "inner", inside = zipOf({ [name]: { data: "x", store: true } }).slice(0, 30 + name.length + 1), nested = (offset) => read(zipOf([["outer", { data: inside, store: true }], [name, { data: "x", store: true, offset }], ...entries]));
+    assert.ok((await nested(undefined)).table, "an entry whose data looks like another reads");
+    assert.deepEqual(await nested(30 + "outer".length), REFUSED, "an entry inside another's data");
     const filler = Object.fromEntries(Array.from({ length: XLSX_BOUNDS.entries - entries.length }, (_, i) => [`f/${i}`, { data: "", store: true }]));
     assert.ok((await read(zipOf({ ...all, ...filler }))).table, "the most entries there may be");
     assert.deepEqual(await read(zipOf({ ...all, ...filler, one: { data: "", store: true } })), REFUSED, "one more");
@@ -262,6 +323,7 @@ test("a part's target is followed inside the zip only, and nothing is ever fetch
     for (const target of ["https://example.com/xl/worksheets/sheet1.xml", "file:///xl/worksheets/sheet1.xml", "//xl/worksheets/sheet1.xml", "worksheets\\sheet1.xml", "../xl/worksheets/sheet1.xml", "/xl/../xl/worksheets/sheet1.xml", "./worksheets/sheet1.xml", "worksheets/sheet1%2Exml", "Worksheets/sheet1.xml", "worksheets/none.xml", ""]) assert.deepEqual(await at(target), REFUSED, target);
     assert.deepEqual(await at("worksheets/sheet1.xml", "External"), REFUSED);
     assert.deepEqual(await at("worksheets/a b.xml", undefined, { "xl/worksheets/a%20b.xml": sheetXml(row) }), REFUSED, "nothing is encoded either");
+    assert.deepEqual(await at("a:sheet1.xml", undefined, { "xl/a:sheet1.xml": sheetXml(row) }), REFUSED, "a scheme, also when an entry has that very name");
     assert.equal(fetched.mock.callCount(), 0);
 });
 

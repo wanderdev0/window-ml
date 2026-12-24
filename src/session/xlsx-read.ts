@@ -228,7 +228,7 @@ async function sheetOf(b: Uint8Array, e: ZipEntry, keep: number): Promise<Sheet>
             if (d === 5 ? name === "v" : path[4] === "is" && (d === 6 || (d === 7 && path[5] === "r")) && name === "t") text.add(s);
         },
         close(path) {
-            if (path[1] !== "sheetData") return;
+            if (path[1] !== "sheetData" || path.includes("extLst")) return;
             const d = path.length, name = path[d - 1];
             if (d === 5 && text && name === "v") { cell!.value = text.text; text = null; }
             else if (d === 5 && text && name === "is") { cell!.inline = text.text; text = null; }
