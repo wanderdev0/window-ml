@@ -160,11 +160,12 @@ This removes facts 2 and 3.
 | cancel | `ml.tasks.cancel(h)`: total where we own the runtime, partial on a page |
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
-| bound to the run | an `ml.sh` process; an approved Python cell's leftovers |
-| parent and children | cancelling a cell cancels what it started, `ml.sh` excepted: a process has a row of its own and belongs to the run |
+| bound to its cell | an ordinary `ml.sh` process: a cancel of the cell ends it; what a Stop of the turn and a turn that ends normally do to it is the plan's to state (`ASYNC_CALLS.md` "(b)", item 3) |
+| bound to the run | an `ml.sh` process started explicitly as background; an approved Python cell's leftovers |
+| parent and children | cancelling a cell cancels what it started, an ordinary `ml.sh` process included; one started explicitly as background belongs to the run |
 | a wait that cannot end | refused at the call: self-await, a cycle, awaiting the cell queued behind you |
 
-The parent and child rows are `ASYNC_CALLS.md` "(b)", items 2 and 3, unchanged. The `ml.tasks` member names are the
+The parent and child rows are `ASYNC_CALLS.md` "(b)", items 2 and 3. The `ml.tasks` member names are the
 coordinator's working names for item 2's call handles; the stage 1 plan records them in `ASYNC_CALLS.md`. What this
 spec adds is that `ml.page` is one more kind of task with the same handle. A subscription (`ml.subscribe`) is one more way to START one, on an event. Starting a cell in
 the other language from code is dropped (see "The direction").
@@ -185,8 +186,8 @@ are stopped from the task list. A cancel of a parent reaches its children.
 Every task, a cell that never returns included, lives in the browser: it ends when its runtime is reaped, the
 browser closes or the worker's owner goes. A cell is the wrong place for work meant to run for days.
 
-- A long job is started from `ml.sh`. Its process belongs to the run and has its own Tasks row (`ASYNC_CALLS.md`
-  "(b)", item 3). It may be asked for with no time limit: explicitly on the call, on a card that says so, or under a saved policy the person accepted that
+- A long job is started from `ml.sh`. Cancelling a cell ends an ordinary process it started. One started explicitly as background
+  belongs to the run, has its own Tasks row, and its card says it outlives the cell (`ASYNC_CALLS.md` "(b)", item 3). It may be asked for with no time limit: explicitly on the call, on a card that says so, or under a saved policy the person accepted that
   grants it (Shane: "I think users should be able to approve a policy that does this if they want it."). Deleting
   the session stops it. After the browser closes it keeps running only if the Tasks tab can find it again;
   otherwise it is stopped, so nothing runs that the person cannot see or stop.
@@ -260,9 +261,6 @@ sweep kept as a notebook.
 
 - For Shane, the trust model of `ml.page` arguments (section 3): the per-run record and the card after a privileged
   read, or something stricter or looser.
-- For Shane: a rule relayed through the async lane on 2026-12-24 would reverse `ASYNC_CALLS.md` "(b)", item 3, so
-  that an ordinary `ml.sh` process dies with its cell and only one started explicitly as background belongs to the
-  run. Not adopted here. If confirmed, it lands as an amendment to `ASYNC_CALLS.md` and to sections 5 and 8.
 - The sweep on real sites for stage 5: Shane's to schedule.
 - Section 8's list: archiving a session, a host restart, kept output, the process count.
 - Section 9's costs.
