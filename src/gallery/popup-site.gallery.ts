@@ -8,6 +8,7 @@ import { ModelPicker } from "../chat/model-picker";
 import type { ModelChoice } from "../session/session-host";
 import { markedParts } from "../agent/security";
 import { SETTING_TEXT } from "../setting-text";
+import { localHostOf } from "../local-address";
 
 /** The server's models, as the chat page's picker takes them. */
 const MODELS: ModelChoice[] = [
@@ -26,7 +27,7 @@ type Access = "unknown" | "session" | "always" | "denied";
 type Agents = "off" | "ask" | "always" | "denied";
 type Section = "none" | "connection" | "permissions" | "appearance";
 /** The line the popup says what an action did, and under which block it says it. */
-interface Status { at: "manage" | "conn" | "perms"; kind: "ok" | "err" | "busy"; text: string }
+interface Status { at: "manage" | "conn" | "sheets" | "incognito" | "perms"; kind: "ok" | "err" | "warn" | "busy"; text: string }
 
 /** The mockup's props: the site's state as the worker reports it, which view shows, and what is open. */
 interface SiteMockProps {
@@ -55,6 +56,8 @@ interface SiteMockProps {
     asks: string[];
     /** The self-approval confirmation is open over the popup (it is for the first self-approval request). */
     reviewing: boolean;
+    /** The confirmation's one-second hold on Allow is already over. */
+    allowReady: boolean;
     /** Whether a chat URL is set; without one the popup opens on the settings. */
     configured: boolean;
     apiFormat: "openai" | "ollama";
@@ -99,7 +102,7 @@ const SESSIONS: Bringable[] = [
 const BASE: SiteMockProps = {
     theme: "dark", origin: "https://github.com", access: "always", presence: "hidden", agents: "off",
     selfApprove: false, bringOpen: false, sessions: SESSIONS, view: "main", section: "none", marked: true,
-    sheets: true, incognito: false, requests: [], panels: [], asks: [], reviewing: false,
+    sheets: true, incognito: false, requests: [], panels: [], asks: [], reviewing: false, allowReady: false,
     vram: { capacityGB: 48, models: [GEMMA] },
     configured: true, apiFormat: "openai", vision: "", debug: "devtools", hud: "progress", corner: "bottom-right", hudDevtools: false,
     hosts: ["raw.githubusercontent.com", "api.github.com", "docs.example.com", "arxiv.org"], hostsOpen: false, hostInput: "", status: null,
@@ -160,6 +163,11 @@ const CSS = /* css */ `
 /* waiting for you: each thing that waits, parted by a rule; a request is its line, its own words quoted, the agents tick, its answers, its age */
 .wt-row { display:flex; align-items:center; gap:8px; }
 .wt-row .wt-line { flex:1; min-width:0; }
+/* a line too long to sit beside its button (stackRows): the button goes under it, at the left like a request's */
+.wt-row.stack { flex-direction:column; align-items:flex-start; gap:10px; }
+.wt-row.stack .wt-line { flex:none; align-self:stretch; }
+/* a tooltip on a button at the card's left opens rightwards, or it would leave the popup */
+.pm .wt-row.stack .ct-wrap, .pm .wt-actions > .tt:first-child .ct-wrap { left:0; right:auto; }
 .pm .ct-wrap { white-space:normal; width:200px; left:auto; right:0; transform:translate(0, 2px); line-height:1.4; }
 .pm .tt:hover .ct-wrap, .pm .tt:focus-within .ct-wrap { opacity:1; transform:none; }
 .wt-line { line-height:1.45; overflow-wrap:anywhere; }
@@ -187,9 +195,10 @@ const CSS = /* css */ `
 .pm button:focus-visible, .pm input:focus-visible { outline:2px solid var(--fg-dim); outline-offset:2px; }
 
 /* what the last action did */
-.pm-status { font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.pm-status { font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+.sv-body .pm-status:empty { margin-top:-4px; }
 .pm-status:not(:empty) { margin-top:8px; }
-.pm-status.ok { color:var(--ok); } .pm-status.err { color:var(--err); } .pm-status.busy { color:var(--fg-dim); }
+.pm-status.ok { color:var(--ok); } .pm-status.err { color:var(--err); } .pm-status.busy { color:var(--fg-dim); } .pm-status.warn { color:var(--warn); }
 
 /* the gear's dot: something in the settings still needs doing */
 .pend { position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 2px var(--bg); }
@@ -584,6 +593,12 @@ function normHost(input: string): string | null {
     return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(s) ? s : null;
 }
 
+/** The notice for a granted host that is not a public address, by the approval card's own classifier; null for a public one. */
+function localNotice(host: string): string | null {
+    const local = localHostOf(`http://${host}`);
+    return local ? `This reaches your machine or local network: ${local} is not a public address.` : null;
+}
+
 /** The fetch hosts' one-line count, on the row that opens them. */
 const hostsSay = (p: SiteMockProps) => p.hosts === "all" ? "Every site: the browser grants them all."
     : p.hosts.length ? `${p.hosts.length} ${p.hosts.length === 1 ? "site" : "sites"} the agent's fetch_url may read.` : "No site granted yet.";
@@ -612,8 +627,8 @@ function settingsPane(p: SiteMockProps): string {
 <div class="pm-hint">For a cloud model the extension can't probe (e.g. GPT-4o). Ollama models are auto-detected, so this is ignored for them.</div>
 <div class="sv-actions"><button class="pm-btn primary" data-do="test">Save &amp; Test</button><button class="pm-btn" data-do="save">Save</button></div>${statusLine(p, "conn")}`;
     const perms = `<div class="sv-perm"><div class="pm-hint"><b class="pm-k">Google Sheets.</b> Lets python_exec load a sheet as a DataFrame.</div>${
-        sw("sheets", p.sheets, "Google Sheets access")}</div>
-<div class="pm-sep"></div><div class="sv-perm"><div class="pm-hint" data-incog-hint>${incogHint(p.incognito)}</div>${sw("incognito", p.incognito, "Incognito rendering")}</div>
+        sw("sheets", p.sheets, "Google Sheets access")}</div>${statusLine(p, "sheets")}
+<div class="pm-sep"></div><div class="sv-perm"><div class="pm-hint" data-incog-hint>${incogHint(p.incognito)}</div>${sw("incognito", p.incognito, "Incognito rendering")}</div>${statusLine(p, "incognito")}
 <div class="pm-sep"></div><button class="sv-link-row" data-act="hosts" aria-expanded="${p.hostsOpen}"><span class="pm-hint"><b class="pm-k">Site access (agent fetches).</b> <span data-hosts-say>${hostsSay(p)}</span></span><span class="ic st-chev">${ICON.chevron}</span></button>
 <div class="coll${p.hostsOpen ? "" : " shut"}" data-coll="hosts"><div><div class="fh">
 <div class="pm-hint">Approving a fetch grants that host. Add or revoke them here; independent of the browser's “On all sites” setting.</div>
@@ -708,6 +723,7 @@ export const gallery: GalleryEntry[] = [{
         "waiting: allowed site asks for agents": v({ requests: [AGENT_ASK] }),
         "waiting: self-approval asked": v({ requests: [SELF_ASK] }),
         "self-approval review": v({ requests: [SELF_ASK], reviewing: true }),
+        "self-approval review, Allow active": v({ requests: [SELF_ASK], reviewing: true, allowReady: true }),
         "waiting: everything, long names": v({ origin: LONG, access: "unknown", presence: "ask",
             requests: [{ ...ASKING, origin: LONG }], panels: [LONG], asks: [LONG] }),
         "self-approval review, long name": v({ origin: LONG, requests: [{ ...SELF_ASK, origin: LONG, reason: HIDDEN.reason }], reviewing: true }),
@@ -723,6 +739,9 @@ export const gallery: GalleryEntry[] = [{
         "settings, fetch sites, all granted": hostsOpen({ hosts: "all" }),
         "settings, fetch sites, long names": hostsOpen({ hosts: ["a-very-long-subdomain-name.quarterly-planning.research-tools.example.com", "example.net", "localhost"] }),
         "settings, fetch sites, invalid entry": hostsOpen({ hostInput: "exa mple.com", status: { at: "perms", kind: "err", text: "Enter a valid hostname, e.g. raw.githubusercontent.com" } }),
+        "settings, fetch sites, localhost added": hostsOpen({ hosts: ["example.net", "localhost"], status: { at: "perms", kind: "warn", text: localNotice("localhost")! } }),
+        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", text: "Access was not granted. You can also allow it in the browser's Extensions manager (Site access → On all sites)." } }),
+        "settings, permissions, extensions page did not open": settings("permissions", { status: { at: "incognito", kind: "err", text: "The extensions page did not open (No current window). Open chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop yourself and turn on “Allow in Incognito”." } }),
     },
     notes: [
         "A mockup: HTML in the popup's tokens and icons, nothing wired. CLICK it: every choice, the bring row, the gear, Back and the settings rows work, so the motion can be judged.",
@@ -737,7 +756,8 @@ export const gallery: GalleryEntry[] = [{
         "- Waiting for you is the first card, above Manage, and only while something waits: the sites asking (the origin and what it asks, its own words as a quote with each hidden character written out as a marker by `markedParts`, an unticked agents box when it asks for agents, the answers and its age), then each closed side panel with Open panel, then this tab's agent starts with Show. A site already allowed that asks for agents gets Let it start agents and Deny. In the real popup Show and Open panel close the popup; here the row goes.",
         "- Self-approval is never one click: its request has only Review…, which opens the confirmation (Allow held for a second). Escape closes it and leaves the request waiting, which the real popup does not do; focus starts on Deny, the rest of the popup is inert, and focus returns to Review….",
         "- A decision made in the site card settles a waiting request of the same site, by the worker's rule (`settleByLists`): denying removes it, allowing removes it unless it also asked for agents and they are still off (it then offers Let it start agents), and turning access off removes an allowed site's request. The real popup stores this at once but draws the old row until it is reopened or clicked.",
-        "- Every control of today's popup is here: the gear's dot and ① Set up your connection with no chat URL, the status line under the block whose button was pressed, the connection fields with their hints, API format and vision, the Agent HUD, card corner (drawn as the screen's four corners) and HUD alongside DevTools, and the fetch sites, added and revoked in place. A dotless host such as localhost is accepted, which today's popup refuses by mistake. This site is not drawn on a page that can never be granted, VRAM not on a server that is not Ollama.",
+        "- Every control of today's popup is here: the gear's dot and ① Set up your connection with no chat URL, the status line under the block whose button was pressed, the connection fields with their hints, API format and vision, the Agent HUD, card corner (drawn as the screen's four corners) and HUD alongside DevTools, and the fetch sites, added and revoked in place. A dotless host such as localhost is accepted, which today's popup refuses by mistake. A refused Sheets grant and an extensions page that did not open say so right under their rows. Adding a host that is not a public address (`local-address.ts`) grants it and says it reaches your machine or local network. This site is not drawn on a page that can never be granted, VRAM not on a server that is not Ollama.",
+        "- Not drawn: the Sheets and incognito rows leaving when the browser lacks their API, the model list's “N model(s) loaded” line (the picker stands in for it), today's `title` tooltips on the header icons, Stop all and Free, and arrow-key movement inside the segmented and corner radio groups, which the build adds.",
         "- A label comes from the Settings panel's own table (`setting-text.ts`) where the setting has one.",
         "- Settings is a second view that slides over the first, with Back; its groups are rows of one card that open in place, rather than separate boxes appended above Manage.",
         "- VRAM: one row per resident model (name, context, size; an Unload in the size's place on hover: `OLLAMA_UNLOAD` already takes one model), a bar split by model against the box's capacity when `OLLAMA_INFO` reports it (no bar when it does not: unknown is never drawn as a guess), and a `% CPU` chip when part of a model sits in system RAM.",
@@ -750,8 +770,16 @@ export const gallery: GalleryEntry[] = [{
         el.append(style, host);
         let p: SiteMockProps = { ...BASE, ...(props as Partial<SiteMockProps>) };
         const q = <T extends Element = HTMLElement>(s: string) => host.querySelector<T & HTMLElement>(s)!;
+        /** Put a waiting row's button under its text when the text would take more than three lines beside it. Each row
+         *  is measured on its own, in the side-by-side layout. */
+        const stackRows = () => host.querySelectorAll<HTMLElement>(".wt-row").forEach((row) => {
+            row.classList.remove("stack");
+            const line = row.querySelector<HTMLElement>(".wt-line")!;
+            row.classList.toggle("stack", Math.round(line.offsetHeight / parseFloat(getComputedStyle(line).lineHeight)) > 3);
+        });
         /** Fit the viewport to the pane that shows, so the height eases between views. */
         const fit = () => {
+            stackRows();
             const pane = q(`.pm-pane.${p.view}`);
             q(".pm-viewport").style.height = `${pane.offsetHeight}px`;
         };
@@ -777,6 +805,7 @@ export const gallery: GalleryEntry[] = [{
             const ticked = [...host.querySelectorAll<HTMLInputElement>("[data-wait-agents]:checked")].map((n) => p.requests[Number(n.dataset.waitAgents)]);
             p = { ...p, requests: p.requests.filter((r) => !settled(p, r)) };
             q("[data-waiting]").innerHTML = waitingCard(p);
+            stackRows();
             ticked.forEach((r) => { const box = host.querySelector<HTMLInputElement>(`[data-wait-agents="${p.requests.indexOf(r)}"]`); if (box) box.checked = true; });
         };
         /** The agents line's content only, so its collapsible stays in place and eases. */
@@ -804,10 +833,11 @@ export const gallery: GalleryEntry[] = [{
             behind(true);
             q('[data-md="deny"]').focus({ preventScroll: true });
             const allow = q<HTMLButtonElement>('[data-md="allow"]');
-            later(() => { allow.disabled = false; }, 1000);
+            if (p.allowReady) allow.disabled = false;
+            else later(() => { allow.disabled = false; }, 1000);
         };
         const closeReview = () => {
-            p = { ...p, reviewing: false }; reviewed = null;
+            p = { ...p, reviewing: false, allowReady: false }; reviewed = null;
             q("[data-modal]").innerHTML = "";
             behind(false);
             (opener?.isConnected ? opener : q('[data-act="gear"]')).focus({ preventScroll: true });
@@ -840,7 +870,8 @@ export const gallery: GalleryEntry[] = [{
             if (p.hosts !== "all" && !p.hosts.includes(name)) p = { ...p, hosts: [...p.hosts, name] };
             input.value = ""; p = { ...p, hostInput: "" };
             redrawHosts();
-            say("perms", "ok", `Granted ${name}.`);
+            const notice = localNotice(name);
+            say("perms", notice ? "warn" : "ok", notice ?? `Granted ${name}.`);
         };
         /** What a button that asks the worker would report. */
         const run = (what: string) => {
@@ -913,8 +944,8 @@ export const gallery: GalleryEntry[] = [{
             if (swEl) {
                 if (swEl.dataset.sw === "sheets") {
                     // Turning ON asks the browser (chrome.permissions.request): the knob waits mid-track while its prompt is up.
-                    if (p.sheets) { p = { ...p, sheets: false }; swEl.setAttribute("aria-checked", "false"); }
-                    else { swEl.classList.add("busy"); later(() => { swEl.classList.remove("busy"); p = { ...p, sheets: true }; swEl.setAttribute("aria-checked", "true"); say("perms", "ok", "Google Sheets access granted."); }, 900); }
+                    if (p.sheets) { p = { ...p, sheets: false }; swEl.setAttribute("aria-checked", "false"); say("sheets", "ok", ""); }
+                    else { swEl.classList.add("busy"); later(() => { swEl.classList.remove("busy"); p = { ...p, sheets: true }; swEl.setAttribute("aria-checked", "true"); say("sheets", "ok", "Google Sheets access granted."); }, 900); }
                 } else if (swEl.dataset.sw === "hudDevtools") {
                     p = { ...p, hudDevtools: !p.hudDevtools };
                     swEl.setAttribute("aria-checked", String(p.hudDevtools));
@@ -952,6 +983,7 @@ export const gallery: GalleryEntry[] = [{
             if (revoke && p.hosts !== "all") {
                 p = { ...p, hosts: p.hosts.filter((_, i) => i !== Number(revoke.dataset.revoke)) };
                 redrawHosts();
+                say("perms", "ok", "");
                 q("[data-host-input]").focus({ preventScroll: true });
                 return;
             }
