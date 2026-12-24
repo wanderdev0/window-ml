@@ -1400,7 +1400,7 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
         await page.flush();
         const row = page.shadow.querySelector('[data-policy-id="pol-old-sh"]');
         assert.ok(row, "the record has a row");
-        assert.equal(row.querySelector(".pol-code code")?.textContent, source, "shown as code");
+        assert.equal(row.querySelector("pre.code code")?.textContent, source, "shown as code");
         assert.match(row.textContent, /not derived/i, "marked not derived");
         assert.ok(row.textContent.includes(CARD.SH_CARD.describedOnly), "the row says how far the allow reaches");
     } finally { closeSidebarWorlds(); }

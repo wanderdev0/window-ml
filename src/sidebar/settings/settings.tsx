@@ -4,9 +4,10 @@
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
-import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
+import { visibleControlsLine } from "../../agent/security";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
 import { LocalBackup } from "./backup-section";
@@ -1229,16 +1230,16 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
         <div class="pol-row" data-policy-id={policy.id}>
             <div class="pol-head">
                 <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>
-                <span class="pol-label">{policy.label}</span>
+                <span class="pol-label"><VisibleText text={policy.label} line /></span>
                 {policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null}
                 {policy.origin === "card" ? <span class="pol-tag">from a card</span> : null}
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
                 {notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null}
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
-                <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
+                <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </div>
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
-            {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
+            {broken ? <div class="set-err pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</div> : null}
             {editing
                 ? <div class="pol-edit">
                     <select aria-label="Effect" value={effect} onChange={(e: any) => setEffect(policyEffectOf(e.target.value))}>
@@ -1253,7 +1254,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                         <button class="test-btn" onClick={() => setEditing(false)}>Cancel</button>
                     </div>
                   </div>
-                : <pre class="pol-code"><code>{policy.source}</code></pre>}
+                : <Code text={policy.source} lang="javascript" visible="prose" noLinks />}
         </div>
     );
 }
@@ -1271,14 +1272,14 @@ export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: 
         <div class="pol-row" data-policy-id={policy.id}>
             <div class="pol-head">
                 <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>
-                <span class="pol-label">{policy.source}</span>
+                <span class="pol-label"><VisibleText text={policy.source} line /></span>
                 <span class="pol-tag">files</span>
                 {policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null}
-                <button class="perm-x" aria-label={`Remove hiding rule ${policy.label}`} {...cursorTipPlain(`Remove hiding rule ${policy.label}`)} onClick={() => onRemove(false)}>✕</button>
+                <button class="perm-x" aria-label={visibleControlsLine(`Remove hiding rule ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove hiding rule ${policy.label}`))} onClick={() => onRemove(false)}>✕</button>
             </div>
             {exposes
                 ? <div class="pol-confirm">
-                    <div class="set-warn">{exposes.length ? `Removing it lets these decide instead: ${exposes.join("; ")}.` : "Removing it lets the files it hides be read."} Remove it?</div>
+                    <div class="set-warn">{exposes.length ? <VisibleText text={`Removing it lets these decide instead: ${exposes.join("; ")}.`} line /> : "Removing it lets the files it hides be read."} Remove it?</div>
                     <div class="pol-actions">
                         <button class="test-btn" onClick={() => onRemove(true)}>Remove</button>
                         <button class="test-btn" onClick={onCancel}>Cancel</button>
