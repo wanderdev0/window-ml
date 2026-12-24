@@ -67,8 +67,14 @@ slot ahead of tests). The rule of 2026-11-09:
   two submits.
 - Every queued test job is judged before any batch job, whatever the submit order; at most ONE batch job runs at a time.
 - It counts toward the 3-run and 13-worker caps like any run.
-- Chunk it to about five minutes or less (guidance, not enforced). A run past 15 minutes is marked `overran: true` in
-  its footprint (every footprint has `durationMs`) so the chunk can be tuned. The wall-clock cap below still applies.
+- Chunk it to about five minutes or less. A batch job is capped at 20 minutes (`BATCH_TIME_CAP_MS`): it defaults to
+  that cap, and a submit or `run` asking for more with `--max-time` exits 2 with `a batch job may run at most 20
+  minutes; split the work into chunks and submit each chunk as its own batch job`. Split longer work into chunks and
+  submit each as its own batch job, so other batch tickets interleave; a ticket queued before this cap (script version
+  3) keeps the cap it was queued under. At the cap the queue stops only that ticket's recorded process group, the
+  record ends `timedout` (`wait` exits 124), the log says to split the work into chunk jobs, and no footprint is
+  written. A run past 15 minutes is marked `overran: true` in its footprint (every footprint has `durationMs`) so
+  the chunk can be tuned. The wall-clock cap below still applies.
 - Its price is fitted from the batch footprints only; with none yet it takes the unit price (the defaults when unit is
   unmeasured too). Batch lines never size a test run.
 
@@ -76,7 +82,8 @@ slot ahead of tests). The rule of 2026-11-09:
 
 Every job, of every kind, is stopped once it has run past its cap (rule of 2026-11-12). The default cap is the longer of
 50 minutes (test.mjs's own 45-minute watchdog plus five, so a stuck suite fails there first, with its diagnostic) and 5×
-the p90 duration of that kind's footprints. `--max-time <minutes>` on `submit` or `run` (1 to 1440), or
+the p90 duration of that kind's footprints. For a batch job the default is 20 minutes and `--max-time` may not
+exceed it (see `--kind batch` above). `--max-time <minutes>` on `submit` or `run` (1 to 1440), or
 `TEST_SLOT_MAX_TIME=<minutes>` for `npm test` and Playwright, replaces it; two sessions sharing one queued job get the
 longer ask. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached job
 runs its command under a detached supervisor that leads the group (`pgid` = supervisor pid) with stdio and the exit

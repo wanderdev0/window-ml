@@ -622,6 +622,135 @@ test("typing a path does not expand the tree: completions are read from a listin
     assert.equal(root.querySelector('li[data-path="attached"]').getAttribute("aria-expanded"), "false");
 });
 
+// --- a typed path names a folder as its row does: the stored name of one whose shown name is masked ---
+
+const MASKED = () => [dir("agent", [dir("h1", [dir("h2", [file("x.txt")], { realName: "deep notes" }), file("y.txt")], { realName: "my notes" }), dir("plain", [])]), dir("attached", [])];
+
+test("a masked folder's completion opens it, and the folders inside it complete too", async () => {
+    for (const pageSize of [undefined, 1]) {
+        await setup(MASKED(), pageSize);
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn("List"));
+        await editPath();
+        await typeInto("agent/my");
+        await until(() => opts().length);
+        assert.deepEqual(opts(), ["my notes"]);
+        await press("Tab");
+        assert.equal(pbInput().value, "agent/my notes/");
+        await until(() => opts().includes("deep notes"));
+        await press("Tab");
+        assert.equal(pbInput().value, "agent/my notes/deep notes/");
+        await press("Enter");
+        await until(() => !pbInput());
+        assert.equal(alertText(), null, `pages of ${pageSize ?? "any size"}`);
+        assert.deepEqual(crumbs(), ["Files", "agent", "h1", "h2"]);
+        await until(() => lnames().length);
+        assert.deepEqual(lnames(), ["x.txt"]);
+        // A crumb is the shown path, and still goes there.
+        await click(root.querySelectorAll(".fp-crumb")[2]);
+        await until(() => crumbs().length === 3);
+        assert.equal(lnames()[0], "deep notes");
+    }
+});
+
+test("the page a typed name is found on is the one with the row that shows it, not an earlier row's masked name", async () => {
+    await setup([dir("agent", [dir("b", [file("shown-b.txt")], { realName: "c" }), dir("z", [file("stored-b.txt")], { realName: "b" })])], 1);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    await editPath();
+    await typeInto("agent/b");
+    await press("Enter");
+    await until(() => !pbInput() || alertText());
+    assert.deepEqual([alertText(), crumbs()], [null, ["Files", "agent", "z"]]);
+});
+
+test("a typed name is a row's stored name before it is another's shown one, and two rows of one name open neither", async () => {
+    await setup([dir("agent", [dir("b", [file("shown-b.txt")], { realName: "c" }), dir("a", [file("stored-b.txt")], { realName: "b" }), dir("t1", [], { realName: "same" }), dir("t2", [], { realName: "same" }), dir("twin", [], { realName: "one" }), dir("twin", [], { realName: "two" })])]);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    await click(modeBtn("List"));
+    const goTo = async (p) => { await editPath(); await typeInto(p); await press("Enter"); await until(() => !pbInput() || alertText()); const said = alertText(); if (pbInput()) await press("Escape"); return said; };
+    assert.equal(await goTo("agent/b"), null);
+    await until(() => lnames().length);
+    assert.deepEqual([crumbs(), lnames()], [["Files", "agent", "a"], ["stored-b.txt"]]);
+    assert.equal(await goTo("agent/t1"), null, "a shown name no row stores still opens");
+    assert.deepEqual(crumbs(), ["Files", "agent", "t1"]);
+    await editPath();
+    assert.equal(pbInput().value, "agent/same", "the field says its stored name, which another row has too");
+    await press("Enter");
+    await until(() => !pbInput() || alertText());
+    assert.deepEqual([alertText(), crumbs()], [null, ["Files", "agent", "t1"]], "Enter with nothing typed stays all the same");
+    assert.equal(await goTo("agent"), null);
+    assert.equal(await goTo("agent/same"), "Two entries are named “same”, so it cannot be opened");
+    assert.equal(await goTo("agent/one"), "Two entries are named “one”, so it cannot be opened");
+    assert.deepEqual(crumbs(), ["Files", "agent"], "and goes nowhere");
+});
+
+// Two folders of `agent/`: the one shown to the model as `b` is `c` to the person, and `b` to the person is `z`.
+const CROSSED = () => [dir("agent", [dir("b", [dir("in", [file("deep.txt")]), file("of-c.txt")], { realName: "c" }), dir("z", [file("of-b.txt")], { realName: "b" })])];
+
+test("the field opens on the names the rows show, and Enter with nothing typed stays in the folder", async () => {
+    for (const mode of ["List", "Tree"]) {
+        await setup(CROSSED());
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn(mode));
+        await editPath();
+        await typeInto("agent/c");
+        await press("Enter");
+        await until(() => !pbInput());
+        assert.deepEqual(crumbs(), ["Files", "agent", "b"], mode);
+        for (const open of [editPath, async () => { await click(root.querySelector(".fp-path")); await flush(8); }]) {
+            await open();
+            assert.equal(pbInput().value, "agent/c", mode);
+            await press("Enter");
+            await until(() => !pbInput());
+            assert.deepEqual(crumbs(), ["Files", "agent", "b"], `${mode}: Enter stays`);
+        }
+        await editPath();
+        await typeInto(`${pbInput().value}/i`);
+        await until(() => opts().length);
+        assert.deepEqual(opts(), ["in"], `${mode}: what is appended completes in this folder`);
+        await press("Escape");
+    }
+});
+
+test("a shown path is paged for by shown names: an earlier row with that stored name does not end the search", async () => {
+    await setup([dir("agent", [dir("a", [], { realName: "b" }), dir("b", [file("of-c.txt")], { realName: "c" })])], 1);
+    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const tree = new FilesTree(store, KEY);
+    assert.deepEqual(await tree.reveal("agent/b"), { ok: true, path: "agent/b" });
+    assert.deepEqual(tree.dirs.value.get("agent/b").entries.map((e) => e.name), ["of-c.txt"]);
+});
+
+test("a crumb and Back go to the folder they show, not to another whose stored name is that", async () => {
+    for (const pageSize of [undefined, 1]) {
+        await setup(CROSSED(), pageSize);
+        loadFilesOpen(prefs());
+        await mountPanel();
+        await click(modeBtn("List"));
+        const at = `pages of ${pageSize ?? "any size"}`;
+        const openNamed = async (name) => { await until(() => lnames().includes(name)); await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name)); };
+        const inB = async (how) => {
+            await until(() => crumbs().length === 3 && lnames().length);
+            assert.deepEqual([crumbs(), lnames()[0]], [["Files", "agent", "b"], "in"], `${at}: ${how}`);
+        };
+        await openNamed("agent");
+        await openNamed("c");
+        await inB("by its row");
+        await openNamed("in");
+        await until(() => crumbs().length === 4);
+        await click(root.querySelectorAll(".fp-crumb")[2]);
+        await inB("by its crumb");
+        await openNamed("in");
+        await until(() => crumbs().length === 4);
+        await click(document.querySelector('[aria-label="Back"]'));
+        await inB("by Back");
+    }
+});
+
 // --- the path bar only navigates, inside the session's files ---
 
 const REFUSED = ["..", "../x", "/etc", "/", "~", "~/x", "a\\b", "a//b", ".", "./a", "attached/..", "attached/../x", "attached/./sub", "attached//sub", "attached\\sub", "attached/a\u0001b", "attached/\u007f", "attached/ /sub", "attached/ /"];
@@ -900,6 +1029,173 @@ test("a name two entries share marks nothing and says so", async () => {
     await until(() => sayings());
     assert.equal(sayings(), GO_TO_SENTENCE.shared("twin"));
     assert.equal(marked().length, 0);
+});
+
+test("a file whose folder is gone lists the nearest folder that exists, and names the file", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup(GOTO_TREE);
+    await mountPanel();
+    filesMode.value = "list";
+    requestFileGoTo("aaaa0001", "agent/a/old/deep/x.csv");
+    await until(() => sayings());
+    await flush();
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("x.csv"));
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "a");
+    assert.equal(marked().length, 0);
+});
+
+test("a path with a file where a folder should be says which segment is a file, at any depth, and stays where it was", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    const tree = [dir("agent", [file("report.csv"), dir("a", [file("b.csv"), file("c.csv")])]), dir("attached", [file("n1.txt"), file("n2.txt")])];
+    for (const [path, seg] of [["agent/report.csv/x.txt", "report.csv"], ["agent/report.csv/y/x.txt", "report.csv"], ["agent/a/b.csv/x.txt", "b.csv"], ["agent/a/b.csv/y/z/x.txt", "b.csv"]]) {
+        for (const mode of ["tree", "list", "grid"]) {
+            await setup(tree);
+            filesMode.value = mode;
+            await mountPanel();
+            const crumb = () => root.querySelector(".fp-crumb[aria-current=location]")?.textContent;
+            const names = () => [...root.querySelectorAll(".fp-name")].map((n) => n.textContent);
+            const was = crumb(), drawn = names();
+            assert.deepEqual([...drawn].sort(), ["agent", "attached"], `${path} ${mode}: the root is what is shown`);
+            requestFileGoTo("aaaa0001", path);
+            await until(() => sayings());
+            await flush();
+            assert.equal(sayings(), `“${seg}” is a file, not a folder`, `${path} ${mode}`);
+            assert.equal(crumb(), was, `${path} ${mode}: no other folder becomes the view's`);
+            assert.equal(marked().length, 0, `${path} ${mode}`);
+            if (mode !== "tree") assert.deepEqual(names(), drawn, `${path} ${mode}: no folder's listing is drawn`);
+            // the folders before the file are read to find it; the file itself, and anything under it, never is
+            assert.deepEqual(listed().filter((p) => p.includes(".csv")), [], `${path} ${mode}`);
+        }
+    }
+    // control: the same shape with a real folder and a missing file goes to that folder, with the missing-file note
+    await setup(tree);
+    filesMode.value = "list";
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a/gone/x.txt");
+    await until(() => sayings());
+    await flush();
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("x.txt"));
+    assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "a");
+    assert.ok(lnames().includes("c.csv"), "the nearest folder is listed");
+});
+
+test("a file past its folder's first page is marked, and a name on no page says so once every page is read", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", ["a", "b", "c", "d", "e"].map((n) => file(`${n}.txt`)))], 2);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/e.txt");
+    await until(() => marked().length > 0);
+    assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "e.txt");
+    assert.equal(sayings(), undefined);
+    requestFileGoTo("aaaa0001", "agent/z.txt");
+    await until(() => sayings());
+    assert.equal(sayings(), GO_TO_SENTENCE.missing("z.txt"));
+    assert.equal(marked().length, 0);
+});
+
+test("a page that fails while the file is looked for shows the failure, never that the file is not listed", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", ["a", "b", "c"].map((n) => file(`${n}.txt`)))], 2);
+    const list = store.listFiles.bind(store);
+    store.listFiles = (k, p, cursor, m) => p === "agent" && cursor ? Promise.resolve({ ok: false, error: { code: "internal", message: "the page failed" } }) : list(k, p, cursor, m);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/c.txt");
+    await until(() => sayings());
+    assert.match(sayings(), /the page failed/);
+    assert.equal(marked().length, 0);
+});
+
+test("a late answer to an earlier request moves, marks and says nothing over the later one's", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    for (const first of ["agent/slow/x.txt", "agent/slow/gone.txt", "agent/slow/no/deep/y.txt"]) {
+        await setup([dir("agent", [dir("slow", [file("x.txt"), file("w.txt")]), file("top.txt")])]);
+        let release; const gate = new Promise((r) => { release = r; });
+        const list = store.listFiles.bind(store);
+        store.listFiles = async (k, p, cursor, m) => { if (p === "agent/slow") await gate; return list(k, p, cursor, m); };
+        filesMode.value = "list";
+        await mountPanel();
+        requestFileGoTo("aaaa0001", first);
+        await flush();
+        requestFileGoTo("aaaa0001", "agent/top.txt");
+        await until(() => marked().length > 0);
+        release();
+        await flush(20); await frame();
+        assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "top.txt", first);
+        assert.equal(sayings(), undefined, first);
+        assert.equal(root.querySelector(".fp-crumb[aria-current=location]")?.textContent, "agent", first);
+    }
+});
+
+test("a request replaced by a later one opens no further folder and reads no further page", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"].map((n) => file(`${n}.txt`));
+    for (const [first, held, never] of [
+        ["agent/one/two/three/x.txt", (p) => p === "agent/one", (p) => p.startsWith("agent/one/")],
+        ["agent/many/h.txt", (p, cursor) => p === "agent/many" && cursor, (p) => p === "agent/many"],
+    ]) {
+        await setup([dir("agent", [dir("one", [dir("two", [dir("three", [file("x.txt")])])]), dir("many", names)]), dir("attached", [file("top.txt")])], 2);
+        const calls = []; let release, reached; const gate = new Promise((r) => { release = r; }), at = new Promise((r) => { reached = r; });
+        const list = store.listFiles.bind(store);
+        store.listFiles = async (k, p, cursor, m) => { calls.push(p); if (held(p, cursor)) { reached(); await gate; } return list(k, p, cursor, m); };
+        await mountPanel();
+        requestFileGoTo("aaaa0001", first);
+        await at;
+        requestFileGoTo("aaaa0001", "attached/top.txt");
+        await until(() => marked().length > 0);
+        const before = calls.length;
+        release();
+        await flush(20); await frame();
+        assert.deepEqual(calls.slice(before).filter((p) => never(p)), [], first);
+        assert.equal(calls.length, before, `${first}: nothing at all is listed for it`);
+        assert.equal(marked()[0]?.querySelector(".fp-name").textContent, "top.txt", first);
+        assert.equal(sayings(), undefined, `${first}: and no note is shown for it`);
+    }
+});
+
+test("a panel that unmounts while a request's folder is being listed opens no preview", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    const { filePreviewOpen } = await import("../src/chat/file-preview.tsx");
+    const rt = { ...runtime, capabilities: { ...runtime.capabilities, filePreview: true } };
+    let early = 0, opened = false;
+    try {
+        // The listing's answer takes some microtasks to reach the request: the panel leaves after 0 of them, then 1, and so on,
+        // up to the first count at which the preview is already open when it leaves.
+        for (let ticks = 0; ticks < 60 && !opened; ticks++) {
+            filePreviewOpen.value = null;
+            await setup([dir("agent", [file("a.txt")])], undefined, rt);
+            let release, reached; const gate = new Promise((r) => { release = r; }), at = new Promise((r) => { reached = r; });
+            const list = store.listFiles.bind(store);
+            store.listFiles = async (k, p, cursor, m) => { const r = await list(k, p, cursor, m); if (p === "agent") { reached(); await gate; } return r; };
+            await mountPanel();
+            requestFileGoTo("aaaa0001", "agent/a.txt");
+            await at;
+            release();
+            for (let i = 0; i < ticks; i++) await null;
+            opened = filePreviewOpen.value !== null;
+            render(null, root);
+            if (opened) break;
+            early++;
+            await flush(10);
+            assert.equal(filePreviewOpen.value, null, `the panel left ${ticks} microtasks after the listing came`);
+        }
+        assert.ok(opened, "control: a panel that stays until the request is answered opens the preview");
+        assert.ok(early > 1, "and it left before that at more than one point");
+    } finally { filePreviewOpen.value = null; }
+});
+
+test("a second request for a file whose folder failed to list asks for the folder again", async () => {
+    const { requestFileGoTo } = await goToSignal();
+    await setup([dir("agent", [file("a.txt")])]);
+    const list = store.listFiles.bind(store); let broken = true;
+    store.listFiles = (k, p, cursor, m) => p === "agent" && broken ? Promise.resolve({ ok: false, error: { code: "internal", message: "not now" } }) : list(k, p, cursor, m);
+    await mountPanel();
+    requestFileGoTo("aaaa0001", "agent/a.txt");
+    await until(() => sayings());
+    assert.match(sayings(), /not now/);
+    broken = false;
+    requestFileGoTo("aaaa0001", "agent/a.txt");
+    await until(() => marked().length > 0);
+    assert.equal(sayings(), undefined);
 });
 
 test("a folder that cannot be opened shows go's own message and marks nothing", async () => {

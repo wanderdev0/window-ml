@@ -284,6 +284,35 @@ one. Here widening is never a button on a call:
 - **Fewer cards is the job of the tiers**, not of the card: the consumer's own description of a call, its sandbox and
   the person's policies decide most calls before a card exists.
 
+## A setting offered on a card, at the moment it is needed (2026-12-24)
+
+Anything a person would otherwise have to find in Settings may be offered on a card at the moment a run needs it, so
+nobody is sent to dig a page out in the middle of a task (Shane, 2026-12-24). **The person's click on that card is the
+only thing that writes the setting.** The cases so far: a run policy the model proposes ("Scopes, and who sets them"
+above), the remembered per-host approval for photos in a compiled view (approved 2026-12-23), and keeping a typed
+secret in the store ([SECRET_HANDLES.md](SECRET_HANDLES.md), ruling 33; proposed, not built).
+
+This does not reopen the section above. A call's approval card keeps its two answers; a setting is offered on a card
+of its own, which states one rule or one value and is answered on its own.
+
+- **The card's sentences are ours**, built from facts the worker checked. Words from a model or a page appear on it
+  only as quoted text, never as the card's own account of what it writes.
+- **One thing per card.** Keeping a secret gives no permission to use it; approving a photo host gives no site access;
+  a card never bundles a second setting with the one it names. Declining writes nothing.
+- **The card states its lifetime**, this run or until removed, and says so when the answer is written to disk.
+- **Settings lists everything a card wrote and can remove it.** A card is a second way in, never the only place a
+  setting can be seen.
+
+Three things are never offered on a card:
+
+- **The server address and the API key.** They are accepted only from the popup (AGENTS.md, "Security invariants").
+- **Switching site access on for an origin.** That is the person's own action, never a proposal from a run on that
+  page.
+- **Anything in a privacy-covered session.** Nothing is offered there and nothing is written
+  ([PRIVACY_MODE.md](PRIVACY_MODE.md)).
+
+Each new case is a new surface: it gets a red-team pass, with a row that the setting is written only by the click.
+
 ## A policy kept in a file (proposed, not built)
 
 (Shane and the sh-policy session, 2026-10-23.) Every policy above lives in the person's store. A policy can also live in

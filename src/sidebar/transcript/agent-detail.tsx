@@ -786,7 +786,7 @@ export function RawArgs({ args, schema }: { args: unknown; schema?: JsonSchemaNo
     try { json = pretty(args ?? {}); } catch { ok = false; }   // circular / non-serialisable → use the fallback
     const tree = ok && !!args && typeof args === "object";
     return <div class="jt-args">
-        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen visible /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
+        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
     </div>;
 }
 

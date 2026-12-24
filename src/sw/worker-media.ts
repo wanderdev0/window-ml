@@ -123,7 +123,7 @@ export async function workerMint(runId: string, tabId: number, q: { pt: { x: num
 export function pyMediaFor(runId: string, tab: number | (() => number)): WorkerPyMedia {
     const at = typeof tab === "number" ? () => tab : tab;
     return {
-        image: (image, margin) => workerPythonImage(runId, at(), image, margin), mint: (q, doc) => workerMint(runId, at(), q, doc),
-        table: (src, raw) => workerPageTable(runId, at(), src, raw), document: (url) => workerPageDocument(runId, at(), url),
+        image: (image, margin, stopped) => workerPythonImage(runId, at(), image, margin, { stopped }), mint: (q, doc, stopped) => workerMint(runId, at(), q, doc, { stopped }),
+        table: (src, raw, stopped) => workerPageTable(runId, at(), src, raw, stopped), document: (url, stopped) => workerPageDocument(runId, at(), url, stopped),
     };
 }

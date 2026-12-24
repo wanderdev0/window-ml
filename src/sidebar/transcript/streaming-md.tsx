@@ -13,6 +13,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { markdown } from "../format";
 import { linkTipFor } from "../links";
 import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
+import { fileOpt } from "./file-links";
 import { cssDurationMs } from "../use-close";
 import { closeStreaming } from "./stream-close";
 import { splitAnswer } from "../../pointers/answer-tokens";
@@ -124,7 +125,7 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     // state: ui (which word of THIS bubble appeared when; dies with the bubble, and a redraw then shows it at once)
     const starts = useRef<number[]>([]);
     const { md, restore } = setAsideTokens(live ? closeStreaming(content) : content);
-    const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg) }));
+    const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }));
     useLayoutEffect(() => {
         const el = ref.current;
         if (!el) return;

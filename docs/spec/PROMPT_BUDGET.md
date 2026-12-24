@@ -365,6 +365,18 @@ four characters each. No run of two spaces (`tests/token-pipe.test.mjs`).
 
 - No bench run gated it (the bench is paused). The links-prompt bench is the model to copy for measuring it.
 
+## A link to a file of the session: `FILE_LINKS_CLAUSE` (2026-12-23)
+
+The model may link a file of its session as `[label](/files/agent/<name>)` (LINKS.md, "Slice 4a"). One sentence, its own
+constant after `MSG_LINKS_CLAUSE`, on unless a bench build defines `__ML_FILE_LINKS_SENTENCE__` as `"off"`. Not measured
+on a backend: the figure is characters and an estimate of tokens at four characters each.
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| `FILE_LINKS_CLAUSE` | every call of a run with the default prompt and `python_exec`, or `exec` when attended; not a page-hosted run, a site's own `system` or a chat | 97 | 24 |
+
+- No bench run gated it (the bench is paused).
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered

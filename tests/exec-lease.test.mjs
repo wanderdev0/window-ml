@@ -399,6 +399,21 @@ test("an error that arrives while the cancel runs is the terminate's: the verdic
     assert.match(runInboxes.get(runId).queue[0].text, /cancelled after \d+ s: It was stopped/);
 });
 
+test("a task that ends before the debugger attaches for its hold: it is not attached", T, async () => {
+    const attached = [], attach = chrome.debugger.attach;
+    chrome.debugger.attach = async (t) => { attached.push(t.tabId); };
+    try {
+        const kept = X.armExecTask(9101);
+        assert.equal(await kept.armed, true, "control: a task still running has its tab armed");
+        assert.deepEqual(attached, [9101]);
+        kept.disarm();
+        const ended = X.armExecTask(9102);
+        ended.disarm();
+        assert.equal(await ended.armed, false);
+        assert.deepEqual(attached, [9101]);
+    } finally { chrome.debugger.attach = attach; }
+});
+
 // --- the turn's end and a page change ---
 
 test("the turn's end cancels a running exec task and parks what the cancel did for the next turn; it starts no turn", T, async () => {
