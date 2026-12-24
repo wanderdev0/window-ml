@@ -330,7 +330,7 @@ function prefixAtom(f: Ref, prefixes: string[]): PolicyTree {
     if (f.r !== "field") return no("a prefix test of something that is not a fact");
     const t = base(f.type).t;
     // An argv element (`c.argv[i]`, or the element of argv.some/every) is opaque text: a character prefix.
-    if (t === "argv") return no("the call .startsWith(…) or .test(…) on argv, which is a list");
+    if (t === "argv") return no(`the call .startsWith(…) or .test(…) on ${f.path.join(".")}, which is a list`);
     if (f.argvIndex !== undefined || t === "word") return { op: "startsWith", field: f.path, values: prefixes };
     const segment = (p: string): string => {
         // A prefix that ends at a segment boundary is `under` the part before it; any other is a character prefix.
