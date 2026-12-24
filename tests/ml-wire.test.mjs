@@ -293,6 +293,14 @@ test("a member's pointer, its WireError code and its throw each become their own
     assert.deepEqual(await serveWireCall(req("t"), ctxOf(members)), { seq: 7, error: { code: "Failed", message: "ml.t: boom" } });
 });
 
+test("a member's error that already begins with its call is not named twice; one that names another member is", async () => {
+    const said = async (text) => (await serveWireCall(req("table"), ctxOf({ table: { run: () => { throw new Error(text); } } }))).error.message;
+    assert.equal(await said('ml.table: "#t" was not read whole'), 'ml.table: "#t" was not read whole');
+    assert.equal(await said('ml.table("#t"): merged cells'), 'ml.table("#t"): merged cells');
+    assert.equal(await said("ml.tables: other"), "ml.table: ml.tables: other");
+    assert.equal(await said("boom"), "ml.table: boom");
+});
+
 test("a malformed request is a BadRequest, and an error's text goes through the scrubber", async () => {
     for (const bad of [null, {}, req("x", "notarray"), req(5), req("x", [], { seq: -1 }), req("x", [], { seq: 1.5 })]) {
         assert.equal((await serveWireCall(bad, ctxOf({ x: { run: () => 1 } }))).error?.code, "BadRequest", JSON.stringify(bad));
