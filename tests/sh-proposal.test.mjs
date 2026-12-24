@@ -136,10 +136,14 @@ function wkWorker({ host = fakeNativeHost(), local = {}, fixedRun = false, files
         const real = bg.context.crypto;
         bg.context.crypto = { getRandomValues: (b) => { if (b.length === 16) { b.fill(0x5a); return b; } return real.getRandomValues(b); }, randomUUID: () => real.randomUUID(), subtle: real.subtle };
     }
-    const run = async (list) => {
+    /** One turn of the model's steps: a new run, or with `resumed` (a hash) the person's next message to that session. */
+    const run = async (list, resumed) => {
         steps = list; n = 0; bodies = []; cards = []; asks = []; events = []; ran = [];
-        const started = await wkWithin(bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80, ...(files ? { files } : {}) }));
+        const started = resumed
+            ? { hash: resumed, turn: await wkWithin(bg.context.__mlUserRunActionForTest(resumed, "send", { text: "go on", surface: "hud" })) }
+            : await wkWithin(bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80, ...(files ? { files } : {}) }));
         assert.notEqual(started, "timed out", "the run starts");
+        if (resumed) assert.equal(started.turn, "turn", "the message starts a turn of the session");
         assert.ok(await wkUntil(() => n > list.length, 20000), `the model was called past its last step (${n - 1} of ${list.length} calls made)`);
         await wkSleep(50);
         const results = (bodies.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
@@ -1286,6 +1290,18 @@ test("no policy can read whether the program has a manifest: a hand-written rule
     const allow = judged("allow"), deny = judged("deny");
     assert.deepEqual([allow.decision, allow.broken.map((b) => b.policy.label)], [undefined, ["Reads it"]]);
     assert.deepEqual([deny.decision, P.askWhyOf(deny)?.cause, P.askWhyOf(deny)?.policy], ["ask", P.BROKEN_POLICY_CAUSE, "Reads it"]);
+});
+
+test("an accepted rule answers in the session's next turn too, and once the person removes it the same call asks", WK_T, async () => {
+    const w = wkGit(), STATUS = wkExec(wkSh("git", "status"));
+    const first = await w.run([GIT_ALLOW, STATUS]);
+    assert.equal(first.asks.length, 0, "control: the accepted rule answers in the turn it was accepted in");
+    const second = await w.run([STATUS], first.hash);
+    assert.deepEqual([second.asks.length, wkRan(w.host).length], [0, 2], "after the resume the call runs with no ask");
+    const [rule] = (await w.stored())[first.hash];
+    assert.equal((await w.bg.send({ type: "POLICIES", payload: { op: "remove", id: rule.id } }, WK_EXT)).error, undefined);
+    const third = await w.run([STATUS], first.hash);
+    assert.deepEqual([third.asks.length, wkRan(w.host).length], [1, 2], "with the rule removed the call asks, and denied it does not run");
 });
 
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {

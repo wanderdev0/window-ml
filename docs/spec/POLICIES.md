@@ -627,7 +627,8 @@ always the same rows in the same order; what else it covers; how many of the run
 a call); the model's name for the rule; the predicate as code; and the sentence. Four rules hold for how it is drawn:
 
 - A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
-  one, and a folder named by its path does not say that it is outside the workspace, so that warning keeps its line.
+  one, the row is visible without a click, and a folder named by its path does not say that it is outside the workspace,
+  so that warning keeps its line.
 - Nothing a person needs to decide is only behind a closed disclosure. The sentence is closed only when the rows say every
   condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
 - An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
@@ -635,15 +636,18 @@ a call); the model's name for the rule; the predicate as code; and the sentence.
 - The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
   and a client that does not know the fields show.
 
-The question under it is "Accept this policy?", for every kind of proposed rule, and its answers are Deny and Accept.
+The question under it is "Accept this policy?", for every kind of proposed rule, and its answers are Deny and Accept. The
+card says how long an accepted rule lasts: it stays with the session, a resume included, until the person removes it or
+the session is archived.
 
-The model's `when` text is not on the card; the step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
-from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
-admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
-of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
-use: this never drops an effect of an admitted call. A rule that pins options before its subcommand may list flags no
-admitted call can carry; it never lists fewer. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
-stop fewer calls than the lines read, and the sentence and the predicate are exact.
+The model's `when` text is not on the card; the step's raw view shows it, under a line saying it is what the model sent
+and not the rule put to the person. Everything that came from the rule is drawn as plain text, and no warning is dropped
+for length. The breadth may overstate what the rule admits and never understates it. Where every value the rule admits as
+the first word a program or subcommand reads is one of its own subcommands, the lines leave out that level's own options
+and its other subcommands, which no admitted call can use: this never drops an effect of an admitted call. A rule that
+pins options before its subcommand may list flags no admitted call can carry; it never lists fewer. For an `allow` that
+errs toward caution; for a `deny` or an `ask` it means the rule may stop fewer calls than the lines read, and the sentence
+and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
 over this run's own calls and over PROBE URLs on hosts the run never used, and the card leads with both counts. The red

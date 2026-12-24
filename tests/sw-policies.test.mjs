@@ -146,6 +146,16 @@ test("an ARCHIVED session loses its run policies and the loss is recorded with t
     assert.equal(P.archivedPolicyLoss("h-nothing"), undefined, "a session that had none lost none");
 });
 
+test("the session store's own eviction takes the run policies when it archived or deleted the session, and leaves them when the move failed", async () => {
+    const { sessionStore } = await import("../src/sw/sw-sessions.ts");
+    for (const [hash, outcome, left] of [["h-ev-arch", "archived", 0], ["h-ev-del", "deleted", 0], ["h-ev-kept", "kept", 1]]) {
+        P.addRunPolicy(hash, { consumer: "sh", effect: "allow", source: '(c) => c.argv[0] === "git"', label: "Run git", origin: "proposed" });
+        assert.equal(P.runPolicies(hash).length, 1, "control: the session holds the rule");
+        sessionStore.opts.onEvicted({ hash, reason: "retention", outcome, bytes: 1, idleMs: 1 });
+        assert.equal(P.runPolicies(hash).length, left, outcome);
+    }
+});
+
 test("an edit changes a policy in place, keeps its id and scope, and refuses an effect that is not allow or deny", () => {
     const g = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: "(c) => false", label: "g" });
     const e = P.editPolicy(g.id, { source: '(c) => c.host === "edit.example"', effect: "maybe", label: "edited" });
