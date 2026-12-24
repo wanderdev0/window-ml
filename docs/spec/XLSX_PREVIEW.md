@@ -4,8 +4,7 @@
 ([FILE_ATTACHMENTS.md](FILE_ATTACHMENTS.md), "The preview, as built" and "The overlay"); every rule there holds unless
 this file says otherwise.
 
-A rule marked **(proposed)** is this spec's choice, not yet ruled. **(unchecked)** is to be confirmed before the build
-relies on it.
+A rule marked **(proposed)** is this spec's choice, not yet ruled.
 
 ## What it is for
 
@@ -125,6 +124,7 @@ A figure a person reads is true or absent.
 | Text (shared, inline, or a formula's text result) | the text; a rich text's runs joined, its phonetic guide left out |
 | A number | the digits as stored: 15% is `0.15`, a currency has no symbol |
 | A number whose style is a date | `2026-12-24`, with the time when it has one |
+| A date stored as ISO 8601 text (`t="d"`) | that text, as stored; the style is not consulted |
 | A boolean, an error | `TRUE`, `#N/A` |
 | A formula with a stored result | the result |
 | A formula with NO stored result | the words "not calculated", muted, with a tip |
@@ -134,9 +134,11 @@ A figure a person reads is true or absent.
   format with a `y` or `d` outside quotes, brackets and escapes. The workbook's 1904 flag is honoured. A count below
   61 in the 1900 system (where Excel has a day that did not exist), a negative one, and every time-only or elapsed
   format are drawn as the stored number.
-- **"Not calculated".** Libraries that write workbooks, openpyxl among them **(unchecked)**, store a formula with no
-  result until a spreadsheet program opens the file, so files an agent made will often have these. An empty cell there
-  would be false.
+- **"Not calculated".** A formula has no stored result when its `<v>` is absent, or is empty in a cell not typed as text.
+  An empty `<v>` in a cell typed `t="str"` is a result: the empty text. openpyxl 3.1.5 writes every formula with an
+  empty, untyped `<v>` and never a result (read in its source, `openpyxl/cell/_writer.py`; no saved file inspected). So
+  a workbook Excel had calculated, loaded with its formulas and saved by openpyxl, loses all its results, and the words
+  will also show on files a person made and an agent edited. A blank cell or a 0 there would be false.
 - **Merged cells** show their value in the first cell, the rest empty. **Hidden rows and columns are drawn**, and
   hidden sheets are listed and marked: this is the person's own file, and leaving them out silently would be false.
 
@@ -174,7 +176,7 @@ Written by a red-team session and not by the builder, before the build lands:
 1. The zip half of `pkg-archive.ts` moved to a shared module. No behaviour change.
 2. The reader, its worker, the command's two fields and the overlay's table, for a file in `/files/`. One change: any
    part alone would be code only tests reach. Before it merges, 20,000 rows by 10 columns is measured against the 10 s
-   bound.
+   bound twice: with shared strings, as Excel writes text, and with inline strings, as openpyxl does.
 3. The same for a file in a folder on disk, whose bytes come through the host (`src/session/files-mounts.ts`). Until
    then it keeps "Not a text file".
 
