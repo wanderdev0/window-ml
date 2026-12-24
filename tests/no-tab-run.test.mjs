@@ -23,7 +23,7 @@ async function until(done, cap = 4000) { for (let i = 0; i < cap && !done(); i++
 const exec = { name: "exec", args: { js: "document.body.remove()" } };
 /** A page tool for a run with no tab: answered with how the run gets a page (no-tab.ts `noPageText`). */
 const click = { name: "click", args: { selector: "#go" } };
-const hudOn = (tabId) => ({ tab: { id: tabId, url: OTHER_URL }, url: HUD_URL, frameId: 1 });
+const hudOn = (tabId) => { const url = tabId === 7 ? SITE_URL : OTHER_URL; return { tab: { id: tabId, url }, url: HUD_URL, frameId: 1 }; };
 const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 });
 
 /**

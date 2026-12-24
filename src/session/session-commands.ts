@@ -45,6 +45,9 @@ const personOf = (from: CommandFrom | undefined): boolean => from?.via === "this
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
 export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
 
+/** What the person is told when the tab shows another site than the one they asked for the session on. Names no site. */
+export const OTHER_SITE = "The tab went to another site before the session arrived, so the session was not moved. Bring it here again if you want it on this site.";
+
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
 
@@ -189,9 +192,9 @@ export interface CommandDeps {
     history(hash: string): Promise<SessionHistory | null>;
     /**
      * Hand a saved run back to a page: put it where a resume looks for it, and have the page rebuild its toolset.
-     * `"adopted"` when that page now holds it.
+     * `"adopted"` when that page now holds it; `"other-site"` when the tab is no longer on `site`, and nothing was kept.
      */
-    adoptSession(tabId: number, hash: string, history: SessionHistory): Promise<PageOutcome | "adopted">;
+    adoptSession(tabId: number, hash: string, history: SessionHistory, site?: string): Promise<PageOutcome | "adopted" | "other-site">;
     /** The labels of the run policies a session carries across a resume (sw-policies.ts), for the note's `kept`. */
     runPolicyLabels?(hash: string): string[];
     /** The run policies a session LOST when it was archived, and when (sw-policies.ts), for the note's `dropped`. */
@@ -645,7 +648,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
          * It does not take a turn. Resuming makes the session live on that page; the person's next `session.send`
          * is the turn, which is also why a resume of something already running is a conflict rather than a no-op.
          */
-        "session.resume": async (c) => {
+        "session.resume": async (c, from) => {
             // An archived session resumes like any other: brought back into the live store first, since everything
             // after this (its history, its page, its events) is read from there.
             if (c.session && typeof c.session.hash === "string" && !deps.index.get(c.session.hash) && deps.unarchive) {
@@ -704,8 +707,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const t = await resolveTarget(c.target as { kind?: unknown; tabId?: unknown; url?: unknown } | undefined);
             if (t.error) return t.error;
 
-            let outcome: PageOutcome | "adopted";
-            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed); }
+            // The site the person asked for it on: the asking surface's own tab, else the chosen tab as it is now. A tab this
+            // command opened was chosen by its address, which may redirect, so nothing is compared for it.
+            const site = from.site ?? ((c.target as { kind?: unknown } | undefined)?.kind === "tab" ? new URL(t.url).origin : undefined);
+            let outcome: PageOutcome | "adopted" | "other-site";
+            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site); }
             catch (e) {
                 // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
                 // is the reason, as for a covered tab, never "not reachable".
@@ -713,6 +719,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 return fail("unavailable", "that page is not reachable; the extension may not run there");
             }
             if (outcome !== "adopted") {
+                if (outcome === "other-site") return fail("conflict", OTHER_SITE);
                 if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
                 return fail("failed", "that page did not take the session");

@@ -647,7 +647,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const toTabId = sender.tab?.id;
         if (!isExtensionSender(sender) || toTabId == null || typeof runId !== "string") { sendResponse({ error: "Refused: a session is moved only from the extension's own surface in the tab it moves to." }); return; }
         // A run with a turn running is not moved yet: the answer says it moves when its current step ends (move-run.ts).
-        void bringHere(runId, toTabId).then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        // The site the person asked for it on is the sender's, fixed now: the tab may go elsewhere before the move is made.
+        void bringHere(runId, toTabId, originOf(sender.tab?.url) ?? "").then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;
     }
     // "Detach from this tab" from the HUD (TABLESS_RUN.md, "As built, part 5"): the run on the card's OWN tab goes on with no

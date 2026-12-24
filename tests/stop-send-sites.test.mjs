@@ -71,7 +71,7 @@ const UNHELD = {
     "src/background.ts captureOwnTab": [1, "a page's own capture request: it names no run, so no turn's Stop is read, also when a page-built run's look or an approved script makes it; the origin and privacy gates apply"],
     "src/sw/sw-sessions.ts captureOwnTab": [1, "the person's own look at the tab"],
     "src/sw/adopt-run.ts delegateSend": [1, "an adopt: the run is placed, no call is made"],
-    "src/sw/move-run.ts delegateSend": [2, "a turn's finish on the page it leaves"],
+    "src/sw/move-run.ts delegateSend": [3, "a turn's finish on the page it leaves, or on one the run does not stay on"],
     "src/sw/sw-run-host.ts delegateSend": [1, "a turn's finish"],
 };
 

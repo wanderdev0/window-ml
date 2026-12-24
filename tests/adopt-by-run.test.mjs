@@ -748,3 +748,103 @@ test("H: covered after the navigate queued its move, the tab LANDED on a page a 
     assert.ok(!log.some((e) => e.kind === "moved"), `no move was recorded: ${JSON.stringify(log.map((e) => e.kind))}`);
     assert.ok(log.some((e) => e.kind === "move-dropped" && e.reason === "no-adopt"), "the drop is logged");
 });
+
+// --- S: a session goes only to the site its person asked for it on ---
+// The site is the sender's tab URL, read by the worker as the message arrives. Whichever path a move takes, one whose tab
+// shows another site by then writes nothing of the run: no grant, no stored page, no tab. A grant is read by what the run's
+// next turn does: a navigate to an origin it holds needs no card.
+
+const THIRD = "https://third.example/x", MOVE_OTHER_SITE = "The tab went to another site before the session arrived, so the session was not moved. Bring it here again if you want it on this site.";
+const bring8 = (w, run) => w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(8, OTHER_DOC));
+/** Tab 8 loads a page of another site. */
+const goThird = (w, tabs) => { tabs.find((t) => t.id === 8).url = THIRD; w.bg.commit(8, { documentId: "doc-8c", url: THIRD }); };
+const dropsOf = async (w, run) => (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === run && e.kind === "move-dropped").map((e) => [e.reason, e.detail?.to]);
+/** The navigate cards the run's next turn draws when the model asks to go to `url`: read once the card is up or the page is
+ *  told to go there, and the turn is stopped then (no page of the fake browser loads). */
+async function cardsFor(w, run, url, from = hudOn(7, VAULT)) {
+    w.reset();
+    const cards = () => w.since().filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.awaitingApproval && m.event.tool === "navigate").length;
+    const sent = () => w.pageCallsTo(from.tab.id).some(([, m]) => m.payload.name === "navigate" && m.payload.args?.url === url);
+    w.script.push(nav(url));
+    void w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, from);
+    assert.ok(await until(() => cards() || sent()), "the navigate is asked about or made");
+    const n = cards();
+    void w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "cancel", surface: "hud" } }, from);
+    await flush(10);
+    return n;
+}
+/** The run's row, as the chat page lists it. */
+async function rowOf(w, hash) {
+    const port = w.bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(hash))));
+    return JSON.stringify(port.messages.filter((m) => m.type === "index").at(-1));
+}
+
+for (const away of [false, true]) {
+    test(`S: a settled session brought to a tab ${away ? "that shows another site by then is refused and stays as it was" : "still on that site moves there (control)"}`, T, async () => {
+        const tabs = SITE_TABS(), w = world({ tabs }), run = await w.settled();
+        // Stands for a message in flight as the tab navigates: the sender carries the URL it was sent from.
+        if (away) { goThird(w, tabs); await flush(); }
+        const answer = await bring8(w, run);
+        assert.deepEqual(answer, away ? { error: MOVE_OTHER_SITE } : { data: true });
+        assert.deepEqual(await dropsOf(w, run), away ? [["other-site", 8]] : []);
+        assert.ok(!(await rowOf(w, run)).includes("third.example"), "the row names the other site");
+        assert.equal(await cardsFor(w, run, away ? "https://third.example/y" : "https://other.example/y", away ? undefined : hudOn(8, OTHER_DOC)), away ? 1 : 0, "a navigate asks only where the run holds no grant");
+    });
+    test(`S: a move queued on a running turn, its tab ${away ? "gone to another site before the step ends, is dropped and the person told" : "unchanged, is made at the step's end (control)"}`, T, async () => {
+        const tabs = SITE_TABS(), { w, run, release, arm, steps } = await runningOn7({ tabs });
+        arm(); w.script.push(...steps); w.reset();
+        const turn = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+        assert.ok(await until(() => w.pageCallsTo(7).length === 1), "the turn's first page call is out on tab 7");
+        assert.ok((await bring8(w, run)).data?.queued, "queued");
+        if (away) { goThird(w, tabs); await flush(); }
+        release(); await turn;
+        assert.ok(await until(() => w.ended(run))); await flush(10);
+        const told = w.since().filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-note" && /was not moved/.test(m.event.text)).map(([t]) => t);
+        assert.deepEqual([w.sentTo(8, "ADOPT_RUN_NOW").length, w.pageCallsTo(8).length, told, await dropsOf(w, run)], away ? [0, 0, [7], [["other-site", 8]]] : [1, 1, [], []]);
+        assert.equal(await cardsFor(w, run, away ? "https://third.example/y" : "https://other.example/y", away ? undefined : hudOn(8, OTHER_DOC)), away ? 1 : 0);
+    });
+    test(`S: a saved session brought to a tab ${away ? "that shows another site by then is refused, and nothing of that site is kept for its next turn" : "still on that site is resumed there (control)"}`, T, async () => {
+        const first = await keptRun(), tabs = SITE_TABS().slice(1), next = await evicted(first, { tabs });
+        // Stands for a message in flight, as above.
+        if (away) { goThird(next, tabs); await flush(); }
+        next.reset();
+        const answer = await bring8(next, first.hash);
+        assert.deepEqual(answer, away ? { error: MOVE_OTHER_SITE } : { data: true });
+        assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, away ? 0 : 1, "the page is sent the run's tools only when the move is made");
+        assert.equal(next.state().bgRuns.includes(first.hash), !away);
+        if (away) {
+            assert.ok(!(await rowOf(next, first.hash)).includes("third.example"));
+            const res = await command(next.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 9 } });
+            assert.equal(res.ok, true, JSON.stringify(res));
+        }
+        assert.equal(await cardsFor(next, first.hash, away ? "https://third.example/y" : "https://other.example/y", away ? hudOn(9, SITE) : hudOn(8, OTHER_DOC)), away ? 1 : 0);
+    });
+}
+for (const how of ["queued", "saved"]) test(`S: a tab that leaves the site while it is taking the run's tools (${how}) keeps nothing of the run`, T, async () => {
+    const tabs = how === "queued" ? SITE_TABS() : SITE_TABS().slice(1);
+    let w, run;
+    const onAdopt = async (t) => { if (t === 8) { goThird(w, tabs); await flush(); } return { pageInfo: "" }; };
+    if (how === "saved") {
+        const first = await keptRun(); run = first.hash; w = await evicted(first, { tabs, onAdopt });
+        assert.deepEqual(await bring8(w, run), { error: MOVE_OTHER_SITE });
+        assert.equal(w.state().bgRuns.includes(run), false);
+    } else {
+        w = world({ tabs, onAdopt }); run = await w.settled();
+        w.script.push({ ...pageInfo, before: async () => { assert.ok((await bring8(w, run)).data?.queued); } }, pageInfo);
+        await w.followUp(run);
+        assert.equal(w.pageCallsTo(8).length, 0);
+    }
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 1, "control: the tab was asked to take the run");
+    assert.ok(w.sentTo(8, "RUN_TOOL_IN_PAGE").some(([, m]) => m.payload?.finish), "and told to let it go");
+    assert.deepEqual(await dropsOf(w, run), [["other-site", 8]]);
+    assert.ok(!(await rowOf(w, run)).includes("third.example"));
+});
+test("S: on a tab privacy mode covers, the HUD's list is answered and the move is refused (kept on purpose)", T, async () => {
+    const w = world({ tabs: SITE_TABS() }), run = await w.settled();
+    w.bg.setLocal({ privacyMode: tabsOnly(8) }); await flush();
+    const list = await w.bg.send({ type: "LIST_BRINGABLE" }, hudOn(8, OTHER_DOC));
+    assert.deepEqual(JSON.parse(JSON.stringify(list.data)).map((s) => s.hash), [run]);
+    assert.deepEqual(await bring8(w, run), { error: PLACEMENT_TAB });
+});

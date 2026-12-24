@@ -38,7 +38,7 @@ import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
-import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
+import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, onAskedSite, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
@@ -532,7 +532,7 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         history: async (hash) => (sessionStore ? await sessionStore.history(hash) : null),
         ...(sessionStore ? { storedEvents: readKept } : {}),
-        adoptSession: async (tabId, hash, history) => {
+        adoptSession: async (tabId, hash, history, site) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             // A run this worker holds on ANOTHER tab is MOVED there (MOVE_RUN.md), with the same checks and record as the HUD's
             // move, never hosted a second time: its memory is fresher than the saved history, so that is not read back.
@@ -540,6 +540,13 @@ export function configureSessionCommands(run: RunDeps): void {
             const held = bgRuns.get(hash);
             // A turn running is not resumed: it is moved, from a surface that says it waits for the step (`moveRun`).
             if (runControllers.has(hash) || runInboxes.has(hash)) return "busy";
+            // Asked before the page is sent anything of the run, and again below once it has answered.
+            const elsewhere = async (): Promise<boolean> => {
+                if (site === undefined || onAskedSite(site, (await tabNow(tabId))?.url)) return false;
+                noteOtherSite(hash, bgRuns.get(hash)?.tabId, tabId);
+                return true;
+            };
+            if (await elsewhere()) return "other-site";
             if (held && held.tabId !== tabId) {
                 const rebuild = held.p.rebuild;
                 if (!rebuild) return "none";
@@ -548,8 +555,8 @@ export function configureSessionCommands(run: RunDeps): void {
                 // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
                 const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
                 if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
-                const moved = await moveRun(hash, tabId);
-                if ("refused" in moved) { untrackRun(tabId, hash); return "none"; }
+                const moved = await moveRun(hash, tabId, { site });
+                if ("refused" in moved) { untrackRun(tabId, hash); if (moved.refused !== MOVE_OTHER_SITE) return "none"; letGo(tabId, hash); return "other-site"; }
                 void refreshTaskRow(hash);
                 // The budget a resume names rides on the payload, as for a saved session below.
                 if (history.payload.maxSteps !== held.p.maxSteps) held.p = { ...held.p, maxSteps: history.payload.maxSteps };
@@ -574,6 +581,13 @@ export function configureSessionCommands(run: RunDeps): void {
             // recorded for it, so a cover on that page does not follow it here.
             if (!reply.error) {
                 const live = await tabNow(tabId);
+                if (!onAskedSite(site, live?.url)) {
+                    noteOtherSite(hash, undefined, tabId);
+                    letGo(tabId, hash);
+                    if (held) bgRuns.set(hash, held); else bgRuns.delete(hash);
+                    untrackRun(tabId, hash);
+                    return "other-site";
+                }
                 const snap = bgRuns.get(hash);
                 if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
             }

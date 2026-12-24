@@ -19,6 +19,8 @@ import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab"
 import { refreshTaskRow } from "./sw-task-rows";
 import { coveredNow, placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
 import { tabNow } from "./top-frame";
+import { originOf } from "./bring-order";
+import { OTHER_SITE } from "../session/session-commands";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
 const REPLAY_CAP = 400;
@@ -32,6 +34,44 @@ export interface NavMove { named: string }
 /** What a move answers: done, queued until the running turn's current step ends, or refused, each with the sentence the
  *  person reads. */
 export type MoveOutcome = { moved: true } | { queued: string } | { refused: string };
+
+/** What the person is told when the tab shows another site than the one they asked for the session on. Names no site. */
+export const MOVE_OTHER_SITE = OTHER_SITE;
+/** The same for a move that waited for a step: said on the session's own card, where it still is. */
+export const MOVE_DROPPED = "This session was not moved: the tab it was going to went to another site first.";
+
+/**
+ * Whether a tab is still on the site the person asked for a session on. The one compare behind every move the person
+ * starts: a move that fails it writes nothing of the run (no grant, no stored page, no tab), whichever path it took.
+ * @param site the origin the worker read when the person asked; undefined for a tab no one named by its page (one this
+ *   browser just opened for the resume, a navigate's own)
+ * @param url the tab's URL now, as the browser reports it
+ * @returns false when the tab shows another site
+ */
+export const onAskedSite = (site: string | undefined, url: string | undefined): boolean => site === undefined || originOf(url ?? "") === site;
+
+/**
+ * Record a move that was not made because its tab went to another site.
+ * @param runId the run
+ * @param from the tab it stays on, or the no-tab sentinel; undefined for a saved session no worker holds
+ * @param to the tab it was going to
+ */
+export function noteOtherSite(runId: string, from: number | undefined, to: number): void {
+    recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "other-site", detail: { ...(from === undefined ? {} : { from }), to } });
+}
+
+/** Tell a page that was handed a run's tools, for a move that was then not made, to let them go. */
+export function letGo(tabId: number, runId: string): void {
+    void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
+}
+
+/** Say on the tab a run stayed on that its queued move was dropped, there only (its card and its panel). */
+function tellDropped(from: number, runId: string): void {
+    if (isNoTab(from)) return;
+    const note = { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: MOVE_DROPPED };
+    toPageUi(from, { type: "ML_DEBUG_TO_PAGE", event: note });
+    relayDebugEvent(from, BY_WORKER, note);
+}
 
 /** What the person is told when the run they moved has a turn running. */
 export const MOVE_QUEUED = "The session is running: it moves to this tab when its current step ends.";
@@ -81,8 +121,9 @@ export const detachedNote = (fromUrl: string | undefined, navigate: boolean): st
 /** The moves the person asked for while the run's turn ran, by run: the destination tab. Applied at the turn's next step
  *  boundary ({@link applyLiveMove}) or, when the turn ends first, after it ({@link moveAfterTurn}); a later ask replaces
  *  an earlier one. `nav` marks the tab a run with no tab opened with `navigate` (no-tab-nav.ts), which the model is told
- *  as its own navigation; `named` is the page that navigate's card or policy passed, without its fragment. */
-const queuedMoves = new Map<string, { tab: number; nav?: NavMove }>();
+ *  as its own navigation; `named` is the page that navigate's card or policy passed, without its fragment. `site` is the
+ *  origin the person asked for the run on ({@link onAskedSite}). */
+const queuedMoves = new Map<string, { tab: number; nav?: NavMove; site?: string }>();
 defineState({
     id: "run.queuedMove", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction"],
     describe: "The tab the person moved the run to while its turn ran, which it moves to when its current step ends; no tab (-1) for a detach from the HUD (TABLESS_RUN.md, part 5).",
@@ -165,14 +206,15 @@ function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.ge
  * (`isExtensionSender`): nothing here reads a page.
  * @param runId the run
  * @param toTabId the tab the person chose
+ * @param opts `site`: the origin the person asked for it on ({@link onAskedSite}); `nav`: the run's own navigate opened the tab
  * @returns moved, or why not
  */
-export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavMove } = {}): Promise<MoveOutcome> {
+export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavMove; site?: string } = {}): Promise<MoveOutcome> {
     // Privacy mode (gate 7): a run is not moved onto a covered tab, now or at its next step.
     const covered = await placementRefusal(toTabId);
     if (covered) return { refused: covered };
     if (startingControllers.has(runId)) return { refused: RUNNING };
-    if (runControllers.has(runId) || runInboxes.has(runId)) return queueLiveMove(runId, toTabId);
+    if (runControllers.has(runId) || runInboxes.has(runId)) return queueLiveMove(runId, toTabId, opts.site);
     const snap = bgRuns.get(runId);
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
@@ -183,9 +225,10 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
+    if (!onAskedSite(opts.site, url)) { noteOtherSite(runId, from, toTabId); return { refused: MOVE_OTHER_SITE }; }
     // A turn may have started during the await: it takes the move at its first step boundary instead.
     if (startingControllers.has(runId)) return { refused: RUNNING };
-    if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId);
+    if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId, opts.site);
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
     const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
@@ -249,9 +292,10 @@ function moveReplay(runId: string, from: number, to: number): unknown[] {
  * current step may be on the old page, or waiting at a gate there. The turn takes it at its next step boundary.
  * @param runId the run
  * @param toTabId the tab the person chose
+ * @param site the origin they asked for it on, compared again when the move is made
  * @returns queued, moved (back to the tab it is on, which cancels a queued move), or why not
  */
-async function queueLiveMove(runId: string, toTabId: number): Promise<MoveOutcome> {
+async function queueLiveMove(runId: string, toTabId: number, site?: string): Promise<MoveOutcome> {
     // A page script's run answers to that page, which waits on its result: it moves only once that turn has ended.
     if (!isWorkerRun(runId)) return { refused: "A run a page script started moves only between its turns: wait for its turn to end, then move it." };
     if (runInboxes.get(runId)?.tabId === toTabId) { queuedMoves.delete(runId); return { moved: true }; }
@@ -259,9 +303,10 @@ async function queueLiveMove(runId: string, toTabId: number): Promise<MoveOutcom
     if (!runRebuilds.has(runId)) return { refused: "This run was started to stay on its page: wait for its turn to end, then move it." };
     const tab = await tabNow(toTabId);
     if (!tab || !/^https?:/i.test(tab.url || "")) return { refused: "A session can only move to an ordinary web page (http or https)." };
+    if (!onAskedSite(site, tab.url)) { noteOtherSite(runId, runInboxes.get(runId)?.tabId, toTabId); return { refused: MOVE_OTHER_SITE }; }
     // The turn ended during the await: a move between turns, as the person asked.
-    if (!runControllers.has(runId) && !runInboxes.has(runId)) return moveRun(runId, toTabId);
-    queuedMoves.set(runId, { tab: toTabId });
+    if (!runControllers.has(runId) && !runInboxes.has(runId)) return moveRun(runId, toTabId, { site });
+    queuedMoves.set(runId, { tab: toTabId, ...(site === undefined ? {} : { site }) });
     recordRunLog(runId, { subsystem: "tab", kind: "move-queued", detail: { to: toTabId } });
     return { queued: MOVE_QUEUED };
 }
@@ -373,7 +418,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const queued = queuedMoves.get(runId);
     if (!queued) return undefined;
     queuedMoves.delete(runId);
-    const { tab: to, nav } = queued;
+    const { tab: to, nav, site } = queued;
     const from = turn.tabId();
     if (to === from) return undefined;
     if (isNoTab(to)) return detachLive(runId, from, turn);
@@ -385,6 +430,8 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const tab = await tabNow(to);
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return drop("not-a-page");
+    const otherSite = (): undefined => { noteOtherSite(runId, from, to); tellDropped(from, runId); return undefined; };
+    if (!onAskedSite(site, url)) return otherSite();
     const rebuild = turn.rebuild();
     if (!rebuild) return drop("no-rebuild");
     // The page a navigate's tab holds is judged before anything of the run reaches it, as a tab run's arrival is: a page
@@ -396,6 +443,12 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const held = nav ? turn.arrived(url, nav.named) : false;
     const r = held ? {} : await adoptOnTab(to, runId, rebuild, nav ? "run" : "destination").catch((e) => ({ error: String((e as Error)?.message || e) }));
     if ("error" in r && r.error) { if (nav) clearArrival(runId); return drop("no-adopt"); }
+    // The adopt is a wait the page can navigate in: asked again, and nothing awaited after it. The page that took the
+    // tools lets them go.
+    if (site !== undefined && !onAskedSite(site, (await tabNow(to))?.url)) {
+        letGo(to, runId);
+        return otherSite();
+    }
     const pageInfo = "pageInfo" in r ? r.pageInfo : undefined;
     // Filed under the destination before its replay arrives: a first turn's `trackRun` wipes an idle tab's ring.
     trackRun(to, runId, rebuild);
@@ -476,8 +529,11 @@ export function moveAfterTurn(runId: string): void {
     const to = queued.tab;
     // A detach queued in the turn's last model call (no step boundary after it) is a detach, not a move to a tab: moveRun
     // would look the sentinel up as a tab and refuse it, leaving the run on the tab the person was told it leaves.
-    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, queued.nav ? { nav: queued.nav } : {});
+    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, { ...(queued.nav ? { nav: queued.nav } : {}), site: queued.site });
     void made.then((r) => {
-        if ("refused" in r) recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
+        if (!("refused" in r)) return;
+        // Recorded already; no one waits on this answer, so it is said where the session still is.
+        if (r.refused === MOVE_OTHER_SITE) { const on = bgRuns.get(runId)?.tabId; if (on !== undefined) tellDropped(on, runId); return; }
+        recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
     }, () => recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } }));
 }
