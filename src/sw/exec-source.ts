@@ -146,7 +146,7 @@ export function execSource(js: string, byWorker: boolean): ExecSource {
 export function execIn(js: string, byWorker: boolean): RenderDescriptor {
     const { code, expansions, templates } = execSource(js, byWorker);
     const n = expansions.length, t = templates.length;
-    const notes = [...(n ? [`${n} pointer macro${n > 1 ? "s" : ""} expanded`] : []), ...(t ? [`${t} unquoted JSX template${t > 1 ? "s" : ""} read as a string`] : [])];
+    const notes = [...(n ? [`${n} pointer macro${n > 1 ? "s" : ""} expanded`] : []), ...(t ? [`${t} unquoted JSX template${t > 1 ? "s" : ""} turned into text`] : [])];
     return {
         type: "code", text: code, lang: "javascript", format: true,
         ...(notes.length ? { note: notes.join(". "), ...(n ? { marks: expansions } : {}), ...(t ? { templates } : {}) } : {}),

@@ -7,7 +7,7 @@ import { siteInFormatted } from "../../line-map";
 export type Templates = { start: number; end: number; from: string }[] | undefined;
 
 /** What a screen reader is told of the box round a template's literal, when there is one. */
-const TEMPLATE_BOX_LABEL = "Template, read as a string";
+const TEMPLATE_BOX_LABEL = "Template, turned into text";
 
 /** Where one template's literal stands: 1-based lines, 0-based columns, the end exclusive. `i` is its place among
  *  {@link templateSources}, and `label` the accessible name of the control its box is. */
@@ -45,7 +45,7 @@ export function templateSites(text: string, shown: string, templates: Templates)
         const s = at(start), e = at(end);
         const site = { line: s.line, col: s.col, endLine: e.line, endCol: e.col };
         const drawn = shown === text ? site : siteInFormatted(text, shown, site);
-        return drawn ? [{ ...drawn, i, label: all.length > 1 ? `Template ${i + 1} of ${all.length}, read as a string` : TEMPLATE_BOX_LABEL }] : [];
+        return drawn ? [{ ...drawn, i, label: all.length > 1 ? `Template ${i + 1} of ${all.length}, turned into text` : TEMPLATE_BOX_LABEL }] : [];
     });
 }
 

@@ -4,7 +4,7 @@
 const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, locateRender, hoverTip } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, locateRender, hoverTip, sidebarCss } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -755,7 +755,7 @@ function templated(...froms) {
         text += ");\n";
         return { start, end, from };
     });
-    return { type: "code", text, lang: "javascript", format: true, note: "1 unquoted JSX template read as a string", templates };
+    return { type: "code", text, lang: "javascript", format: true, note: "1 unquoted JSX template turned into text", templates };
 }
 async function showIn(hash, renderIn, world) {
     const w = await loadSidebarWorld(world);
@@ -784,12 +784,21 @@ const controls = (block) => [...block.querySelectorAll('.tpl-box[role="button"]'
 const pop = (w) => w.shadow.querySelector(".tpl-pop");
 const popSource = (w) => pop(w)?.querySelector("pre code").textContent ?? null;
 
+test("template: the box is unpainted at rest, filled while its code block is hovered or focused, and underlined where nothing hovers", async () => {
+    const { block } = await showIn("tplcss", templated(TPL));
+    assert.ok(controls(block)[0].closest(".code-block"), "the container the fill's selector names");
+    const css = sidebarCss();
+    assert.match(css, /^\.tpl-box \{ border-radius: 2px; cursor: pointer; \}$/m, "no fill, outline or underline at rest");
+    assert.match(css, /^:where\(\.code-block, \.action-codeblk\):where\(:hover, :focus-within\) \.tpl-box \{ background: /m);
+    assert.match(css, /^@media \(hover: none\) \{ \.tpl-box \{ text-decoration: underline dotted var\(--accent\);/m);
+});
+
 test("template: the string in the code that runs is boxed as a control, and nothing else is drawn for it", async () => {
     const d = templated(TPL);
     const { w, block } = await showIn("tpl1", d);
     assert.equal(boxed(block), JSON.stringify(TPL), "exactly the literal");
     const [box] = controls(block);
-    assert.equal(box.getAttribute("aria-label"), "Template, read as a string");
+    assert.equal(box.getAttribute("aria-label"), "Template, turned into text");
     assert.equal(box.getAttribute("aria-expanded"), "false");
     assert.equal(box.getAttribute("tabindex"), "0");
     assert.equal(box.getAttribute("title"), null);
@@ -802,7 +811,7 @@ test("template: the string in the code that runs is boxed as a control, and noth
 
 test("template: a note that says more than the template keeps the rest", async () => {
     const d = templated(TPL);
-    const { block } = await showIn("tpl1n", { ...d, note: "1 pointer macro expanded. 1 unquoted JSX template read as a string" });
+    const { block } = await showIn("tpl1n", { ...d, note: "1 pointer macro expanded. 1 unquoted JSX template turned into text" });
     assert.equal(block.querySelector(".rp-note").textContent.trim(), "1 pointer macro expanded");
 });
 
@@ -892,7 +901,7 @@ test("template: two are boxed, numbered, and each shows its own", async () => {
     const froms = ["(d) => <p>{d.a}</p>", "(d) => <b>\n  {d.b}\n</b>"];
     const { w, block } = await showIn("tpl3", templated(...froms));
     assert.equal(boxed(block), froms.map((f) => JSON.stringify(f)).join(""));
-    assert.deepEqual(controls(block).map((b) => b.getAttribute("aria-label")), ["Template 1 of 2, read as a string", "Template 2 of 2, read as a string"]);
+    assert.deepEqual(controls(block).map((b) => b.getAttribute("aria-label")), ["Template 1 of 2, turned into text", "Template 2 of 2, turned into text"]);
     for (const i of [1, 0]) {
         fire(w, controls(block)[i], "click");
         await w.tick();
@@ -996,5 +1005,5 @@ test("template: offsets out of range or overlapping draw no box, and the source 
     const { block } = await showIn("tpl7", { ...d, templates: [ok, { start: ok.start + 2, end: ok.end + 1, from: "x" }] });
     assert.equal(boxed(block), JSON.stringify(TPL), "the overlapping one is skipped");
     assert.deepEqual([...block.querySelectorAll(".tpl-source pre code")].map((e) => e.textContent), ["x"]);
-    assert.match(block.querySelector(".rp-note").textContent, /read as a string/, "the note stays while one has no box to say it");
+    assert.match(block.querySelector(".rp-note").textContent, /turned into text/, "the note stays while one has no box to say it");
 });

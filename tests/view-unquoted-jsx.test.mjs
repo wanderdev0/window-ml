@@ -90,7 +90,7 @@ test("the step's In is the code that runs, says so, and marks each template with
     const js = `const p = @tool:abc1234; return ml.view.compile(${TPL}, p)`;
     const s = execSource(js, true), d = execIn(js, true);
     assert.equal(d.text, s.code);
-    assert.equal(d.note, "1 pointer macro expanded. 1 unquoted JSX template read as a string");
+    assert.equal(d.note, "1 pointer macro expanded. 1 unquoted JSX template turned into text");
     assert.deepEqual(d.templates, s.templates);
     assert.deepEqual(d.marks, s.expansions);
 });
