@@ -1259,8 +1259,8 @@ test("the hold follows the policy's origin through an edit, a removed proposed a
     P.editPolicy(p.id, { source: `${RULE} && true`, label: "Edited" });
     assert.equal(judge(run, git("push")).decision, "allow");
     assert.equal(judge(run, odd).undescribed?.label, "Edited");
-    const { annotated: _a, ...silent } = odd;
-    assert.equal(judge(run, silent).decision, undefined, "facts that do not say count as not described");
+    const { annotated: _a, ...silent } = odd, { described: _d, ...unsaid } = odd;
+    for (const f of [silent, unsaid]) assert.equal(judge(run, f).decision, undefined, "facts that do not say count as not described");
 
     await new Promise((res) => setTimeout(res, 2));   // the latest change is the one named: not in the edit's own millisecond
     P.removePolicy(p.id);
