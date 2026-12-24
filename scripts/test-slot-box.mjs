@@ -19,6 +19,11 @@ export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"
 /** The result label that marks a box result as distinct from the laptop queue or GitHub CI. */
 export const boxLabel = (job, sha) => `box ${job} ${sha}`;
 
+/** A client-chosen run id: 16 crypto-random bytes as 32 lowercase hex characters, one safe path segment. */
+export function boxRunId() {
+    return randomBytes(16).toString("hex");
+}
+
 /** The folder holding the box address and key files; `TEST_SLOT_BOX_DIR` overrides it for tests. */
 export const boxConfigDir = (env = process.env) => env.TEST_SLOT_BOX_DIR || path.join(os.homedir(), ".config", "test-jobs");
 
@@ -187,8 +192,8 @@ async function boxRequest({ base, origin, key, method, pathName, body = null, re
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
     }
-    if (res.status === 401) return { ok: false, reason: "unauthorized" };
-    if (res.status !== 200) return { ok: false, reason: "bad reply" };
+    if (res.status === 401) return { ok: false, reason: "unauthorized", status: 401 };
+    if (res.status !== 200) return { ok: false, reason: "bad reply", status: res.status };
     return { ok: true, text };
 }
 
@@ -209,7 +214,7 @@ function waitForPoll(sleep, ms, signal) {
     });
 }
 
-/** Whether a server-chosen run id is a safe single path segment for the run URL. */
+/** Whether a returned run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
@@ -230,6 +235,12 @@ export function parseUnitCounts(logText) {
         if (m) counts[m[1]] = Number(m[2]);
     }
     return counts;
+}
+
+/** Whether a failed job's raw log carries the box runner's time-cap markers; no structured cap field is known. */
+export function capTimedOut(logText) {
+    const text = String(logText ?? "");
+    return text.includes("exit status 124") && text.includes("out of time");
 }
 
 /** The one safe output line for a box result: job, sha, state and, for unit, the four summary counts. */
@@ -260,7 +271,7 @@ export async function attemptBoxJob({
     job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     pollMs = 15_000, maxPolls = 120, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
-    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor,
+    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
 } = {}) {
     const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
@@ -275,28 +286,47 @@ export async function attemptBoxJob({
         signal: opts.signal ?? null,
     });
     const encJob = encodeURIComponent(job);
-    const enq = await req("POST", `/dags/${encJob}/enqueue`, { params: JSON.stringify({ commit: full }) });
-    if (!enq.ok) {
-        if (signal?.aborted) return { cancelled: true };
-        return { ok: false, fallback: true, reason: enq.reason };
-    }
-    const enqJson = parseJsonObject(enq.text);
-    if (!enqJson) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
-        .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
-    if (rawId === undefined) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const runId = String(rawId).trim();
-    if (!validRunId(runId)) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const encId = encodeURIComponent(runId);
-    const runPath = `/dag-runs/${encJob}/${encId}`;
-    const stopOwn = async () => { await req("POST", `${runPath}/stop`); };
-    const abandon = async (reason) => {
-        try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
-        return { ok: false, fallback: true, reason };
-    };
+    const ownId = makeRunId();
+    const encOwn = encodeURIComponent(ownId);
+    const ownPath = `/dag-runs/${encJob}/${encOwn}`;
+    const enq = await req("POST", `/dags/${encJob}/enqueue`, { dagRunId: ownId, params: JSON.stringify({ commit: full }) });
+    const stopOwn = async () => { await req("POST", `${ownPath}/stop`); };
     const cancelled = async () => {
         try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
         return { cancelled: true };
+    };
+    const resolvedFailedReply = async (reason) => {
+        if (signal?.aborted) return cancelled();
+        const st = await req("GET", ownPath, null, { signal });
+        if (st.cancelled || signal?.aborted) return cancelled();
+        if (st.ok) {
+            try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
+        }
+        return { ok: false, fallback: true, reason };
+    };
+    if (!enq.ok) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply(enq.reason);
+    }
+    const enqJson = parseJsonObject(enq.text);
+    if (!enqJson) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply("bad reply");
+    }
+    const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
+        .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
+    if (rawId === undefined) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply("bad reply");
+    }
+    const returnedId = String(rawId).trim();
+    if (!validRunId(returnedId) || returnedId !== ownId) {
+        return resolvedFailedReply("bad reply");
+    }
+    const runPath = ownPath;
+    const abandon = async (reason) => {
+        try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
+        return { ok: false, fallback: true, reason };
     };
     if (signal?.aborted) return cancelled();
     let state = "unknown";
@@ -304,7 +334,15 @@ export async function attemptBoxJob({
         if (signal?.aborted) return cancelled();
         const st = await req("GET", runPath, null, { signal });
         if (st.cancelled || signal?.aborted) return cancelled();
-        if (!st.ok) return abandon(st.reason);
+        if (!st.ok) {
+            if (st.reason === "timeout" || st.reason === "unreachable") {
+                if (polls >= limit) return abandon(st.reason);
+                await waitForPoll(sleep, pollMs, signal);
+                if (signal?.aborted) return cancelled();
+                continue;
+            }
+            return abandon(st.reason);
+        }
         const json = parseJsonObject(st.text);
         if (!json) return abandon("bad reply");
         state = boxStatus(json).state;
@@ -323,6 +361,15 @@ export async function attemptBoxJob({
         rawLogPath = writeRawLog(logDir, job, full, logRes.text);
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
+    }
+    if (state === "failed" && capTimedOut(logRes.text)) {
+        return { ok: false, fallback: true, reason: "timeout" };
+    }
+    if (job === "unit" && state === "failed") {
+        const counts = parseUnitCounts(logRes.text);
+        if (!["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(counts[k]))) {
+            return { ok: false, fallback: true, reason: "bad reply" };
+        }
     }
     const summary = formatBoxSummary({ job, sha: full, state, logText: logRes.text });
     return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(job, full) };
