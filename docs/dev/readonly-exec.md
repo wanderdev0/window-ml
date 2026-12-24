@@ -304,6 +304,12 @@ iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER (`
 an auto-approved survey could assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and
 `Array`, which outlive the survey and which every later guard calls. Found by the red-team pass on the policy realm.
 
+**A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
+the list, of each record and of each object held in a record, before the preflight walks the arguments and before
+`ml.table` looks at the source. One part the script did not build is `Denied`, so the person is asked and none of that
+part's properties is read. A row that tests this must hand the outside object in through a property read: the result of
+a method call is marked owned (above). `docs/spec/ML_TABLE.md`, "A JSON list of records".
+
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound
 to the real API, plus four special members. A name is bound only where the host's `ml` has it: `settings` only in the
