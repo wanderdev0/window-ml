@@ -1399,23 +1399,34 @@ The arrival asks belong to the run's navigation, not to a cell.
 
 ### The option: `on_ask`
 
-The detaching call carries a tool argument, offered only where `expect_ms` is offered today (`python_exec` when the
-worker can lease it, `exec` in an isolated world); elsewhere the tool definitions are byte-identical, with a row.
+The detaching call carries a tool argument, offered on `python_exec` and `exec`, where they offer `expect_ms` (while the
+worker drives the run); elsewhere the tool definitions are byte-identical, with a row. `fetch_url` offers `expect_ms` and
+not this: its task runs no code, so it raises no task ask. An unattended run is not offered it: every task ask there is
+refused at once (ruled 2026-12-22).
 
 - `on_ask: "ask" | "refuse"`, default `"ask"`.
 - It only tightens. No value approves anything; `refuse` refuses a call that would otherwise ask, and a call a policy
   decides follows the policy under either value. An unattended run (a scheduled or delegated one) refuses every ask at
   once, as today.
+- Only the exact string `"refuse"` refuses. Any other value asks, so a misspelt one shows a card and approves nothing; the
+  value is compared and never converted.
+- Under `refuse`, an ask already waiting when the call detaches is refused at the move.
 - There is no `cancel` value: under `refuse`, an uncaught refusal already ends the cell, and the code decides whether
   to catch it.
 
-The parameter's description (256 characters):
+The parameter's description (`ON_ASK_PARAM`, `src/sw/sw-on-ask.ts`; the coordinator's text, 2026-12-22):
 
-> If this call detaches and its code then makes a call that needs the person's approval: "ask" (the default) shows them a card and that call waits for the answer; "refuse" refuses it without asking. A refused call fails the way a call the person denied does.
+> Only matters if this call detaches. "ask" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. "refuse": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does.
 
-The detach texts (`pyDetachedText`, `execDetachedText`) gain one sentence, before `SIGN_IN_HINT` where there is one:
-- under `ask`: "A call it makes that needs approval asks the person and waits for the answer."
+The detach texts (`pyDetachedText`, `execDetachedText`) gain one sentence, before `SIGN_IN_HINT` where there is one and
+before "Its result arrives as" in `execDetachedText`:
+- under `ask`: "A call it makes that needs approval asks the person and waits up to 5 min for the answer." The figure is
+  read from `ASK_WAIT_MS`.
 - under `refuse`: "A call it makes that needs approval is refused without asking (on_ask \"refuse\")."
+- in an unattended run, whatever the option: "A call it makes that needs approval is refused: this run has nobody to ask."
+
+A known limit: between turns a detached cell has no `ml.sh` until a policy-allowed `ml.sh` call can run there, so the
+`ask` sentence is not true of `ml.sh` between turns. The limit is stated here and not in the model's text.
 
 ### The order a task's call is decided in
 
@@ -1918,8 +1929,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 17. Nobody answers: the code reads "nobody answered in time" and the card settles `timeout`.
 18. An unattended run's detached cell: every ask refused at once, as today.
 19. Past 64 asks, one task's next call settles `limit`.
-20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
-21. The detach texts carry the one sentence for each value, and nothing else changes.
+20. The `on_ask` parameter is offered on `exec` and `python_exec` only where they offer `expect_ms`; elsewhere, on
+    `fetch_url` and in an unattended run the tool definitions are byte-identical.
+21. The detach texts carry the one sentence for each value and for an unattended run, and nothing else changes.
 22. The run log holds one `consent` `task-ask` record per settled ask, `reason` its state (row 2's Deny: `denied`);
     rows 5, 6 and 31 each hold `task-ask-refused` with their cause, one per refused call, and a person's Deny never
     does; read through `ml.current.log`, the record carries no `key`, tab, origin or run.
