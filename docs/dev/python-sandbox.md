@@ -95,7 +95,8 @@ are pre-loaded) with a df/img snippet. Output (stdout/value/error) is capped by 
 flood context. The code runs in a **sandboxed namespace** (no DOM/fs) under
 `contextlib.redirect_stdout` (byte-exact stdout, newlines intact) with its own try/except
 (traceback captured, partial stdout preserved). For a call with no run, a reset wipes non-`_`
-globals so one call can't leak state into the next (a run's cells instead share a kept namespace); the result is serialized via Python
+globals so one call can't leak state into the next (a run's cells instead share a kept namespace, made with
+`__name__` as `__main__`, so an approved cell's `if __name__ == "__main__":` block runs); the result is serialized via Python
 `json.dumps` (leak-proof — no nested JsProxy) with a numpy-scalar `.item()` coercer. THREE return
 conventions all work (`wrapUserCode` builds `_user`'s body at runtime via `ast`): an explicit
 `return X`, a bare top-level `result = X` (`global result`), AND a bare **trailing expression**

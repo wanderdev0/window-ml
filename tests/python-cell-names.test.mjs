@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { wrapUserSetup, wrapUserScript, cellKinds, cellParts } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
 import { FILES_OPEN_WORDS } from "../src/python/files-mount.ts";
-import { cellNames, runInsideCell, ODD_KEY, ODD_BUILTIN } from "../src/python/python-cell-names.ts";
+import { cellNames, runInsideCell, runNames, ODD_KEY, ODD_BUILTIN } from "../src/python/python-cell-names.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PYODIDE_DIR = path.join(ROOT, "dist", "pyodide"), DATA = path.join(ROOT, "notebooks", "python-dialect", "data");
@@ -378,6 +378,68 @@ test("a leftover the setup itself drops, whose __del__ changes the module: caugh
         assert.ok(!calls().some((c) => c.includes("@<cell>")), `${calls()}`);
     });
 });
+test("an ordinary approved cell that defines classes leaves the builtins module as it was, and the next inside cell runs", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const cells = {
+        dataclass: "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: int = 1\np = P(2)\np.x",
+        "a dataclass with order, frozen and a field": "from dataclasses import dataclass, field\n@dataclass(order=True, frozen=True)\nclass P:\n    x: int\n    y: list = field(default_factory=list)\nP(2) < P(3)",
+        make_dataclass: "import dataclasses\nP = dataclasses.make_dataclass('P', ['x'])\nP(2).x",
+        "NamedTuple, namedtuple, Enum, TypedDict and Protocol": "import typing, enum, collections\nclass N(typing.NamedTuple):\n    x: int\nclass E(enum.Enum):\n    A = 1\nclass T(typing.TypedDict):\n    x: int\nclass R(typing.Protocol):\n    def f(self): ...\nQ = collections.namedtuple('Q', 'x')\nN(1).x + Q(1).x",
+        "a main guard": "seen = 0\nif __name__ == '__main__':\n    seen = 1\nassert seen == 1",
+    };
+    const wrong = {};
+    for (const [label, code] of Object.entries(cells)) {
+        const ns = runNames(py);
+        const err = await runApproved(ns, code);
+        const left = String(py.runPython("import builtins\n','.join(k for k in vars(builtins) if k == '__builtins__')", { globals: py.toPy({}) }));
+        const next = await runInsideCell(py, names, ns, "v = 1 + 1\nv", NODES);
+        if (err || left || next.refused || !/2/.test(next.get("_json_result"))) wrong[label] = { err: err.slice(-200), left, refused: next.refused };
+        cleanBuiltins(); ns.destroy();
+    }
+    assert.deepStrictEqual(wrong, {});
+});
+
+/** Runs one approved cell in `ns` as the worker does, and answers its error text ("" when none). */
+const runApproved = async (ns, code) => {
+    const { setup, script } = cellParts(code, { hardened: true, keep: "run", nodes: null });
+    await py.runPythonAsync(setup, { globals: ns });
+    await py.runPythonAsync(script, { globals: ns });
+    return String(ns.get("_err") ?? "");
+};
+const cleanBuiltins = () => py.runPython("import builtins\nvars(builtins).pop('__builtins__', None)", { globals: py.toPy({}) });
+
+test("an inside cell that reads __name__ asks, before and after an approved cell, and the run's own is there for an approved one", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const ns = runNames(py), read = "v = __name__\nv";
+    const first = await runInsideCell(py, names, ns, read, NODES);
+    assert.strictEqual(await runApproved(ns, "assert __name__ == '__main__', __name__"), "");
+    const second = await runInsideCell(py, names, ns, read, NODES);
+    assert.deepStrictEqual([first.refused, second.refused], ["not in dialect: the name __name__ (line 1)", "not in dialect: the name __name__ (line 1)"]);
+    ns.destroy();
+});
+
+test("an approved cell that deletes or rebinds __name__ and then defines a dataclass: the next inside cell is refused or runs, always inside the restriction", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const P = "\nfrom dataclasses import dataclass\n@dataclass\nclass P:\n    x: int = 1\np = P(2)\np.x";
+    const cases = {
+        "deleted": ["globals().pop('__name__', None)", ODD_BUILTIN],
+        "rebound to builtins": ["globals()['__name__'] = 'builtins'", ODD_BUILTIN],
+        "rebound to another module": ["import json\nglobals()['__name__'] = 'json'", ""],
+        "rebound to a name no module has": ["globals()['__name__'] = 'nowhere'", ""],
+    };
+    const got = {}, want = {};
+    for (const [label, [code, refused]] of Object.entries(cases)) {
+        const ns = runNames(py);
+        const err = await runApproved(ns, code + P);
+        const next = await runInsideCell(py, names, ns, "v = 1 + 1\nv", NODES);
+        const outside = await runInsideCell(py, names, ns, "import os\nos.getpid()", NODES);
+        got[label] = { err, refused: next.refused, value: next.get("_json_result"), held: outside.refused.startsWith("not in dialect: ") };
+        want[label] = { err: "", refused, value: refused ? "" : "2", held: true };
+        cleanBuiltins(); ns.destroy();
+    }
+    assert.deepStrictEqual(got, want);
+});
+
 test("no module the dialect admits changes the builtins module when it is imported or used", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const ns = await after(), mods = JSON.parse(py.runPython("import json, sys; json.dumps(sorted(sys.modules['_ml_libraries'].admitted))"));

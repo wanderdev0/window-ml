@@ -18,7 +18,7 @@ import { benchVarsScript } from "./bench-vars";
 import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
-import { cellNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
+import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
@@ -258,7 +258,7 @@ const runs = new Map<string, { ns: any; id: string }>();   // state: python.run-
 function runNamespace(py: any, runId: string): { ns: any; id: string } {
     let entry = runs.get(runId);
     if (!entry) {
-        entry = { ns: py.globals.get("dict")(), id: `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` };
+        entry = { ns: runNames(py), id: `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` };
         runs.set(runId, entry);
     }
     return entry;

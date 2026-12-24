@@ -97,6 +97,17 @@ export function cellNames(py: any): CellNames {
 }
 
 /**
+ * A run's own namespace, as the worker makes it on the run's first cell. It is named `__main__` as a script's is: with no
+ * `__name__` a class made there takes the builtins module's, and `dataclasses` then runs its generated source in that
+ * module's dict, which leaves a key there that `changed` reports.
+ * @param py the interpreter
+ * @returns the dict, which the caller destroys
+ */
+export function runNames(py: any): any {
+    return py.toPy({ __name__: "__main__" });
+}
+
+/**
  * Run one cell inside the dialect as the worker does, in a run's kept namespace: our names aside, the per-cell setup, the
  * script, our names back. For the tests that need the whole step; the worker does the same around its own wire, gate and
  * cancel (python-worker.ts `run`).
