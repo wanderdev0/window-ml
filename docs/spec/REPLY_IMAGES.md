@@ -23,7 +23,7 @@ and the same rule. Any other `![…](…)` target draws as it does today: no `ht
 - **Larger than a tile.** `files.thumbnail` answers 160 px and takes no size on purpose, so it cannot be stepped up into
   a full read. This adds a second command, `files.image {session, path}`, with one fixed size of its own: longest side
   1024 px, at most 512 KiB of WebP, never enlarged. "The bounds" below has the measurements. Same source bounds, same
-  worker, same fixed refusals. It is absent from `HANDLE_MAP` and refused from a page, a content script and every hub
+  worker, same fixed refusals but for one ("The bounds"). It is absent from `HANDLE_MAP` and refused from a page, a content script and every hub
   sender.
 - **Rasters only, by magic bytes**: PNG, JPEG, GIF (first frame), WebP, BMP. SVG and PDF are not drawn.
 - **Extension pages only.** A hub client is refused `unsupported` before any lookup, as `files.preview` refuses it, and
@@ -54,12 +54,21 @@ not in them.
 | Bound | Value | Why this figure |
 | --- | --- | --- |
 | longest side | 1024 px, never enlarged | **(proposed)** a choice for sharpness in a reply, not a limit the measurements set; every figure below is at this size |
-| answer | 512 KiB of WebP, at quality 0.8, then 0.6, then 0.4 | every photograph, scan, plot and page of text tried fits at 0.8, the largest at 320 KiB (Tables 2 and 3). Of two images of random noise, one fits only at 0.4 and the one with an alpha channel at no quality (Table 4): that one is refused as not drawable |
-| time | the thumbnail's 5 s | the slowest real file, a 24 MP JPEG of 21 MiB, took at most 226 ms, 5% of it; noise, encoded three times, at most 376 ms, 8% (Tables 5 to 8) |
-| source | the thumbnail's 20 MiB and 40 megapixels | the decode's memory follows the source, not the 1024 px answer: at most 218 MB, near 40 megapixels (Table 10) |
+| answer | 512 KiB of WebP, at quality 0.8, then 0.6, then 0.4 | every photograph, scan, plot and page of text tried fits at 0.8, the largest at 320 KiB (Tables 2 and 3). Of two images of random noise, one fits only at 0.4 and the one with an alpha channel at no quality (Table 4): that one is refused, "The refusal for an answer over the cap" below |
+| time | the thumbnail's 5 s | the slowest real file within the source bounds, a 21 MP photographic PNG of 18.8 MiB, took at most 202 ms, 4% of it. Two JPEGs just over those bounds, which the feature refuses, were measured to show the cost at the edge: 21.3 MiB took at most 226 ms, 40,000,344 pixels at most 215 ms. Noise, encoded three times, took at most 376 ms, 8% (Tables 5 to 8) |
+| source | the thumbnail's 20 MiB and 40 megapixels | the decode's memory follows the source, not the 1024 px answer: a rise of at most 180 MB within the bounds, and 218 MB in one of 5 readings of the JPEG 344 pixels over them (Table 10) |
 
 A GIF costs about the same whatever its frame count: 200 full frames of 2000 x 1500 took at most 54 ms against 44 ms for
 one, and memory did not grow (Table 9).
+
+"Memory" is the resident size (`ps`, `rss`) of the renderer process the offscreen document's worker runs in, read about
+every 10 ms: its highest reading during the decode less the one just before. A peak between two readings is missed.
+
+**The refusal for an answer over the cap.** A picture still over 512 KiB at quality 0.4 is `failed` with a sentence of its
+own, "the picture is too large to show at this size" **(proposed)**. `files.thumbnail` answers "the image could not be
+drawn" there, which would be untrue here: the image was drawn, and its file is fine. The person reads the sentence in the
+placeholder, with the click and the menu still working, so the file can be opened or downloaded. No model reads it: "Exports
+and what the model sees" below holds for every refusal.
 
 ## The file as it is now
 
@@ -71,7 +80,7 @@ A reply holds a path, not a copy. The picture is of the file at the time it is d
 | changed since the reply | the new picture. The reply does not know the old one, so it claims nothing about a change |
 | deleted, renamed or moved | a placeholder with the label and "This file is no longer there." |
 | hidden from the model | a placeholder and "This file is hidden." No byte is read; a picture already drawn is dropped |
-| not an image, too large, or not drawable | a placeholder and the runtime's fixed sentence |
+| not an image, over a source bound, not drawable, or over 512 KiB once drawn | a placeholder and the runtime's fixed sentence |
 
 A placeholder keeps the click and the menu below where they still apply. An answer that arrives after the file was
 hidden or deleted is discarded.
