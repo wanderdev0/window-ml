@@ -4,7 +4,7 @@
 // injects it into a hidden page only for a run the person starts there (sw-presence.ts). On a hidden page this script
 // says nothing to the page and answers nothing it posts (page-gate.ts, docs/spec/SITE_PRESENCE.md step 2).
 import type { PageRequestType, BackgroundMessageType } from "./contract/contract-messages";
-import { HANDLE_MAP } from "./page-relay";
+import { HANDLE_MAP, RETIRED_REQUESTS } from "./page-relay";
 import { gateOpen, gateState, setGate, setAsk, gateAsks, whenOpen, whenDecided, markAlive, pageAlive, setVisible } from "./page-gate";
 import { listenForPage, toPage, onPage, offPage, rearmForPage, type ChannelMessage } from "./page-channel";
 import { watchGestures, hasPageGesture } from "./page-gesture";
@@ -364,6 +364,9 @@ function onPageMessage(data: PageMessage): void {
     if (data.type === "REQUEST_ACCESS_REQUEST") { requestAccessFromPage(requestId, data.payload); return; }
     // `ml.offerTools`: answered here, never relayed; the worker reads the held set when a person starts a run.
     if (data.type === "OFFER_TOOLS_REQUEST") { if (offersShut) return; toPage({ type: "OFFER_TOOLS_RESPONSE", requestId, ...holdOffer((data.payload as { tools?: unknown } | undefined)?.tools) }); return; }
+    // A request this version no longer relays, from a page script older than this one: answered here, never sent on.
+    const retired = Object.hasOwn(RETIRED_REQUESTS, String(data.type)) && RETIRED_REQUESTS[String(data.type)];
+    if (retired) { toPage({ type: retired, requestId, error: "not resolved." }); return; }
     // 3. Forward to the background worker (to bypass CORS).
     const entry = HANDLE_MAP[data.type as PageRequestType];
     if (!entry) return;

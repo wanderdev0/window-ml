@@ -1123,3 +1123,56 @@ test("a reading line inside an HTML comment, or in a fence a shorter one does no
     const footed = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `${line}\n\n> *Drafted by Claude Code · work: reviews-3 · session 206e0d4a · m*`)]);
     assert.equal(footed.armLine, ARM_PREFIX + "1,2");
 });
+
+// --- coordinator clearance after the naming ---
+
+const CLEAR = `Coordinator clearance: ${H}`;
+/** The checks of a PR named at its head H (post 3), then one later post 4 with `body`. */
+const clearedChecks = (body, work = "repl-specs") => reportChecks([named(3, "2026-01-03"), from(work, "coord-1", body, 4, "2026-01-04")]);
+/** Asserts the later post voids the naming and stays out of `--read`. */
+function stillToRead(checks, why) {
+    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming", why);
+    assert.deepEqual(checks.find((c) => c.name === "posts after the naming").read, [3], why);
+}
+
+test("a coordinator clearance at the head after the naming keeps the PR armable, with its id in --read", () => {
+    for (const body of [CLEAR, `Coordinator clearance: ${H.slice(0, 8)}`, `Coordinator clearance: \`${H}\`\r`, `${CLEAR}\n\nThe spec hunk and the red-team rows are cleared. This is no verdict on code.`]) {
+        const checks = clearedChecks(body);
+        assert.equal(m.armLine(checks, { pr: 9, session: "s" }), ARM_PREFIX + "3,4", body);
+        assert.equal(m.exitCode(checks), 0, body);
+    }
+});
+
+test("a clearance naming an older head, or fewer than 8 characters of this one, is still one to read", () => {
+    for (const sha of [A, A.slice(0, 8), H.slice(0, 7), `${H.slice(0, 8)}a`]) stillToRead(clearedChecks(`Coordinator clearance: ${sha}`), sha);
+});
+
+test("a clearance line inside a code fence is still one to read", () => {
+    stillToRead(clearedChecks(`Write this line:\n\n\`\`\`\n${CLEAR}\n\`\`\``));
+});
+
+test("a clearance line inside an HTML comment is still one to read", () => {
+    stillToRead(clearedChecks(`Cleared.\n<!--\n${CLEAR}\n-->`));
+});
+
+test("a clearance that is not on a line of its own is still one to read", () => {
+    for (const body of [`Done. ${CLEAR}`, `> ${CLEAR}`, `${CLEAR} for the spec only`]) stillToRead(clearedChecks(body), body);
+});
+
+test("a clearance under another work slug, or with no agent-post line, is still one to read", () => {
+    for (const work of ["reviews-2", "lane", "repl-specs-2", "old-repl-specs"]) stillToRead(clearedChecks(CLEAR, work), work);
+    stillToRead(reportChecks([named(3, "2026-01-03"), { id: 4, created_at: "2026-01-04", body: CLEAR, kind: "issue" }]));
+});
+
+test("a clearance that also says change asked is still one to read", () => {
+    for (const text of ["One change asked in the spec.", "Change asked: reword section 2.", "Two changes asked in the spec.", "The spec hunk is cleared, no change asked."]) stillToRead(clearedChecks(`${CLEAR}\n\n${text}`), text);
+    // as a verdict's first line it is the verdict, and the naming no longer stands
+    assert.match(m.armLine(clearedChecks(`Reviewed at ${H}, change asked.\n${CLEAR}`), { pr: 9 }), /^not armable: verdict/);
+});
+
+test("a clearance clears its own post only, and an ordinary post after the naming is still one to read", () => {
+    stillToRead(clearedChecks("The spec hunk is cleared."));
+    const checks = reportChecks([named(3, "2026-01-03"), from("repl-specs", "coord-1", CLEAR, 4, "2026-01-04"), from("lane", "lane-1", "one question", 5, "2026-01-05")]);
+    assert.equal(m.armLine(checks, { pr: 9 }), "not armable: posts after the naming");
+    assert.deepEqual(checks.find((c) => c.name === "posts after the naming").items, ["post after the naming: 5"]);
+});

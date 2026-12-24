@@ -3403,19 +3403,51 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-row select { font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* A site row's "Agents:" label with its select, which carries the tooltip explaining the level. */
 .perm-agents { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.9em; }
-/* The policy page's rows: one stored policy each (effect chip, label, tags, Edit, remove, then its source as code), and the add form under the global ones. */
+/* The policy page's rows: one stored policy each (name, chips, then its source as code), and the add form under the global ones. */
 .pol-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 /* One stored policy on the policy page: its head line, then its source as code. */
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
-/* A policy row's first line: effect chip, label, tags, Edit, remove. */
-.pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
-.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
-.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
-/* The policy's label, the sentence the person reads. */
-.pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+/* A stored entry's first line: its name, which wraps, and its buttons, which stay at the top right. */
+.row-head { display: flex; align-items: flex-start; gap: 6px; }
+/* A stored entry's name, the sentence or identifier the person reads. */
+.pol-label { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+/* The name's line box is as tall as the buttons beside it, so one line of name sits level with them. */
+.row-name { padding: 2px 0; line-height: 1.4; font-weight: 600; }
+.row-name code { font-weight: 400; }
+/* A count sentence standing where a name would is not a name. */
+.secrets-unnamed .row-name { font-weight: 400; }
+/* A stored entry's buttons, never shrunk or wrapped by a long name. */
+.row-actions { display: flex; flex: none; align-items: center; gap: 4px; min-height: 24px; }
+.row-actions .test-btn { align-self: center; padding-top: 2px; padding-bottom: 2px; }
+/* A marked character in a name stays in one piece. */
+.row-name .ctl-mark { white-space: nowrap; }
+/* A stored entry's grey facts start where its name does. */
+.pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
+/* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
+.secrets-bad { container-type: inline-size; }
+@container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }
+/* A stored entry's chips, together under its name. */
+.row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+/* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
+.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+/* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
+.warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+    background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }
+/* The red card, for what is wrong now. */
+.warn-card-red { --tone: var(--err); }
+/* A warning card's title line: the triangle and the words. */
+.warn-head { display: flex; align-items: center; gap: 5px; font-weight: 600; color: color-mix(in srgb, var(--tone) 75%, var(--fg)); }
+.warn-head svg { flex: none; }
+/* One block of a warning card's sentences. */
+.warn-body { margin-top: 3px; }
+/* A second, quieter block of a warning card. */
+.warn-note { color: var(--fg-dim); }
+.warn-card .pol-actions { margin-top: 6px; }
+/* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
+.pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
-.pol-effect { font-size: 0.8em; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); }
+.pol-effect { font-weight: 600; border-color: currentColor; }
 /* The effect chip of an allow policy. */
 .pol-allow { color: var(--ok); }
 /* The effect chip of an ask policy. */
@@ -3423,9 +3455,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The effect chip of a deny policy. */
 .pol-deny { color: var(--err); }
 /* A small tag on a policy row: its consumer, or where it came from ("from a card", "proposed by the model"). */
-.pol-tag { font-size: 0.8em; color: var(--fg-dim); border: 1px solid var(--border); border-radius: 9px; padding: 0 6px; }
-/* Why a policy cannot run, under its head line. */
-.pol-broken { margin-top: 4px; }
+.pol-tag { color: var(--fg-dim); }
+/* An amber chip: the entry cannot be read. */
+.row-chip-warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); border-color: currentColor; font-weight: 600; }
 /* A built-in policy's source, shown as code. */
 .pol-code { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em var(--mono); }
 .pol-code code { font: inherit; }

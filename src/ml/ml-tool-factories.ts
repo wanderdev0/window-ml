@@ -393,7 +393,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             // that wrote a scan wants the lines its scan selected, not our summary of the whole.
             if (r.table && !pipeStr) {
                 const t = r.table;
-                const content = `${head}${mdNote}\n\n${tablePreview(t, { source: JSON.stringify(r.url) })}`;
+                const content = `${head}${mdNote}\n\n${tablePreview(t, { source: JSON.stringify(r.url), stored: !!r.valueKey })}`;
                 // The rendered Out is the table itself — which also mints a `table` POINTER (the loop reads
                 // the descriptor's kind), so a later step can `dereference … | keys` for the columns. Capped:
                 // this descriptor rides the debug stream and the JSON export, and a whole CSV does not belong

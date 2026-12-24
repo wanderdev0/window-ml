@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
 const PP = await import("../src/sw/policy-proposal.ts");
+const { INVISIBLE, visibleControlsLine } = await import("../src/agent/security.ts");
 
 const T = { timeout: 10000 };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true };
@@ -88,6 +89,34 @@ test("checkProposal refuses what is not a runnable fetch policy, and keeps the s
         { ...NARROW, when: "(c) => c.url.length" },                // not a boolean
         { ...NARROW, when: "this is not code" },
     ]) assert.ok("error" in PP.checkProposal(bad), `accepted ${JSON.stringify(bad).slice(0, 120)}`);
+});
+
+const labelled = (label) => PP.checkProposal({ ...NARROW, label });
+const LABEL_ERROR = `Error: "label" may not hold a double quote, a line break, or a control, direction or invisible character.`;
+
+test("a label holding any control, direction or invisible character is refused in one sentence that quotes none of it", () => {
+    const invisible = new RegExp(INVISIBLE.source, "u");
+    let refused = 0;
+    const wrong = [];
+    // Every code point but most of private use, whose planes are one rule: their ends stand for them.
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+        if ((cp > 0xe010 && cp < 0xf8f0) || (cp > 0xf0010 && cp < 0xffff0) || (cp > 0x100010 && cp < 0x10fff0)) continue;
+        const c = String.fromCodePoint(cp);
+        if (!(cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029 || (cp >= 0xd800 && cp <= 0xdfff) || invisible.test(c))) continue;
+        const r = labelled(`Read a${c}b.example`);
+        if (r.error === LABEL_ERROR) refused++; else wrong.push(cp.toString(16));
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(refused > 6000, `the class was enumerated: ${refused}`);
+    assert.equal(labelled('Read "a.example"').error, LABEL_ERROR);
+});
+
+test("a plain label, one in another script and one with an emoji are accepted, and the card draws each unmarked", () => {
+    const labels = ["Read a.example", "Lire la météo d'été", "天気を読む", "اقرأ الطقس", "मौसम पढ़ें", "Read 👨‍👩‍👧 a.example", "Read ⚠️ a.example", "Read 🏳️‍🌈 a.example"];
+    for (const label of labels) {
+        assert.equal(labelled(label).proposal?.label, label);
+        assert.equal(visibleControlsLine(label), label);
+    }
 });
 
 test("recordedFetches pairs each fetch_url call with its result by id, with arguments as a string or an object", () => {

@@ -754,10 +754,10 @@ One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task th
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
 
-A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
-cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
-has no task until mode 1 on a fetch is built, and will be turn-bound then. (Read from main by the async lane, not
-pinned by a test.)
+A turn-bound task still ends with the turn, as it does today: a detached `exec` (`sw-exec-task.ts`) and a detached
+`fetch_url` (`sw-fetch-task.ts`), whose executors are marked turn-bound, are cancelled by `endTurnTasks`. From the Stop
+on, before that cancel, an `exec` sends no script it had not sent, and each call its script makes is refused
+(`stopped`, `leaseExec`); a `fetch_url` is aborted, so it sends no request it had not sent (`leaseFetch`).
 
 ### Hold: Pause and Resume
 
@@ -1261,12 +1261,21 @@ the coordinator first:
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
      task registered explicitly.)
    - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
-     however many children; it ends when the last child has. Children get no rows of their own.
+     however many children; it ends when the last child has. An asyncio child gets no row of its own; an `ml.sh` process keeps the row
+     it has today, child or not.
    - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
-   - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
-     start a build and return, and cancelling the cell leaves the build running.
+   - An `ml.sh` process a cell started IS its child (Shane, 2026-12-24, reversing the rule of 2026-12-23): cancelling
+     the cell ends it, so a script that polls or loops over `ml.sh` stops whole. The rarer case is asked for: a
+     process started explicitly as background belongs to the RUN, has a row of its own, and its card says it outlives
+     the cell; cancelling the cell leaves it running. NOT built: today every `ml.sh` task belongs to the run. The
+     plan states the explicit form and the upgrade for a task started by the old build. It also settles a turn that
+     ends NORMALLY under a detached script: proposed, the script ends and its `ml.sh` processes pass to the run with
+     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them. And mode 1: an
+     `ml.sh` call that passes its lease hands the script `Detached` while the turn goes on; whether that process
+     stays the cell's child or passes to the run then, and what a Stop of the turn does to an ordinary process, are
+     the plan's to state.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
-     pending, `ml.sh` excepted. How far a cancel reaches depends on the engine:
+     pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
        ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
        of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
