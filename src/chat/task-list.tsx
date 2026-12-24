@@ -11,7 +11,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionKey, SessionSummary } from "../session/session-host";
 import { services } from "../sidebar/services";
-import { cursorTipOn, cursorTipPlain, Dot, Stamp } from "../sidebar/ui-kit";
+import { cursorTip, cursorTipOn, cursorTipPlain, Dot, Stamp } from "../sidebar/ui-kit";
 import { fmtDur } from "../sidebar/timestamps";
 import { fullStamp, truncate } from "../sidebar/format";
 import { Dialog } from "../sidebar/dialog";
@@ -234,11 +234,11 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waiting
             </span>
             {r.status === "running" && onStop
                 ? <button type="button" class="tt hbtn task-stop" aria-label={`Stop ${tool}`} aria-description={stopWords(r)}
-                    {...cursorTipPlain(`Stop. ${stopWords(r)}`)} onClick={() => onStop(row)}><IconStop /></button>
+                    {...cursorTipPlain(`Stop. ${stopWords(r)}`)} onClick={() => { cursorTip.value = null; onStop(row); }}><IconStop /></button>
                 : null}
             {onToggle
                 ? <button type="button" class={`tt hbtn task-disc${open ? " open" : ""}`} aria-expanded={open} aria-label={open ? TASK_HIDE_OUTPUT : TASK_SHOW_OUTPUT}
-                    {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={onToggle}><IconChevron /></button>
+                    {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={() => { cursorTip.value = null; onToggle(); }}><IconChevron /></button>
                 : null}
             {onToggle && open ? <TaskDetail row={r} now={now} skewMs={skewMs} output={output ?? { kind: "loading" }} /> : null}
         </li>
@@ -253,7 +253,7 @@ function TaskTip({ row: r, skewMs }: { row: TaskRow; skewMs: number }) {
             <span class="task-tip-sum">{r.summary}</span>
             <span>Task {r.id} · {taskKindWord(r.kind)} · {taskOwnerText(r.owner)}</span>
             <span>{behind ? "Queued" : "Started"} {fullStamp(r.startedMs + skewMs)}</span>
-            <span>{behind ? `Queued behind ${behind}` : LIFETIME_WORDS[r.lifetime]}</span>
+            {behind || LIFETIME_WORDS[r.lifetime] ? <span>{behind ? `Queued behind ${behind}` : LIFETIME_WORDS[r.lifetime]}</span> : null}
         </span>
     );
 }
@@ -305,8 +305,8 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
                 {field("Task", `${r.id} · ${taskToolName(r.kind)}`)}
                 {field(behind ? "Queued" : "Started", <Stamp ts={r.startedMs + skewMs} />)}
                 {behind ? field("Behind", behind) : field(running ? "Elapsed" : "Ran for", fmtDur(taskElapsedMs(r, now, skewMs)))}
-                {field("Run", taskOwnerText(r.owner))}
-                {behind ? null : field("Lifetime", LIFETIME_WORDS[r.lifetime])}
+                {field("Run", r.owner.step == null ? r.owner.run : `${r.owner.run}, step ${r.owner.step}`)}
+                {!behind && LIFETIME_WORDS[r.lifetime] ? field("Note", LIFETIME_WORDS[r.lifetime]) : null}
                 {running ? field("If stopped", stopWords(r)) : null}
                 {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
             </dl>
@@ -385,7 +385,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const [text, setText] = useState("");
     const now = useNow(rows.some(ticks));
     const { stop, unconfirmed } = useStop(refresh);
-    // The filters, their counts and Stop all read the rows as drawn, so an unconfirmed stop is filed as one.
+    // The filters and their counts read the rows as drawn, so an unconfirmed stop is filed as one.
     const seen = rows.map((r) => asSeen(r, unconfirmed.has(rowKey(r))));
     const shown = filterTasks(seen, { statuses, text });
     const groups = groupTasks(shown);
@@ -414,7 +414,9 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
         refresh();
     };
     const empty = feedEmpty(state, "No background tasks.");
-    const runningShown = shown.some((r) => r.status === "running");
+    // Stop all reads the feed's own rows: one drawn as not confirmed stopped, which the feed still has running, is sent again.
+    const shownKeys = new Set(shown.map(rowKey));
+    const stoppable = rows.filter((r) => shownKeys.has(rowKey(r)) && r.status === "running");
     return (
         <main class="chat-main chat-settings chat-tasks" aria-label="Background tasks">
             <div class="view chat-sheet-scroll">
@@ -433,8 +435,8 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                             ) : null}
                             <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
-                            <button type="button" class="btn task-stop-all" disabled={!runningShown || !services().cancelTask}
-                                onClick={() => setPlan(stopAllPlan(shown))}>Stop all</button>
+                            <button type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
+                                onClick={() => setPlan(stopAllPlan(stoppable))}>Stop all</button>
                         </div>
                     ) : null}
                     {report ? <p class="task-report" role="status">{report}</p> : null}

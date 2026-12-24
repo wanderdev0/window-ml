@@ -438,6 +438,7 @@ tab"), drawn by one component (`src/chat/task-list.tsx`, rules in `task-rows.ts`
 **Address.** `#/tasks`; as a `window-ml:` link, `tasks`. `#/tasks/<status>` opens it with that one status filter on
 (`running`, `done`, `failed`, `cancelled`, `orphaned`); the address carries one status at most, an unknown status is
 `#/tasks`, and toggling a filter on the page never rewrites the address: the status is a preset, read as the page opens.
+`#/tasks/running` turns on both Running and Waiting, since a queued row's status is `running`.
 `MainRoute` has `"tasks"`.
 
 **Where it opens.** A button beside search in the rail and in the list's head, with the count of running tasks when it
@@ -454,21 +455,35 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - A header per session, in the feed's order (by session, then newest start first): the session's title from the list, as
   a button that opens it. A session the list no longer holds (`owner.gone`) is headed by `owner.title` as text, or "A
   session that is gone" when it is null, with nothing to click, and its rows still draw: a task can outlive its session.
-- Filters: one toggle per status (none on means all) and a text filter over the tool's name and the summary, matched as
-  literal text. They narrow what is drawn, never what the feed holds.
+- Filters: an All chip and one chip per status some row has, each with its count, on one line that scrolls sideways where
+  it is narrow. A queued row is counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
+  is turned off, so the list never widens under a "Stop all". Beside them a text filter over the kind's word, the tool's
+  name and the summary, matched as literal text. They narrow what is drawn, never what the feed holds.
 - Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first.
 - A QUEUED row (`queuedBehind`: a `python_exec` cell waiting behind the run's detached cell, nothing of it run) keeps
-  `status: "running"`, so an older client still reads it and the "running" filter and counts include it. It is drawn as
-  "queued behind t3" with a still ring for its dot and no elapsed time; its detail says when it was queued and what it is
-  behind, and asks for no output. Its Stop says nothing is lost and asks no confirm, and "Stop all running" does not count
+  `status: "running"`, so an older client still reads it and the running counts outside this page include it. It is
+  drawn as Waiting for "<summary>", naming the task it waits for in the same session and run, or as "queued behind t3"
+  when the feed does not hold that task, with a still ring for its dot and no elapsed time; its detail says when it was
+  queued and what it is behind, and asks for no output. Its Stop says nothing is lost and asks no confirm, and "Stop all" does not count
   it among those that may reset Python. The worker decides at the click whether the confirm is owed after all (the cell
   may have started since the last poll): it then stops nothing, and the list opens the confirm for that row, or after
-  "Stop all running" one more Stop-all confirm for just those tasks.
-- "Stop all running" in the page's head, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
+  "Stop all" one more Stop-all confirm for just those tasks.
+- "Stop all" beside the text filter, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
   and "1 of them may reset Python: their runs' Python names are lost." when any may. It stops the ids that were on
   screen when the confirm opened, by `cancelTask` for each, filter or not, so a task that started after the count was
   shown is never stopped by it; one that ended between the confirm and the click is skipped, not stopped and not
   reported. The page then says how many stops were not confirmed ("1 not confirmed stopped"), the same words as the row.
+  A task whose earlier stop was not confirmed, and which the feed still has running, is among them: it is drawn and
+  counted as not confirmed stopped and has no Stop of its own, so "Stop all" asks for it again. That helps where the
+  first request got no answer; a runtime that did answer repeats its answer and cancels nothing twice.
+  LIMIT: once the feed itself reports a task as `orphaned`, an open page sends it no further stop, and the task may still
+  be running. What ends it then:
+  - an `ml.sh` process: quitting the browser. That closes the host's port, and the host kills every call's process group
+    when its port closes ([its protocol](https://github.com/wanderdev0/window-ml-host/blob/main/docs/PROTOCOL.md), "End of input"; its row `a_sleeper_dies_with_its_port`, and
+    the extension never asks the host to keep an orphan). That quitting the browser closes the port is Chrome's part and has
+    no row of ours;
+  - a script in a page: reloading or closing its tab (not verified);
+  - a Python cell: quitting the browser (not verified).
   The page never calls a cancel-everything member; the seam has none (the async lane dropped `cancelTasks`, 2026-12-02).
 - Empty: "No background tasks."; filters matching nothing: "No tasks match."; a surface with no `tasks` member: "This
   runtime does not report background tasks."
@@ -516,8 +531,8 @@ hub client and any non-demo web host carry no `tasks` member and no `taskTail`. 
 detail below is part of that row, so both have it. There is one row implementation. `#/tasks` stays the full page across
 the runtime's sessions, as it is; the tab's empty state stays "No background tasks in this session."
 
-**A task's detail.** A click on a row opens it in place, one at a time; a second click, or opening another, closes it.
-It shows the row's fields with labels: started, elapsed, the run's step, lifetime, what Stop costs, "Result not read
+**A task's detail.** The chevron at a row's right opens it in place, one at a time; a second click, or opening another, closes it.
+It shows the whole summary and the row's fields with labels: the task's id and tool, started, elapsed, the run's step, the lifetime's note, what Stop costs, "Result not read
 yet", the exit code once ended; then the output:
 - running: the task's tail, asked again every 1 s;
 - ended: the result as stored;

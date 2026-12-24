@@ -5243,6 +5243,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: .9em; }
 .task-fields dt { color: var(--fg-dim); }
 .task-fields dd { margin: 0; overflow-wrap: anywhere; }
+.task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */

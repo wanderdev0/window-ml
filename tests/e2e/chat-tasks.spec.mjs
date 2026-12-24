@@ -550,7 +550,10 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     const dlg = page.locator(".chat-dialog");
     const toggle = (id) => dlg.locator(`.task-row[data-task="${id}"] .task-disc`);
     const out = dlg.locator(".task-out");
+    await toggle("t1").hover();
+    await expect(page.locator(".cursor-tip")).toHaveText("Show this task's output");
     await toggle("t1").click();
+    await expect(page.locator(".cursor-tip"), "the click takes the tip down, so it does not cover the row it opened").toHaveCount(0);
     await expect(out, "a running task with no lines yet says the executor's own sentence").toHaveText("This host reports a call's output only when it ends.");
     await page.evaluate(() => { globalThis.__chatTasks.outputs.t1 = { text: "> vite build\nbuilding…" }; });
     await expect(out).toHaveText("> vite build\nbuilding…");

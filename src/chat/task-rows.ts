@@ -41,9 +41,9 @@ export function taskKindWord(kind: unknown): string {
     return typeof kind === "string" && Object.hasOwn(TASK_KIND_WORDS, kind) ? TASK_KIND_WORDS[kind as TaskRow["kind"]] : taskToolName(kind);
 }
 
-/** How the task came to outlive its turn. */
+/** What a row says about how its task lives. Empty for `overran`, the plain case, which says nothing a person needs. */
 export const LIFETIME_WORDS: Record<TaskRow["lifetime"], string> = {
-    overran: "Ran past its turn",
+    overran: "",
     background: "Started in the background",
     survives: "Keeps running when the browser closes",
 };

@@ -1,5 +1,5 @@
 // task-rows.test.mjs — the background-task list's rules (src/chat/task-rows.ts): the words a row draws, grouping, the
-// filters, what "Stop all running" stops and says, and the count beside the nav's button. docs/spec/CHAT_PAGE.md,
+// filters, what "Stop all" stops and says, and the count beside the nav's button. docs/spec/CHAT_PAGE.md,
 // "Background tasks".
 "use strict";
 import { test } from "node:test";
@@ -287,21 +287,23 @@ test("task detail: the toggle says show/hide in the tip and aria-expanded, and c
 
 test("task detail: a running task says Elapsed and If stopped; an ended one says Ran for, with no If stopped, and never a label Stop", () => {
     let el = rowView({ status: "running" }, { output: { kind: "loading" } });
-    assert.deepEqual(labels(el), ["Task", "Started", "Elapsed", "Run", "Lifetime", "If stopped"]);
+    assert.deepEqual(labels(el), ["Task", "Started", "Elapsed", "Run", "Note", "If stopped"]);
     const dd = (el, label) => { const t = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === label); return t.nextElementSibling.textContent; };
     assert.equal(dd(el, "If stopped"), T.STOP_COST_WORDS["kills-process"]);
-    assert.equal(dd(el, "Lifetime"), T.LIFETIME_WORDS.background);
-    assert.equal(dd(el, "Run"), "run r1, step 2");
+    assert.equal(dd(el, "Note"), T.LIFETIME_WORDS.background);
+    assert.equal(dd(el, "Run"), "r1, step 2");
     assert.equal(dd(el, "Task"), "t1 · ml.sh");
+    assert.ok(!labels(rowView({ status: "running", lifetime: "overran" })).includes("Note"), "a task that only took long has no note");
+    assert.ok(labels(rowView({ status: "running", lifetime: "survives" })).includes("Note"));
     el = rowView({ status: "done", end: { ms: NOW - 400, code: null } }, { output: { kind: "loading" } });
-    assert.deepEqual(labels(el), ["Task", "Started", "Ran for", "Run", "Lifetime"], "no exit code when the code is null");
+    assert.deepEqual(labels(el), ["Task", "Started", "Ran for", "Run", "Note"], "no exit code when the code is null");
     for (const status of ["running", "done", "failed", "cancelled", "orphaned"]) {
         assert.ok(!labels(rowView({ status, end: status === "running" ? undefined : { ms: NOW, code: 1 } })).includes("Stop"), status);
     }
 });
 
 test("task detail: Exit code only when ended with a code (0 included); Result not read yet only when waiting", () => {
-    assert.deepEqual(labels(rowView({ status: "done", end: { ms: NOW, code: 0 } })), ["Task", "Started", "Ran for", "Run", "Lifetime", "Exit code"]);
+    assert.deepEqual(labels(rowView({ status: "done", end: { ms: NOW, code: 0 } })), ["Task", "Started", "Ran for", "Run", "Note", "Exit code"]);
     const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
     assert.equal(dd.nextElementSibling.textContent, "2");
     assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
@@ -334,7 +336,7 @@ test("task detail: output, an absent sentence and the owner's words are text nod
     }
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
     assert.equal(detail(el).querySelector("i, b"), null);
-    assert.ok(detail(el).textContent.includes("run <i>r</i>"));
+    assert.ok(detail(el).textContent.includes("<i>r</i>"));
 });
 
 // --- the drawn row: two lines, the tip, the buttons ---
@@ -582,7 +584,7 @@ test("a row's id is drawn as text in its detail", () => {
     assert.equal(el.querySelector("b"), null);
 });
 
-test("queued row detail: says Queued and Behind, no Elapsed or Lifetime, and no output box of a running call", () => {
+test("queued row detail: says Queued and Behind, no Elapsed or Note, and no output box of a running call", () => {
     const el = rowView(queued(), { output: { kind: "text", text: "stale" } });
     assert.deepEqual(labels(el), ["Task", "Queued", "Behind", "Run", "If stopped"]);
     assert.equal(outBox(el).textContent, "Nothing of it has run yet.");
@@ -734,5 +736,34 @@ test("the page counts a stop answered unconfirmed at once, and a selected chip t
         await t.click(button(t.el, "All"));
         assert.equal(t.el.querySelectorAll("li.task-row").length, 2);
         assert.deepEqual(chipText(t.el), ["All on", "Done 1", "Not confirmed stopped 1"]);
+    } finally { t.end(); }
+});
+
+test("Stop all sends a second stop to a task whose first came back unconfirmed, and says whether that one was confirmed", async () => {
+    const t = await openPage([R("t1"), R("t2", { status: "done", end: { ms: NOW, code: 0 } })]);
+    try {
+        let confirm = false, sent = 0;
+        const real = t.fx.cancel;
+        SV.installServices({ ...SV.services(), cancelTask: async (...a) => { sent++; return confirm ? real(...a) : { confirmed: false }; } });
+        const all = () => t.el.querySelector("button.task-stop-all");
+        const statusOf1 = () => t.el.querySelector('[data-task="t1"] .task-status').textContent;
+        const report = () => t.el.querySelector(".task-report")?.textContent;
+        await t.click(t.el.querySelector("button.task-stop"));
+        assert.equal(sent, 1);
+        assert.equal(statusOf1(), T.NOT_CONFIRMED);
+        assert.deepEqual(chipText(t.el), ["All on", "Done 1", "Not confirmed stopped 1"], "it stays counted there");
+        await t.click(all());
+        assert.equal(dialog().querySelector("h2").textContent, "Stop 1 running task?");
+        await t.click(button(dialog(), "Stop"));
+        assert.equal(sent, 2, "the second stop is sent");
+        assert.equal(report(), `1 ${T.NOT_CONFIRMED}`);
+        assert.equal(statusOf1(), T.NOT_CONFIRMED, "not confirmed again: the row says the same");
+        confirm = true;
+        await t.click(all());
+        await t.click(button(dialog(), "Stop"));
+        assert.equal(sent, 3);
+        assert.match(statusOf1(), /^cancelled/, "confirmed: the row says so");
+        assert.equal(report(), undefined, "and no report is left");
+        assert.equal(all().disabled, true, "nothing is left to stop");
     } finally { t.end(); }
 });
