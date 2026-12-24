@@ -31,6 +31,7 @@ import { Prose } from "./prose";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
+import { templateSites, templateSources } from "../code/code-templates";
 import { followDrag } from "../drag";
 import { TabStrip } from "../tab-strip";
 import {
@@ -1797,18 +1798,21 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
 // tools share one look; "console" (not "stdout") because that's what the JS side actually captured.
 /** A `code` In block — `exec`'s beautified JS, and anything else that renders as source. It publishes the
  *  same `data-cite` anchor and `data-py-map` the Python one does, so a stack trace beside it maps and jumps
- *  identically: the mapping is a property of SHOWING REFORMATTED CODE, not of the language. */
-/** A CODE BLOCK WITH ITS AFFORDANCES — the highlighted source plus `CodeTools` (explain / bench / copy), the
+ *  identically: the mapping is a property of SHOWING REFORMATTED CODE, not of the language.
+ *
+ *  A CODE BLOCK WITH ITS AFFORDANCES — the highlighted source plus `CodeTools` (explain / bench / copy), the
  *  retry diff when the call revises another, and a failing line marked and mapped through the reflow.
  *
  *  Exported so the ANSWER's embedded citations draw code the same way a step does: `![the code](@tool:…:in)`
  *  used to render a bare `Code`, so the same block was explainable in one surface and inert in the other,
  *  purely because of where it was cited. Pass `ctx` to get the tools; without it this is just the block.
  *
- *  A descriptor with several `rules` (a policy proposal) draws one section per rule instead.
+ *  A descriptor with several `rules` (a policy proposal) draws one section per rule instead. One with `templates` boxes
+ *  each string that stands for an unquoted JSX template, and shows the model's source under the code.
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
- *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}} */
+ *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}}
+ *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template read as a string","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
 export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
@@ -1819,6 +1823,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
     // beside it still resolves through this map.
     const map = useMemo(() => (shown === d.text ? null : lineMapBetween(d.text, shown)), [d.text, shown]);
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
+    const boxes = useMemo(() => templateSites(d.text, shown, d.templates), [d.text, shown, d.templates]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     // A several-rule proposal draws one section per rule. `text` stays the whole proposal (the raw view and the export
@@ -1844,7 +1849,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
                 unconditional caveat is noise that undermines the times it is true. */}
-            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} hash={ctx?.hash}
+            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={boxes} hash={ctx?.hash}
                 lineIds="line" markLine={shownFail}
                 markTitle={shownFail != null && shownFail !== failLine
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
@@ -1862,6 +1867,14 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
                 : inner}
+            {/* Outside the diff, so a revising call shows it whichever view it opens on. The model's own text, through the
+                highlighter like any code. */}
+            {templateSources(d.templates).map((t, i) => (
+                <div class="tpl-source" key={i}>
+                    <div class="tpl-label">{t.label}</div>
+                    <Code text={t.from} lang="jsx" hash={ctx?.hash} />
+                </div>
+            ))}
         </div>
     );
 }

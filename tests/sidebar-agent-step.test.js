@@ -740,3 +740,90 @@ test("agent-step: a step's delegated sub-call tokens surface as the '+N sub' usa
     assert.match(sub.textContent, /sub/, "labelled as sub-call spend");
     assert.match(sub.querySelector(".tt-pop").textContent, /2,860 tokens over 2 delegated/, "tooltip has the total + call count");
 });
+
+// --- an exec's unquoted JSX template: the string it runs as is boxed, and the model's source is under it ---
+
+const TPL = '(d) => <p>\n    <img src=x onerror="alert(1)">{d.title}\n</p>';
+/** A `code` descriptor as the worker builds one: each source written as its string literal, with the offsets. */
+function templated(...froms) {
+    let text = "";
+    const templates = froms.map((from, i) => {
+        text += `const v${i} = ml.view.compile(`;
+        const start = text.length;
+        text += JSON.stringify(from);
+        const end = text.length;
+        text += ");\n";
+        return { start, end, from };
+    });
+    return { type: "code", text, lang: "javascript", format: true, note: "1 unquoted JSX template read as a string", templates };
+}
+async function showIn(hash, renderIn) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "compile a view"));
+    await w.dispatch(agentStep(hash, 1, { seq: 1, tool: "exec", arguments: { js: "x" }, result: "ok", renderIn }));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    w.shadow.querySelector('[data-astep-seq="1"] .astep-head').click();
+    await w.tick();
+    return { w, block: w.shadow.querySelector('[data-astep-seq="1"] [data-cite="in"]') };
+}
+const boxed = (block, cls = "tpl-box") => [...block.querySelectorAll(`.${cls}`)].map((e) => e.textContent).join("");
+
+test("template: the string in the code that runs is boxed, and the box does not say anything is paused or waiting", async () => {
+    const d = templated(TPL);
+    const { block } = await showIn("tpl1", d);
+    assert.equal(boxed(block), JSON.stringify(TPL), "exactly the literal");
+    const label = block.querySelector('[role="img"].box-label');
+    assert.equal(label.getAttribute("aria-label"), "Template, read as a string");
+    assert.equal(block.querySelector(".site-box, .cline-paused, .cline-pause-arrow, .pause-badge"), null);
+    assert.doesNotMatch(block.innerHTML, /paused|waiting/i);
+});
+
+test("template: the model's source is shown with its line breaks, and HTML in it stays text", async () => {
+    const { block } = await showIn("tpl2", templated(TPL));
+    const src = block.querySelector(".tpl-source");
+    assert.equal(src.querySelector(".tpl-label").textContent, "Template, as the model wrote it");
+    assert.equal(src.querySelector("pre code").textContent, TPL);
+    assert.equal(block.querySelector("img"), null, "no element made from the model's text");
+    assert.equal(src.closest("details"), null, "not behind a click");
+});
+
+test("template: two are boxed and numbered", async () => {
+    const froms = ["(d) => <p>{d.a}</p>", "(d) => <b>\n  {d.b}\n</b>"];
+    const { block } = await showIn("tpl3", templated(...froms));
+    assert.equal(boxed(block), froms.map((f) => JSON.stringify(f)).join(""));
+    assert.deepEqual([...block.querySelectorAll(".tpl-label")].map((e) => e.textContent), ["Template 1 of 2, as the model wrote it", "Template 2 of 2, as the model wrote it"]);
+});
+
+test("template: a pointer mark earlier on the line does not move the box", async () => {
+    const from = "(d) => <p>{d.a}</p>", macro = 'ml.dereference("@tool:a39f599")';
+    const text = `ml.view.compile(${JSON.stringify(from)}, ${macro});`;
+    const start = 'ml.view.compile('.length, at = text.indexOf(macro);
+    const after = `const r = ${macro}; ml.view.compile(${JSON.stringify(from)});`;
+    for (const [hash, code, t, m] of [["tpl4a", text, start, at], ["tpl4b", after, after.indexOf('"(d)'), after.indexOf(macro)]]) {
+        const { block } = await showIn(hash, { type: "code", text: code, lang: "javascript", marks: [{ start: m, end: m + macro.length, from: "@tool:a39f599" }], templates: [{ start: t, end: t + JSON.stringify(from).length, from }] });
+        assert.equal(boxed(block), JSON.stringify(from), hash);
+    }
+});
+
+test("template: an UPGRADE, a step stored before templates existed draws as it did", async () => {
+    const src = 'const n = ml.dereference("@tool:a39f599").length;';
+    const at = src.indexOf("ml.dereference");
+    const { block } = await showIn("tpl5", { type: "code", text: src, lang: "javascript", note: "1 pointer macro expanded", marks: [{ start: at, end: at + 'ml.dereference("@tool:a39f599")'.length, from: "@tool:a39f599" }] });
+    assert.equal(block.querySelector(".tpl-box, .tpl-source, .box-label, .cline"), null);
+    assert.equal(block.querySelectorAll("pre").length, 1);
+    assert.equal(block.querySelectorAll(".expanded").length, 1);
+    assert.match(block.querySelector(".rp-note").textContent, /1 pointer macro expanded/);
+});
+
+test("template: offsets out of range or overlapping draw no box of their own and do not throw", async () => {
+    const d = templated(TPL);
+    const [ok] = d.templates;
+    for (const [i, bad] of [{ start: -1, end: 4 }, { start: 5, end: 9999 }, { start: 9, end: 9 }, { start: "0", end: 4 }, { start: 1.5, end: 4 }].entries()) {
+        const { block } = await showIn(`tpl6${i}`, { ...d, templates: [{ ...bad, from: TPL }] });
+        assert.equal(block.querySelector(".tpl-box"), null, JSON.stringify(bad));
+        assert.equal(block.querySelector(".tpl-source pre code").textContent, TPL, "the source is still shown");
+    }
+    const { block } = await showIn("tpl7", { ...d, templates: [ok, { start: ok.start + 2, end: ok.end + 1, from: "x" }] });
+    assert.equal(boxed(block), JSON.stringify(TPL), "the overlapping one is skipped");
+});
