@@ -2135,6 +2135,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 /* Shared tool OUTPUT CELL (python_exec / exec / any future tool): capped height → scrolls, with a drag grip.
    Jupyter's output area — tall output can't bury the transcript, and tail-follow keeps the newest line in view. */
 .r-outcell { position: relative; }
+/* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
+.io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
@@ -3699,7 +3701,7 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 
 /* A caption above a rendered block saying it is not literally what the caller wrote — `exec` uses it for
    expanded pointer macros. Quiet: it explains the render, it is not part of it. */
-.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; }
+.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
 /* A several-rule policy proposal (`rules` on a code descriptor): one section per rule, its effect first, so an allow and a
    deny proposed together are told apart without reading the `// Rule i of n` comment lines. */
 /* One rule of a several-rule proposal: a divider above every section but the first. */

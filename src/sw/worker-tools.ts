@@ -84,7 +84,10 @@ export interface WorkerPyMedia {
 
 /** What one run's worker tools share: the tab they act for, its fetch cache, and the spend of their model calls. */
 interface RunCtx {
-    runId: string; tabId: number; tabUrl: () => string; python: boolean; cache: Map<string, FetchResult>; spent: SubcallUsage;
+    runId: string; tabId: number; tabUrl: () => string; python: boolean;
+    /** The run was started with the shell (its payload's `shell`): propose_policy then accepts an "sh" rule. */
+    shell?: boolean;
+    cache: Map<string, FetchResult>; spent: SubcallUsage;
     /** URLs the person approved this run's fetch_url to read, remembered for the run (a repeat auto-approves). */
     consented: Set<string>;
     /** As-you (credentialed) fetches the person approved, each spent by the one call it was approved for. */
@@ -690,14 +693,16 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
  * @param tabUrl the tab's URL now (read at each call: the run navigates)
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
  * @param media python_exec's image and cast in the worker (none: an `image` is refused)
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools to register as the run's local tools
  */
-export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia): MlTool[] {
+export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia, shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
     const ctx: RunCtx = runs.get(runId) ?? newRunCtx(runId, tabId, tabUrl, false);
     // State made earlier (by ensureRunState, for a verify) learns the run's tools here.
     ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec");
+    ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
     return makeWorkerTools(runId, ctx, wanted);
@@ -709,12 +714,15 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
  * tools only for their texts: no run state is made or changed.
  * @param runId the run
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools, as built, to read their texts from
  */
-export function workerToolTexts(runId: string, names: readonly string[]): MlTool[] {
+export function workerToolTexts(runId: string, names: readonly string[], shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
-    return makeWorkerTools(runId, newRunCtx(runId, -1, () => "", names.includes("python_exec")), wanted);
+    const ctx = newRunCtx(runId, -1, () => "", names.includes("python_exec"));
+    ctx.shell = shell;
+    return makeWorkerTools(runId, ctx, wanted);
 }
 
 /**
@@ -758,7 +766,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
     return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
-        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: checkProposals, added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label })
+        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })
         : n === "propose_files_rule" ? proposeFilesRuleTool(defineTool, { outcome: (a) => filesRuleOutcome(runId, a) })

@@ -21,7 +21,8 @@ import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, taskCallEnd
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
-import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE } from "./sw-policies";
+import { noteShCall } from "./sh-calls";
+import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
@@ -559,6 +560,7 @@ const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
  * @param f the call's facts
  */
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
+    noteShCall(ctx.runId, asPolicyFacts(f));
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (j.decision === "deny") return { refused: policyRefusal("ml.sh", j.by) };
     if (j.decision === "allow") {
@@ -570,7 +572,7 @@ export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: stri
     // yet: the person does, on a card inside the running step. The card offers no "remember" (an ask's card never does).
     // A call that asks only because its program reveals other processes says so, and its card offers "Always allow".
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
+    if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : why.cause === UNDESCRIBED_CAUSE ? "undescribed" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
     const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) return { refused: `${refusalText("ml.sh", o)}${why ? `. ${why.detail}` : ""}` };
     return { by: o.answeredBy ?? "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
@@ -923,6 +925,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  */
 export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
+    noteShCall(ctx.runId, c);
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
     if (j.decision === "deny") return { refused: policyRefusal("ml.sh.put", j.by) };
     if (j.decision === "allow" && !f.put.exists) {
