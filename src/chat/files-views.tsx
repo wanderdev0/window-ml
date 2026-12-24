@@ -13,11 +13,11 @@ import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { DirState } from "./files-panel";
 import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
-import { RowNotes, canPreview, join, rowLabel, rowOf, truncated } from "./files-rows";
+import { RowNotes, canPreview, dragProps, join, rowLabel, rowOf, truncated, type RowExtra, type RowExtras, IconFolderMove } from "./files-rows";
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 import { rowKeys } from "./files-selection";
 import { opensWith } from "./files-pointer";
-import { IconClose } from "../sidebar/icons";
+import { IconClose, IconTrash } from "../sidebar/icons";
 
 /** How the panel draws the folder it is in. */
 export type FilesMode = "tree" | "list" | "grid";
@@ -33,7 +33,9 @@ interface ViewProps {
     readonly?: boolean;
     onOpen: (path: string, stored: string | null) => void;
     onMore: (path: string) => void;
-    menuFor?: (entry: FileListEntry, stored: string | null, detail: boolean) => ComponentChildren;
+    menuFor?: (entry: FileListEntry, stored: string | null, detail: boolean, key: string) => ComponentChildren;
+    /** what each row wears beyond its entry: a rename field, a drag, a drop */
+    extras?: RowExtras;
     /** the shown path of the row a "go to" asked for: marked `fp-target` (the panel scrolls it into view and focuses it once) */
     target?: string;
     /** a file row or tile opens the file overlay through this, with the file's shown path; absent, a file does not open */
@@ -74,6 +76,8 @@ function Status({ d, path, onMore }: { d: DirState; path: string; onMore: (p: st
 }
 
 type SortKey = "name" | "size" | "mtime" | "kind";
+/** The list view's order: a column and a direction. */
+export interface ListSort { key: SortKey; dir: 1 | -1 }
 const COLUMNS: readonly { key: SortKey; label: string }[] = [
     { key: "name", label: "Name" }, { key: "size", label: "Size" }, { key: "mtime", label: "Modified" }, { key: "kind", label: "Kind" },
 ];
@@ -102,8 +106,12 @@ export function sortItems<T extends { i: number; entry: FileListEntry }>(items: 
  * @group chat
  * @gallery list {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100090000, "hidden": true, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent"}
  */
-export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target, onPreview, selected = NONE }: ViewProps) {
-    const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
+export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, target, onPreview, selected = NONE, extras, onSort }: ViewProps & {
+    /** told the order on mount and on each change: the file overlay steps in it */
+    onSort?: (sort: ListSort) => void;
+}) {
+    const [sort, setSort] = useState<ListSort>({ key: "name", dir: 1 });
+    useEffect(() => { onSort?.(sort); }, [sort]);
     if (!d) return null;
     const items = sortItems(itemsOf(d, path, readonly), sort.key, sort.dir);
     const pick = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: 1 }));
@@ -125,16 +133,17 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
                         const label = rowLabel(it.entry);
                         const peek = onPreview && !it.dir && canPreview(it.entry, it.shared) ? () => onPreview(it.handle != null ? join(it.to, it.entry.name) : it.to, it.entry) : undefined;
                         const open = peek ?? (it.dir && !it.shared ? () => onOpen(it.to, it.stored) : undefined);
-                        const menu = menuFor?.(it.entry, it.stored, d.detail === true);
+                        const menu = menuFor?.(it.entry, it.stored, d.detail === true, it.sel);
+                        const x = extras?.(it.sel, it.entry);
                         const marked = target != null && it.to === target;
                         return (
-                            <tr key={it.i} class={`fp-lrow${it.dir ? " fp-dir" : " fp-file"}${it.dir && it.shared ? " fp-shared" : ""}${marked ? " fp-target" : ""}`}
+                            <tr key={it.i} class={`fp-lrow${it.dir ? " fp-dir" : " fp-file"}${it.dir && it.shared ? " fp-shared" : ""}${marked ? " fp-target" : ""}${x?.over ? " fp-drop" : ""}`} {...dragProps(x)}
                                 data-sel={it.sel} aria-selected={selected.has(it.sel)} tabIndex={0} aria-disabled={it.dir && it.shared ? "true" : undefined}
                                 {...(it.dir && it.shared ? cursorTipOn("Two entries share this name") : {})}
                                 {...opensWith(open)}>
                                 <td><div class="fp-lname">
                                     <span class="fp-kind" aria-hidden="true"><KindIcon kind={fileKindOf(it.entry)} /></span>
-                                    <span class="fp-name" {...cursorTipPlain(label, { delayMs: 500, onlyIf: truncated })}>{label}</span>
+                                    {x?.field ?? <span class="fp-name" {...cursorTipPlain(label, { delayMs: 500, onlyIf: truncated })}>{label}</span>}
                                     {it.handle != null ? <span class="fp-handle" {...cursorTipPlain(`In attached/${it.handle}/`)}>{it.handle}</span> : null}
                                     <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
                                 </div></td>
@@ -162,7 +171,7 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
  * @gallery thumbnails {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "old.jpg", "kind": "file", "size": 50000, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 4032, "height": 3024}}, "agent/scan.png": "refused", "agent/old.jpg": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 800, "height": 600}}}}
  * @gallery thumbnail refused {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": "refused", "agent/scan.png": "refused"}}
  */
-export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, thumbs, pictures, target, onPreview, selected = NONE }: ViewProps) {
+export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, thumbs, pictures, target, onPreview, selected = NONE, extras }: ViewProps) {
     const source = useMemo(() => thumbs ?? (pictures ? fixedThumbs(pictures) : undefined), [thumbs, pictures]);
     if (!d) return null;
     const items = itemsOf(d, path, readonly);
@@ -171,7 +180,7 @@ export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, t
             <ul class="fp-grid" role="grid" aria-label="Files" aria-multiselectable="true">
                 {items.map((it) => (
                     <GridTile key={it.i} selected={selected.has(it.sel)} it={it} source={it.dir ? undefined : source} path={it.handle != null ? join(it.to, it.entry.name) : it.to}
-                        detail={d.detail === true} onOpen={onOpen} onPreview={onPreview} menuFor={menuFor} marked={target != null && it.to === target} />
+                        extra={extras?.(it.sel, it.entry)} detail={d.detail === true} onOpen={onOpen} onPreview={onPreview} menuFor={menuFor} marked={target != null && it.to === target} />
                 ))}
             </ul>
             <Status d={d} path={path} onMore={onMore} />
@@ -203,7 +212,7 @@ function decodeImage(src: string): Promise<void> {
  * arriving moves nothing and names line up across a row; one the source may not ask for (not an image, hidden, masked, an
  * older runtime) is the icon alone. It asks when it comes within one row of the grid's scroll box, and withdraws a request not yet sent when it leaves.
  */
-function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked, selected }: { selected: boolean; it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; onPreview?: ViewProps["onPreview"]; menuFor?: ViewProps["menuFor"]; marked?: boolean }) {
+function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked, selected, extra }: { extra?: RowExtra; selected: boolean; it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; onPreview?: ViewProps["onPreview"]; menuFor?: ViewProps["menuFor"]; marked?: boolean }) {
     const wrap = useRef<HTMLLIElement>(null);
     const [decoded, setDecoded] = useState<string | null>(null);   // state: ui (the picture the page has decoded)
     const may = !!source?.may(it.entry);
@@ -232,19 +241,22 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
         <span class="fp-tile-icon" aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
             {drawn ? <img class="fp-thumb" src={pic!.image} alt="" decoding="async" draggable={false} /> : <KindIcon kind={fileKindOf(it.entry)} size={40} />}
         </span>
-        <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>
+        {extra?.field ?? <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>}
         <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
     </>;
-    const menu = menuFor?.(it.entry, it.stored, detail);
-    const mark = { "data-thumb": drawn ? "drawn" : "icon", "data-sel": it.sel };
+    const menu = menuFor?.(it.entry, it.stored, detail, it.sel);
+    const mark = { "data-thumb": drawn ? "drawn" : "icon", "data-sel": it.sel, ...dragProps(extra) };
+    const over = extra?.over ? " fp-drop" : "";
     const openable = !it.dir && !!onPreview && canPreview(it.entry, it.shared);
     const open = it.dir ? (it.shared ? undefined : () => onOpen(it.to, it.stored)) : openable ? () => onPreview!(path, it.entry) : undefined;
     const open_ = opensWith(open);
     return (
         <li ref={wrap} class="fp-tilewrap" role="row" aria-selected={selected}>
             <div class="fp-tilecell" role="gridcell">
-                {it.dir && it.shared ? <div class="fp-tile fp-dir fp-shared" {...mark} tabIndex={0} aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
-                    : it.dir ? <button class="fp-tile fp-dir" {...mark} {...open_}>{body}</button>
+                {/* While its name is a field a tile is no button: a button may not hold one. */}
+                {extra?.field ? <div class={`fp-tile ${it.dir ? "fp-dir" : "fp-file"}`} {...mark}>{body}</div>
+                    : it.dir && it.shared ? <div class="fp-tile fp-dir fp-shared" {...mark} tabIndex={0} aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
+                    : it.dir ? <button class={`fp-tile fp-dir${over}`} {...mark} {...open_}>{body}</button>
                     : openable ? <button class={`fp-tile fp-file${marked ? " fp-target" : ""}`} {...mark} {...open_}>{body}</button>
                     : <div class={`fp-tile fp-file${marked ? " fp-target" : ""}`} tabIndex={0} {...mark}>{body}</div>}
                 {menu}
@@ -254,16 +266,19 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
 }
 
 /**
- * What stands in the path bar's row while rows are selected: how many, and a way to let them go.
+ * What stands in the path bar's row while rows are selected: how many, the actions every one of them offers, and a way
+ * to let them go.
  *
  * @group chat
  * @gallery three {"n": 3}
  */
-export function SelectionBar({ n, onClear }: { n: number; onClear?: () => void }) {
+export function SelectionBar({ n, onClear, onMove, onDelete }: { n: number; onClear?: () => void; onMove?: () => void; onDelete?: () => void }) {
     return (
         <div class="fp-selbar">
             <span class="fp-selcount" role="status">{n} selected</span>
-            <button class="hbtn fp-selclear" aria-label="Clear selection" {...cursorTipOn("Clear selection")} onClick={onClear}><IconClose /></button>
+            {onMove ? <button class="hbtn fp-selbtn fp-selmove" aria-label="Move to…" {...cursorTipOn("Move to…")} onClick={onMove}><IconFolderMove /></button> : null}
+            {onDelete ? <button class="hbtn fp-selbtn fp-seldelete" aria-label="Delete…" {...cursorTipOn("Delete…")} onClick={onDelete}><IconTrash /></button> : null}
+            <button class="hbtn fp-selbtn fp-selclear" aria-label="Clear selection" {...cursorTipOn("Clear selection")} onClick={onClear}><IconClose /></button>
         </div>
     );
 }
