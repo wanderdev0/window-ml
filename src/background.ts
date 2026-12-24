@@ -24,7 +24,7 @@ import { modelFilterAllows, publicConfig } from "./contract/contract-config";
 import { googleSheetId } from "./dom/dom";
 import { browserInfo, cropDataUrl } from "./util";   // the fork's settings scheme (page-context Browser line); cropDataUrl for the test-only __mlWorkerCropForTest
 import { workerRaster } from "./raster";
-import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot, cdpShadowResolve } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
+import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
 import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
@@ -872,25 +872,6 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
             sendResponse(await cdpClick(tabId, p.x, p.y, null));
-        })();
-        return true;   // async
-    }
-    if (message.type === "CDP_SHADOW_RESOLVE") {
-        // READ-ONLY resolve of a `>>>` selector across sealed (closed/declarative) shadow roots via CDP — the
-        // discovery half of the sealed-shadow reach (describeElement inside a host the JS path can't enter).
-        // Gated on the `cdp` flag (on by default; the debugger banner is the visible signal); a page targets
-        // only its OWN tab. NOT senderTrust-gated: it only READS same-document, same-origin content the page's
-        // own server authored (no cross-origin gain; the shell's own closed roots are skipped, sw-cdp.ts), and
-        // its output (describe lines + coordinates) is not actionable on its own — CDP_CLICK stays
-        // untrusted-refused, and a synthetic click on a sealed host can't reach the inner control. The privileged CLICK still flows through the trusted envelope path.
-        (async () => {
-            const cfg = await getConfig();
-            if (!cfg.cdp) { sendResponse({ error: "Debugger-based actions (CDP) are off — enable them in window.ml Settings → Advanced to reach sealed shadow roots." }); return; }
-            const p = (message.payload || {}) as { selector?: string; tabId?: number };
-            const tabId = sender.tab?.id ?? p.tabId;
-            if (typeof tabId !== "number" || typeof p.selector !== "string") { sendResponse({ error: "CDP_SHADOW_RESOLVE needs a tab and a selector." }); return; }
-            const r = await cdpShadowResolve(tabId, p.selector, null);
-            sendResponse("error" in r ? { error: r.error } : { data: r.matches });
         })();
         return true;   // async
     }
