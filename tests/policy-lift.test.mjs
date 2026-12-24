@@ -211,9 +211,15 @@ test("includes on a list fact stays code, and the form its reason advises lifts,
         fetch: ["effects.pairs", "effects.reads", "effects.writes"],
     };
     // Every list of the table is here, so a list added to it is asked for its advice too.
-    const listed = (fields, at = []) => Object.entries(fields).flatMap(([k, t]) => t.t === "list" || t.t === "argv" ? [[...at, k].join(".")]
+    const listed = (fields, at = []) => Object.entries(fields).map(([k, t]) => [k, t.t === "nullable" ? t.of : t]).flatMap(([k, t]) => t.t === "list" || t.t === "argv" ? [[...at, k].join(".")]
         : t.t === "obj" ? listed(t.fields, [...at, k]) : t.t === "effects" ? ["pairs", "reads", "writes"].map((l) => [...at, k, l].join(".")) : []);
+    // `listed` knows these kinds of field. A new kind fails here until it is said whether it is a list.
+    const KNOWN = ["absent", "argv", "bool", "effects", "enum", "host", "list", "nullable", "num", "obj", "opaque", "path", "str", "url"];
+    const kinds = (v) => v && typeof v === "object" ? [...(typeof v.t === "string" ? [v.t] : []), ...Object.values(v).flatMap(kinds)] : [];
     for (const [consumer, lists] of Object.entries(LISTS)) {
+        const met = kinds(CONSUMER_FIELDS[consumer]);
+        assert.ok(met.includes("effects") && met.includes("bool"), "control: the walk reaches the fields");
+        assert.deepEqual(met.filter((t) => !KNOWN.includes(t)), [], `a field kind of ${consumer} nobody has judged`);
         assert.deepEqual(listed(CONSUMER_FIELDS[consumer].fields).sort(), [...lists].sort());
         for (const list of lists) for (const not of ["", "!"]) {
             const r = liftPolicy(`(c) => ${not}c.${list}.includes("x")`, consumer);
