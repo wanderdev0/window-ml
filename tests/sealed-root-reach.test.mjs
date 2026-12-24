@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { buildClickTool, buildTypeTool, verifyInWorker } from "../src/tools/builtin-tools.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
 
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -24,6 +24,8 @@ function sealed() {
     const HOSTS = { "x-host": 2, "other-host": 12 }, INNER = { "3 button": [4, 5], "3 button[title=\"it's\"]": [4], "13 input": [14] };
     const BOX = { o4: { line: LINE, cx: 50, cy: 60, w: 40, h: 20 }, o5: { line: "button «Second»", cx: 150, cy: 160, w: 40, h: 20 }, o14: { line: "input «Other»", cx: 250, cy: 260, w: 40, h: 20 } };
     const cmd = (method, params) => {
+        const aim = aimAnswer(method, params);
+        if (aim) return aim;
         if (method === "Input.dispatchMouseEvent") { seen.clicks.push([params.x, params.y]); return {}; }
         if (method === "Input.dispatchKeyEvent") { seen.keys.push(params); return {}; }
         if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
@@ -123,30 +125,18 @@ for (const selector of [[SEL], { a: 1 }, 1, true, "", 0, null]) test(`a run a pa
     assert.deepEqual({ asked: r.asked, clicks: r.clicks, keys: r.keys.length }, { asked: [], clicks: [], keys: 0 });
 });
 
-// The refusal points at locate only where acting on the point it returns works: the run offers it and the debugger is on.
 for (const [name, call, reply] of [
     ["describeElement", { name: "describeElement", args: { selector: SEL } }, { result: "", cdpShadowResolve: { selector: SEL } }],
     ["click", click(), { result: "sealed", cdpShadowClick: { selector: SEL, index: 0 } }],
     ["type", type(), { result: "sealed", cdpType: { selector: SEL, index: 0, text: "hi" } }],
-]) test(`a run a page built: ${name}'s refusal names locate only when the run offers it and the debugger setting is on`, T, async () => {
-    const LOCATE = /Find it with locate, then act on the @pt it returns\./;
-    assert.match((await run("page", call, reply, { locate: true })).result, LOCATE);
-    assert.doesNotMatch((await run("page", call, reply)).result, LOCATE);
-    assert.doesNotMatch((await run("page", call, reply, { locate: true, cdp: false })).result, LOCATE);
+]) test(`a run a page built: ${name}'s refusal names no other way in, since its clicks at a point are refused too`, T, async () => {
+    assert.equal((await run("page", call, reply, { locate: true })).result, `"${SEL}" points inside a sealed (closed or declarative) shadow root that this run's tools cannot enter.`);
 });
 
 test("a run a page built, with the debugger setting off: a click and a type at a point act on nothing", T, async () => {
     const c = await run("page", click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } }, { cdp: false });
     const t = await run("page", type({ selector: "@pt:1" }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } }, { cdp: false });
     assert.deepEqual([c.clicks, t.clicks, t.keys], [[], [], []]);
-});
-
-test("control: a run a page built still clicks and types at a point through the debugger", T, async () => {
-    const c = await run("page", click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } });
-    assert.deepEqual(c.clicks[0], [7, 8]);
-    const t = await run("page", type({ selector: "@pt:1" }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } });
-    assert.deepEqual(t.clicks[0], [7, 8]);
-    assert.ok(t.keys.length > 0);
 });
 
 // --- a run the person started ---

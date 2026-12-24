@@ -164,6 +164,22 @@ const EVICTION_TOKEN = "ab".repeat(16);
 // lets a test declare contextMenus, which GET_INVOCATION reads as "the right-click entry exists".
 // `holdPolicies` is a promise the policy store's first storage read waits on.
 // `holdRestore` is a promise the worker's read of ALL of local storage (its run restore) waits on.
+/**
+ * What the debugger answers to the worker's own reads before trusted input (trusted-aim.ts): the page's own document
+ * holds the focus, and the call's selector names a canvas at `canvas`, topmost there. For a row's `onDebuggerCommand`.
+ * @param {string} method the CDP command
+ * @param {any} params its parameters
+ * @param {{ x: number, y: number }} [canvas] the canvas's centre; without it no canvas is answered for
+ * @returns {object | undefined} the answer, or undefined for a command that is not one of those reads
+ */
+function aimAnswer(method, params, canvas) {
+    if (method === "Page.createIsolatedWorld" && params?.worldName === "wml-trusted-aim") return { executionContextId: 9001 };
+    if (method === "Runtime.evaluate" && params?.contextId === 9001) return { result: { objectId: "aim:document" } };
+    if (method === "Runtime.callFunctionOn" && params?.objectId === "aim:document") return { result: { subtype: "null" } };
+    if (canvas && method === "Runtime.callFunctionOn" && params?.executionContextId === 9001) return { result: { value: { ...canvas, hit: true } } };
+    return undefined;
+}
+
 function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame, onPyTail }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
@@ -535,6 +551,13 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     if (method === "Page.getFrameTree") { topFrame = r?.frameTree?.frame?.id ?? "F-top"; if (r === undefined) return { frameTree: { frame: { id: topFrame } } }; }
                     if (method === "Runtime.enable" && r === undefined)
                         [...debuggerEventListeners].forEach((fn) => fn(target, "Runtime.executionContextCreated", { context: { id: 1, auxData: { isDefault: true, frameId: topFrame } } }));
+                    // The worker's own reads before trusted input (trusted-aim.ts), where a script answers nothing to them: a page
+                    // whose own document holds the focus. No canvas is answered for, so a click by selector is one the row scripts.
+                    if (r === undefined || (r && typeof r === "object" && !Object.keys(r).length)) {
+                        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: topFrame } } };
+                        const aim = aimAnswer(method, params);
+                        if (aim) return aim;
+                    }
                     return r;
                 },
                 detach: async (target) => { debuggerCalls.push(["detach", target]); },
@@ -1250,4 +1273,4 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+module.exports = { aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
