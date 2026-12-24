@@ -381,6 +381,27 @@ on real captured output in its PR.
   output's delta, the loop's appended lines, the run log's `key`) shows nothing, or a held-back line, until it is done.
   A store that cannot be read fails each waiting crossing closed and is read again by the next one, and a change the
   store reports while the first read is in flight wins over that read.
+- **A stored form the code does not know is never "no secrets".** The one form ever written is a list of
+  `{ name, value }`, both strings, with no further key; an absent key is an empty list. Anything else makes the WHOLE
+  store unreadable (`readStoredRegistry`, [`secret-registry.ts`](../../src/secret-registry.ts)): one entry of another
+  form among good ones too, since what it hides is not known, and an entry with a further key, since a later form may
+  keep `name` and mean something else by the rest. Every crossing then fails closed as above. This holds for the first
+  read and for a change while the worker runs, which makes a store that was read unreadable from that moment. The last
+  good entries stay in memory, for a caller that does not ask. A change back to a good form opens it with no restart.
+  Nothing rewrites the store on its own, and `secrets`/`registry-unreadable` is recorded once per stored content. A
+  build from before this rule (2026-12-24) reads a form it does not know as an empty list and scrubs nothing, so a
+  later form must not be put in front of one.
+- **Only the person repairs it, in Settings, Secrets.** An extension page's `list` answer carries `unreadable`: the
+  names of the entries that cannot be read, given only when they have a registered name's shape, how many have none,
+  and whether the stored thing is not a list at all. No value and no other stored text. `add` and `remove` work on the
+  stored list itself, so the entries they do not name stay as they are; `drop-unreadable` removes the entries with no
+  usable name, or everything when the stored thing is not a list, and an `add` is refused there, since it would
+  delete the rest unasked. Changes run one at a time, each on what storage holds then, so two sent together both land.
+- **Who is told.** A person's refused message names Settings, Secrets. A run the worker built reads, after the
+  sentence that replaces every tool result, "The registered secrets could not be read. The person can repair them in
+  Settings, Secrets." A run a page built reads the sentence alone, and nothing a page can read changes.
+- **In the clear beside it.** The backend's API key (`chrome.storage.sync`) and the fakes' key (`ml_fake_key`) are
+  stored as they are, like the registry's values.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
   `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
@@ -404,7 +425,8 @@ on real captured output in its PR.
   are unbounded, so any value the model can enumerate (a dictionary word, a default credential, a name plus a year, a
   known-format token) is recoverable in a single call: the 8-character floor is a dictionary bound, not a length bound
   (Shane, 2026-11-25, under ruling 113, whose mask widens the values this tests and not the mechanism); the model's own
-  tool arguments, which are not scrubbed; an approved page that drives a model can confirm a full guess it already holds
+  tool arguments, which are not scrubbed, and the name it gives a tool call, which reaches the page that started the
+  run as the model wrote it; an approved page that drives a model can confirm a full guess it already holds
   if the model repeats the marker, and learns no name; the page-world tool results of a page-hosted run stay the page's
   own and are not scrubbed for the page; a page whose own text comes back in an error (a refusal that quotes what it
   refused) can confirm that a guess equals a registered value, by seeing `[REDACTED]` where its text was, though never

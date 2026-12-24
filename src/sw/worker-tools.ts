@@ -5,6 +5,7 @@
 // slice 2 part 2). These are the same tools, from the same factories, given an `ml` whose members the worker answers
 // itself: the descriptor the model is shown and the run's approval are unchanged, and only where the body runs moves.
 
+import { answerCuts } from "./page-tool-text";
 import { judgeCall, fetchFacts, runPolicies } from "./sw-policies";
 import { checkProposals } from "./policy-proposal";
 import { proposePolicyTool } from "../tools/propose-policy-tool";
@@ -44,6 +45,7 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { previewRows } from "../table/table-preview";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
@@ -78,7 +80,7 @@ export interface WorkerPyMedia {
     image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
     mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
     document?(url: string, stopped: StopCheck): Promise<string>;
 }
@@ -561,23 +563,23 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
         const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
-        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
+        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
     if (!/^https?:\/\//i.test(url)) {
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
         const t = await ctx.media.table(url, raw, deps.stopped);
-        return { source: { kind: "dom", label: t.label }, data: t.data };
+        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
             const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
+            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows }, ...(t.truncated ? { truncated: true as const } : {}) };
         }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows } };
+        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows }, ...(cached.table.truncated ? { truncated: true as const } : {}) };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
@@ -634,6 +636,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
     const pyCall = ctx.pyCall;
+    const cuts = answerCuts();
     const call = runPython({
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
@@ -642,6 +645,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
         pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}), ...(turn ? { wireTurn: turn } : {}),
+        cuts,
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
@@ -651,7 +655,10 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
-    const shape = (r: Awaited<typeof call>) => pythonShape(r, pyCall, shot, loaded);
+    const shape = (r: Awaited<typeof call>) => {
+        const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
+        return cutsLine ? { ...res, cutsLine } : res;
+    };
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
@@ -682,7 +689,7 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : l.data.kind === "file" ? { path: l.data.path } : { html: true }),
+        ...previewRows(l),
     }));
     return { ...res, ...extra };
 }

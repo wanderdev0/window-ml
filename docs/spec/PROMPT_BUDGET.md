@@ -840,6 +840,42 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
 
+## 2026-12-23: the tools a page offered (`src/sw/page-tool-text.ts`, FUNCTION_SURFACE.md, "Page-offered tools")
+
+Paid only with `functionSurface` on, by a run the person starts on an approved page that offered tools. Every other run:
+zero characters, the same bytes. Measured with the origin `https://shop.example.com` (24 characters).
+
+| Text | Who pays | Characters | Tokens (÷4) |
+| --- | --- | ---: | ---: |
+| The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
+| The prompt line, five tools | the same | 333 | ~83 |
+| The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
+| The first line of the listing, and of one tool's help | one listing call | 151 | ~38 |
+| The listing at its bound, in UTF-8 bytes | one listing call | 8,219 | ~2,055 |
+| One tool's help at its bound, in UTF-8 bytes, its closing note included | one listing call | 8,215 | ~2,054 |
+| A refusal (`PAGE_REFUSAL`, a tool named `search`) | one refused call | 100 to 172 | 25 to 43 |
+
+The page chooses the names, so it chooses the line's length up to the bound: that is why the line has a bound of its own
+and carries no description. Descriptions and parameters are paid only when code lists them, and `exec`'s own result limit
+(500 characters unless the call asks for more) applies to what it returns of them.
+
+### A page tool's cut answer, told in the step's result (`answerCuts`)
+
+`exec` and `python_exec` add one line for each page tool answer the worker cut before the code received it, after every
+cut of the result itself. Without it the only total the model could read was the cut string's own length.
+
+| | chars |
+| --- | --- |
+| nothing cut | 0 |
+| one answer, `("@page.fares" answered 14167 chars; this code received its start, cut to 12000.)` | 81 |
+| one thrown text, `("@page.fares" threw 14167 chars; this code received its start, cut to 12000.)` | 78 |
+| three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 295 |
+
+- It moves no cap: not the system prompt, a tool definition, `exec`'s output limit or the 12,000-character answer cap. The
+  lines are added past the output limit, as the clamp note is.
+- A tool's name is cut to 64 characters, so a line with a printable name is at most about 143 characters, and all
+  the lines of one result at most about 480.
+
 ## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
 
 The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
