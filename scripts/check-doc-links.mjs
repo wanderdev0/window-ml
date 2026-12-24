@@ -4,6 +4,7 @@
 //   node scripts/check-doc-links.mjs                       # links: fail on any broken; paths: list every dead one
 //   node scripts/check-doc-links.mjs --new <base>          # links as above; paths: fail on lines added since <base>
 //   node scripts/check-doc-links.mjs --new <base> --staged # the same over the staged tree (the pre-commit hook)
+//   node scripts/check-doc-links.mjs --new <base> --staged --also <ref> # a merge commit: added only against both parents
 //
 // TWO KINDS OF REFERENCE, TWO RULES. A Markdown LINK (`[text](../src/x.ts)`) is a claim a reader clicks, and there were
 // only 79 of them with one broken when this was written, so a broken one anywhere fails. A BACKTICKED PATH
@@ -103,13 +104,15 @@ function addedLines(base, staged) {
 
 function main() {
     const argv = process.argv.slice(2);
-    let base = null, staged = false;
+    let base = null, staged = false, also = null;
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === "--new") base = argv[++i];
+        else if (argv[i] === "--also") also = argv[++i];
         else if (argv[i] === "--staged") staged = true;
         else { console.error(`check-doc-links: unknown argument ${argv[i]}`); process.exit(2); }
     }
     if (argv.includes("--new") && !base) { console.error("check-doc-links: --new needs a base ref"); process.exit(2); }
+    if (argv.includes("--also") && !also) { console.error("check-doc-links: --also needs a ref"); process.exit(2); }
 
     // What exists is the tree being committed: the index when --staged, else the working tree.
     const files = git(staged ? ["ls-files", "--cached"] : ["ls-files", "--cached", "--others", "--exclude-standard"]).split("\n").filter(Boolean);
@@ -118,7 +121,13 @@ function main() {
     const exists = (rel) => known.has(rel) || (!staged && fs.existsSync(path.join(ROOT, rel)));
     const read = (rel) => staged ? git(["show", `:${rel}`]) : fs.readFileSync(path.join(ROOT, rel), "utf8");
 
-    const added = base ? addedLines(base, staged) : null;
+    let added = base ? addedLines(base, staged) : null;
+    if (added && staged && also) {
+        // A merge commit: a line counts as added only when it is added against BOTH parents (the hook passes
+        // --new HEAD --also MERGE_HEAD), so what the merged-in side brought is not this commit's addition.
+        const other = addedLines(also, staged);
+        added = new Map([...added].map(([f, set]) => [f, new Set([...set].filter((n) => other.get(f)?.has(n)))]));
+    }
     const links = [], newPaths = [], oldPaths = [];
     for (const doc of files) {
         if (!doc.endsWith(".md") || SKIP.some((re) => re.test(doc))) continue;

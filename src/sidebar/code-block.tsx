@@ -181,7 +181,7 @@ export interface CodeProps { text: string; lang?: string; format?: boolean; mark
     /** draw only lines `first`.. of `text` (1-based), line `first + i` cut to the columns `cuts[i]` = `[s, e)` of its raw text with an ellipsis at each end that was cut. The WHOLE text is highlighted, so the kept tokens are coloured as in the whole text; the gutter keeps the text's own numbers, and `pause`, `markLine` and `lineIds` name lines of the whole text, `pause` columns being the DRAWN row's (an ellipsis is one). Display only. */
     slice?: { first: number; cuts: { s: number; e: number }[] };
     /** what makes an address or `@tool:` pointer in the code clickable; absent, none is (a page with no panel) */ links?: CodeLinks;
-    /** show control, direction and invisible characters, in this form (visible-text.tsx): for text a person approves; absent, an `ApprovalSurface` round the block decides */ visible?: MarkForm }
+    /** show control, direction and invisible characters, in this form (visible-text.tsx): for text a person approves, and a returned value; absent, an `ApprovalSurface` round the block decides */ visible?: MarkForm }
 
 /** A CODE BLOCK — syntax-highlighted, optionally line-numbered, and the one place a line can be MARKED
  *  (a failure), ANNOTATED (a margin note from `explain`), or pointed at from elsewhere (`lineIds` makes

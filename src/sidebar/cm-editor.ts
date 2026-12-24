@@ -27,7 +27,7 @@ const HLJS_STYLE = HighlightStyle.define(HLJS_TAGS);
 const THEME = EditorView.theme({
     "&": { color: "var(--code-fg, var(--fg))", backgroundColor: "var(--code-bg, var(--panel))", fontSize: "0.88em" },
     "&.cm-focused": { outline: "none" },
-    ".cm-scroller": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", lineHeight: "1.5" },
+    ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.5" },
     ".cm-content": { padding: "8px 0", caretColor: "var(--code-cursor, var(--code-fg, var(--fg)))" },
     ".cm-line": { padding: "0 9px" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--code-cursor, var(--code-fg, var(--fg)))" },
@@ -44,7 +44,7 @@ const THEME = EditorView.theme({
         background: "var(--panel-2)", border: "1px solid var(--border)", borderRadius: "6px",
         color: "var(--fg)", boxShadow: "0 4px 14px rgba(0,0,0,.28)",
     },
-    ".cm-tooltip-autocomplete > ul": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", maxHeight: "14em" },
+    ".cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)", maxHeight: "14em" },
     ".cm-tooltip-autocomplete > ul > li": { padding: "2px 7px" },
     ".cm-tooltip-autocomplete > ul > li[aria-selected]": { background: "var(--accent)", color: "var(--accent-fg)" },
     ".cm-completionIcon": { opacity: 0.55, paddingRight: "0.6em" },
