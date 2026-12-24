@@ -12,9 +12,10 @@ const { describeCall, describePre } = await import("../src/shell/program-manifes
 const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { unprovedFlags } = await import("../src/sw/sh-proof.ts");
+const { freshAfter } = await import("../src/sw/sh-ways.ts");
 const { shProbes } = await import("../src/sw/sh-probes.ts");
 const { effectSet } = await import("../src/effects.ts");
-const { DEEP_MANIFESTS, KNOT_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
+const { DEEP_MANIFESTS, KNOT_MANIFESTS, FLAVOURED_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
 const MADE_UP = { ...DEEP_MANIFESTS, ...KNOT_MANIFESTS };
 
 /** The rule over one program's calls, lifted, with its breadth. */
@@ -167,6 +168,15 @@ test("a flag with two spellings and a value: each spelling is proved absent on i
     assert.deepEqual(left('c.argv.every((v) => !v.startsWith("--out"))'), ["-o"]);
     assert.deepEqual(left('c.argv.every((v) => !v.startsWith("-") || v.startsWith("--"))'), ["--out"]);
     assert.deepEqual(left('c.argv.every((v) => !v.startsWith("-"))'), []);
+});
+test("a flag only one flavour of a program has is left unproved like any other", () => {
+    assert.deepEqual(unproved(ruleOf('c.argv[0] === "tool"', FLAVOURED_MANIFESTS), ["tool"], FLAVOURED_MANIFESTS), ["--out"]);
+});
+test("a fresh word after a prefix begins with none of the constants that go on from it, also when they take every letter and digit", () => {
+    const known = [..."0123456789abcdefghijklmnopqrstuvwxyz"].map((ch) => `--p${ch}`);
+    const word = freshAfter("--p", known);
+    assert.ok(word.startsWith("--p") && word.length > 3, word);
+    assert.ok(!known.some((k) => word.startsWith(k)), word);
 });
 
 // --- the level fact the third proof rests on ---

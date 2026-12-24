@@ -11,7 +11,7 @@ const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/she
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { putFacts } = await import("../src/shell/sh-put.ts");
 const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
-const { DEEP, DEEP_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
+const { DEEP, DEEP_MANIFESTS, FLAVOURED_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
 const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));
@@ -283,6 +283,11 @@ test("a program pinned twice, by name and by path, gets each warning once", () =
     assert.deepEqual(keys, [...new Set(keys)]);
 });
 
+test("a flag only one flavour of a program has gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "tool"'), FLAVOURED_MANIFESTS);
+    assert.ok(b.warnings.some((w) => w.flag === "--out"), JSON.stringify(b.warnings));
+});
+
 // --- the subcommand the tree pins ---
 
 /** The warnings that name a flag, as "kind under/flag", sorted. */
@@ -321,6 +326,13 @@ test("every way a rule leaves the word after the program open keeps the warnings
     // `git -C /w log`: the option's level and log's both.
     const c = flagList(`(c) => ${open["the subcommand pinned after an option"]}`);
     assert.ok(c.includes("path-flag -C") && c.includes("runner log/--ext-diff"), c.join(", "));
+});
+
+test("an interpreted script's subcommand is read at the word after the script, never at the script's own", () => {
+    const manifests = { "node scripts/tool.mjs": { program: "node", entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "none", flags: { "-x": { runner: true } }, subcommands: { build: { effects: ["read"], paths: "none", flags: { "-y": { runner: true } } } } } } };
+    assert.deepEqual(flagList('(c) => c.argv[0] === "node" && c.argv[2] === "build"', manifests), ["runner build/-y"]);
+    assert.deepEqual(flagList('(c) => c.argv[0] === "node" && c.argv[1] === "build"', manifests), ["runner -x", "runner build/-y"]);
 });
 
 test("a name a manifest lists as a subcommand but the call grammar reads as an option, or as nothing, pins none", () => {

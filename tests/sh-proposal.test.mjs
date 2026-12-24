@@ -678,7 +678,8 @@ test("the programs probed are the rule's own, so a derivation that leaves one ou
 test("every probe is judged by the tree's evaluator and by the policy realm on the rendered predicate, and the two agree", () => {
     const shapes = [GIT, '(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.paths.every((p) => p.inRoot && !p.secret)', '(c) => c.argv[0] === "gh" && !c.effects.has("write") && !c.effects.unknown',
         '(c) => c.argv[0] === "git" && c.cwd.inRoot && c.repoConfigRunsCode === false', '(c) => c.argv[0] === "cat" && c.paths.some((p) => p.path.startsWith("/w/src/"))',
-        '(c) => c.program.path === "/usr/bin/git" && c.argv[1] === "status"', '(c) => c.argv[0] === "rg" && !(c.argv[1] === "--pre") && c.argv.length === 3', '(c) => c.argv[0] === "nosuchprogram"'];
+        '(c) => c.program.path === "/usr/bin/git" && c.argv[1] === "status"', '(c) => c.argv[0] === "rg" && !(c.argv[1] === "--pre") && c.argv.length === 3', '(c) => c.argv[0] === "nosuchprogram"',
+        '(c) => c.argv[0] === "git" && c.argv.every((v) => !v.startsWith("-")) && c.argv.length === 3', '(c) => c.argv[0] === "git" && c.argv[1] === "log" && c.argv.some((v) => v.startsWith("-x"))'];
     for (const when of shapes) for (const effect of ["allow", "deny", "ask"]) {
         const r = ruleOf(when);
         assert.equal(PROBES.judgeProbes(r.tree, r.source, effect, r.breadth), undefined, `${effect} ${when}`);

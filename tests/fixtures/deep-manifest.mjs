@@ -1,4 +1,4 @@
-// deep-manifest.mjs — two made-up programs, one three command levels deep, for the sh card's derivation and probes (#2512).
+// deep-manifest.mjs — made-up programs, one three command levels deep, for the sh card's derivation and probes (#2512).
 
 // No shipped manifest has a value-taking option above two subcommand levels, or a spelling two levels share with an effect
 // at the lower one, so a derivation can be wrong there and every row over the shipped ones still pass. Here each level has
@@ -30,3 +30,7 @@ export const KNOT = { program: "knot", version: { args: ["--version"], pattern: 
 
 /** The manifests a derivation or a judge is given to know `knot` alone. */
 export const KNOT_MANIFESTS = { knot: KNOT };
+
+/** The program `tool` alone: a flag with an effect that only one of its two flavours has, which no command level lists. */
+export const FLAVOURED_MANIFESTS = { tool: { program: "tool", version: { range: "*", args: [], pattern: "" }, okCodes: [0], echoes: false, flavours: { gnu: { probe: { args: ["--version"], pattern: "GNU" } }, bsd: { system: "macos" } },
+    command: { effects: ["read"], paths: "none", noPaths: "nothing", flavour: { gnu: { flags: { "--out": { value: true, valueIsPath: "write", effects: ["write"] } } } } } } };
