@@ -149,13 +149,15 @@ test("RED TEAM (files read R2): files.read and FILES_READ are in no page relay t
     }
     const addr = (a) => (parseAddress(a) || parseViewAddress(a) ? "tip" : null);
     const html = markdown("[read](window-ml:files.read)\n\n[read](/other/files.read)\n\n[go](#/files.read)\n\n<button data-addr=\"files.read\">x</button>", { addr, msg: () => true });
-    assert.doesNotMatch(html, /<button/, "a link or markup became a button");
+    assert.doesNotMatch(html, /\bmd-link\b|role="button"|<button/, "a link or markup became a link or button");
     assert.doesNotMatch(html, /<[^>]*\sdata-addr\s*=/, "an address attribute was drawn");
     assert.doesNotMatch(html, /<a /, "a link became an anchor");
     assert.ok(html.includes("files.read"));
     assert.ok(html.includes("&lt;button"));
-    // Positive control: a real window-ml view link does draw a button in this harness.
-    assert.match(markdown("[open](window-ml:tasks)", { addr }), /<button type="button" class="md-link md-addr tt" data-addr="tasks"/);
+    // Positive control: a real window-ml view link does draw a link in this harness.
+    const open = markdown("[open](window-ml:tasks)", { addr });
+    assert.match(open, /<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="tasks"/);
+    assert.doesNotMatch(open, /<button\b/);
 
     // A row's menu action only ever hides or shows; a file named like the command is not offered a download/read action.
     const entry = (over = {}) => ({ name: "files.read", kind: "file", size: 1, mtimeMs: 1, hidden: false, readonly: false, ...over });
@@ -467,7 +469,7 @@ test("RED TEAM (files read R8): every refusal is one fixed READ_SENTENCE with no
     // Markdown draws a line of forged HTML or a link naming the command as escaped text, and no button or anchor.
     const html = markdown(`<img src=x onerror="alert(1)"> [read](window-ml:files.read) [f](/files/agent/${FORGED_NAME})`, { addr: () => null, msg: () => true });
     assert.doesNotMatch(html, /<img/i);
-    assert.doesNotMatch(html, /<button/);
+    assert.doesNotMatch(html, /\bmd-link\b|role="button"|<button/, "a forged link or button was drawn");
     assert.doesNotMatch(html, /<a /);
     assert.ok(html.includes("&lt;img"));
     // The saved name is text: markup characters are left for the renderer to escape, not interpreted here.
