@@ -592,6 +592,26 @@ model called and the model's own arguments:
 A reply with any other field, or one that is no object, is not used at all: the model gets an error, and no debugger action
 runs. A site's own tool takes none of the five. `tests/reply-asks.test.mjs` runs every declared tool against every field.
 
+**Where a trusted click or type lands.** A reply that asks for one says that it is needed, never where. The worker finds
+the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trusted-click.ts`):
+
+- **An `@pt`** is the point the worker itself sent with the mint question, kept per run with its tab and document
+  (`src/sw/run-points.ts`, `run.points`). A token the page already answered once is refused at the mint. A token the
+  worker holds no point for, or one of another document, sends nothing. The points go with the worker's memory, so after
+  a restart the model locates again. A run a page built clicks and types at no `@pt` through the debugger.
+- **A canvas** named by a selector is found, measured and hit-tested in one synchronous call in a world of the worker's
+  own (`src/sw/trusted-aim.ts`), with the extension's UI hidden and right before the press. It must be the topmost element
+  at its centre. The selector is plain CSS with `>>>` hops through open shadow roots and same-origin frames. After the
+  click the same point is asked about again, and the result says so when the canvas is no longer topmost there.
+- **Typing** reads which frame holds the focus before every character, and stops at one of another origin. The one
+  exception is the frame under the `@pt` the call clicked. A frame of the page's own origin reads as the page.
+- **The extension's own UI** is never the target: a click at a point of it, and a character while it holds the focus, are
+  not sent. It is told by the id of its host or, since the page can rename that, by the stylesheet inside its closed root.
+
+Limits: a page can change its layout between the hit test and the press, and move the focus between the read and the key,
+since each is a separate debugger command. An `@pt` over a frame of another origin is clicked as before, and the approval
+card shows the token without naming that frame's origin. `tests/trusted-target.test.mjs`, `tests/e2e/trusted-aim.spec.mjs`.
+
 `agent_api_docs` runs there too (`apiDocsTool` in `src/tools/api-docs-tool.ts`, given a `DocsSource`): the worker reads
 the live shortcut (`invocationInfo`, `sw-invocation.ts`) and the config itself, so the page sends neither
 `GET_INVOCATION` nor `GET_CONFIG` for it. Its within-dig dedup memory is the worker's,
