@@ -5178,6 +5178,22 @@ test("files panel actions: the selection bar's buttons move no row, at desktop a
     }
 });
 
+test("files panel actions: a row's menu opened near the window's bottom is lifted into the window", async () => {
+    const { page, errors, at } = await actionPanel(DESKTOP, "list");
+    const r = await at("agent/d.txt").boundingBox();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.ceil(r.y + r.height + 12) });
+    await at("agent/d.txt").click({ button: "right" });
+    const menu = page.locator(".fp-menu");
+    await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const m = await menu.boundingBox(), height = page.viewportSize().height;
+    expect(m.height, "the menu is taller than the room under the pointer").toBeGreaterThan(height - r.y);
+    expect(m.y).toBeGreaterThanOrEqual(0);
+    expect(m.y + m.height).toBeLessThanOrEqual(height);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
     await expect(page.locator(".chat-files-btn")).toHaveCount(0);
@@ -5192,6 +5208,69 @@ test("files panel, phone width: the header holds no Files button, does not overf
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+test("files panel preview: previous and next step through the folder by button and by key, the selection stays, and a phone keeps Close and Next on screen", async ({}, testInfo) => {
+    const names = ["a.txt", "b.txt", "quarterly sales by region and product line, second draft with corrected totals (final).txt"];
+    const tree = [{ name: "agent", children: names.map((name, i) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: `body number ${i + 1}\n` } })) }];
+    const seed = (page) => page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+    const asked = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.preview").map((c) => c.path.slice(c.path.lastIndexOf("/") + 1)));
+    const parts = (page) => {
+        const dialog = page.locator(".chat-overlay-named");
+        return { dialog, name: dialog.locator(".chat-overlay-name"), pos: dialog.locator(".chat-preview-pos"), body: dialog.locator(".chat-overlay-body"), next: dialog.getByRole("button", { name: "Next file" }), close: dialog.getByRole("button", { name: "Close" }) };
+    };
+    /** The overlay's key listeners come from an effect, which runs after the paint that showed it. */
+    const painted = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await seed(page);
+    await openFilesPanel(page);
+    await page.locator(".fp-row", { hasText: "agent" }).locator(".tri").click();
+    await page.locator(".fp-row", { hasText: "a.txt" }).dblclick();
+    const wide = parts(page);
+    const selected = () => page.locator(".fp-body li[aria-selected=true] > .fp-row .fp-name, .fp-body li[aria-selected=true] > .fp-row-wrap .fp-name").allTextContents();
+    await expect(wide.name).toHaveText("a.txt");
+    await expect(wide.pos).toHaveText("1 of 3");
+    await expect(wide.body).toContainText("body number 1");
+    await painted(page);
+    await wide.next.click();
+    await expect(wide.name).toHaveText("b.txt");
+    await expect(wide.pos).toHaveText("2 of 3");
+    await expect(wide.body).toContainText("body number 2");
+    await page.screenshot({ path: testInfo.outputPath("preview-wide.png") });
+    await page.keyboard.press("ArrowRight");
+    await expect(wide.name).toHaveText(names[2]);
+    await expect(wide.pos).toHaveText("3 of 3");
+    await expect(wide.body).toContainText("body number 3");
+    await page.keyboard.press("ArrowLeft");
+    await expect(wide.name).toHaveText("b.txt");
+    expect(await selected(), "the panel's selected row did not move").toEqual(["a.txt"]);
+    await page.keyboard.press("Escape");
+    await expect(wide.dialog).toHaveCount(0);
+    expect(await selected()).toEqual(["a.txt"]);
+    expect(await asked(page)).toEqual(["a.txt", "b.txt", names[2], "b.txt"]);
+    expect(errors).toEqual([]);
+    await page.close();
+
+    const phone = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true }, true);
+    await seed(phone.page);
+    await phone.page.locator(".fp-row", { hasText: "agent" }).locator(".tri").tap();
+    await phone.page.locator(".fp-row", { hasText: "b.txt" }).tap();
+    const small = parts(phone.page);
+    await expect(small.pos).toHaveText("2 of 3");
+    await small.next.tap();
+    await expect(small.name).toHaveText(names[2]);
+    await expect(small.body).toContainText("body number 3");
+    for (const button of [small.close, small.next]) {
+        const b = await button.boundingBox();
+        expect(b.x).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width).toBeLessThanOrEqual(PHONE.width);
+    }
+    await phone.page.screenshot({ path: testInfo.outputPath("preview-phone.png") });
+    await small.close.tap();
+    await expect(small.dialog).toHaveCount(0);
+    expect(phone.errors).toEqual([]);
+    await phone.page.context().close();
 });
 
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---

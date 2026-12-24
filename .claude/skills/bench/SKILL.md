@@ -102,6 +102,13 @@ clone: both would write its `scores.sqlite` across Docker's file sharing, whose 
 memory ledger (`~/.cache/window-ml-bench/`) is not shared, so neither side counts the other's browsers (the machine's
 own free-memory check still sees the container's VM). Use another clone for anything else.
 
+**Stopping a sweep: `kill <pid>`** (SIGTERM; SIGHUP and Ctrl-C do the same). It starts nothing more, cuts the running
+cells short without recording them (`stop.mjs`: no `cell.json`, no scoreboard row), and exits 143 (129, 130) within
+20 s, with `stopped=<signal>` on the last line and `stopped` and `resume` in `done.json`. The same command runs what is
+left. Runs already held open stay open. A second signal exits at once. Before 2026-12-24 a SIGTERM closed the running
+cells' browsers, recorded those runs as failures, and the sweep went on: distrust a failed run in an older sweep that was
+signalled.
+
 **Reading a running sweep from the CLI: `status.md` and `status.json`** in the sweep directory, rewritten at most every
 2 s from the same state the page renders (`status.mjs`) and once more at the end: progress, what runs now, spend per
 driver, the memory budget with the chart's readings as a table, the held groups with every command, what was not held,
