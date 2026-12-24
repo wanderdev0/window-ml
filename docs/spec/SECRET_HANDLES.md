@@ -2140,7 +2140,7 @@ The rule: mask the source whole before any transform.
 
 ### A secret field in a view instance (PROPOSED, 2026-12-24; nothing built)
 
-**Status.** The direction is accepted; where the value is held is open (below). Password fields wait until masked
+**Status.** The direction is accepted, and so is where the value is held (below). Password fields wait until masked
 `input`/`getpass` in Python is in (coordinator, 2026-12-24). They reuse its masked box, its session registration and its
 scrub ([`SHELL_INTERACTIVE.md`](SHELL_INTERACTIVE.md), "A masked answer"; "A session secret", above). The view instance
 spec, not written yet, links here. Until this is built, a template with a password input does not compile.
@@ -2275,11 +2275,12 @@ needed". What is particular to a secret field:
 - **Screenshots.** A filled field is blanked by ruling 30's channel mask. The value printed elsewhere on a page is
   painted over by ruling 134's mask, which covers a `use` entry as it covers a `detail` entry (the coordinator's ruling,
   2026-12-24).
-- **Dropped, but still recognised.** Submitting the field again, deleting the instance or deleting the session drops the
-  value: it is removed from `chrome.storage.session`, which a test shows by reading the store itself, not the registry.
-  What stays is a hash-only entry (ruling 32) in the same store until the browser closes. It holds the form's length,
-  the keyed filter hash and the slow confirm hash, and no value, so a late echo is still masked. Without ruling 32's
-  matcher there is no such entry, and the gap is stated.
+- **Dropped, but still recognised.** The value is removed at each moment listed under "Where the value is held". What
+  stays until the browser closes is a hash-only entry (ruling 32): the form's length, the filter hash and the slow
+  confirm hash, and no value, so a late echo is still masked. Both hashes are keyed: HMAC-SHA-256 under a key of their
+  own, non-extractable and held as the encryption key is, and for the confirm the slow hash runs over that HMAC. A plain
+  digest of a short secret could be guessed, so none is stored. The entry is encrypted like the value. Without ruling
+  32's matcher there is no such entry, and the gap is stated.
 - **Privacy mode.** A covered tab refuses the fill at the same gate as any other tool, before the card, with that gate's
   own answer. In a privacy session nothing is offered for the store.
 
@@ -2290,28 +2291,76 @@ needed". What is particular to a secret field:
 - Never: the value, its length, whether it was under the floor, whether it equals another value, whether a store name
   was taken, or how the scrub matches.
 
-#### Where the value is held (open)
+#### Where the value is held
 
 Ruling 97 makes a session secret kind `mask`, which can end up stored without its value. A `getpass` answer can live
 with that, since the cell already has the plaintext. A view field's value has to be there at the later use. So it needs
 a session entry of kind `use`.
 
-| | Worker memory only | `chrome.storage.session` (recommended) |
-| --- | --- | --- |
-| What holds it | a map in the worker | the session registry, beside ruling 30's page values |
-| On disk | never | never by the extension: it is held in memory |
-| What loses it | the worker's eviction, about 30 s idle | the session's end, a new submit, the browser closing, an extension reload |
-| Who can read it | the worker | the worker and every page of the extension; not a content script or a web page (Chrome's default access level, which `src/` does not change today) |
-| Consequence | the person types it again after most pauses | a script injected into one of our own pages could read it |
+The entry is held ENCRYPTED in `chrome.storage.session`, which Chrome keeps in memory. A model's turn is often longer
+than the worker lives (about 30 s idle), so a value in worker memory alone would be lost at most pauses. One module
+writes, reads and removes it.
 
-Recommended: `chrome.storage.session`. A model's turn is often longer than the worker lives, so the first column would
-make the field useless, and the masked box is itself in an extension page, so that page is trusted already. Four rows
-hold it:
+**The envelope.** AES-256-GCM through WebCrypto. A record is `{ v, purpose, keyId, iv, data }`:
 
-- the access level is never widened (a check on the source);
-- only the registry's module reads the key;
-- no message answers with a value;
-- the value is gone from the store after each case that drops it, read from the store.
+- `iv` is 96 random bits, new at every write.
+- `data` is the value's UTF-8 bytes behind a two-byte length, padded with zeros to 2,048 bytes, then encrypted. The
+  longest value (512 characters) takes 1,536 bytes, so every record has one size and shows no length.
+- The purpose, the version, the session and the entry's name are the additional authenticated data. A record copied to
+  another entry, session or purpose does not decrypt.
+- There is no plain form, encoded or not, and no fallback to one. If the key cannot be made or stored, the submit is
+  refused and nothing is kept. A record that does not decrypt is removed, and the field reads as not set.
+
+**The key.** Non-extractable (`exportKey` throws), usages `encrypt` and `decrypt`, one per purpose. It lives in an
+IndexedDB database of its own in the extension's origin, and no copy goes into any `chrome.storage` area. The write of
+the key has committed before the first record is written.
+
+- An eviction of the worker loses neither half: the next worker reads the key and the records again.
+- When the browser closes, session storage is gone and the key is left with nothing to open. The first worker of the
+  next browser session finds no record and deletes the key. The next submit makes a new one, with a new `keyId`.
+- An extension reload empties session storage too, and is handled the same way.
+- The key's bytes are on disk, in the clear. "Non-extractable" binds script: no code can export the key. IndexedDB still
+  writes the raw key into the browser's profile folder (measured in Chromium 151 with a known key: its 32 bytes stood in
+  the store's log file), and a deleted key's bytes can stay there until the store is compacted. Session storage keeps
+  the ciphertext in memory, so what the profile holds after the browser closes is a key with nothing to open.
+
+**What this protects.** Whatever shows that storage's content (a log, an export, the state inspector, a bug that hands
+an entry to the wrong reader) shows ciphertext.
+
+**What it does not protect.**
+
+- Code running inside the extension. The worker, and a script injected into one of our own pages, can ask for the key to
+  be used. Non-extractable stops the key being copied, not being used.
+- The worker's memory. While an entry lives, the worker holds its value to scrub by it, and a value being used exists
+  there in the clear.
+- Someone who can read both the browser's memory and its profile folder: one holds the ciphertext, the other the key.
+- What the page does with a value once it is filled.
+
+**Who can read it.** Session storage stays at Chrome's default access level, trusted extension contexts only: no content
+script and no page reads it. The check that no bundle calls `setAccessLevel` (`tests/redteam-answer.test.mjs`) covers it.
+No message answers with a value or a record.
+
+**In the state registry** the entries and the key are declared with audience `never`, which may not have a read. So the
+inspector lists no value and no record, and neither do the logs, the exports or anything a model reads.
+
+**When it is removed.** Each removes the record and the worker's copy in one step, before the answer that reports it:
+
+| Moment | Exactly |
+| --- | --- |
+| Used | the fill was written to the page. A fill that wrote nothing ("the field changed") is not a use. A later permission may keep the entry until the run ends, never past the 30 minutes |
+| Declined | the person declines the card of a use |
+| The view closes | the last extension document that showed the instance's session is closed. A worker that starts and finds none open counts as that |
+| Time limit | 30 minutes after the submit, not extended by anything. The stored entry carries the time, so a worker that slept past it removes it before any read |
+| Replaced or deleted | the field is submitted again, or the instance or the session is deleted |
+
+After a removal the handle still exists and is the same entry, and the property reads as not set. A use of it is refused
+with one sentence, the same for every cause: the value is no longer held, and the person can type it again.
+
+**The Settings store is not changed here.** The values registered in Settings are in `chrome.storage.local`, on disk,
+as they were. The envelope and the key module above are written so that store can take them: `purpose` names the store,
+each purpose has its own key and database record, and `v` and `keyId` let a reader tell an old record from a new one.
+Two things differ there and belong to its own plan: its key must outlive the browser session, and the values already
+stored must be read by the new code and rewritten without a moment in which the scrub has none.
 
 #### The first PR, and the red-team pass
 
@@ -2319,8 +2368,7 @@ hold it:
 page field with a card each time. Not in it: proposed permissions, keeping in the store, a program's environment, a
 Python object, a phone.
 
-**It needs, in order:** view instances with plain fields; masked `getpass`; ruling 30's value scrub and channel mask;
-the ruling on the open point above.
+**It needs, in order:** view instances with plain fields; masked `getpass`; ruling 30's value scrub and channel mask.
 
 **Red team (e4), with the first code PR, its list to the coordinator first.** At least: every row of the operations
 table in both languages and through the dialects, error text included; a handle posted to the page; a forged name,
@@ -2328,4 +2376,10 @@ another session's name, a page-started message with a handle; the field swapped,
 navigated between the card and the fill; a child frame of either kind and a closed shadow root; a label, a page title
 and a field name that imitate our own line; the filled field read back through each path of ruling 30; the value in a
 session row, a snapshot, the run log, both exports and the "changed" event; the worker evicted between submit and use; a
-value under the floor; the 257th value; a covered tab.
+value under the floor; the 257th value; a covered tab. And for the stored entry, one row each: the bytes in session
+storage hold the value in none of the forms the scrub derives, and, decrypted, a hash-only entry holds neither the
+value nor an unkeyed digest of it; records of a short and a long value have one size; no
+storage area holds the key; a content script reads neither the entry nor the key; a record moved to another entry,
+session or purpose does not decrypt; a failed key write refuses the submit and stores nothing; the inspector, the logs
+and both exports hold no value and no record; each removal moment in the table, read from the store itself, with a
+control that shows the record was there; the key gone after a browser restart.
