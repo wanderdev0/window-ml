@@ -283,6 +283,13 @@ test("RED TEAM (xlsx X5): a DOCTYPE, a custom entity, deep nesting, each malform
     const add = (name, bytes) => shapes.set(name, bytes);
     add("control.xlsx", xlsx(`<row r="1">${c("A1", 1)}</row>`));
     const row = `<row r="1">${c("A1", 1)}</row>`, ok = sheetXml(row), at = (xml) => xlsx("", { "xl/worksheets/sheet1.xml": xml });
+    // One 0xff inside an inline string's text of an otherwise complete sheet: the bytes alone make it unreadable.
+    const utf8 = sheetXml(`<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row>`);
+    const mid = utf8.indexOf("<t>a</t>") + 3;
+    const notUtf8 = (() => {
+        const head = new TextEncoder().encode(utf8.slice(0, mid)), tail = new TextEncoder().encode(utf8.slice(mid));
+        return Uint8Array.from([...head, 0xff, ...tail]);
+    })();
     const xmlShapes = {
         doctype: ok.replace("<worksheet", "<!DOCTYPE worksheet><worksheet"),
         "a custom entity": ok.replace("<v>1", "<v>&x;"),
@@ -290,7 +297,7 @@ test("RED TEAM (xlsx X5): a DOCTYPE, a custom entity, deep nesting, each malform
         "a NUL reference": ok.replace("<v>1", "<v>&#0;"),
         "a surrogate reference": ok.replace("<v>1", "<v>&#xD800;"),
         "another encoding": ok.replace("UTF-8", "ISO-8859-1"),
-        "bytes that are not UTF-8": Uint8Array.from([...new TextEncoder().encode(ok.slice(0, -13)), 0xff]),
+        "bytes that are not UTF-8": notUtf8,
         "cut short": ok.slice(0, -13),
         "crossed tags": ok.replace("</v></c>", "</c></v>"),
         "two roots": `${ok}<a/>`,
@@ -307,6 +314,7 @@ test("RED TEAM (xlsx X5): a DOCTYPE, a custom entity, deep nesting, each malform
     let i = 0;
     for (const [why, xml] of Object.entries(xmlShapes)) add(`xml-${i++}.xlsx`, at(xml));
     let nXml = Object.keys(xmlShapes).length;
+    add("utf8-control.xlsx", at(utf8));
 
     const good = Array.from({ length: XLSX_BOUNDS.rows + 5 }, (_, i) => `<row r="${i + 1}">${c(`A${i + 1}`, 1)}</row>`).join("");
     const n = XLSX_BOUNDS.rows + 6;
@@ -330,8 +338,9 @@ test("RED TEAM (xlsx X5): a DOCTYPE, a custom entity, deep nesting, each malform
     assert.ok(total >= 40, `the malformed families ran ${total} shapes`);
     const s = serve(Object.fromEntries(shapes));
     assert.ok((await s.get("control.xlsx")).ok?.table, "the well-formed control reads a table on the same harness");
+    assert.deepEqual(cellsOf(await s.get("utf8-control.xlsx")), ["a"], "the same sheet without the 0xff byte reads a table");
     for (const name of shapes.keys()) {
-        if (name === "control.xlsx") continue;
+        if (name === "control.xlsx" || name === "utf8-control.xlsx") continue;
         const b = shapes.get(name);
         assert.deepEqual(await s.get(name), binaryAnswer(b.length), name);
     }
