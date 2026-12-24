@@ -263,40 +263,40 @@ test("only the assistant's free message in its own transcript body draws the but
         assert.doesNotMatch(markdown("```\n[x](/files/agent/x)\n```", { file: F.parseFileLink }), /<span\b[^>]*\bmd-file\b|<button/);
 
         render(h(TurnProse, { text: FORM }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "an agent's step prose");
+        assert.equal(root.querySelector(".md-file"), null, "an agent's step prose");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
         render(h(Prose, { md: FORM }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "step prose");
+        assert.equal(root.querySelector(".md-file"), null, "step prose");
         render(null, root);
 
         render(h(ToolStep, { st: { step: 1, localStep: 1, seq: 1, tool: "exec", arguments: { code: FORM }, result: FORM, approval: "readonly" }, hash: "h1" }), root);
         const head = root.querySelector(".astep-head");
         if (head) { head.click(); await flush(); }
-        assert.equal(root.querySelector("span.md-file"), null, "tool arguments and output");
+        assert.equal(root.querySelector(".md-file"), null, "tool arguments and output");
         render(null, root);
 
         const sess = { hash: "hq", kind: "agent", steps: [], turns: [], answers: [{ text: FORM, ts: 1, atStep: 0, status: "ok" }, { text: FORM, ts: 2, atStep: 0, status: "ok" }], status: "ok", createdTs: 1, lastTs: 2, config: {} };
         sessionMap.set("hq", sess);
         render(h(AnswerBody, { text: FORM, run: sess }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "output cell / HUD answer without a linker");
+        assert.equal(root.querySelector(".md-file"), null, "output cell / HUD answer without a linker");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
         sessionMap.delete("hq");
 
         render(h(UserText, { text: FORM }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "a person's message");
+        assert.equal(root.querySelector(".md-file"), null, "a person's message");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
         render(h(UserText, { text: `> ${FORM}` }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "a quoted line in a person's message");
+        assert.equal(root.querySelector(".md-file"), null, "a quoted line in a person's message");
         assert.ok(root.textContent.includes(`> ${FORM}`));
         render(null, root);
 
         render(h(UserBubble, { text: FORM, ts: 1, site: "https://page.test" }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "a page-composed message");
+        assert.equal(root.querySelector(".md-file"), null, "a page-composed message");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
@@ -305,18 +305,18 @@ test("only the assistant's free message in its own transcript body draws the but
         assert.equal(markdown(FORM, { math: true }), `<p>${FORM}</p>`, "markdown with no file option keeps it as text");
 
         render(h(SessionRow, { s: { hash: "r1", title: FORM, task: FORM, turns: [], lastTs: 1, createdTs: 1, status: "ok", config: {}, tag: "session" }, profile: null }), root);
-        assert.equal(root.querySelector(".row-title span.md-file, .row-title a"), null, "a session list row's title");
+        assert.equal(root.querySelector(".row-title .md-file, .row-title a"), null, "a session list row's title");
         assert.ok(root.querySelector(".row-title").textContent.includes(FORM));
         render(null, root);
 
         const task = { id: "t1", kind: "sh", lifetime: "survives", summary: FORM, status: "running", startedMs: 1, owner: { session: "r:h", run: "r", step: 1, gone: false, title: null }, waiting: false, stopCost: "kills-process" };
         render(h(TaskRowView, { row: task, now: 1000 }), root);
-        assert.equal(root.querySelector("span.md-file"), null, "the task feed");
+        assert.equal(root.querySelector(".md-file"), null, "the task feed");
         assert.equal(root.querySelector(".task-sum").textContent, FORM);
         render(null, root);
 
         render(h(EventTipBody, { e: { t: 0, until: 1000, kind: "tool", label: FORM, tool: FORM, phases: [{ kind: "tool", until: 1000 }] } }), root);
-        assert.equal(root.querySelector("span.md-file, a[href]"), null, "an event lane tooltip");
+        assert.equal(root.querySelector(".md-file, a[href]"), null, "an event lane tooltip");
         assert.ok(root.textContent.includes(FORM));
         render(null, root);
 
@@ -332,7 +332,7 @@ test("a reply given no linker draws the form as text even where the surface can 
     const root = mount();
     try {
         render(h(ReplyBubble, { content: FORM, status: "ok", model: "m", profile: null, ts: 1 }), root);
-        assert.equal(root.querySelector("span.md-file"), null);
+        assert.equal(root.querySelector(".md-file"), null);
         assert.ok(root.textContent.includes(FORM));
     } finally { cleanup(root); }
 });
@@ -540,7 +540,7 @@ test("a surface that can open no files panel draws the label alone and claims no
     const root = mount();
     try {
         render(h(ReplyBubble, { content: FORM, status: "ok", model: "m", profile: null, ts: 1, msg: L }), root);
-        assert.equal(root.querySelector("span.md-file"), null);
+        assert.equal(root.querySelector(".md-file"), null);
         const body = root.querySelector(".asst-body .md");
         assert.ok(body, "the reply's prose body is drawn");
         assert.equal(body.textContent, "the file", "the body shows the label alone");
