@@ -555,6 +555,7 @@ export function shellNoTabRefusal(cfg = {}) {
  *   `"never"` for a long sweep where the disk matters more than the diagnosis.
  * @param {boolean} [cfg.focusSidebar] open + focus the overlay sidebar (a human watching)
  * @param {boolean} [cfg.hold] hold the browser open at the end until the window closes
+ * @param {boolean} [cfg.handleSIGINT] false when the caller answers Ctrl-C itself (the bench): see `launchExtension`
  * @param {boolean} [cfg.headful] force a visible window (implied by `hold`)
  * @param {number} [cfg.timeoutMs] how long to wait for the terminal agent-result
  * @param {(s: string) => void} [cfg.log] where progress lines go
@@ -647,7 +648,7 @@ export async function runOnce(cfg = {}) {
     if (files && !surface) throw new Error("runOnce: `files` needs a UI `surface`: a console run has no session files");
     const profile = shell ? tempProfile() : "", workspace = shell ? tempWorkspace() : null;
     for (const [name, text] of Object.entries(shell?.files ?? {})) writeFileSync(path.join(/** @type {string} */ (workspace), name), text);
-    const ext = await launchExtension({ dist, headful: !!(hold || cfg.headful || windowMode), incognito: !!cfg.incognito, ...(shell ? { userDataDir: profile } : {}), ...(display ? { display } : {}) });
+    const ext = await launchExtension({ dist, headful: !!(hold || cfg.headful || windowMode), incognito: !!cfg.incognito, handleSIGINT: cfg.handleSIGINT ?? true, ...(shell ? { userDataDir: profile } : {}), ...(display ? { display } : {}) });
     const shellInfo = shell ? { workspace, wmlhost, manifests: /** @type {object[]} */ ([]) } : null;
     let approvalLoopOn = true;
     let captured = [];
