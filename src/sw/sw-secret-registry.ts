@@ -112,6 +112,9 @@ export function registryIsReady(): boolean {
     return ready;
 }
 
+/** What the model reads after a withheld result when the store holds what only the person can put right. */
+export const SECRETS_NEED_REPAIR = "The registered secrets could not be read. The person can repair them in Settings, Secrets.";
+
 /**
  * Whether the store answered and holds a form this code does not know, so only the person can put it right.
  * @returns true until a good form is stored

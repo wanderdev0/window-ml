@@ -825,9 +825,15 @@ export function scrubClipEnds(raw: string, head: number, tail: number, secrets: 
  * turns off the scrub by value.
  */
 export class TurnUnreadable extends Error {
-    /** @param person whether the turn is the person's (an extension sender), rather than a page's */
-    constructor(person: boolean) {
-        super(person
+    /**
+     * @param person whether the turn is the person's (an extension sender), rather than a page's
+     * @param repair whether the store holds what only the person can put right, so trying again would not help. A page's
+     *  text never says so.
+     */
+    constructor(person: boolean, repair = false) {
+        super(person && repair
+            ? "The message was not sent: the registered secrets could not be read to check it. Settings, Secrets shows which ones. You can also send it with scrubInput: false to send it as it is."
+            : person
             ? "The message was not sent: the secret store could not be read to check it. Try again, or send it with scrubInput: false to send it as it is."
             : "The message was not sent: the secret store could not be read to check it. Try again once it can be read.");
         this.name = "TurnUnreadable";
