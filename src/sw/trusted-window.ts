@@ -14,7 +14,8 @@ import { isExtensionSender } from "./sw-site-access";
 import { PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES } from "../page-relay";
 import { activeRuns } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
-import { COMMAND_READS, INPUT_MADE, inputUnconfirmed, inputUnknown, isRead, readMade, type InputKind } from "../trusted-window-rules";
+import { COMMAND_READS, INPUT_MADE, inputUnconfirmed, inputUnknown, isRead, readMade } from "../trusted-window-rules";
+import { type InputKind } from "../input-made";
 
 /** A stretch of trusted input that ended: its kind, and when it began and ended (ms since the epoch). */
 interface Past { kind: InputKind; from: number; to: number }

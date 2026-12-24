@@ -26,8 +26,8 @@ import { cursorTipOn, TipText } from "./ui-kit";
 import { followDrag } from "./drag";
 import { SplitDivider } from "./split-divider";
 import { PanelHead, useDocked } from "./panel-head";
-import { made } from "./made";
-import type { Made } from "../trusted-window-rules";
+import { made, saysMade } from "./made";
+import type { Made } from "../input-made";
 
 // Shape a raw PYTHON_EXEC response into a `python-out` descriptor for RenderPanel.
 export function pyBenchDescriptor(r: { ok: boolean; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure" }): Extract<RenderDescriptor, { type: "python-out" }> {
@@ -117,7 +117,7 @@ function BenchVars() {
  *  the environment panel on open (you asked), or a bench run's completion (it is already warm). */
 function loadBenchEnv(onErr?: (m: string) => void, by: Made | null = made()) {
     if (benchEnv.value) return;
-    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", hardened: true, env: true }, made: by }, (resp: any) => {
+    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", hardened: true, env: true }, ...saysMade(by) }, (resp: any) => {
         const r = resp?.data ?? resp;
         if (r?.env) noteBenchEnv(r.env);
         else onErr?.(r?.error || resp?.error || "The sandbox did not answer.");
@@ -134,7 +134,7 @@ function completeInSandbox(code: string, line: number, column: number): Promise<
     if (!benchEnv.value) return Promise.resolve(null);
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code, hardened: true, complete: { line, column } }, made: made() }, (resp: any) => {
+            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code, hardened: true, complete: { line, column } }, ...saysMade() }, (resp: any) => {
                 void chrome.runtime.lastError;   // a torn-down sandbox is a fallback, not a console error
                 const r = resp?.data;
                 resolve(r?.ok && Array.isArray(r.completions) ? r.completions : null);
@@ -147,7 +147,7 @@ function completeInSandbox(code: string, line: number, column: number): Promise<
  *  from an empty one, and — because the bench cleared its own record first — without a "restarted" notice. */
 function resetBenchState() {
     try {
-        chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", benchReset: true }, made: made() }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", benchReset: true }, ...saysMade() }, (resp: any) => {
             void chrome.runtime.lastError;
             if (resp?.data?.ok) { benchKept.value = null; benchLost.value = false; }
         });
@@ -326,7 +326,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         try { chrome.runtime.onMessage.addListener(onChunk); streaming = true; } catch { /* no live channel */ }
         const stop = () => { if (streaming) try { chrome.runtime.onMessage.removeListener(onChunk); } catch { /* torn down */ } };
                 try {
-            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", requestId, payload: { code, hardened: true, image: null, stream: streaming, persist: true, ...(benchTimeout.value ? {} : { noTimeout: true }) }, made: by },
+            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", requestId, payload: { code, hardened: true, image: null, stream: streaming, persist: true, ...(benchTimeout.value ? {} : { noTimeout: true }) }, ...saysMade(by) },
                 (resp: any) => {
                     stop();
                     // The background wraps the offscreen result: { data: PyResult } | { error }.
@@ -356,7 +356,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         // leaves Stop live for another click, and the run's own KeyboardInterrupt is not read as "Stopped".
         const missed = () => { benchStopping.value = false; };
         try {
-            chrome.runtime.sendMessage({ type: "PYTHON_INTERRUPT", made: made() }, (r?: { data?: { interrupted?: boolean } }) => {
+            chrome.runtime.sendMessage({ type: "PYTHON_INTERRUPT", ...saysMade() }, (r?: { data?: { interrupted?: boolean } }) => {
                 void chrome.runtime.lastError;
                 if (r?.data?.interrupted !== true) missed();
             });

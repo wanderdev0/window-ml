@@ -15,7 +15,8 @@ import { taskAskWaiting } from "../transcript/task-ask-card";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
 import type { SendOutcome } from "../drafts";
-import { made, mayDecide } from "../made";
+import { mayDecide } from "../send-decision";
+import { saysMade } from "../made";
 import { messageSent } from "../sent-messages";
 
 // Multi-run HUD state. The card shows ONE run (the SELECTED one); a tab strip switches between concurrent
@@ -184,7 +185,7 @@ export const composerResolvedModel = (): string => composerModel.value || config
 // SET_MODEL validates against the server list + persists to sync storage; the app's storage.onChanged
 // listener folds it back into config.value. Reset the per-call override so the composer follows the new default.
 export function setDefaultModel(id: string): void {
-    chrome.runtime.sendMessage({ type: "SET_MODEL", payload: { model: id }, made: made() }, () => { void chrome.runtime.lastError; });
+    chrome.runtime.sendMessage({ type: "SET_MODEL", payload: { model: id }, ...saysMade() }, () => { void chrome.runtime.lastError; });
     composerModel.value = "";
     composerModelOpen.value = false;
 }

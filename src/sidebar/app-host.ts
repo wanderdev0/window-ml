@@ -4,7 +4,7 @@ import { approvalPayload } from "../approval-key";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles } from "../attached-files";
 import { cleanAsIs } from "./transcript/turn-scan";
-import { sendDecision } from "./made";
+import { sendDecision } from "./send-decision";
 
 // The app posts __mlLightbox on an image click; the overlay's shell shows it full-window.
 // The panel is its own page, so it needs its own viewer — with Escape + backdrop close,

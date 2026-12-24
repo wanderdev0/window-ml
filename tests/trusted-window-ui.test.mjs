@@ -964,7 +964,7 @@ function sidebarHits() {
                 const callee = node.expression.getText(src).replace(/\?/g, "").replace(/\s/g, "");
                 if (CALLS.test(callee)) {
                     const line = lines[src.getLineAndCharacterOfPosition(node.getStart(src)).line];
-                    const guarded = callee.endsWith("sendMessage") ? /\bmade\b/.test(node.arguments[0]?.getText(src) ?? "") : asksFirst(node, src);
+                    const guarded = callee.endsWith("sendMessage") ? /\b(made|saysMade)\b/.test(node.arguments[0]?.getText(src) ?? "") : asksFirst(node, src);
                     hits.push({ key: `${file.split(path.sep).join("/")}: ${line.slice(line.search(/chrome/)).trim().slice(0, 90).trim()}`, guarded });
                 }
             }

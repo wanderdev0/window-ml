@@ -11,7 +11,8 @@ import { showLightbox, relayAppToWorker } from "./app-host";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles } from "../attached-files";
 import { cleanAsIs } from "./transcript/turn-scan";
-import { made, sendDecision } from "./made";
+import { sendDecision } from "./send-decision";
+import { saysMade } from "./made";
 
 const frame = document.getElementById("app") as HTMLIFrameElement;
 const tabId = Number(new URLSearchParams(location.search).get("tabId"));
@@ -91,5 +92,5 @@ window.addEventListener("message", (e: MessageEvent) => {
 
 // A highlight drawn for a waiting approval lives on the page: clear it when the panel closes.
 window.addEventListener("pagehide", () => {
-    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null, made: made() }).catch(() => {}); } catch { /* context gone */ }
+    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null, ...saysMade() }).catch(() => {}); } catch { /* context gone */ }
 });

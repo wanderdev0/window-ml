@@ -4,7 +4,7 @@
 // It is a snapshot of something mutable, not a replay of events, so it says when it was taken and re-reads on a
 // short interval while open. Every declared member is listed, including one holding nothing for this run: an absent
 // row would read as "this kind of state does not exist", which is the question the panel is for.
-import { mayDecide } from "./made";
+import { mayDecide } from "./send-decision";
 import { signal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -162,7 +162,7 @@ export function addWatch(expr: string): void {
 /** Stop watching one expression, and stop sharing it; its note goes with it. */
 function removeWatch(expr: string): void {
     setWatches(watches.value.filter((w) => w !== expr));
-    if (shared.value.includes(expr)) setShared(shared.value.filter((w) => w !== expr));
+    if (shared.value.includes(expr)) setShared((now) => now.filter((w) => w !== expr));
     if (expr in notes.value) setNote(expr, "");
 }
 
@@ -204,14 +204,16 @@ export const shared = signal<readonly string[]>([]);
 /** Share a watch with the model, or stop sharing it. A watch over `inspector.` is never shared, and past
  *  {@link MAX_SHARED_WATCHES} nothing more is. */
 export function toggleShared(expr: string): void {
-    if (shared.value.includes(expr)) return setShared(shared.value.filter((w) => w !== expr));
-    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared([...shared.value, expr]);
+    if (shared.value.includes(expr)) return setShared((now) => now.filter((w) => w !== expr));
+    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared((now) => now.includes(expr) || now.length >= MAX_SHARED_WATCHES ? now : [...now, expr]);
 }
 
-function setShared(next: readonly string[]): void {
-    // What the model may read: written only when the worker says the change may be the person's.
+function setShared(change: (now: readonly string[]) => readonly string[]): void {
+    // What the model may read: written only when the worker says the change may be the person's. Changed from the list as
+    // it is by then, so two clicks before the first answer both land.
     void mayDecide().then((ok) => {
         if (!ok) return;
+        const next = change(shared.value);
         shared.value = next;
         try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
     });

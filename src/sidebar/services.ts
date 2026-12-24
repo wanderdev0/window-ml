@@ -47,16 +47,16 @@ export interface SidebarServices {
      *  approval, where there is nothing to explain. */
     /** Answer the gate of step `seq`, or the nested ask `ask` inside it. `files`: on approving a python_install card, the
      *  rows it showed, which the worker compares with the rows it froze (a surface that cannot carry them denies). */
-    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean, by?: import("../trusted-window-rules").Made | null): void;
+    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean, by?: import("../input-made").Made | null): void;
     /** Answer a site's start card (docs/spec/SITE_ACCESS_SLICE3.md 1.1). Only the surfaces that may show the card have
      *  it: the HUD card, the overlay and the DevTools panel (Q7). Absent elsewhere, and the card is then not drawn. */
-    answerStart?(requestId: string, decision: "allow" | "always" | "deny", by?: import("../trusted-window-rules").Made | null): void;
+    answerStart?(requestId: string, decision: "allow" | "always" | "deny", by?: import("../input-made").Made | null): void;
     /** Add a program to `shellRevealsAllow`, as the person's own action on a card's "Always allow" (PROGRAM_MANIFEST.md,
      *  ruling 31); resolves once it is written. Only the extension's own frames have it: absent, the card draws the two
      *  answers only (the chat page and the phone). */
     revealsAllow?(program: string): Promise<void>;
     /** Whether a decision this frame carries out itself may be the person's (made.ts `mayDecide`); absent where no worker sends input to the frame's tab. */
-    mayDecide?(by: import("../trusted-window-rules").Made | null): Promise<boolean>;
+    mayDecide?(by: import("../input-made").Made | null): Promise<boolean>;
     /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
      *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
     reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
@@ -196,7 +196,7 @@ export interface SidebarServices {
      * The extension's own frames pass the document to a real TAB through the background, because `window.print()`
      * is suppressed inside docked DevTools; a plain page prints it in an offscreen iframe of its own.
      */
-    printDoc: ((html: string, by?: import("../trusted-window-rules").Made | null) => void) | null;
+    printDoc: ((html: string, by?: import("../input-made").Made | null) => void) | null;
     /** The version of whatever is hosting these views, stamped into a JSON export. Null where there is no such
      *  number — a page served from a build has its commit (`BUILD_INFO`) and nothing else. */
     appVersion: string | null;

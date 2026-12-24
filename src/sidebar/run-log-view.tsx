@@ -26,7 +26,7 @@ import { exportSessionJson } from "./export/export";
 import { RUN_LOG_KEY, runLogDocument, filterRunLog, flatDetail, levelCounts, type RunLogEvent } from "../log/run-log";
 import type { LogLevel } from "../log/housekeeping";
 import type { RunLogDump } from "../sw/sw-run-log";
-import { made } from "./made";
+import { saysMade } from "./made";
 
 // THIS PANEL'S OWN TWO PREFERENCES. Kept in `chrome.storage.local` beside the panel's neighbours (`outMaxH` and
 // the rest of Appearance do the same) rather than in the chat page's device prefs, because the view is drawn from
@@ -190,7 +190,7 @@ function RunLogMenu({ run, records, counts, hidden, setHidden, minLevel, setMinL
     // which run it is of: docs/spec/run-log.schema.json.
     const download = () => downloadBlob(`ml-run-log-${run || "all"}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`,
         new Blob([JSON.stringify(runLogDocument(records, run), null, 1)], { type: "application/json" }));
-    const clear = () => chrome.runtime.sendMessage({ type: "DUMP_RUN_LOG", payload: { ...(run ? { run } : {}), clear: true }, made: made() }, () => { void chrome.runtime.lastError; });
+    const clear = () => chrome.runtime.sendMessage({ type: "DUMP_RUN_LOG", payload: { ...(run ? { run } : {}), clear: true }, ...saysMade() }, () => { void chrome.runtime.lastError; });
     const n = records.length;
     const atLeast = levelCounts(records);
     const LEVEL_CHOICES: [LogLevel, string][] = [["info", "Everything"], ["warn", "Warnings and errors"], ["error", "Errors only"]];

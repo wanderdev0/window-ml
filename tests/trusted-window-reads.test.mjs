@@ -159,7 +159,7 @@ test("EMBED costs tokens only: it stores nothing and reaches no tool, whatever e
 // --- what made a decision is read while its event is handled ---
 
 /** The helpers that read the event being handled, with the arguments they take before the one that names it: called with no more, they read it now. */
-const READ_NOW = { made: 0, mayDecide: 0, whyNotDecide: 0, sendDecision: 1, withMade: 1 };
+const READ_NOW = { made: 0, saysMade: 0, mayDecide: 0, whyNotDecide: 0, sendDecision: 1, withMade: 1 };
 const LATER = /\.(then|catch|finally|addListener)$|sendMessage$|^(setTimeout|setInterval|queueMicrotask|requestAnimationFrame|useEffect|useLayoutEffect|effect|Promise)$/;
 
 /** Each such call of a source, and whether it can run after its event is over: behind an await, or in a callback that runs later. */
@@ -184,7 +184,7 @@ test("every place our UI reads what made a decision reads it while the event is 
     for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/gen\.ts$|^made\.ts$/.test(f))) all.push(...readsOfTheEvent(f, fs.readFileSync(path.join(dir, f), "utf8")));
     assert.ok(all.length >= 60, `the walk sees the calls: ${all.length}`);
     assert.deepEqual(all.filter((c) => c.late).map((c) => c.at), []);
-    for (const [src, late] of [["async function f() { await g(); void sendDecision({}); }", true], ["g().then(() => withMade({}))", true], ["setTimeout(() => { if (x) mayDecide(); })", true], ["useEffect(() => { made(); })", true],
+    for (const [src, late] of [["async function f() { await g(); void sendDecision({}); }", true], ["g().then(() => withMade({}))", true], ["setTimeout(() => { if (x) mayDecide(); })", true], ["useEffect(() => { made(); })", true], ["async function f() { await g(); send({ ...saysMade() }); }", true], ["async function f() { const by = made(); await g(); send({ ...saysMade(by) }); }", false],
         ["async function f() { const by = made(); await g(); void sendDecision({}, by); }", false], ["async function f() { if (!(await mayDecide())) return; }", false], ["const f = () => withMade({})", false]])
         assert.deepEqual(readsOfTheEvent("x.ts", src).map((c) => c.late), [late], `control: ${src}`);
 });

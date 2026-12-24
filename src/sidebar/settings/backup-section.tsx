@@ -15,8 +15,9 @@ import { formatBytes } from "../../resource/resource-model";
 import { downloadBlob } from "../export/download";
 import { useCopy } from "../copy-hash";
 import { SecretInput } from "../secret-input";
-import { made, whyNotDecide } from "../made";
-import type { Made } from "../../trusted-window-rules";
+import { made, saysMade } from "../made";
+import { whyNotDecide } from "../send-decision";
+import type { Made } from "../../input-made";
 
 // --- pure helpers ---
 
@@ -551,7 +552,7 @@ export function ChangePassphraseBody(p: { busy: boolean; message: string; onChan
 
 /** A `BACKUP` message to the worker; a failure keeps the BackupError's `reason`. */
 function backupMessage<T>(payload: Record<string, unknown>, by: Made | null): Promise<T> {
-    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "BACKUP", payload, made: by }, (r?: { data?: T; error?: string; reason?: string }) => {
+    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "BACKUP", payload, ...saysMade(by) }, (r?: { data?: T; error?: string; reason?: string }) => {
         if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
         else if (r?.error !== undefined) reject(Object.assign(new Error(r.error), r.reason ? { reason: r.reason } : {}));
         else resolve(r?.data as T);

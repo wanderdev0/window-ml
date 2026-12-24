@@ -1,5 +1,5 @@
 // trusted-aim.spec.mjs — what the probes behind a trusted click or type (src/sw/trusted-aim.ts) read in a real page: a canvas's centre and what covers it, and which frame holds the focus. Layout, hit tests and focus across frames are what neither jsdom nor node:vm has.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { aimWorld, canvasAim, focusAt } from "../../src/sw/trusted-aim.ts";
 

@@ -14,7 +14,8 @@ import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-fe
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
-import { made, markedPort, withMade, mayDecide } from "./made";
+import { made, withMade, saysMade } from "./made";
+import { markedPort, mayDecide } from "./send-decision";
 import { askScan } from "./scan-ask";
 import { SESSIONS_PORT } from "../session/session-server";
 
@@ -37,7 +38,7 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
     return new Promise((resolve) => {
         try {
             chrome.runtime.sendMessage(
-                { made: made(), type: "FETCH_LLM", payload: {
+                { ...saysMade(), type: "FETCH_LLM", payload: {
                     messages: req.messages, extend: "utility", maxTokens: req.maxTokens, think: false,
                     ...(req.schema ? { schema: req.schema } : {}),
                     hint: { session: hintSession(bareHash(req.session)) },
@@ -60,7 +61,7 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
  *  the crash note's Reload on the panels, and on the extension's own chat page. An `error` is the worker's text. */
 export function askReloadCrashed(hash: string): Promise<{ ok: true } | { error: string }> {
     return new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ made: made(), type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     });
 }
@@ -115,12 +116,12 @@ export const extensionServices: SidebarServices = {
         catch { resolve(null); }
     }),
     bringHere: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ made: made(), type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which answers only an extension frame on the run's own tab.
     detachRun: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ made: made(), type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which reloads the tab the run is crashed on.
@@ -161,12 +162,12 @@ export const extensionServices: SidebarServices = {
     // surface is set by message.
     openAddress: (route: PanelRoute) => {
         if (surface.value !== "card") { void import("./settings/settings").then((m) => m.openPanelRoute(route)); return; }
-        try { chrome.runtime.sendMessage({ made: made(), type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
         catch { /* no runtime channel: the click does nothing */ }
     },
     // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
     openChatAtFile: (hash, path) => {
-        try { chrome.runtime.sendMessage({ made: made(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
         catch { /* no runtime channel: the click does nothing */ }
     },
     savePref: (key, value) => { try { chrome.storage.local.set({ [key]: value }); } catch { /* no chrome in a bare render */ } },
@@ -177,7 +178,7 @@ export const extensionServices: SidebarServices = {
     // frame, so no surface detection is needed; the background opens print.html in a normal tab that renders, prints
     // and closes itself. The in-frame print stays as the fallback for a degraded context with no runtime channel.
     printDoc: (html, by = made()) => {
-        try { chrome.runtime.sendMessage({ made: by, type: "PRINT_SESSION", payload: { html } }); }
+        try { chrome.runtime.sendMessage({ ...saysMade(by), type: "PRINT_SESSION", payload: { html } }); }
         catch { printInFrame(html); }
     },
     appVersion: (() => { try { return chrome.runtime.getManifest().version; } catch { return null; } })(),

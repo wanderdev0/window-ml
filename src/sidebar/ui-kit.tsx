@@ -27,7 +27,7 @@ import { CodeProps, CodeBlock } from "./code-block";
 import { pkgCardRows } from "./card/pkg-card-view";
 import { made } from "./made";
 import { taskSeqOf } from "../task-asks";
-import type { Made } from "../trusted-window-rules";
+import type { Made } from "../input-made";
 
 export const DOT_TIP: Record<Status, string> = {
     pending: "In flight — waiting for the model to respond.",

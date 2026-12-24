@@ -9,8 +9,8 @@ import type { ShellStatus } from "../../sw/sw-shell";
 import { SettingLbl } from "./settings-label";
 import { formatHostVersion, hostInstall, parseHostVersion, type HostInstall, type HostPlatform } from "../../shell/host-install";
 import { HostInstallGuide } from "./host-install-guide";
-import { made } from "../made";
-import type { Made } from "../../trusted-window-rules";
+import { made, saysMade } from "../made";
+import type { Made } from "../../input-made";
 
 /** One path a line, blank lines and surrounding space dropped. */
 export function linesOf(text: string): string[] {
@@ -54,14 +54,14 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
         if (initial || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
         const by = made();   // the host is measured again from the reply
         setChecking(true);
-        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { probe: true }, made: by }, (r?: { data?: ShellStatus }) => {
+        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { probe: true }, ...saysMade(by) }, (r?: { data?: ShellStatus }) => {
             setChecking(false);
             if (r?.data) { setStatus(r.data); if (r.data.hostAnswers) measure(true, by); }
         });
     };
     const measure = (refresh: boolean, by: Made | null = made()) => {
         if (initial || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
-        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { refresh }, made: by }, (r?: { data?: ShellStatus; error?: string }) => {
+        chrome.runtime.sendMessage({ type: "SHELL_STATUS", payload: { refresh }, ...saysMade(by) }, (r?: { data?: ShellStatus; error?: string }) => {
             if (r?.data) setStatus(r.data);
             else setStatus({ enabled: !!c.shellEnabled, ready: false, sandboxed: false, error: r?.error || "No answer from the extension." });
         });

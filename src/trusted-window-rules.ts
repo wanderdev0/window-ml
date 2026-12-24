@@ -3,24 +3,13 @@
 // Shared by the UI, which says how a message came about, and the worker, which reads it while it sends trusted input to
 // the tab (sw/trusted-window.ts, docs/dev/site-access.md, "Where a trusted click or type lands").
 
-/** What made a decision: a key, or the pointer. */
-export type InputKind = "key" | "pointer";
+/** The `made` of a message as the worker reads it: null when it is missing or not of that shape, which is refused in either window. */
+// trusted-window-rules.ts — how a decision in our own UI was made, and which messages of that UI are no decision.
 
-/** How a message of our UI came about: the kind of the event it answers, and that event's time (ms since the epoch). */
-export interface Made { by: InputKind; at: number }
+import { Made, InputKind } from "./input-made";
 
-/**
- * The kind of the event a decision answers. A click a key made (Enter or Space on a button) is a key's: the browser gives
- * it no press count.
- * @param e the event, as the DOM hands it over
- * @returns the kind, or null for an event no person's input made
- */
-export function madeByEvent(e: { type: string; detail?: unknown; isTrusted?: boolean }): InputKind | null {
-    if (e.isTrusted === false) return null;
-    if (/^key/.test(e.type)) return "key";
-    if (e.type === "click") return Number(e.detail) > 0 ? "pointer" : "key";
-    return /^(pointer|mouse|touch|aux|dbl|context|wheel|drag|drop)/.test(e.type) ? "pointer" : null;
-}
+// Shared by the UI, which says how a message came about, and the worker, which reads it while it sends trusted input to
+// the tab (sw/trusted-window.ts, docs/dev/site-access.md, "Where a trusted click or type lands").
 
 /** The `made` of a message as the worker reads it: null when it is missing or not of that shape, which is refused in either window. */
 export function readMade(v: unknown): Made | null {

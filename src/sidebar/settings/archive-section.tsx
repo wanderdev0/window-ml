@@ -12,8 +12,9 @@ import { canPickFolder, loadFolder, loadFolderPin, monthKeyCounts, pickFolder, r
 import type { BackupForm } from "../../backup/backup-file";
 import { adoptKeyring, forgetRetiredKey, idbKeyringStore, keyringState, loadKeyring, type KeyringStore, type RetiredInfo } from "../../backup/backup-keyring";
 import { adoptNotice, KeyringSetup, SecretField, secretFromText } from "./backup-section";
-import { made, whyNotDecide } from "../made";
-import type { Made } from "../../trusted-window-rules";
+import { made, saysMade } from "../made";
+import { whyNotDecide } from "../send-decision";
+import type { Made } from "../../input-made";
 
 /** The browser-specific way to turn folder access on, when there is one. */
 export const BRAVE_FLAG = "brave://flags/#file-system-access-api";
@@ -464,7 +465,7 @@ function isTopLevel(): boolean {
 
 /** Ask the worker about the folder, or tell it what a click just did. */
 function folderMessage(action: "state" | "picked" | "fresh" | "survey" | "sync" | "import" | "form" | "rekey", by: Made | null, form?: BackupForm): Promise<FolderReport> {
-    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "ARCHIVE_FOLDER", payload: { action, ...(form ? { form } : {}) }, made: by }, (r?: { data?: FolderReport; error?: string }) => {
+    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "ARCHIVE_FOLDER", payload: { action, ...(form ? { form } : {}) }, ...saysMade(by) }, (r?: { data?: FolderReport; error?: string }) => {
         if (r?.data) resolve(r.data);
         else reject(new Error(r?.error || "the archive did not answer"));
     }));

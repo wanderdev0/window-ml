@@ -43,8 +43,9 @@ import { SettingLbl } from "./settings-label";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
-import { made, mayDecide, whyNotDecide } from "../made";
-import { type Made } from "../../trusted-window-rules";
+import { made, saysMade } from "../made";
+import { mayDecide, whyNotDecide } from "../send-decision";
+import { type Made } from "../../input-made";
 import { RowHead, WarnCard } from "./settings-row";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
@@ -268,7 +269,7 @@ const PY_PROBE = "import sys\n_out = {'python': sys.version.split()[0]}\n" +
     "return _out";
 function probePython(): void {
     pyEnv.value = { state: "probing" };
-    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true }, made: made() }, (resp: any) => {
+    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true }, ...saysMade() }, (resp: any) => {
         if (chrome.runtime.lastError) { pyEnv.value = { state: "err", text: chrome.runtime.lastError.message }; return; }
         if (resp?.error) { pyEnv.value = { state: "err", text: resp.error }; return; }
         const r = resp?.data;
@@ -376,7 +377,7 @@ let loadedBefore: Set<string> | null = null;
 // VRAM-neutral — the point of keeping the grounding model opt-in.
 function unloadIfFresh(model: string, by: Made | null): void {
     if (!loadedBefore || loadedBefore.has(model)) return;
-    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model }, made: by }, () => { /* best-effort */ });
+    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model }, ...saysMade(by) }, () => { /* best-effort */ });
 }
 
 // Test one model. Text models get a trivial ping; OCR transcribes a code image
@@ -405,7 +406,7 @@ function testOne(key: keyof MlConfig, by: Made | null): void {
     // model is genuinely an embedding model, and WHICH geometry its vectors are in — the last being the fact
     // that matters, since vectors from two models cannot be compared and the failure is silent.
     if (role?.embed) {
-        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name }, made: by }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name }, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || resp?.error;
             if (err) return done({ status: "err", error: err });
             const vec = resp?.data?.vectors?.[0];
@@ -434,7 +435,7 @@ function testOne(key: keyof MlConfig, by: Made | null): void {
                     ? { messages: [ping], extend: "utility" }
                     : { messages: [ping], model: name };
 
-        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload, made: by }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || (resp && resp.error);
             if (err) return done({ status: "err", error: String(err), image: shot });
             if (img) {
@@ -781,7 +782,7 @@ function IncognitoGrant() {
     }, []);
     const openSettings = () => {
         setErr("");
-        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE", made: made() }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
+        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE", ...saysMade() }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
         catch { setErr("Couldn't open the extensions page — open it from the browser menu."); }
     };
     if (allowed === null) return null;   // API unavailable → hide the row
@@ -821,7 +822,7 @@ interface SiteAccessView { lists: SiteLists; upgradeNotice: boolean; upgradeDrop
 function askSiteAccess(payload: { edit?: SiteEdit; dismissUpgradeNotice?: boolean }): Promise<SiteAccessView | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload, made: made() }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
+            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload, ...saysMade() }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
                 void chrome.runtime.lastError;
                 const lists = res?.data?.lists;
                 resolve(lists ? { lists: { ...lists, agents: lists.agents ?? {}, selfApprove: lists.selfApprove ?? [] }, upgradeNotice: res?.data?.upgradeNotice === true, upgradeDropped: Array.isArray(res?.data?.upgradeDropped) ? res.data.upgradeDropped : [] } : null);
@@ -1185,7 +1186,7 @@ const POLICY_STORAGE_KEYS = ["ml_policies_global", "ml_policies_run", "ml_polici
 function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyView; error?: string; exposes?: string[] } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "POLICIES", payload, made: made() }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "POLICIES", payload, ...saysMade() }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
                 else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });

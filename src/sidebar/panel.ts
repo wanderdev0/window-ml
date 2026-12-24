@@ -5,7 +5,7 @@
 // __mlDebug, exactly as under the shell — so the app needs no changes. (`chrome` is the
 // @types/chrome global — a local `declare` would poison the type across the project.)
 import { showLightbox, relayAppToWorker } from "./app-host";
-import { made } from "./made";
+import { saysMade } from "./made";
 const frame = document.getElementById("app") as HTMLIFrameElement;
 
 // This panel only streams when it's the ACTIVE debug surface (debugMode === "devtools").
@@ -115,5 +115,5 @@ window.addEventListener("message", (e: MessageEvent) => {
 // If the panel goes away with a highlight still showing (it lives on the inspected page, not here),
 // clear it so no stray box is left behind.
 window.addEventListener("pagehide", () => {
-    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null, made: made() }).catch(() => {}); } catch { /* context gone */ }
+    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null, ...saysMade() }).catch(() => {}); } catch { /* context gone */ }
 });
