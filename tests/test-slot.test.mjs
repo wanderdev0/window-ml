@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -1037,6 +1037,104 @@ test("batch: two chunked owners interleave FIFO, each chunk its own ticket", () 
     finish(b1, 0, { dir, deps });
     assert.equal(look(a2, { dir, deps }).job.state, "running");
     finish(a2, 0, { dir, deps });
+});
+
+// --- aged batch jobs: judged in submit order with the tests after 30 minutes ---
+
+const BATCH_NOW = Date.parse("2026-12-24T12:00:00.000Z");
+/** The laptop's reading at an injected clock (never the wall clock), for the batch-age tests. */
+const agedDeps = (available, opts = {}) => ({ ...laptop(available, opts), now: () => BATCH_NOW });
+/** Set a queued ticket's submit time, under the injected clock. */
+const setSubmitted = (dir, ticket, atMs) => edit(dir, ticket, (j) => { j.submittedAt = new Date(atMs).toISOString(); });
+
+test("batch age: new unit runs keep arriving, and a batch job that has waited 30 minutes starts next", () => {
+    assert.equal(BATCH_AGE_MS, 30 * 60_000, "a batch job ages after 30 minutes");
+    const dir = tmpDir(), low = agedDeps(0), deps = { ...agedDeps(23 * GB, { perWorker: 0.1 * GB }), maxRuns: 2 };
+    held(dir);
+    const b = putBatch(dir, low, "aged");
+    setSubmitted(dir, b, BATCH_NOW - BATCH_AGE_MS);
+    const t1 = putTest(dir, low, "t1"), t2 = putTest(dir, low, "t2");
+    assert.deepEqual(states(dir, [b, t1, t2], low), ["queued", "queued", "queued"], "the holder and the empty room keep all three waiting");
+    edit(dir, "held", (j) => { j.state = "done"; j.exit = 0; j.endedAt = new Date(BATCH_NOW).toISOString(); });
+    const q = look(b, { dir, deps });
+    assert.deepEqual(q.started.map((j) => j.ticket), [b, t1], "the aged batch is granted before the newer tests");
+    assert.deepEqual(q.started.map((j) => j.sizing.runs), [1, 2], "the batch was granted first");
+    assert.deepEqual(states(dir, [b, t1, t2], deps), ["running", "running", "queued"], "maxRuns 2 leaves the next test waiting");
+});
+
+test("batch age: a batch job that has waited under 30 minutes still yields to tests; at exactly 30 minutes it does not", () => {
+    const dir = tmpDir(), low = agedDeps(0), tight = agedDeps(10 * GB, { cap: 8 });
+    held(dir);
+    const b = putBatch(dir, low, "probe");
+    setSubmitted(dir, b, BATCH_NOW - (BATCH_AGE_MS - 1));
+    const t = putTest(dir, low, "suite");
+    const qt = look(t, { dir, deps: tight }), qb = look(b, { dir, deps: tight });
+    assert.deepEqual([qt.job.state, qt.job.jobs, qb.job.state], ["running", 2, "queued"], "one millisecond short: the test gets the room");
+    assert.match(qb.why, /^memory: /);
+    // Exactly 30 minutes: the older batch is judged in submit order, so it takes the room and the newer test waits.
+    const dir2 = tmpDir();
+    held(dir2);
+    const b2 = putBatch(dir2, low, "probe");
+    setSubmitted(dir2, b2, BATCH_NOW - BATCH_AGE_MS);
+    const t2 = putTest(dir2, low, "suite");
+    const q = look(b2, { dir: dir2, deps: tight });
+    assert.deepEqual([q.job.state, q.job.jobs, look(t2, { dir: dir2, deps: tight }).job.state], ["running", 1, "queued"]);
+});
+
+test("batch age: two aged batch jobs start in submit order, one at a time", () => {
+    const dir = tmpDir(), low = agedDeps(0), deps = agedDeps(23 * GB, { perWorker: 0.1 * GB });
+    held(dir);
+    const a = putBatch(dir, low, "a"), b = putBatch(dir, low, "b");
+    setSubmitted(dir, a, BATCH_NOW - BATCH_AGE_MS - 60_000);
+    setSubmitted(dir, b, BATCH_NOW - BATCH_AGE_MS);
+    assert.deepEqual(states(dir, [a, b], deps), ["running", "queued"], "a is ahead of b in submit order, and only one batch runs");
+    assert.equal(look(b, { dir, deps }).why, "a batch job runs already (at most one)");
+    finish(a, 0, { dir, deps });
+    assert.equal(look(b, { dir, deps }).job.state, "running", "b starts once a ends");
+});
+
+test("batch age: an aged batch job that does not fit is skipped so the test behind it starts, and is retried next pass", () => {
+    const dir = tmpDir(), low = agedDeps(0), tight = agedDeps(10 * GB, { cap: 8 });
+    held(dir);
+    const b = putBatch(dir, low, "six", 6);
+    setSubmitted(dir, b, BATCH_NOW - BATCH_AGE_MS - 60_000);
+    const t = putTest(dir, low, "suite");
+    assert.deepEqual(states(dir, [b, t], low), ["queued", "queued"]);
+    const q = look(t, { dir, deps: tight });
+    assert.deepEqual(q.started.map((j) => j.ticket), [t], "the test behind the aged batch is judged and starts in the same pass");
+    assert.equal(q.job.state, "running");
+    const qb = look(b, { dir, deps: tight });
+    assert.equal(qb.job.state, "queued", "the aged batch stays queued");
+    assert.match(qb.why, /^memory: /);
+    const roomy = agedDeps(23 * GB, { perWorker: 0.1 * GB });
+    const q2 = look(b, { dir, deps: roomy });
+    assert.deepEqual([q2.job.state, q2.job.jobs], ["running", 6], "next pass with room, the batch is retried and starts");
+});
+
+test("batch age: a test submitted before an aged batch job starts first when both fit alone but not together", () => {
+    const dir = tmpDir(), low = agedDeps(0), tight = agedDeps(10 * GB, { cap: 8 });
+    held(dir);
+    const t = putTest(dir, low, "suite"), b = putBatch(dir, low, "probe");
+    setSubmitted(dir, b, BATCH_NOW - BATCH_AGE_MS - 60_000);
+    assert.deepEqual(states(dir, [t, b], low), ["queued", "queued"]);
+    const q = look(t, { dir, deps: tight });
+    assert.deepEqual(q.started.map((j) => j.ticket), [t], "the earlier test starts ahead of the aged batch in submit order");
+    assert.deepEqual([q.job.state, q.job.jobs], ["running", 2]);
+    const qb = look(b, { dir, deps: tight });
+    assert.equal(qb.job.state, "queued", "the aged batch waits for room");
+    assert.match(qb.why, /^memory: /);
+});
+
+test("batch age: a young batch job beside an aged one is not aged, so the test submitted last starts", () => {
+    const dir = tmpDir(), low = agedDeps(0), tight = agedDeps(10 * GB, { cap: 8 });
+    held(dir);
+    const old = putBatch(dir, low, "six", 6), young = putBatch(dir, low, "one", 1);
+    setSubmitted(dir, old, BATCH_NOW - BATCH_AGE_MS - 60_000);
+    const t = putTest(dir, low, "suite");
+    assert.deepEqual(states(dir, [old, young, t], low), ["queued", "queued", "queued"]);
+    const q = look(t, { dir, deps: tight });
+    assert.deepEqual(q.started.map((j) => j.ticket), [t], "the young batch is not judged with the tests, so the test behind the aged batch starts");
+    assert.deepEqual(states(dir, [old, young, t], tight), ["queued", "queued", "running"]);
 });
 
 // --- the wall-clock cap: a job past it is stopped ---
