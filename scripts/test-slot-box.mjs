@@ -112,10 +112,11 @@ export function unitContractOk(logText, { state, expectedTitles }) {
     return true;
 }
 
-/** Only the full CI unit command and the build command map to a box job; anything else stays on the laptop. */
+/** Only the full CI unit command may auto-route to a box job; a build stays on the laptop (a box build leaves no
+ *  built dist/ here) and only an explicit `--box build` may ask the box for it. Anything else stays on the laptop. */
 export function boxJobFor({ cmd, cwd = REPO, kind = "unit" } = {}) {
     if (!Array.isArray(cmd) || !cmd.length || typeof cmd[0] !== "string") return null;
-    if (kind === "e2e") return null;
+    if (kind !== "unit") return null;
     const bin = cmd[0];
     const args = cmd.slice(1).map(String);
     const isNpm = /(^|[\\/])npm(\.cmd)?$/.test(bin);
@@ -134,8 +135,7 @@ export function boxJobFor({ cmd, cwd = REPO, kind = "unit" } = {}) {
         return true;
     };
     const atRepo = path.resolve(cwd) === REPO;
-    if (isNpm && atRepo && args.length === 2 && args[0] === "run" && args[1] === "build") return "build";
-    if (isNpm && atRepo && kind === "unit") {
+    if (isNpm && atRepo) {
         let rest = null;
         if (args[0] === "test") rest = args.slice(1);
         else if (args[0] === "run" && args[1] === "test") rest = args.slice(2);
@@ -146,8 +146,7 @@ export function boxJobFor({ cmd, cwd = REPO, kind = "unit" } = {}) {
     }
     if (isNode && atRepo && args.length) {
         const first = path.resolve(cwd, args[0]);
-        if (first === path.join(REPO, "build.mjs") && args.length === 1) return "build";
-        if (kind === "unit" && first === path.join(REPO, "scripts", "test.mjs")) return fullArgs(args.slice(1)) ? "unit" : null;
+        if (first === path.join(REPO, "scripts", "test.mjs")) return fullArgs(args.slice(1)) ? "unit" : null;
     }
     return null;
 }

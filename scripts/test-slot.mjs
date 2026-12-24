@@ -1289,9 +1289,26 @@ export function boxWouldWait({ cmd, cwd = process.cwd(), kind = "unit", workers 
     }
 }
 
-/** Whether a command may be routed and the fixed switch is set; a synchronous gate so acquire does not yield when routing is off. */
-function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", deps = {} } = {}) {
-    if (!boxJobFor({ cmd, cwd, kind })) return false;
+/** Environment names and prefixes that change what a test run IS, so a box job named only by job+sha would not match
+ *  it: those runs stay on the laptop. Empty values count as unset. */
+const AUTO_ROUTE_ENV_NAMES = new Set(["LIVE", "NODE_OPTIONS"]);
+const AUTO_ROUTE_ENV_PREFIXES = ["E2E_", "WML_", "BENCH_", "REVIEW_LOAD_", "OPENWEBUI_"];
+
+/** The sorted names in `env` that select or alter tests and therefore forbid automatic box routing. */
+export function autoRouteEnvRefusal(env = process.env) {
+    const hit = [];
+    for (const [name, value] of Object.entries(env ?? {})) {
+        if (value === undefined || value === null || value === "") continue;
+        if (AUTO_ROUTE_ENV_NAMES.has(name) || AUTO_ROUTE_ENV_PREFIXES.some((p) => name.startsWith(p))) hit.push(name);
+    }
+    return hit.sort();
+}
+
+/** Whether a command may be routed, its environment matches the box job, and the fixed switch is set; a synchronous
+ *  gate so acquire does not yield when routing is off. */
+export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", env = process.env, deps = {} } = {}) {
+    if (boxJobFor({ cmd, cwd, kind }) !== "unit") return false;
+    if (autoRouteEnvRefusal(env).length) return false;
     return deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir());
 }
 
@@ -1300,14 +1317,19 @@ function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", deps = {}
  * Returns the box result (`{ jobs: null, ticket: box <job> <sha>, supervised: true, code, box: true, summary,
  * rawLogPath }`) or null so the caller takes the laptop queue once; a non-refusal box failure prints the fixed
  * fallback line first. Never sends command text to the box: only the job name and the checked-out commit sha.
+ * Refuses before reading or writing the queue when this copy is below the queue's script-version floor, and does
+ * nothing when environment variables that alter the tests are set.
  */
 export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
     if (!boxJob) return null;
+    if (autoRouteEnvRefusal(env).length) return null;
     const configDir = deps.autoRouteConfigDir ?? autoRouteConfigDir();
     const enabled = deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(configDir);
     if (!enabled) return null;
     const dir = slotDir(env);
+    const floor = readFloor(dir, log);
+    if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
     const wait = deps.boxWait ? deps.boxWait() : boxWouldWait({ cmd, cwd, kind, workers, maxTimeMs, dir, deps });
     if (!wait) return null;
     const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
@@ -1329,10 +1351,12 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", work
  * Wait in THIS process for the slot, then hold it until the supervised command exits: what test.mjs, Playwright's
  * config and `run` call. Resolves `{ jobs, ticket, supervised: true, code }` after the command ends, or
  * `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`, inside a job, where
- * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit or build command
- * that would wait is sent to the box when the fixed auto_route switch is set: a box result prints its summary and
- * raw log path and resolves with `box: true` and the label `box <job> <sha>`; a box failure prints the fixed
- * fallback line and then takes the laptop queue once. The command runs in a detached supervisor whose group is
+ * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit command that would
+ * wait is sent to the box when the fixed auto_route switch is set and no test-selecting environment variable is set:
+ * a box result prints its summary and raw log path and resolves with `box: true` and the label `box <job> <sha>`;
+ * a box failure prints the fixed fallback line and then takes the laptop queue once; a signal while the box run is
+ * awaited stops the client's own box run and resolves supervised with the signal's exit code. The command runs in a
+ * detached supervisor whose group is
  * recorded as the ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
  * `signal` gives up the wait while queued (a test's deadline): the ticket is cancelled and the abort reason thrown.
  * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap. `deps` is for tests.
@@ -1344,9 +1368,37 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         if (skipped === "off") log("test-slot: TEST_SLOT=off, not queueing: other runs on this machine are not waited for");
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
     }
-    if (autoRouteCandidate({ cmd, cwd, kind, deps })) {
-        const boxed = await routeToBox({ cmd, cwd, kind, workers, maxTimeMs, log, out, env, signal, deps });
+    if (autoRouteCandidate({ cmd, cwd, kind, env, deps })) {
+        let boxSignal = signal;
+        let ownAbort = null;
+        let caughtSignal = null;
+        const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+        const handlers = {};
+        if (!boxSignal) {
+            ownAbort = new AbortController();
+            boxSignal = ownAbort.signal;
+            for (const sig of Object.keys(signalCode)) {
+                handlers[sig] = () => { if (!caughtSignal) { caughtSignal = sig; ownAbort.abort(); } };
+                process.on(sig, handlers[sig]);
+            }
+        }
+        let boxed;
+        try {
+            boxed = await routeToBox({ cmd, cwd, kind, workers, maxTimeMs, log, out, env, signal: boxSignal, deps });
+        } catch (e) {
+            if (caughtSignal) {
+                log("test-slot: box job cancelled");
+                return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+            }
+            throw e;
+        } finally {
+            if (ownAbort) for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
+        }
         if (boxed) return boxed;
+        if (caughtSignal) {
+            log("test-slot: box job cancelled");
+            return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+        }
     }
     const dir = slotDir(env);
     const sup = spawnSupervisor({ cwd, env, dir });

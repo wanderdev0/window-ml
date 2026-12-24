@@ -17,7 +17,7 @@ import {
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
     autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE,
 } from "../scripts/test-slot-box.mjs";
-import { acquire, boxWouldWait, routeToBox, startTime, SCRIPT_VERSION } from "../scripts/test-slot.mjs";
+import { acquire, autoRouteCandidate, autoRouteEnvRefusal, boxWouldWait, routeToBox, startTime, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
@@ -59,6 +59,35 @@ function configFor(base, key = KEY) {
     fs.writeFileSync(path.join(dir, "url"), `${base}\n`);
     fs.writeFileSync(path.join(dir, "laptop_key"), `${key}\n`);
     return dir;
+}
+
+/** A temp HOME whose fixed auto-route config folder holds the fake box config and the auto_route switch. */
+function tempHomeAutoBox(base) {
+    const home = TMP();
+    const dir = path.join(home, ".config", "test-jobs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "url"), `${base}\n`);
+    fs.writeFileSync(path.join(dir, "laptop_key"), `${KEY}\n`);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    return home;
+}
+
+/** A queue folder holding one live running job so a new unit job would wait at TEST_SLOT_MAX_RUNS=1. */
+function heldQueue() {
+    const dir = TMP();
+    const started = startTime(process.pid);
+    const held = {
+        ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: ROOT,
+        by: { pid: process.pid, started }, state: "running", sv: SCRIPT_VERSION, pid: process.pid,
+        started, grantedAt: new Date().toISOString(), jobs: 2,
+    };
+    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs: [held] }));
+    return dir;
+}
+
+/** Env for spawning the CLI with ROOT as cwd while its git checks see a throwaway clean, pushed checkout. */
+function rootGitEnv(g) {
+    return { GIT_DIR: path.join(g.repo, ".git"), GIT_WORK_TREE: g.repo };
 }
 
 /** A box attempt that passes local validation without touching git or the user's config. */
@@ -1147,6 +1176,29 @@ test("the committed expected skip list loads as 8 titles and the unit contract c
     assert.equal(unitContractOk(good, { state: "aborted", expectedTitles: EXPECTED_SKIPS.titles }), false);
 });
 
+test("sameSkipTitles compares title multiplicities, not just title presence", () => {
+    assert.equal(sameSkipTitles(["a", "a", "b"], ["a", "b", "b"]), false);
+    assert.equal(sameSkipTitles(["a", "b", "a"], ["a", "a", "b"]), true);
+});
+
+test("unitContractOk refuses a log missing any of the four summary counts", () => {
+    for (const count of ["tests", "pass"]) {
+        const log = unitContractLog().split("\n").filter((line) => !line.startsWith(`ℹ ${count} `)).join("\n");
+        assert.equal(unitContractOk(log, { state: "succeeded", expectedTitles: EXPECTED_SKIPS.titles }), false, count);
+    }
+});
+
+test("loadExpectedSkipTitles refuses a file missing boxOnly or shared", () => {
+    const dir = TMP();
+    try {
+        for (const [name, raw] of [["shared-only.json", { shared: ["a"] }], ["box-only.json", { boxOnly: ["a"] }]]) {
+            const file = path.join(dir, name);
+            fs.writeFileSync(file, JSON.stringify(raw));
+            assert.deepEqual(loadExpectedSkipTitles(file), { ok: false }, name);
+        }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a new box-only skip fails the unit contract, stops the own id and falls back bad reply; a real failure with the expected set is not retried", async () => {
     const extraTitle = "a new box-only skip";
     const bad = await fakeBox((r, res) => {
@@ -1234,9 +1286,30 @@ test("counted bounds: four queued polls, three consecutive transport failures, a
     }
 });
 
+test("a successful poll resets the transport failure streak", async () => {
+    let statusCalls = 0;
+    const flaky = await fakeBox((r, res) => {
+        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        else if (r.path.endsWith("/stop")) res.end("{}");
+        else if (r.path.endsWith("/log/download")) res.end(unitContractLog());
+        else {
+            statusCalls++;
+            if (statusCalls <= 2 || statusCalls === 4) res.destroy();
+            else if (statusCalls === 3) res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } }));
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+        }
+    });
+    try {
+        const r = await attempt(flaky, { maxPolls: 100, maxTransportFailures: 3, pollMs: 5, sleep: async () => {} });
+        assert.equal(r.ok, true);
+        assert.equal(statusCalls, 5);
+        assert.equal(flaky.requests.filter((x) => x.path.endsWith("/stop")).length, 0, "no stop after a reset streak");
+    } finally { await flaky.close(); }
+});
+
 // --- which commands may route, the fixed switch and waiting trigger ---
 
-test("boxJobFor allows only the exact full unit suite and build commands, never genres, files, patterns or arbitrary commands", () => {
+test("boxJobFor allows only the exact full unit suite, never build shapes, genres, files, patterns or arbitrary commands", () => {
     const unit = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
     for (const cmd of [
         unit, [...unit, "--jobs", "4"], [...unit, "--jobs=4"], [...unit, "--"],
@@ -1250,7 +1323,8 @@ test("boxJobFor allows only the exact full unit suite and build commands, never 
         ["bash", "-c", "node scripts/test.mjs"], [process.execPath, path.join(ROOT, "scripts", "other.mjs")],
     ]) assert.equal(boxJobFor({ cmd, cwd: ROOT, kind: "unit" }), null, JSON.stringify(cmd));
     for (const cmd of [["npm", "run", "build"], [process.execPath, "build.mjs"], [process.execPath, path.join(ROOT, "build.mjs")]]) {
-        assert.equal(boxJobFor({ cmd, cwd: ROOT, kind: "batch" }), "build", JSON.stringify(cmd));
+        assert.equal(boxJobFor({ cmd, cwd: ROOT, kind: "batch" }), null, JSON.stringify(cmd));
+        assert.equal(autoRouteCandidate({ cmd, cwd: ROOT, kind: "batch", env: {}, deps: { autoRouteEnabled: () => true, autoRouteConfigDir: TMP() } }), false, JSON.stringify(cmd));
     }
     for (const cmd of [["npm", "run", "build:all"], ["npm", "run", "build:web"], [process.execPath, "build.mjs", "extra"], ["npm", "install"]]) {
         assert.equal(boxJobFor({ cmd, cwd: ROOT, kind: "batch" }), null, JSON.stringify(cmd));
@@ -1414,4 +1488,132 @@ test("acquire returns a box result before spawning a supervisor, with the box la
         assert.equal(r.ticket, `box unit ${SHA}`);
         assert.ok(said.includes(r.summary));
     } finally { await box.close(); }
+});
+
+test("auto routing leaves build shapes, env-selected runs and below-floor copies on the laptop with zero requests", async () => {
+    const box = await fakeBox();
+    const configDir = configFor(box.base);
+    fs.writeFileSync(path.join(configDir, "auto_route"), "");
+    const unit = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
+    const deps = {
+        autoRouteConfigDir: configDir, boxWait: () => true, headSha: () => SHA,
+        boxAttemptOptions: {
+            cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+            remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
+        },
+    };
+    try {
+        for (const [cmd, kind] of [
+            [["npm", "run", "build"], "batch"], [[process.execPath, "build.mjs"], "batch"],
+            [[process.execPath, path.join(ROOT, "build.mjs")], "batch"],
+        ]) {
+            const said = [];
+            const r = await routeToBox({ cmd, cwd: ROOT, kind, env: { TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s), deps });
+            assert.equal(r, null, JSON.stringify(cmd));
+            assert.deepEqual(said, [], JSON.stringify(cmd));
+        }
+        assert.deepEqual(autoRouteEnvRefusal({ LIVE: "1", NODE_OPTIONS: "--require x", E2E_MODEL: "m", WML_X: "1", BENCH_A: "1", REVIEW_LOAD_JS: "1", OPENWEBUI_URL: "x", SAFE: "1" }),
+            ["BENCH_A", "E2E_MODEL", "LIVE", "NODE_OPTIONS", "OPENWEBUI_URL", "REVIEW_LOAD_JS", "WML_X"]);
+        for (const env of [{ LIVE: "1" }, { NODE_OPTIONS: "--require x" }, { E2E_MODEL: "m" }, { WML_FOO: "1" }, { BENCH_X: "1" }, { REVIEW_LOAD_JS: "1" }, { OPENWEBUI_URL: "x" }]) {
+            assert.equal(autoRouteCandidate({ cmd: unit, cwd: ROOT, kind: "unit", env, deps: { autoRouteEnabled: () => true, autoRouteConfigDir: configDir } }), false, JSON.stringify(env));
+            const said = [];
+            const r = await routeToBox({ cmd: unit, cwd: ROOT, kind: "unit", env: { ...env, TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s), deps });
+            assert.equal(r, null, JSON.stringify(env));
+            assert.deepEqual(said, [], JSON.stringify(env));
+        }
+        assert.equal(box.requests.length, 0, "no build or env-selected job reached the fake box");
+        const floor = SCRIPT_VERSION + 1;
+        const queueDir = TMP();
+        fs.writeFileSync(path.join(queueDir, "script-version"), `${floor}\n`);
+        await assert.rejects(routeToBox({ cmd: unit, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, deps: { ...deps, boxWait: () => { throw new Error("boxWait must not run below the floor"); } } }),
+            (e) => e.code === "TEST_SLOT_REFUSED" && e.message.includes(versionRefusal(floor)));
+        assert.equal(fs.existsSync(path.join(queueDir, "queue.json")), false, "the queue was not opened or rewritten below the floor");
+        assert.equal(box.requests.length, 0, "a below-floor copy reached no box endpoint");
+    } finally { await box.close(); }
+});
+
+test("a spawned auto-routed run stops its own box job once on SIGINT and exits 130", { timeout: 20_000 }, async () => {
+    const repo = makeGitRepo();
+    let statusSeen;
+    const firstStatus = new Promise((resolve) => { statusSeen = resolve; });
+    const box = await fakeBox((r, res) => {
+        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        else if (r.path.endsWith("/stop")) res.end("{}");
+        else { res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } })); statusSeen(); }
+    });
+    const home = tempHomeAutoBox(box.base);
+    const queueDir = heldQueue();
+    try {
+        const { child, done } = spawnCli(
+            ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
+            { HOME: home, TEST_SLOT_DIR: queueDir, TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
+            ROOT,
+        );
+        const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
+        try {
+            await Promise.race([firstStatus, done]);
+            child.kill("SIGINT");
+            const r = await done;
+            const own = sentRunId(box.requests[0]);
+            assert.equal(r.code, 130, "SIGINT exits like the explicit --box path");
+            assert.ok(!r.stdout.includes("box "), "no box summary is printed");
+            assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), [`POST /dag-runs/unit/${own}/stop`]);
+            assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), "no log fetch after cancel");
+            assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+        } finally { clearTimeout(killer); }
+    } finally { await box.close(); repo.cleanup(); }
+});
+
+test("LIVE=1 with a clean pushed head makes zero box requests and takes the laptop queue", { timeout: 20_000 }, async () => {
+    const repo = makeGitRepo();
+    const box = await fakeBox();
+    const home = tempHomeAutoBox(box.base);
+    const queueDir = heldQueue();
+    const queueFile = path.join(queueDir, "queue.json");
+    try {
+        const { child, done } = spawnCli(
+            ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
+            { HOME: home, TEST_SLOT_DIR: queueDir, LIVE: "1", TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
+            ROOT,
+        );
+        const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
+        try {
+            let tickets = 0;
+            for (let i = 0; i < 200; i++) {
+                try { tickets = JSON.parse(fs.readFileSync(queueFile, "utf8")).jobs?.length ?? 0; } catch { tickets = 0; }
+                if (tickets > 1) break;
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            assert.ok(tickets > 1, "the laptop queue took the job");
+            child.kill("SIGTERM");
+            const r = await done;
+            assert.ok(!r.stdout.includes("box "), "no box summary from a laptop-queued run");
+            assert.equal(box.requests.length, 0, "LIVE=1 never reached the fake box");
+            assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+        } finally { clearTimeout(killer); }
+    } finally { await box.close(); repo.cleanup(); }
+});
+
+test("a below-floor copy with the switch on exits 2 with the version refusal, zero requests and the queue untouched", { timeout: 20_000 }, async () => {
+    const repo = makeGitRepo();
+    const box = await fakeBox();
+    const home = tempHomeAutoBox(box.base);
+    const queueDir = heldQueue();
+    const floor = SCRIPT_VERSION + 1;
+    fs.writeFileSync(path.join(queueDir, "script-version"), `${floor}\n`);
+    const queueFile = path.join(queueDir, "queue.json");
+    const before = fs.readFileSync(queueFile, "utf8");
+    try {
+        const r = await runCli(
+            ["run", "--", process.execPath, path.join(ROOT, "scripts", "test.mjs")],
+            { HOME: home, TEST_SLOT_DIR: queueDir, TEST_SLOT_TICKET: "", TEST_SLOT_JOBS: "", ...rootGitEnv(repo) },
+            ROOT,
+        );
+        assert.equal(r.code, 2);
+        assert.ok(r.stderr.startsWith("test-slot.mjs: refused:"), r.stderr);
+        assert.ok(r.stderr.includes(versionRefusal(floor)), r.stderr);
+        assert.equal(box.requests.length, 0, "below-floor copy reached no box endpoint");
+        assert.equal(fs.readFileSync(queueFile, "utf8"), before, "the queue file was not rewritten");
+        assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+    } finally { await box.close(); repo.cleanup(); }
 });
