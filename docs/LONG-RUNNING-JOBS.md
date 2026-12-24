@@ -53,10 +53,14 @@ await ml.sh.run(["launchctl", "submit", "-l", "local.myjob", "-o", "/Users/me/my
     "/bin/sh", "-c", "my-command; launchctl remove local.myjob"]);
 ```
 
-The call returns at once and the job goes on. Later calls check on it with `launchctl list` and `tail`.
+The call returns at once and the job goes on. Later calls check on it with `launchctl list` and `tail`. The call is
+approved like any other `ml.sh` call, and approving it approves a job that window.ml will not list or stop.
 
-**The host's sandbox refuses this**, since a job of the service manager runs outside the sandbox. It works with the
-sandbox turned off in Settings, or from your own terminal.
+**On macOS the host's sandbox refuses this**, since a job of the service manager runs outside the sandbox. The Linux
+sandbox was not tried. Start the job from your own terminal instead: nothing in window.ml has to change for that. The
+other way is to turn off "Run programs under the OS sandbox" in Settings. That setting is not for one job: it takes the
+sandbox away from every `ml.sh` call of every run until you turn it on again, and those programs then run as you, with
+your files and the network.
 
 ## What was checked
 
