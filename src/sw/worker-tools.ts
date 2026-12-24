@@ -65,6 +65,7 @@ import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun } from "./sw-runs";
 import { isNoTab } from "./no-tab";
 import { forModelMessages } from "./sw-scrub";
+import { withOnAsk } from "./sw-on-ask";
 import type { PageTableData } from "./worker-page-read";
 
 /** The builtin tools a worker-built run executes in the worker rather than the page. `look` and `locate` are built per
@@ -447,7 +448,7 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
         _queryAll: () => [],
         // fetch_url's whole body past its preview, kept in the value store for the pointer the step mints.
         _keepText: storeText satisfies KeepText,
-        pythonExec: (code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> } = {}) => workerPython(ctx, code, opts),
+        pythonExec: (code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; onAsk?: unknown; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> } = {}) => workerPython(ctx, code, opts),
         // A cast's token goes into the page's registry, where a click resolves it (python-tool.ts `MintToken`).
         _mintToken: ((q, documentId, ofTask) => {
             if (!ctx.media) return Promise.reject(new Error("no page to mint the token in."));
@@ -609,7 +610,7 @@ export function filesTablePath(src: string): string {
 /** `ml.pythonExec` for a run's python_exec in the worker: `runPython` with the run as the caller (a cell outside the
  *  dialect only for the code this call was approved for), live stdout straight to the call's output. The cell reads its
  *  tables itself, with `ml.table` (sw-ml-table.ts), and each one it read is listed with the result. */
-async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> }) {
+async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; onAsk?: unknown; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> }) {
     // The kernel is locked while the run's detached cell runs (sw-python-task.ts): refused, never queued behind it,
     // which would put the next cell's start bound on the detached one. Cells inside the dialect included.
     const busy = pyKernelBusy(ctx.runId);
@@ -664,7 +665,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
         late: async (x) => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
@@ -715,7 +716,8 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
     ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
-    return makeWorkerTools(runId, ctx, wanted);
+    // The tool that runs checks its arguments against its own schema, so it knows the `on_ask` an attended run is offered.
+    return withOnAsk(makeWorkerTools(runId, ctx, wanted), false);
 }
 
 /**
