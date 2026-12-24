@@ -5,12 +5,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { openInput, inputMadeDecision, inputMadeCommand, inputMarkBack, inputMarkBackOn, holdSessionsPort, dropTabInput } from "../src/sw/trusted-window.ts";
-import { INPUT_MADE, READS, COMMAND_READS, isRead, madeByEvent, readMade } from "../src/trusted-window-rules.ts";
+import { openInput, inputMadeDecision as whyDecision, inputMadeCommand as whyCommand, inputMarkBack, inputMarkBackOn, holdSessionsPort, dropTabInput } from "../src/sw/trusted-window.ts";
+import { INPUT_MADE, inputUnconfirmed, READS, COMMAND_READS, isRead, madeByEvent, readMade } from "../src/trusted-window-rules.ts";
+import { activeRuns } from "../src/sw/sw-runs.ts";
+import { runLog } from "../src/sw/sw-run-log.ts";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 createRequire(import.meta.url)("./helpers");
 const T = { timeout: 30000 };
+/** Is it refused? The rows about its words ask `whyDecision` itself. */
+const inputMadeDecision = (m, sender) => whyDecision(m, sender) !== undefined;
+const inputMadeCommand = (c, sender) => whyCommand(c, sender) !== undefined;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 // --- the fake tab: its routes, and a decision sent on each ---
@@ -217,6 +222,101 @@ test("many stretches of keys, each ending in Enter at a focused card: none of it
         dropTabInput(t.tabId);
         assert.equal(inputMadeDecision(approve({ by: "key", at: now() }), t.card), false, "control: the same answer is taken with no input sent");
     }
+});
+
+// --- what a refused person is told, and what the run's log keeps ---
+
+const words = (t, made) => whyDecision(approve(made), t.card);
+
+test("while input is sent, and for an event inside it, the person is told the agent was typing or clicking", async () => {
+    for (const kind of ["key", "pointer"]) {
+        const t = tab(), from = now(), close = openInput(t.tabId, kind);
+        for (const made of [{ by: kind, at: now() }, { by: kind, at: now() + DAY }, null]) assert.equal(words(t, made), INPUT_MADE);
+        close(); await t.settled();
+        assert.equal(words(t, { by: kind, at: from }), INPUT_MADE, "the mark is out, and the event was inside the stretch");
+        t.backDocument(); t.backShell(); t.backPort();
+        assert.equal(words(t, { by: kind, at: from }), INPUT_MADE, "the mark is back, and the event was inside the stretch");
+    }
+});
+
+test("once nothing is sent and only a mark is out, the person is told that the tab has not confirmed, and the way out named works", async () => {
+    for (const [kind, other, device] of [["key", "pointer", /mouse/], ["pointer", "key", /keyboard/]]) {
+        const t = tab(); openInput(t.tabId, kind)(); await t.settled();
+        const said = words(t, { by: kind, at: now() + DAY });
+        assert.equal(said, inputUnconfirmed(kind)); assert.match(said, device); assert.match(said, /reload the tab/);
+        assert.equal(words(t, null), inputUnconfirmed(kind), "a decision that does not say what made it");
+        assert.equal(whyCommand({ cmd: "approval.decide", made: { by: kind, at: now() + DAY } }, t.card), inputUnconfirmed(kind));
+        assert.equal(words(t, { by: other, at: now() + DAY }), undefined, "the other kind of input is taken");
+        // The tab is reloaded: its documents and port are new, and the new shell holds no port until its card is mounted.
+        t.state.documents = ["doc-new"]; t.closePort(); t.state.shell = false;
+        words(t, { by: kind, at: now() + DAY }); await t.settled();
+        assert.equal(words(t, { by: kind, at: now() + DAY }), undefined, "after a reload the same kind is taken");
+    }
+});
+
+test("a route that did not answer is written once to the log of the runs the input was sent in, and one that answered or is gone is not", async () => {
+    const NAMES = ["document", "shell", "sessions-port"];
+    for (let down = 0; down < 3; down++) for (const gone of [false, true]) {
+        const t = tab(), run = `mark-log-${down}-${gone}`; activeRuns.set(t.tabId, new Set([run]));
+        try {
+            openInput(t.tabId, "key")(); await t.settled();
+            activeRuns.delete(t.tabId);   // the run ended before the person answered
+            BACK.forEach(([, back], i) => { if (i !== down) back(t); });
+            assert.deepEqual(await runLog.forRun(run), [], "control: a mark that is out is no record by itself");
+            if (gone) BACK[down][2](t);
+            for (let i = 0; i < 5; i++) { later(t); await t.settled(); }
+            const seen = (await runLog.forRun(run)).map((e) => [e.level, e.subsystem, e.kind, e.reason, e.detail.sent]);
+            assert.deepEqual(seen, gone ? [] : [["warn", "input", "mark-unanswered", NAMES[down], "key"]], `${NAMES[down]} ${gone ? "gone" : "silent"}`);
+        } finally { activeRuns.delete(t.tabId); }
+    }
+});
+
+// --- the time of an event only ever refuses ---
+
+const TIMES = () => { const n = now(); return [n, n - 1, n + 1, n - 251, n + 251, n - DAY, n + DAY, 0, -1, -DAY, 1, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, -Number.MAX_VALUE, n + 0.5]; };
+
+test("no time a decision gives lets it through while input is sent or a mark is out, whichever route the mark is out on", async () => {
+    let asked = 0;
+    for (const kind of ["key", "pointer"]) {
+        const t = tab(), close = openInput(t.tabId, kind);
+        for (const at of TIMES()) for (const [route, decided] of ROUTES) { asked++; assert.equal(decided(t, { by: kind, at }), true, `sending, ${route}, at ${at}`); }
+        close();
+        for (let down = 0; down < 3; down++) {
+            const u = tab(); openInput(u.tabId, kind)(); await u.settled();
+            BACK.forEach(([, back], i) => { if (i !== down) back(u); });
+            for (const at of TIMES()) for (const [route, decided] of ROUTES) { asked++; assert.equal(decided(u, { by: kind, at }), true, `${BACK[down][0]} out, ${route}, at ${at}`); }
+        }
+    }
+    assert.equal(asked, 2 * 4 * 16 * 3);
+});
+
+test("a worker clock that jumped, forward or back, lets nothing through while input is sent or a mark is out", async () => {
+    const real = Date.now;
+    try {
+        for (const jump of [-DAY, DAY]) for (const sending of [true, false]) {
+            Date.now = real;
+            const t = tab(), at = real(), close = openInput(t.tabId, "key");
+            if (!sending) { close(); await t.settled(); }
+            Date.now = () => real() + jump;
+            for (const when of [at, real(), real() + jump, ...TIMES()]) assert.equal(inputMadeDecision(approve({ by: "key", at: when }), t.card), true, `${jump} ${sending} ${when}`);
+            if (sending) close();
+        }
+    } finally { Date.now = real; }
+});
+
+test("our UI gives an event's time by the clock the worker reads, also when the page was loaded before that clock moved", async () => {
+    const real = Date.now, held = globalThis.window;
+    try {
+        globalThis.window = { addEventListener() {}, event: undefined };
+        const { made } = await import("../src/sidebar/made.ts");
+        for (const moved of [0, 3 * 3_600_000, -3_600_000]) {
+            Date.now = () => real() + moved;
+            globalThis.window.event = { type: "keydown", timeStamp: performance.now() - 40 };
+            const m = made();
+            assert.equal(m.by, "key");
+            assert.ok(Math.abs(m.at - (Date.now() - 40)) < 250, `off by ${m.at - (Date.now() - 40)} ms when the clock moved ${moved} ms`);
+        }
+    } finally { Date.now = real; if (held === undefined) delete globalThis.window; else globalThis.window = held; }
 });
 
 // --- what is a decision ---
