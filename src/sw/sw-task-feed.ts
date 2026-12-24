@@ -62,6 +62,7 @@ export function taskRowOf(row: StoredTask, owner: TaskRow["owner"], hidden: bool
         summary: hidden ? "" : (row.summary ?? ""),
         status: row.status,
         startedMs: row.startedMs,
+        ...(row.status === "running" && row.queuedBehind !== undefined ? { queuedBehind: row.queuedBehind } : {}),
         owner,
         ...(row.status !== "running" && typeof row.endedMs === "number" ? { end: { ms: row.endedMs, code: row.code ?? null } } : {}),
         waiting: row.status !== "running" && !row.delivered,

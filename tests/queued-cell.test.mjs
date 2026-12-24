@@ -46,6 +46,7 @@ const { pyKernelBusy, pyQueueFull, pyDetachedText, blocksNext, dropPyTaskMemory 
 const { pythonStarted, pythonNamespace } = await import("../src/sw/sw-python.ts");
 const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, withTasks, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+const { taskRowOf } = await import("../src/sw/sw-task-feed.ts");
 const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
 const { wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { clientTurnStopped } = await import("../src/sw/sw-call-dispatch.ts");
@@ -424,6 +425,27 @@ test("await, tail and ml.current.tasks say a waiting cell has not started, and b
 
 test("the detached text says one more cell can wait", () => {
     assert.ok(pyDetachedText("tabc123", 15_000, null, "").includes(" Until it ends, one more python_exec in this run can wait behind it; any after that is refused. "));
+});
+
+// --- what the person's task list is sent ---
+
+test("the task list's row says which task a queued cell waits behind, and no longer once it starts or ends", T, async () => {
+    const run = newRun(), holder = await hold(run);
+    const owner = { session: `local:${run.runId}`, run: run.runId, step: null, gone: false, title: null };
+    const listed = (id) => taskRowOf(run.row(id), owner, false);
+    try {
+        const { id } = await queue(run, "b()");
+        assert.equal(listed(id).queuedBehind, holder);
+        assert.equal(listed(id).status, "running", "no new status: an older client still reads the row");
+        assert.ok(!("queuedBehind" in listed(holder)), "the running cell waits for nothing");
+        assert.ok(!("queuedBehind" in taskRowOf({ ...run.row(id), status: "cancelled" }, owner, false)), "an ended row waits for nothing");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        assert.ok(!("queuedBehind" in listed(id)), "started");
+        run.end("b()");
+        await until(() => run.row(id).status === "done");
+        assert.ok(!("queuedBehind" in listed(id)), "ended");
+    } finally { await run.done(); }
 });
 
 // --- a worker restart, and rows stored before the queue ---

@@ -43,24 +43,48 @@ export const STOP_COST_WORDS: Record<TaskRow["stopCost"], string> = {
     "stops-waiting": "The run stops waiting; the call itself goes on.",
 };
 
+/**
+ * The task a row waits for, or null: only a `running` row is queued, so a row marked unconfirmed, or ended, never reads as
+ * waiting. A queued row has run nothing.
+ * @param r the row
+ */
+export function queuedBehind(r: Pick<TaskRow, "status" | "queuedBehind">): string | null {
+    return r.status === "running" && r.queuedBehind ? r.queuedBehind : null;
+}
+
+/** What Stop does to a queued row, in place of its `stopCost`'s words, none of which is true before it starts. */
+export const STOP_QUEUED_WORDS = "Nothing of it has run, so nothing is lost.";
+
+/**
+ * What Stop does to this row: {@link STOP_QUEUED_WORDS} while it is queued, else its `stopCost`'s words.
+ * @param r the row
+ */
+export function stopWords(r: Pick<TaskRow, "status" | "queuedBehind" | "stopCost">): string {
+    return queuedBehind(r) ? STOP_QUEUED_WORDS : STOP_COST_WORDS[r.stopCost];
+}
+
 /** The status's word. The one wording for a stop nobody confirmed, in the row and in the Stop-all report. */
 export const NOT_CONFIRMED = "not confirmed stopped";
 const STATUS_WORDS: Record<TaskStatusName, string> = { running: "running", done: "done", failed: "failed", cancelled: "cancelled", orphaned: NOT_CONFIRMED };
 
 /**
- * A row's status in words: "failed, exit 2" where a failure has an exit code.
+ * A row's status in words: "failed, exit 2" where a failure has an exit code, "queued behind t3" while it waits.
  * @param r the row
  * @returns the words, as text
  */
-export function taskStatusText(r: Pick<TaskRow, "status" | "end">): string {
+export function taskStatusText(r: Pick<TaskRow, "status" | "end" | "queuedBehind">): string {
+    const behind = queuedBehind(r);
+    if (behind) return `queued behind ${behind}`;
     const w = STATUS_WORDS[r.status];
     const code = r.end?.code;
     return r.status === "failed" && typeof code === "number" && Number.isFinite(code) ? `${w}, exit ${code}` : w;
 }
 
 /** The transcript dot for a row, reusing its colours so the list adds none: running pulses, done is green, failed red, and
- *  a cancelled or unconfirmed stop amber (the dot's `warn`, whose sentence is its tip). */
-export function taskDot(r: Pick<TaskRow, "status">): { status: "pending" | "ok" | "err"; warn?: string } {
+ *  a cancelled or unconfirmed stop amber (the dot's `warn`, whose sentence is its tip). A queued row is a still ring. */
+export function taskDot(r: Pick<TaskRow, "status" | "queuedBehind">): { status: "pending" | "ok" | "err"; warn?: string; hollow?: boolean; tip?: string } {
+    const behind = queuedBehind(r);
+    if (behind) return { status: "pending", hollow: true, tip: `Queued behind ${behind}: nothing of it has run.` };
     switch (r.status) {
         case "running": return { status: "pending" };
         case "done": return { status: "ok" };
@@ -134,7 +158,7 @@ export interface StopAllPlan { tasks: { session: string; run: string; id: string
  */
 export function stopAllPlan(shown: readonly TaskRow[]): StopAllPlan {
     const running = shown.filter((r) => r.status === "running");
-    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id })), pythonResets: running.filter((r) => r.stopCost === "may-reset-python").length };
+    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id })), pythonResets: running.filter((r) => r.stopCost === "may-reset-python" && !queuedBehind(r)).length };
 }
 
 /**

@@ -457,6 +457,11 @@ reports background work the page says "Tasks on other runtimes are not listed he
 - Filters: one toggle per status (none on means all) and a text filter over the tool's name and the summary, matched as
   literal text. They narrow what is drawn, never what the feed holds.
 - Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first.
+- A QUEUED row (`queuedBehind`: a `python_exec` cell waiting behind the run's detached cell, nothing of it run) keeps
+  `status: "running"`, so an older client still reads it and the "running" filter and counts include it. It is drawn as
+  "queued behind t3" with a still ring for its dot and no elapsed time; its detail says when it was queued and what it is
+  behind, and asks for no output. Its Stop says nothing is lost and asks no confirm, and "Stop all running" does not count
+  it among those that may reset Python.
 - "Stop all running" in the page's head, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
   and "1 of them may reset Python: their runs' Python names are lost." when any may. It stops the ids that were on
   screen when the confirm opened, by `cancelTask` for each, filter or not, so a task that started after the count was

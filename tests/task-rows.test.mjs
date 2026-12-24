@@ -429,3 +429,56 @@ test("hostServices given a store and a platform and no readings has tasks, cance
     assert.equal(svc.taskTail, null);
     assert.equal(svc.tasksRuntime, null);
 });
+
+// --- a queued row: waiting behind another task, nothing of it run ---
+
+const queued = (over = {}) => ({ id: "t4", kind: "python", queuedBehind: "t3", stopCost: "may-reset-python", ...over });
+
+test("queued row rules: the status names the task it waits for, the dot is a still ring, and Stop loses nothing", () => {
+    const r = row(queued());
+    assert.equal(T.queuedBehind(r), "t3");
+    assert.equal(T.taskStatusText(r), "queued behind t3");
+    assert.deepEqual(T.taskDot(r), { status: "pending", hollow: true, tip: "Queued behind t3: nothing of it has run." });
+    assert.equal(T.stopWords(r), "Nothing of it has run, so nothing is lost.");
+    assert.equal(T.stopAllPlan([r]).pythonResets, 0);
+    assert.equal(T.stopAllPlan([r]).tasks.length, 1, "Stop all still stops it");
+    // Only a running row is queued: a stray field on any other status changes nothing.
+    for (const status of ["done", "failed", "cancelled", "orphaned"]) assert.equal(T.queuedBehind(row(queued({ status }))), null, status);
+});
+
+test("queued row drawn: no elapsed time and no pulsing dot, Stop offered with its own words", () => {
+    let stopped = 0;
+    const el = mount(h("ul", null, h(L.TaskRowView, { row: row(queued()), now: NOW, onStop: () => stopped++ })));
+    assert.equal(el.querySelector(".task-status").textContent, "queued behind t3");
+    assert.equal(el.querySelector(".task-elapsed"), null);
+    assert.equal(el.querySelector(".dot").className, "dot pending hollow");
+    const b = el.querySelector("button.task-stop");
+    assert.equal(b.getAttribute("aria-description"), "Nothing of it has run, so nothing is lost.");
+    b.click();
+    assert.equal(stopped, 1);
+});
+
+test("queued row detail: says Queued and Behind, no Elapsed or Lifetime, and no output box of a running call", () => {
+    const el = rowView(queued(), { output: { kind: "text", text: "stale" } });
+    assert.deepEqual(labels(el), ["Queued", "Behind", "Run", "If stopped"]);
+    assert.equal(outBox(el).textContent, "Nothing of it has run yet.");
+});
+
+test("queued row in the list: its output is not asked for until it starts, and Stop asks no confirm", async () => {
+    const t = await openTab([R("t4", queued())]);
+    try {
+        await t.click(t.toggles()[0]);
+        await tick(3000);
+        assert.equal(t.fx.tailCalls.length, 0);
+        delete t.fx.rows[0].queuedBehind;
+        await tick(L.TASK_POLL_MS);
+        assert.ok(t.fx.tailCalls.length > 0, "started: its output is read");
+        assert.equal(t.el.querySelector(".task-status").textContent, "running");
+        assert.ok(t.el.querySelector(".task-elapsed"));
+    } finally { t.end(); }
+    const u = await openTab([R("t4", queued())]);
+    try {
+        await u.click(u.el.querySelector("button.task-stop"));
+        assert.equal(u.fx.calls.length, 1, "stopped at once, though a running Python task would ask first");
+    } finally { u.end(); }
+});

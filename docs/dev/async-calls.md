@@ -295,6 +295,8 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
 - `TASK_LIST` answers `{ rows: TaskRow[], at }` (`TaskRow` in `contract-debug.ts`): every run with a task table,
   in memory or only in session storage (`taskRunIds` reads every `ml_tasks:*` key back first), sorted by session, then
   newest start first. A row says what runs, never what it said: no text, result, tail, value or image.
+  A cell waiting for the kernel is a `running` row with `queuedBehind`; the list draws it as queued, and learns that it
+  started at its next poll.
 - Where each field comes from. `summary`: the executor's `what` at detach (`ml.sh` its argv joined; `python_exec` the
   cell's first non-blank line; an `exec` its script's, or "exec" when it has none, passed by the run host), through `summaryText`
   (`sw-tasks.ts`): whitespace collapsed, `forModel` (registered values; a command line can hold one), `forPage` (the

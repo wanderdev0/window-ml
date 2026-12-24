@@ -645,6 +645,10 @@ export interface TaskRow {
      *  with lifetime `survives`, never `orphaned`. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned";
     startedMs: number;
+    /** The id of the task this one waits for, while `status` is `running`: nothing of it has run, and `startedMs` is when it
+     *  was queued. Absent once it starts or ends. A field rather than a status, so a client that does not know it still
+     *  reads the row. */
+    queuedBehind?: string;
     /** `session` is the runtime:hash key (split on the LAST ':'). A live session's header reads its title from the session
      *  list; when `gone`, the header uses `title`, the last known title, drawn as text, null if none was known. */
     owner: { session: string; run: string; step: number | null; gone: boolean; title: string | null };

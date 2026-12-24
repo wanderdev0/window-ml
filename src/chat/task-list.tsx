@@ -20,8 +20,8 @@ import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
-    filterTasks, groupTasks, LIFETIME_WORDS, NOT_CONFIRMED, OTHER_RUNTIMES, otherRuntimeTasks,
-    stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, TASK_STATUSES, taskDot,
+    filterTasks, groupTasks, LIFETIME_WORDS, NOT_CONFIRMED, OTHER_RUNTIMES, otherRuntimeTasks, queuedBehind,
+    stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, stopWords, TASK_STATUSES, taskDot,
     taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, tasksPillWords, type StopAllPlan, type TaskStatusName,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow, type TaskTailAnswer } from "../contract/contract-debug";
@@ -127,7 +127,8 @@ function useOpenRow(): { openKey: string | null; toggle: ((r: TaskRow) => void) 
 
 /** A row with its detail: {@link TaskRowView} plus the output it reads while open. The one row both lists draw. */
 function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; onOpenSession?: () => void }) {
-    const output = useTaskOutput(row, open);
+    // A queued task has run nothing, so there is no output to ask for until it starts.
+    const output = useTaskOutput(row, open && !queuedBehind(row));
     return <TaskRowView row={row} open={open} onToggle={onToggle} output={output} {...rest} />;
 }
 
@@ -141,6 +142,9 @@ function useNow(on: boolean): number {
     }, [on]);
     return now;
 }
+
+/** Whether a row's elapsed time moves: it runs, and is not queued. */
+const ticks = (r: TaskRow) => r.status === "running" && !queuedBehind(r);
 
 /** One task's Stop, asked through the confirm only when it may reset Python. */
 const stopAsk = signal<{ row: TaskRow; go: () => void } | null>(null);   // state: ui — the one Stop confirm open, if any
@@ -162,7 +166,7 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
         refresh();
     };
     const stop = (r: TaskRow) => {
-        if (r.stopCost === "may-reset-python") stopAsk.value = { row: r, go: () => void send(r) };
+        if (r.stopCost === "may-reset-python" && !queuedBehind(r)) stopAsk.value = { row: r, go: () => void send(r) };
         else void send(r);
     };
     return { stop, unconfirmed };
@@ -172,8 +176,10 @@ const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.ow
 
 /**
  * One background task as a row: its tool, what it runs, where it stands, when it started and for how long, which run and
- * step it belongs to, and Stop while it runs.
+ * step it belongs to, and Stop while it runs. A queued one says which task it waits for, with no elapsed time.
  * @gallery {"row":{"id":"t3","kind":"sh","lifetime":"survives","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000}
+ * @gallery queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":false}
+ * @gallery detail queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true}
  * @gallery detail running, text {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
  * @gallery detail done, exit 0 {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
  * @gallery detail failed, exit 2 {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"failed","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100008000,"code":2},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nerror during build:\nError: Could not resolve \"./Missing\" from \"src/App.tsx\"\n    at error (node_modules/rollup/dist/shared/rollup.js:2010:30)\nnpm ERR! Lifecycle script `build` failed with error: exit 2"}}
@@ -201,33 +207,38 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop,
     const dot = taskDot(r);
     const tool = taskToolName(r.kind);
     const owner = taskOwnerText(r.owner);
+    const behind = queuedBehind(r);
+    const about = behind ? QUEUED_WORDS : LIFETIME_WORDS[r.lifetime];
     return (
         <li class={`task-row st-${r.status}${onToggle && open ? " task-open" : ""}`} data-task={r.id}>
             {onToggle
                 ? <button type="button" class={`tt hbtn task-disc${open ? " open" : ""}`} aria-expanded={open} aria-label={open ? TASK_HIDE_OUTPUT : TASK_SHOW_OUTPUT}
                     {...(open ? cursorTipOn("Hide this task's output") : cursorTipOn("Show this task's output"))} onClick={onToggle}><IconChevron /></button>
                 : null}
-            <Dot status={dot.status} warn={dot.warn} />
-            <span class="task-tool" {...cursorTipPlain(LIFETIME_WORDS[r.lifetime])}>{tool}</span>
+            <Dot {...dot} />
+            <span class="task-tool" {...cursorTipPlain(about)}>{tool}</span>
             {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
             {/* The tip as a TEXT NODE: a string tip goes through `mdInline`, which would draw the model's link as a link. */}
             <span class="task-sum" {...cursorTipOn(<>{r.summary}</>)}>{r.summary}</span>
             <span class="task-status">{taskStatusText(r)}</span>
             <span class="task-when"><Stamp ts={r.startedMs + skewMs} /></span>
-            <span class="task-elapsed">{fmtDur(taskElapsedMs(r, now, skewMs))}</span>
+            {behind ? null : <span class="task-elapsed">{fmtDur(taskElapsedMs(r, now, skewMs))}</span>}
             {onOpenSession
                 ? <button type="button" class="chat-link task-owner" onClick={onOpenSession} {...cursorTipOn("Opens the session (a step has no address yet)")}>{owner}</button>
                 : <span class="task-owner">{owner}</span>}
             {r.lifetime === "survives" ? <span class="task-mark task-survives" aria-label={LIFETIME_WORDS.survives} {...cursorTipPlain(LIFETIME_WORDS.survives)}><IconDevice /></span> : null}
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
             {r.status === "running" && onStop
-                ? <button type="button" class="tt hbtn task-stop" aria-label={`Stop ${tool}`} aria-description={STOP_COST_WORDS[r.stopCost]}
-                    {...cursorTipPlain(`Stop. ${STOP_COST_WORDS[r.stopCost]}`)} onClick={() => onStop(row)}><IconStop /></button>
+                ? <button type="button" class="tt hbtn task-stop" aria-label={`Stop ${tool}`} aria-description={stopWords(r)}
+                    {...cursorTipPlain(`Stop. ${stopWords(r)}`)} onClick={() => onStop(row)}><IconStop /></button>
                 : null}
             {onToggle && open ? <TaskDetail row={r} now={now} skewMs={skewMs} output={output ?? { kind: "loading" }} /> : null}
         </li>
     );
 }
+
+/** A queued row's tool tip, in place of its lifetime's: nothing has run past anything yet. */
+const QUEUED_WORDS = "Waiting for another task to finish";
 
 /** The disclosure's tip and name on a closed row. */
 const TASK_SHOW_OUTPUT = "Show this task's output";
@@ -242,7 +253,7 @@ export type TaskOutputState =
     | { kind: "error"; retrying: boolean };
 
 /** The output box's words for the states that carry none of their own. */
-const OUTPUT_WORDS = { loading: "Reading output…", errorRetrying: "Could not read the output; trying again.", error: "Could not read the output." };
+const OUTPUT_WORDS = { queued: "Nothing of it has run yet.", loading: "Reading output…", errorRetrying: "Could not read the output; trying again.", error: "Could not read the output." };
 
 /**
  * The output as typed, in a box that stays at its newest line while the task runs, unless the person scrolled up in it (they
@@ -268,20 +279,22 @@ function OutputText({ text, follow }: { text: string; follow: boolean }) {
  */
 function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number; skewMs: number; output: TaskOutputState }) {
     const running = r.status === "running";
+    const behind = queuedBehind(r);
     const field = (label: string, value: ComponentChildren) => <><dt>{label}</dt><dd>{value}</dd></>;
     return (
         <div class="task-detail">
             <dl class="task-fields">
-                {field("Started", <Stamp ts={r.startedMs + skewMs} />)}
-                {field(running ? "Elapsed" : "Ran for", fmtDur(taskElapsedMs(r, now, skewMs)))}
+                {field(behind ? "Queued" : "Started", <Stamp ts={r.startedMs + skewMs} />)}
+                {behind ? field("Behind", behind) : field(running ? "Elapsed" : "Ran for", fmtDur(taskElapsedMs(r, now, skewMs)))}
                 {field("Run", taskOwnerText(r.owner))}
-                {field("Lifetime", LIFETIME_WORDS[r.lifetime])}
-                {running ? field("If stopped", STOP_COST_WORDS[r.stopCost]) : null}
+                {behind ? null : field("Lifetime", LIFETIME_WORDS[r.lifetime])}
+                {running ? field("If stopped", stopWords(r)) : null}
                 {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
             </dl>
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
             <h4 class="task-detail-h">Output</h4>
-            {output.kind === "text"
+            {behind ? <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
+                : output.kind === "text"
                 ? <OutputText text={output.text} follow={running} />
                 : output.kind === "absent" && !output.sentence ? null
                 : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
@@ -353,7 +366,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const [text, setText] = useState("");
     const shown = useMemo(() => filterTasks(rows, { statuses, text }), [rows, statuses, text]);
     const groups = groupTasks(shown);
-    const now = useNow(rows.some((r) => r.status === "running"));
+    const now = useNow(rows.some(ticks));
     const { stop, unconfirmed } = useStop(refresh);
     const { openKey, toggle: toggleOpen } = useOpenRow();
     const [plan, setPlan] = useState<StopAllPlan | null>(null);
@@ -454,7 +467,7 @@ export function TasksTab({ s }: { s: SessionSummary }) {
     const key = `${s.id.runtime}:${s.id.hash}`;
     const { state, refresh } = useTaskFeed();
     const rows = state.kind === "ready" ? state.feed.rows.filter((r) => r.owner.session === key) : [];
-    const now = useNow(rows.some((r) => r.status === "running"));
+    const now = useNow(rows.some(ticks));
     const { stop, unconfirmed } = useStop(refresh);
     const { openKey, toggle } = useOpenRow();
     const skew = skewOf(state);
