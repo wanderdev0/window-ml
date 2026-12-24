@@ -256,6 +256,12 @@ test("the page answers a table question from its DOM with the page loader's read
         assert.match(d.pageRead.html, /^<!DOCTYPE html>\n<html><head><\/head><body><table id="t">/);
         const unknown = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "cookies" } });
         assert.ok(unknown.pageRead.error);
+        // Past the row cap the answer says so beside the data; `t` above, a short table's answer, carries no mark.
+        win.document.body.insertAdjacentHTML("beforeend", `<table id="over"><tbody>${"<tr><td>1</td></tr>".repeat(5001)}</tbody></table>`);
+        const over = await runDelegatedTool("r1", "", {}, { pageRead: { kind: "table", src: "#over", raw: false } });
+        assert.equal(over.pageRead.table.data.rows.length, 5000);
+        assert.equal(over.pageRead.table.truncated, true);
+        assert.equal("truncated" in t.pageRead.table, false);
     } finally {
         for (const [k, d] of Object.entries(before)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
         win.close();

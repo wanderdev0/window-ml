@@ -3503,6 +3503,16 @@ test("hoist: a Sheets URL literal derives the CSV export URL, fetches it, and pa
     assert.equal(seen.py.tables, undefined, "no `tables` field crosses any more");
 });
 
+test("hoist: a Sheet whose parse is cut is logged as only the first rows; a short one is not", async () => {
+    const run = async (csv) => {
+        const { world } = hoistWorld(csv);
+        const r = await world.ml.pythonExec(`return len(ml.table("https://docs.google.com/spreadsheets/d/CUT1/edit"))`);
+        return r.inputTables[0];
+    };
+    assert.equal((await run("a\n" + "1\n".repeat(200001))).truncated, true);
+    assert.equal("truncated" in (await run("a\n1\n")), false);
+});
+
 test("hoist: two literals are two reads, in source order, each fetched once", async () => {
     const { world, seen } = hoistWorld("Rep,Q1\nAda,120\n");
     const a = "https://docs.google.com/spreadsheets/d/AA/edit", b = "https://docs.google.com/spreadsheets/d/BB/edit";

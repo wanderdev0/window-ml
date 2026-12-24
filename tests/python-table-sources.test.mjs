@@ -188,3 +188,36 @@ test("a page table's cut travels beside its data, never in what the cell gets", 
     assert.deepEqual(a.data, data);
     assert.equal(a.truncated, true);
 });
+
+test("the worker's read of a Sheet whose parse is cut says so; a short one does not", async (t) => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const real = globalThis.fetch, realChrome = globalThis.chrome;
+    t.after(() => { globalThis.fetch = real; globalThis.chrome = realChrome; });
+    // A Sheets read asks privacy mode first, which fails closed with no storage to read.
+    const area = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+    globalThis.chrome = { storage: { local: area, session: area, sync: area } };
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map() };
+    const read = (csv) => {
+        globalThis.fetch = async () => new Response(csv, { headers: { "content-type": "text/csv" } });
+        return workerTableRead(ctx, "https://docs.google.com/spreadsheets/d/CUT1/edit", {}, { ...noDeps, sheet: async () => {} });
+    };
+    const cut = await read("a\n" + "1\n".repeat(200001));
+    assert.equal(cut.source.kind, "sheet-external");
+    assert.equal(cut.truncated, true);
+    assert.equal("truncated" in (await read("a\n1\n")), false);
+});
+
+test("a fetched table parsed again with delimiter, header or raw says when that parse cut it; a short one does not", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/again.csv";
+    const read = (text, opts) => {
+        // The cache's own parse carries no cut, so the mark can only come from parsing the text again.
+        const cache = new Map([[url, { ok: true, url, type: "csv", text, table: { columns: ["a"], rows: [[1]] } }]]);
+        return workerTableRead({ tabId: 1, tabUrl: () => "http://site.test/p", cache }, url, opts, noDeps);
+    };
+    const long = "a\n" + "1\n".repeat(200001);
+    for (const opts of [{ delimiter: "," }, { header: true }, { raw: true }]) {
+        assert.equal((await read(long, opts)).truncated, true, JSON.stringify(opts));
+        assert.equal("truncated" in (await read("a\n1\n", opts)), false, JSON.stringify(opts));
+    }
+});
