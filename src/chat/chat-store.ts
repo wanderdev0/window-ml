@@ -618,11 +618,8 @@ export class ChatStore {
         const next = new Map(this._index.value);
         if (u.type === "snapshot") {
             const prefix = `${u.runtime}:`;
-            const held = [...next.keys()].filter((k) => k.startsWith(prefix) && parseSessionKey(k)?.runtime === u.runtime);
-            for (const k of held) next.delete(k);
+            for (const k of [...next.keys()]) if (k.startsWith(prefix) && parseSessionKey(k)?.runtime === u.runtime) next.delete(k);
             for (const s of u.sessions) if (s.id.runtime === u.runtime) next.set(sessionKey(s.id), s);
-            // One removed while this client was not listening is only missing here.
-            for (const k of held) if (!next.has(k)) this.sessionGone(k);
         } else if (u.type === "upsert") {
             next.set(sessionKey(u.session.id), u.session);
         } else if (u.type === "remove") {

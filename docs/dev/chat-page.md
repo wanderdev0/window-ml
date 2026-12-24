@@ -578,9 +578,12 @@ Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one
 folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
 is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
 
-A save in which registered values were replaced (`masked` on the download) leaves a note, `PanelNote`, in the panel of the
+A save in which registered values were replaced (`masked` on the download) leaves a note in the panel of the
 file's session. Its state is outside the panel too, by store and session (`maskedSaves`), so a save that ends after the
-panel closed is still told; `ChatStore.onSessionGone` drops it with a deleted or archived session.
+panel closed is still told; `ChatStore.onSessionGone` drops it with a session that is removed (deleted or archived), never
+for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
+(`SavedNotes`); it leaves after `SAVED_NOTE_MS` mounted in a
+visible document (held under the pointer or focus), collapsing before it is removed; refusals, `PanelNote`, do not expire.
 
 ### Attaching files
 

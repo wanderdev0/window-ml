@@ -209,23 +209,145 @@ export interface Refused { row: ActRow; sentence: string }
 export interface ActNote { name?: string; sentence: string }
 
 /** A save in which values were replaced: the file's shown name and which sentence says so. Nothing of its content. */
-export interface MaskedSave { name: string; says: "masked" }
+export interface MaskedSave { id: number; name: string; says: "masked" }
 
 /** What a person is told after saving a file in which registered secret values were replaced. */
 export const MASKED_SAYS = "Secret values in this file were replaced with placeholders in the saved copy.";
 
 /**
- * One line of the panel's notes, under the path bar: a refusal, or with `onDismiss` information that stays until the person closes it.
+ * A refusal or a failed read, as one line of the panel under the path bar. It stays until another action replaces it.
  *
  * @group chat
- * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with placeholders in the saved copy."}
+ * @gallery a refusal {"name": "out.json", "sentence": "The files changed while this ran. Try again."}
  */
-export function PanelNote({ name, sentence, onDismiss }: { name?: string; sentence: string; onDismiss?: () => void }) {
-    const text = <>{name != null ? <><bdi><VisibleText text={name} line /></bdi>: </> : null}<VisibleText text={sentence} line /></>;
-    if (!onDismiss) return <div class="fp-path-err fp-act-note" role="alert">{text}</div>;
-    return <div class="fp-path-err fp-act-note fp-act-info" role="status">
-        <span class="fp-act-text">{text}</span>
-        <button class="hbtn fp-selbtn fp-note-x" aria-label="Dismiss" {...cursorTipOn("Dismiss")} onClick={onDismiss}><IconClose /></button>
+export function PanelNote({ name, sentence }: { name?: string; sentence: string }) {
+    return <div class="fp-path-err fp-act-note" role="alert">{noteText(name, sentence)}</div>;
+}
+
+/** A note's words, the name and the sentence both drawn as marked text. */
+const noteText = (name: string | undefined, sentence: string) => <>{name != null ? <><bdi><VisibleText text={name} line /></bdi>: </> : null}<VisibleText text={sentence} line /></>;
+
+/** How long a saved note is on screen before it leaves by itself. */
+export const SAVED_NOTE_MS = 10_000;
+/** The least time a saved note has left once the pointer and the focus are both out of it. */
+export const SAVED_NOTE_AFTER_HOLD_MS = 4_000;
+/** How long a saved note takes to open and to collapse. */
+export const SAVED_NOTE_COLLAPSE_MS = 240;
+/** How long after the panel mounts its empty live region gets the notes already there: a region that arrives with its
+ *  text is often not announced. */
+export const LIVE_REGION_DELAY_MS = 100;
+/** Removal waits this much past the collapse, which starts a frame after the timer; a collapsed note has no height. */
+const COLLAPSE_SLACK_MS = 60;
+
+/**
+ * The panel's card about a finished save: it can be closed, and leaves by itself after `SAVED_NOTE_MS` of being mounted in a
+ * visible document, not counting while the pointer is over it or the focus is in it. It collapses, then calls `onDismiss`.
+ *
+ * @group chat
+ * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with placeholders in the saved copy.", "expires": false}
+ */
+export function SavedNote({ name, sentence, onDismiss, expires = true }: { name: string; sentence: string; onDismiss?: () => void; expires?: boolean }) {
+    const card = useRef<HTMLDivElement>(null);
+    const [leaving, setLeaving] = useState(false);   // state: ui (the card is collapsing)
+    const dismiss = useRef(onDismiss);   // state: plumbing (the latest callback, for timers set at mount)
+    dismiss.current = onDismiss;
+    const close = useRef(() => {});   // state: plumbing (the x's way into the mount effect below)
+
+    useLayoutEffect(() => {
+        const el = card.current!, box = el.parentElement!;
+        const reduced = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+        // The box's height is animated, the card's margin inside it: the list below follows it frame by frame. Not a
+        // `grid-template-rows: 1fr → 0fr` transition, under which this auto-height box and its row shrink at different rates.
+        const slide = (opening: boolean) => {
+            const shut = { height: "0px", opacity: 0 }, full = { height: `${box.getBoundingClientRect().height}px`, opacity: 1 };
+            box.animate?.(opening ? [shut, full] : [full, shut], { duration: SAVED_NOTE_COLLAPSE_MS, easing: "cubic-bezier(.4, 0, .2, 1)", fill: opening ? "none" : "forwards" });
+        };
+        if (!reduced()) slide(true);
+        let left = SAVED_NOTE_MS, since: number | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+        let over = false, focused = false, going = false, gone = false;
+        const remove = () => { if (!gone) { gone = true; dismiss.current?.(); } };
+        const stop = () => {
+            if (since === null) return;
+            clearTimeout(timer);
+            left = Math.max(0, left - (Date.now() - since));
+            since = null;
+        };
+        const leave = () => {
+            if (going) return;
+            stop();
+            going = true;
+            // No animation or transition event is waited for: none comes in a hidden tab or with motion reduced.
+            if (reduced()) { remove(); return; }
+            setLeaving(true);
+            slide(false);
+            timer = setTimeout(remove, SAVED_NOTE_COLLAPSE_MS + COLLAPSE_SLACK_MS);
+        };
+        const tick = () => {
+            if (going) return;
+            if (!expires || over || focused || document.visibilityState === "hidden") stop();
+            else if (since === null) { since = Date.now(); timer = setTimeout(leave, left); }
+        };
+        const hold = (pointer: boolean, focus: boolean) => {
+            const was = over || focused;
+            over = pointer; focused = focus;
+            if (was && !over && !focused) left = Math.max(left, SAVED_NOTE_AFTER_HOLD_MS);
+            tick();
+        };
+        const enter = () => hold(true, focused);
+        const out = () => hold(false, focused);
+        const focusIn = () => hold(over, true);
+        const focusOut = (e: FocusEvent) => { if (!el.contains(e.relatedTarget as Node | null)) hold(over, false); };
+        el.addEventListener("pointerenter", enter);
+        el.addEventListener("pointerleave", out);
+        el.addEventListener("focusin", focusIn);
+        el.addEventListener("focusout", focusOut);
+        document.addEventListener("visibilitychange", tick);
+        close.current = () => {
+            // Focus leaving with the card goes to a row, as after the selection bar's clear button.
+            if (el.contains(document.activeElement)) {
+                const panel = el.closest(".fp");
+                const row = panel?.querySelector<HTMLElement>('.fp-body [aria-selected="true"] [data-sel], .fp-body [data-sel][aria-selected="true"]') ?? panel?.querySelector<HTMLElement>(".fp-body [data-sel]");
+                row?.focus({ preventScroll: true });
+            }
+            leave();
+        };
+        tick();
+        return () => {
+            document.removeEventListener("visibilitychange", tick);
+            el.removeEventListener("pointerenter", enter);
+            el.removeEventListener("pointerleave", out);
+            el.removeEventListener("focusin", focusIn);
+            el.removeEventListener("focusout", focusOut);
+            clearTimeout(timer);
+            // Unmounted while collapsing: it was on its way out, so it does not come back.
+            if (going) remove();
+        };
+    }, []);
+
+    return <div class={`fp-card-slot${leaving ? " leaving" : ""}`}>
+        <div ref={card} class="fp-path-err fp-act-note fp-act-info">
+            <span class="fp-act-text">{noteText(name, sentence)}</span>
+            <button class="hbtn fp-selbtn fp-note-x" aria-label="Dismiss" {...cursorTipOn("Dismiss")} onClick={() => close.current()}><IconClose /></button>
+        </div>
+    </div>;
+}
+
+/**
+ * The saved notes' place in the panel: a polite live region that is always in the DOM, empty when there is no note, so that
+ * a screen reader announces a card put into it. A card is mounted, and its time starts, only inside it.
+ *
+ * @group chat
+ * @gallery none draws only its cards, after a delay; see SavedNote
+ */
+export function SavedNotes({ notes, onDismiss }: { notes: readonly MaskedSave[]; onDismiss?: (note: MaskedSave) => void }) {
+    const [ready, setReady] = useState(false);   // state: ui (the region has been in the DOM long enough to announce)
+    useLayoutEffect(() => {
+        const t = setTimeout(() => setReady(true), LIVE_REGION_DELAY_MS);
+        return () => clearTimeout(t);
+    }, []);
+    // Not atomic, which `status` is by default: one new card is not a reason to read the others again.
+    return <div class="fp-saved" role="status" aria-live="polite" aria-atomic="false">
+        {ready ? notes.map((n) => <SavedNote key={n.id} name={n.name} sentence={MASKED_SAYS} onDismiss={() => onDismiss?.(n)} />) : null}
     </div>;
 }
 
@@ -261,11 +383,14 @@ const notesFor = (refused: readonly Refused[], many: boolean): ActNote[] => refu
 /** The files being read for a Download, by session and shown path. Outside the panel: closing it does not end a read. */
 const reading = new WeakMap<ChatStore, Set<string>>();   // state: plumbing (a second pick of a file being read sends nothing)
 
+/** Tells one masked save's card from another's, so that each keeps its own clock. */
+let maskedSaveId = 0;   // state: plumbing
+
 /**
  * The notes about saves whose secret values were replaced, by session: in this page's memory only. Outside the panel, since
  * a save may finish after it closed. A session that is deleted or archived drops its own.
  */
-const maskedSaves = new WeakMap<ChatStore, Map<SessionKey, Signal<readonly MaskedSave[]>>>();   // state: ui (kept until dismissed, the session's next Download, or the session is gone)
+const maskedSaves = new WeakMap<ChatStore, Map<SessionKey, Signal<readonly MaskedSave[]>>>();   // state: ui (kept until dismissed or expired, the session's next Download, or the session is gone)
 function maskedOf(store: ChatStore, key: SessionKey): Signal<readonly MaskedSave[]> {
     let sessions = maskedSaves.get(store);
     if (!sessions) {
@@ -441,7 +566,7 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
             if ("error" in got) throw new Error(got.error);
             services().saveFile(downloadName(path), got.ok);
             // The SHOWN name, unaltered: the note draws it with its marks, where the saved name has `_` for some of them.
-            if (got.masked) masked.value = [...masked.value, { name: path.slice(path.lastIndexOf("/") + 1), says: "masked" }];
+            if (got.masked) masked.value = [...masked.value, { id: ++maskedSaveId, name: path.slice(path.lastIndexOf("/") + 1), says: "masked" }];
         } catch {
             // One sentence for every failure (FILE_MANAGE.md, "The person-facing strings"), and only in the panel that asked.
             if (at === epoch.current) setNotes([{ sentence: READ_SENTENCE.unavailable }]);

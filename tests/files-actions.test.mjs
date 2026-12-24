@@ -12,10 +12,14 @@ import { MANAGE_SENTENCE } from "../src/session/files-manage.ts";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot });
-const { h, render } = createRequire(import.meta.url)("preact");
-const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const { h, render, options } = createRequire(import.meta.url)("preact");
+// Effects are flushed on the real clock: one scheduled on a mocked timer that is then thrown away would stall every later one.
+options.requestAnimationFrame = (run) => realSetTimeout(run, 16);
+// The real timer: the rows about the saved note's clock replace the global one, and these waits must still run.
+const realSetTimeout = setTimeout;
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => realSetTimeout(r, 0)); };
 // An effect runs after paint, which jsdom's `requestAnimationFrame` puts a frame away.
-const frame = () => new Promise((r) => setTimeout(r, 60));
+const frame = () => new Promise((r) => realSetTimeout(r, 60));
 async function until(done, cap = 500) { for (let i = 0; i < cap && !done(); i++) await flush(1); }
 
 let A, FilesPanel, filesMode;
@@ -58,7 +62,8 @@ async function mount(key = KEY) {
     document.body.appendChild(el);
     panels.push(el);
     render(h(FilesPanel, { store, sessionKey: key, narrow: false }), el);
-    await frame(); await flush();
+    // Two frames: the saved notes are put into their live region after it has mounted.
+    await frame(); await frame(); await flush();
     return el;
 }
 /** A panel over the fake host with `agent/` open. */
@@ -1001,12 +1006,22 @@ async function save(path) {
 }
 const show = async (key) => { render(h(FilesPanel, { store, sessionKey: key, narrow: false }), root); await gone(); };
 
-test("a save with values replaced says so with the file's name, and Dismiss takes it away", async () => {
+/** Press a note's x and run its collapse out on a mocked clock. */
+async function dismiss(t) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    await click($('.fp-act-note button[aria-label="Dismiss"]'));
+    t.mock.timers.tick(1_000);
+    await gone();
+    t.mock.timers.reset();
+}
+
+test("a save with values replaced says so with the file's name, and Dismiss takes it away", async (t) => {
     await panel({ rt: reads(), tree: SECRETS() });
     await save("agent/keys.json");
     assert.deepEqual(notes(), [noteFor("keys.json")]);
-    assert.equal($(".fp-act-note").getAttribute("role"), "status");
-    await click($('.fp-act-note button[aria-label="Dismiss"]'));
+    assert.equal($(".fp-act-note").getAttribute("role"), null, "the region around it speaks, not the card");
+    assert.ok($(".fp-act-note").closest('[role="status"][aria-live="polite"]'));
+    await dismiss(t);
     assert.deepEqual(notes(), []);
 });
 
@@ -1081,7 +1096,7 @@ test("another session's panel never shows the note, and its own session's does a
     assert.deepEqual(notes(), [], "after it was drawn");
 });
 
-test("two overlapping saves with values replaced each have their note, dismissed one at a time", async () => {
+test("two overlapping saves with values replaced each have their note, dismissed one at a time", async (t) => {
     await panel({ rt: reads(), tree: SECRETS() });
     const held = holdReads();
     await item("agent/keys.json", "Download");
@@ -1091,7 +1106,7 @@ test("two overlapping saves with values replaced each have their note, dismissed
     await gone();
     assert.deepEqual(notes().sort(), [noteFor("keys.json"), noteFor("more.json")]);
     const second = notes()[1];
-    await click($('.fp-act-note button[aria-label="Dismiss"]'));
+    await dismiss(t);
     assert.deepEqual(notes(), [second]);
 });
 
@@ -1148,14 +1163,291 @@ test("an archived session's note does not come back when it is brought out of th
     assert.deepEqual(notes(), []);
 });
 
-test("a session missing from a fresh snapshot of its runtime drops its note, one still in it keeps it", async () => {
-    for (const [sessions, left] of [[[summary("aaaa0001")], 1], [[summary("bbbb0002")], 0]]) {
-        unmountAll();
-        saved = [];
-        await panel({ rt: reads(), tree: SECRETS() });
-        await save("agent/keys.json");
+test("an empty snapshot of the runtime and then a full one leave the note: only a removal ends it", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    for (const sessions of [[], [summary("aaaa0001"), summary("bbbb0002")]]) {
         for (const l of host.indexL) l.fn({ type: "snapshot", runtime: "r", sessions });
         await gone();
-        assert.equal(notes().length, left);
     }
+    unmountAll();
+    root = await mount();
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+});
+
+// --- download: the saved note leaves by itself ---
+
+const cardSlots = () => $$(".fp-card-slot");
+const leavingSlots = () => $$(".fp-card-slot.leaving").length;
+/** Mock the clock for one row, then run it over a panel that has the saved note of `agent/keys.json`. */
+async function withNote(t) {
+    // Mounted on the real clock, so that the live region is ready; the note's own timers are the mocked ones.
+    await panel({ rt: reads(), tree: SECRETS() });
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await save("agent/keys.json");
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+}
+/** A panel mounted on the mocked clock, run to where its live region takes notes. */
+const remount = async (t) => { root = await mount(); await tick(t, A.LIVE_REGION_DELAY_MS); };
+/** Move the mocked clock on and let what it caused be drawn. */
+const tick = async (t, ms) => { t.mock.timers.tick(ms); await gone(); };
+const dom_ = (el, type, init = {}) => el.dispatchEvent(new dom.window.FocusEvent(type, { bubbles: true, ...init }));
+/** Override one property of `document` or `globalThis` until the row ends. */
+function stub(t, on, name, value) {
+    const was = Object.getOwnPropertyDescriptor(on, name);
+    Object.defineProperty(on, name, { configurable: true, get: () => value });
+    t.after(() => { if (was) Object.defineProperty(on, name, was); else delete on[name]; });
+}
+/** Say the document is hidden or visible, until the row ends. */
+function visibilityOf(t) {
+    let state = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    t.after(() => { delete document.visibilityState; });
+    return async (next) => { state = next; document.dispatchEvent(new dom.window.Event("visibilitychange")); await gone(); };
+}
+
+test("the saved note is there at 9.9 s on screen, collapses at 10 s and is then removed", async (t) => {
+    await withNote(t);
+    assert.equal(A.SAVED_NOTE_MS, 10_000);
+    await tick(t, 9_900);
+    assert.equal(leavingSlots(), 0);
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1, "collapsing, still there");
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    await tick(t, 1_000);
+    assert.equal(cardSlots().length, 0);
+    unmountAll();
+    await remount(t);
+    assert.deepEqual(notes(), [], "gone from the session, not only from the screen");
+});
+
+test("Dismiss collapses the note the same way before it is removed", async (t) => {
+    await withNote(t);
+    await click($(".fp-note-x"));
+    assert.equal(leavingSlots(), 1);
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    await tick(t, 1_000);
+    assert.deepEqual(notes(), []);
+});
+
+test("the pointer over the note holds it, and 4 s at least are left after", async (t) => {
+    await withNote(t);
+    await tick(t, 9_000);
+    const card = $(".fp-act-info");
+    dom_(card, "pointerenter");
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0, "held");
+    dom_(card, "pointerleave");
+    await tick(t, 3_900);
+    assert.equal(leavingSlots(), 0, "4 s are left, not the 1 s there was");
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
+});
+
+test("a hold early in the note's time takes nothing from what was left", async (t) => {
+    await withNote(t);
+    await tick(t, 1_000);
+    dom_($(".fp-act-info"), "pointerenter");
+    await tick(t, 60_000);
+    dom_($(".fp-act-info"), "pointerleave");
+    await tick(t, 8_900);
+    assert.equal(leavingSlots(), 0);
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
+});
+
+test("focus in the note holds it, the pointer leaving meanwhile included, and 4 s are left after", async (t) => {
+    await withNote(t);
+    await tick(t, 9_000);
+    const card = $(".fp-act-info"), x = $(".fp-note-x");
+    dom_(x, "focusin");
+    dom_(card, "pointerenter");
+    dom_(card, "pointerleave");
+    dom_(x, "focusout", { relatedTarget: card });
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0, "held by focus");
+    dom_(x, "focusout", { relatedTarget: null });
+    await tick(t, 3_900);
+    assert.equal(leavingSlots(), 0);
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
+});
+
+test("a collapse that expiry started finishes though the pointer and focus arrive", async (t) => {
+    await withNote(t);
+    await tick(t, 10_000);
+    dom_($(".fp-act-info"), "pointerenter");
+    dom_($(".fp-note-x"), "focusin");
+    await tick(t, 1_000);
+    assert.deepEqual(notes(), []);
+});
+
+test("Dismiss with the focus on it gives the focus to a row", async (t) => {
+    await withNote(t);
+    $(".fp-note-x").focus();
+    await click($(".fp-note-x"));
+    assert.ok(document.activeElement.matches(".fp-body [data-sel]"), document.activeElement.outerHTML);
+});
+
+test("a hidden document holds the note", async (t) => {
+    await withNote(t);
+    const visibility = visibilityOf(t);
+    await tick(t, 6_000);
+    await visibility("hidden");
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0);
+    await visibility("visible");
+    await tick(t, 3_900);
+    assert.equal(leavingSlots(), 0);
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1, "the time goes on from where it stopped");
+});
+
+test("a note raised with the panel closed, and one seen before it closed, have their full time on opening", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/keys.json", "Download");
+    unmountAll();
+    held.release();
+    await until(() => saved.length);
+    await tick(t, 60_000);
+    await remount(t);
+    await tick(t, 9_900);
+    assert.equal(leavingSlots(), 0);
+    unmountAll();
+    await remount(t);
+    await tick(t, 9_900);
+    assert.equal(leavingSlots(), 0, "the time started again");
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
+});
+
+test("two notes expire each on its own", async (t) => {
+    await withNote(t);
+    await tick(t, 4_000);
+    // A new Download clears the notes there are, so the second is raised by two reads that were out at once.
+    unmountAll();
+    saved = [];
+    await panel({ rt: reads(), tree: SECRETS() });
+    await tick(t, A.LIVE_REGION_DELAY_MS);
+    const gates = [];
+    const real = store.send.bind(store);
+    store.send = async (c, o) => { if (c.type === "files.read") await new Promise((r) => gates.push(r)); return real(c, o); };
+    await item("agent/keys.json", "Download");
+    await item("agent/more.json", "Download");
+    gates[0]();
+    await until(() => saved.length === 1);
+    await gone();
+    await tick(t, 4_000);
+    gates[1]();
+    await until(() => saved.length === 2);
+    await gone();
+    assert.equal(notes().length, 2);
+    await tick(t, 6_000);
+    assert.equal(leavingSlots(), 1, "the first only");
+    await tick(t, 1_000);
+    assert.deepEqual(notes(), [noteFor("more.json")]);
+    await tick(t, 2_900);
+    assert.equal(leavingSlots(), 0, "the second kept its own time");
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
+});
+
+test("with motion reduced the note is removed at the same time, with no leaving state", async (t) => {
+    stub(t, globalThis, "matchMedia", (q) => ({ matches: q.includes("reduced-motion") }));
+    await withNote(t);
+    await tick(t, 9_900);
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    // No redraw between the tick and the look, so a leaving state would be seen.
+    t.mock.timers.tick(100);
+    await flush();
+    assert.equal(leavingSlots(), 0);
+    assert.deepEqual(notes(), []);
+});
+
+test("a note whose panel closes during its collapse does not come back", async (t) => {
+    await withNote(t);
+    await tick(t, 10_000);
+    assert.equal(leavingSlots(), 1);
+    unmountAll();
+    await remount(t);
+    assert.deepEqual(notes(), []);
+});
+
+test("a refusal does not expire and has no card", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await panel({ rt: reads(), tree: SECRETS() });
+    await tick(t, A.LIVE_REGION_DELAY_MS);
+    host.handlers["files.read"] = () => ({ ok: false, error: { code: "conflict", message: "no" } });
+    await item("agent/keys.json", "Download");
+    await gone();
+    await tick(t, 60_000);
+    assert.deepEqual(notes(), [READ_SENTENCE.unavailable]);
+    assert.equal(cardSlots().length, 0);
+    assert.equal($(".fp-act-note").className, "fp-path-err fp-act-note");
+});
+
+test("closing the panel leaves no timer and no visibility listener of the note's", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    // The note's own timer is the one of its full time; what the mocked clock still holds of those is counted here.
+    const live = new Set();
+    const set = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    globalThis.setTimeout = (fn, ms, ...a) => { const id = set((...b) => { live.delete(id); fn(...b); }, ms, ...a); if (ms === A.SAVED_NOTE_MS) live.add(id); return id; };
+    globalThis.clearTimeout = (id) => { live.delete(id); clear(id); };
+    t.after(() => { globalThis.setTimeout = set; globalThis.clearTimeout = clear; });
+    const listening = new Set();
+    const add = document.addEventListener, remove = document.removeEventListener;
+    document.addEventListener = function (type, fn, o) { if (type === "visibilitychange") listening.add(fn); return add.call(this, type, fn, o); };
+    document.removeEventListener = function (type, fn, o) { if (type === "visibilitychange") listening.delete(fn); return remove.call(this, type, fn, o); };
+    t.after(() => { delete document.addEventListener; delete document.removeEventListener; });
+    await panel({ rt: reads(), tree: SECRETS() });
+    await tick(t, A.LIVE_REGION_DELAY_MS);
+    await save("agent/keys.json");
+    assert.equal(live.size, 1, "the note's clock runs");
+    assert.equal(listening.size, 1);
+    unmountAll();
+    await flush();
+    assert.equal(live.size, 0);
+    assert.equal(listening.size, 0);
+});
+
+// --- download: the saved note is announced ---
+
+const region = () => $('.fp [role="status"][aria-live="polite"]');
+
+test("the live region is in the panel, empty, before a Download, and the note appears inside that same element", async (t) => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    const before = region();
+    assert.ok(before);
+    assert.equal(before.childNodes.length, 0, "empty, text nodes included");
+    assert.equal(before.getAttribute("aria-atomic"), "false");
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await save("agent/keys.json");
+    assert.equal(region(), before, "the same node");
+    assert.equal(before.textContent, noteFor("keys.json"));
+    await tick(t, 9_900);
+    assert.equal(leavingSlots(), 0, "none of its time had run before it was there");
+});
+
+test("a note waiting when the panel opens is put into the region after it has mounted, and its time starts there", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/keys.json", "Download");
+    unmountAll();
+    held.release();
+    await until(() => saved.length);
+    await flush();
+    root = await mount();
+    const at = region();
+    assert.ok(at);
+    assert.equal(at.textContent, "", "the region first, alone");
+    await tick(t, A.LIVE_REGION_DELAY_MS);
+    assert.equal(region(), at);
+    assert.equal(at.textContent, noteFor("keys.json"));
+    await tick(t, 9_900);
+    assert.equal(leavingSlots(), 0, "the wait for the region took nothing from its time");
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1);
 });

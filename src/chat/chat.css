@@ -2692,7 +2692,11 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 .fp-path-err { color: var(--fg-dim); font-size: .88em; padding: 4px 4px 0; }
 /* A note a person closes: the sentence wraps beside its x, which sits at the middle of it. */
-.fp-act-info { display: flex; align-items: center; gap: 6px; padding-inline: 8px; }
+/* A finished save's note is a card in the panel's flow, with the path bar's side insets. `SavedNote` animates the height of
+   its box, which clips: the card's margin is inside the box and goes with it. */
+.fp-saved { flex: 0 0 auto; }
+.fp-card-slot { overflow: hidden; }
+.fp-act-info { display: flex; align-items: center; gap: 6px; margin: 6px 8px 0; padding: 6px 6px 6px 10px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .fp-act-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .fp-note-x svg { width: 14px; height: 14px; }
 /* The folders a typed path completes to, under the field. */
