@@ -3407,6 +3407,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 /* A policy row's first line: effect chip, label, tags, Edit, remove. */
 .pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
+.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
 /* The policy's label, the sentence the person reads. */
 .pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */

@@ -32,6 +32,7 @@ import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thu
 import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
@@ -178,6 +179,8 @@ export interface CommandDeps {
     deleteFile?(hash: string, path: string): Promise<ManageAnswer<FilesDeleted>>;
     /** rename or move one file or folder under a session's `agent/`, never onto an existing one, for the person */
     renameFile?(hash: string, from: string, to: string): Promise<ManageAnswer<Record<string, never>>>;
+    /** one range of a file of a session's `/files/`, through the model's reader, for the person's Download (files-read.ts) */
+    readFile?(hash: string, path: string, offset: number, length: number, version?: string): Promise<FileReadAnswer>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -1101,6 +1104,18 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (!isAgentPath(c.from) || !isAgentPath(c.to)) return fail("invalid", MANAGE_SENTENCE.path);
             const r = await deps.renameFile(s.id.hash, c.from, c.to).catch(() => null);
             if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
+            return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
+        },
+        // The person's own Download, by range: refused to a hub sender before anything is looked up, as the two above.
+        "files.read": async (c, from) => {
+            if (from.via !== "this browser") return fail("unsupported", READ_SENTENCE.hub);
+            const s = session(c);
+            if (s.error) return s.error;
+            if (!deps.readFile) return fail("unsupported", READ_SENTENCE.noRuntime);
+            if (!isFilePath(c.path)) return fail("invalid", READ_SENTENCE.path);
+            if (!isReadRange(c.offset, c.length, c.version)) return fail("invalid", READ_SENTENCE.range);
+            const r = await deps.readFile(s.id.hash, c.path, c.offset, c.length, c.version).catch(() => null);
+            if (!r) return fail("unavailable", READ_SENTENCE.unavailable);
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
         },
 

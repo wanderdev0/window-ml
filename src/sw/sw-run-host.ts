@@ -18,6 +18,7 @@ import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
+import { registryNeedsRepair, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
 import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
@@ -1822,7 +1823,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // shows (`innerScrub.shown`, at most what its mask took) are counted in the line as this scrub's own are.
                     const noted = { ...r.counts };
                     for (const [n, c] of Object.entries(innerScrub?.shown ?? {})) noted[n] = (noted[n] ?? 0) + c;
-                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
+                    // Only the person can put the store right, so the model is told who can. A run a page built keeps the plain
+                    // sentence: its page may read the result, and learns nothing about the store.
+                    const repair = r.failed && registryNeedsRepair() && p.builtBy === "worker" && byWorker() ? ` ${SECRETS_NEED_REPAIR}` : "";
+                    const text = r.text + repair + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
                     return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
