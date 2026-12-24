@@ -144,6 +144,7 @@ export const CALL_TITLE_CLAUSE =
 import { PIPE_SYNTAX } from "../pointers/text-pipe";
 import { EXEC_DETACHED_MAX_MS } from "./exec-lease";
 import { FETCH_DETACHED_MAX_MS } from "./fetch-lease";
+import { SH_HOST_TIMEOUT_MS } from "../shell/sh-limits";
 
 /** The tool-tokens section. `answer`: the run has the `answer` tool, so an output can also go in the block under the
  *  reply; without it, an output is embedded inline only, and the prompt never names a tool the run lacks.
@@ -243,6 +244,19 @@ export const shellClause = (docs: boolean, current: boolean): string =>
     "is decided by their policies or asked of them. " +
     (current ? "It is there only when `ml.current.runtime.capabilities` has `shellHost`; otherwise do not promise a program run. " : "") +
     (docs ? "`agent_api_docs({ search: \"ml.sh\" })` has the rest (results, long output, background tasks)." : "Say what you need, and they can run it themselves.");
+
+/**
+ * HEAVY COMPUTATION goes to a program, not a cell: said right after {@link shellClause}, only to a run that has `python_exec`
+ * beside it. Code and input in the argv is the one route that needs no file: `ml.sh.run` takes no stdin, and the `/files/` a
+ * cell reads is the browser's own, not a folder on the host's disk.
+ */
+export const HEAVY_COMPUTE_CLAUSE =
+    "\n\nFor heavy computation (minutes of work, or several cores), run a script through `ml.sh` instead of a `python_exec` cell: " +
+    "a cell is one thread in WebAssembly, while a program is its own process on their machine. " +
+    "Each run is decided or asked as above. A program sees neither your cell's variables nor `/files/`: pass code and input " +
+    "in the argv (`[\"python3\", \"-c\", code]`) and read the result from its stdout. " +
+    `Set \`timeoutMs\` to the time it needs: without it the call is stopped after ${SH_HOST_TIMEOUT_MS / 1000} s. ` +
+    "Check that a package is installed there before relying on it.";
 
 /** The python section: compute with a script, never in your head, and RETURN the value. Appended when python_exec is wired. */
 export const PYTHON_CLAUSE = "\n\nYou have `python_exec`. You predict tokens and do NOT calculate: multi-step arithmetic, counts, date math, " +
