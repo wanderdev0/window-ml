@@ -56,7 +56,7 @@ test("the card is drawn in the spec's order: what the rule does, its rows, what 
     const el = w.shadow.querySelector(".rulec");
     const parts = [".rulec-title", ".rulec-under", ".rulec-rows", ".rulec-also", ".rulec-matches", ".rulec-name", ".rulec-code", ".rulec-sentence"].map((s) => [s, el.querySelector(s)]);
     assert.deepEqual(parts.filter(([, n]) => !n).map(([s]) => s), []);
-    const { DOCUMENT_POSITION_FOLLOWING: AFTER } = w.shadow.ownerDocument.defaultView.Node;
+    const { DOCUMENT_POSITION_FOLLOWING: AFTER } = el.ownerDocument.defaultView.Node;
     for (let i = 1; i < parts.length; i++) assert.ok(parts[i - 1][1].compareDocumentPosition(parts[i][1]) & AFTER, `${parts[i][0]} after ${parts[i - 1][0]}`);
 });
 
