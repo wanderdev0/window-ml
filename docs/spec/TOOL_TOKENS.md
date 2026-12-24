@@ -66,6 +66,37 @@ deterministic output instead of hallucinated re-typing.
   (`resolveTokenStep` / the `res.outputs` resolver both use it). Works for the 5 citable **builtins**
   always; a **custom** tool's alias resolves only if the model opted in with `token: true` (only then is
   its token minted).
+- **A citation that is mentioned stays prose.** One rule for every token form (`@tool:` embeds and links, `| view:`,
+  `@view:`). A form is mentioned, and stays the text it was written as, when it stands:
+  - inside code, a fence (one that nothing closes runs to the end) or an inline span; or
+  - inside an outer link or image: an outer `[…]` or `![…]`, in the same paragraph, whose closing `]` is followed
+    directly by `(`, whatever the target.
+
+  A citation after a fence left open is shown as the text it was written as, and nothing is drawn or loaded for it. If
+  the stream later closes the fence, that citation is inside the block and stays text; one written after the closing
+  line is drawn. A block opened mid-line is closed by the next run of the same kind. A fence line that arrives later can
+  pair those runs differently, and a citation between them then follows the page as it is redrawn: one that was drawn can
+  become text. While a reply streams, a bare fence line that closes nothing counts as open until its closing line
+  arrives, so a citation after it is text. If that line never comes and the settled page pairs its run within a line (six
+  or more backticks do so alone), the citation is drawn once the reply settles.
+  Streaming and settled differ in one direction only: while a reply streams, a citation can be text where the same text
+  settled draws it, and one that the settled text shows as text is never drawn.
+
+  Brackets are paired as the reply renderer pairs them. A bracket inside a code span or inside math does not count,
+  and an escaped one (`\[`, `\]`) does. An outer `[` that closes nothing, as in
+  `on [0, 1) there are [9](@tool:<id>) roots`, is text: the citation after it is drawn, and its label starts at its
+  own `[`.
+
+  A paragraph ends at a blank line outside code and math, or at a line of a quote holding only its one `>`. The
+  renderer pairs a label within one line, over the joined lines of a quote, or over display math that spans lines (a
+  blank line inside the math included), so an outer bracket paired across any other line break keeps a citation as
+  prose where no link is drawn. So does an outer form whose target the renderer does not draw.
+
+  The rule covers more than the renderer draws, so no drawn token ever stands inside a link or button of the reply.
+  `tests/citation-mention.test.mjs` holds it to that: it takes every form from the renderer's own patterns, puts a
+  citation in its label and runs `markdown()`, so a new drawn form fails there until it is covered. Today's forms:
+  `[…](http(s)://…)` (the image form draws `!` and the same link), `[…](msg:-N)`, `[…](window-ml:…)`,
+  `[…](/files/agent/…)` and `[…](/files/attached/…)`.
 
 ## Surfacing the token to the model (flag: `toolTokens`)
 
