@@ -403,6 +403,17 @@ test("export: a table that is the first part of a source of unknown length says 
     }
 });
 
+test("export: a session stored when a page table was cut at 5,000 rows exports as it was recorded", () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => [i, "x"]);
+    const s = { hash: "oldcut01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
+        steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame",
+            renderIn: { type: "python-in", mode: "script", code: "df", tables: [{ name: "df", source: { kind: "dom", label: "#t" }, columns: ["a", "b"], rows }] } }] };
+    for (const out of [serializeSession(s).md, sessionToHtml(s, "run").replace(/<[^>]+>/g, "")]) {
+        assert.match(out, /input table → df \(5,000 × 2\)/);
+        assert.doesNotMatch(out, /only the first/);
+    }
+});
+
 test("control: a whole table says nothing about a prefix", () => {
     const s = { hash: "whole01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
         steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame", renderOut: { type: "python-out", df: { columns: ["a"], rows: [[1], [2]], rowCount: 2 } } }] };

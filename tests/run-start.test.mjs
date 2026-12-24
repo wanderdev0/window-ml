@@ -2129,14 +2129,17 @@ async function pythonRun(args, attack, pageTable) {
     const shown = bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && !m.event?.pending && m.event?.renderIn?.tables).flatMap(([, m]) => [...m.event.renderIn.tables]);
     return { runs, stolen, toPage, pageReads, shown };
 }
-test("a worker-run cell's page table is drawn as only the first rows when the page answers exactly true, and never for another value", T, async () => {
+test("a worker-run cell's page table is refused and nothing of it is drawn when the page says it is a part; with no mark or false it is read and drawn whole", T, async () => {
+    // Sent as JSON, as a message is: `undefined` is an answer with no mark at all.
     for (const truncated of [true, undefined, "yes", 1, {}, false]) {
-        const { shown } = await pythonRun({ code: `t = ml.table("table#sales")\nreturn 1` }, undefined, { ...PAGE_TABLE, truncated });
+        const { runs, shown } = await pythonRun({ code: `t = ml.table("table#sales")\nreturn 1` }, undefined, JSON.parse(JSON.stringify({ ...PAGE_TABLE, truncated })));
         const said = `the page answered ${JSON.stringify(truncated)}`;
-        assert.equal(shown.length, 1, `positive control: the step drew the table it read (${said})`);
-        assert.equal("truncated" in shown[0], truncated === true, `${said}: only exactly true gives the drawn table the key at all`);
-        assert.equal(shown[0].truncated, truncated === true ? true : undefined, said);
-        assert.equal("rowCount" in shown[0], false);
+        assert.equal(runs.length, 1, `positive control: the cell ran (${said})`);
+        const read = JSON.stringify(runs[0].read), whole = truncated === undefined || truncated === false;
+        assert.equal(shown.length, whole ? 1 : 0, said);
+        assert.equal(read.includes("NORTH FROM THE PAGE"), whole, `${said}: ${read.slice(0, 300)}`);
+        assert.equal(read.includes("the page did not hand over the whole table"), !whole, `${said}: ${read.slice(0, 300)}`);
+        if (whole) assert.deepEqual(["truncated" in shown[0], "rowCount" in shown[0]], [false, false], said);
     }
 });
 
