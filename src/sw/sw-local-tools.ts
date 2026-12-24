@@ -55,6 +55,13 @@ export function localRemoteTool(runId: string, bundle: string, fn: string): MlTo
     return Object.values(set.byName).find((t) => t.remote?.toolId === bundle && t.remote.fn === fn);
 }
 
+/**
+ * Whether a name is one of the server tools this run was given, as the model calls it at the top level.
+ * @param runId the run
+ * @param name the name
+ */
+export const hasRemoteTool = (runId: string, name: string): boolean => Object.values(localToolsets.get(runId)?.byName ?? {}).some((t) => t.name === name && !!t.remote);
+
 /** Forget a run's local tools, when the run is deleted. */
 export function dropLocalTools(runId: string): void { localToolsets.delete(runId); dropWorkerTools(runId); dropAnswer(runId); dropVisionMemory(runId); }
 

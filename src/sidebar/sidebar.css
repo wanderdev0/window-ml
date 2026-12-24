@@ -1701,6 +1701,8 @@ html[data-calm] .appr-btn.yes.remember:hover { background: var(--panel-2); }
 /* agent options: system-prompt reveal */
 .sys-block { margin-top: 4px; }
 .sys-block .raw-btn { margin-bottom: 4px; }
+/* The opened "Offered tools" tree (agent-detail.tsx), set in from the line that opens it. */
+.offered-tree { padding: 0 8px 0 13px; }
 
 /* Jupyter-style In:/Out: blocks (each collapsible). */
 details.io { margin: 2px 0; }
@@ -5295,3 +5297,11 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-sentence { color: var(--fg-dim); padding: 2px 0 2px 18px; }
 /* The corner card's question above its answers, for a tool whose approval has its own words. */
 .card-foot-appr .appr-ask { align-self: flex-start; }
+
+/* What a closed member of the tree is called (a tool's name), before its preview. */
+.jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
+/* A name may wrap: its arrow stays level with the first line. */
+.jt-row:has(> .jt-name) > .tri { align-self: flex-start; display: inline-flex; align-items: center; height: 1.55em; }
+/* Beside a name the preview takes only the room left on the line, so the name is what stays whole. */
+.jt-name ~ .jt-preview { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jt-name ~ .jt-hidden { flex: 0 0 auto; white-space: nowrap; }

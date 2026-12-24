@@ -17,10 +17,14 @@
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
 import { raiseAsk, noteAskOutcome } from "./sw-asks";
+import { clientTurnStopped, type StopCheck } from "./sw-call-dispatch";
 import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
 import type { RenderDescriptor, ToolRenderInput } from "../contract";
+import { PAGE_BUNDLE, PAGE_LISTING_ONLY } from "./page-tool-text";
+import { pageToolCall, pageToolListing } from "./page-tool-route";
+import type { AnswerCuts } from "./page-tool-text";
 
 /** The wire member's name. */
 export const DYNAMIC_MEMBER = "dynamicTools";
@@ -40,8 +44,12 @@ export interface DynamicCallCtx {
     site?: import("../ask-site").SiteOfCall;
     /** The detached task the call is from, when its code is marked as one: its ask is that task's. */
     task?: CallTask;
+    /** Whether the turn that made the call has been stopped, read as a call is sent to the page. */
+    stopped: StopCheck;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
+    /** The cell's record of page tool answers cut before its code received them (page-tool-text.ts). Absent: none is kept. */
+    cuts?: AnswerCuts;
 }
 
 /** The facts a server call's ask carries: the callable's identity, the arguments as received, and the top-level card. */
@@ -63,7 +71,7 @@ export interface ServerAskFacts {
 export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run) || client.realm !== "full") return undefined;
-    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), charge });
+    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), ...(client.cuts ? { cuts: client.cuts } : {}), stopped: () => clientTurnStopped(client), charge });
     return {
         run: (...a: unknown[]) => dynamicToolCall(ctx(), a),
         at: (site, ...a) => dynamicToolCall({ ...ctx(), site: { ...site, call: `ml.${DYNAMIC_MEMBER}` } }, a),
@@ -93,8 +101,17 @@ const DYN_LABEL_CUT = 64;
  */
 export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]): Promise<string> {
     const [bundle, fn] = a;
+    // The listing, `ml.dynamicTools("@page")` or `("@page", "<name>")`: only the page's tools have one. A server bundle and a
+    // function with nothing after them is that function's call with no arguments.
+    if (a.length === 1 || (a.length === 2 && bundle === PAGE_BUNDLE)) {
+        if (bundle !== PAGE_BUNDLE) throw new WireError("BadRequest", PAGE_LISTING_ONLY);
+        if (fn !== undefined && fn !== null && typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools: a listing takes a tool's name as a string");
+        return pageToolListing(ctx, typeof fn === "string" ? fn : undefined);
+    }
     if (typeof bundle !== "string" || typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools takes a bundle id and a function name, as ml.dynamicTools.<bundle>.<fn>(args)");
     const args = argsOf(a[2]);
+    // What the run's page offered it: never looked for among the server's tools, nor a server tool among these.
+    if (bundle === PAGE_BUNDLE) return pageToolCall(ctx, fn, args);
     const label = JSON.stringify(`${bundle.slice(0, DYN_LABEL_CUT)}.${fn.slice(0, DYN_LABEL_CUT)}`);
     // THE RUN'S OWN SET: only a tool this run's worker registered. Nothing else is asked about.
     const tool = localRemoteTool(ctx.runId, bundle, fn);
