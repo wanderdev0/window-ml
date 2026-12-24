@@ -1198,9 +1198,6 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
     return [view, setView];
 }
 
-/** The tip on a policy scoped to an `api` resource: what does bound the calls it allows. */
-const API_SCOPE_TIP = "This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.";
-
 /**
  * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens an inline editor, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
  * @group settings
@@ -1238,7 +1235,7 @@ export function PolicyRow({ policy, broken, onEdit, onRemove }: { policy: Policy
                 {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
                 <button class="perm-x" aria-label={`Remove policy ${policy.label}`} {...cursorTipPlain(`Remove policy ${policy.label}`)} onClick={onRemove}>✕</button>
             </div>
-            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div><span class="pol-tag pol-unenforced" {...cursorTipOn(API_SCOPE_TIP)}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
+            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div><span class="pol-tag pol-unenforced" {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {broken ? <div class="set-err pol-broken">Broken: {broken}. It decides nothing until fixed.</div> : null}
             {editing
                 ? <div class="pol-edit">
