@@ -183,10 +183,14 @@ test("a small manifest's tree starts whole, down to a flag's effects", () => {
 /** A control, a direction and an invisible character. `\u007f` is a control JSON.stringify leaves raw, so the tree marks it. */
 const THREE = "a\u007fb\u202ec\u200bd";
 
-test("the manifest tree draws a control, a direction and an invisible character in a flag's string as markers, unpressed", () => {
-    const m = { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { ...COMMAND, flags: { "--out": { values: [THREE] } } } };
+test("the manifest tree draws a control, a direction and an invisible character in a flag's string as markers, unpressed, and a character JSON escapes as its escape", () => {
+    const m = { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { ...COMMAND, flags: { "--out": { values: [THREE, "x\u0007y\nz", "x\\u0007y"] } } } };
     const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
     assert.deepEqual([...root.querySelectorAll(".pol-tree .jt-string .ctl-mark")].map((x) => x.textContent), ["\\u007f", "\\u202e", "\\u200b"]);
+    const drawn = [...root.querySelectorAll(".pol-tree .jt-string")].map((x) => x.textContent.replace(/,$/, ""));
+    assert.ok(drawn.includes('"x\\u0007y\\nz"'), `the two controls are their escapes: ${drawn}`);
+    assert.ok(drawn.includes('"x\\\\u0007y"'), `a typed backslash is doubled, so typed text never reads as a control: ${drawn}`);
+    assert.doesNotMatch(root.querySelector(".pol-tree").textContent, /[\u0000-\u001f]/, "none is drawn raw");
     assert.deepEqual(rawIn(root.querySelector(".pol-tree").textContent), []);
 });
 
