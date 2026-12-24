@@ -5495,7 +5495,7 @@ test("FETCH_URL: the value store's budget is the setting, and each eviction or r
     assert.deepEqual(none.events.map((e) => [e.kind, e.reason, e.key]), [["refuse", "budget", "https://api.example/c.csv"]]);
 });
 
-/** The one text a page is answered for a stored table's key it may not read (sw-values.ts `TABLE_NOT_HELD`). */
+/** The one text a page is answered for a stored table's key it may not read (value-store.ts `TABLE_NOT_HELD`). */
 const NOT_HELD = "Refused: no run on this page holds that stored table. Re-run the step that made it.";
 
 test("SECURITY (stored tables): a page is answered the same for every key it may not read, on PYTHON_EXEC and VALUE_COLUMNS, and no cell starts", async () => {
@@ -5534,6 +5534,42 @@ test("SECURITY (stored tables): a page is answered the same for every key it may
     // Our own surface is not a page: its cell starts, and reads the store's own reason.
     await cell(bg, evicted.key, { tab: { id: 9 }, url: "chrome-extension://test/sidebar.html" });
     assert.deepEqual(ran(bg), [mine.key, evicted.key]);
+});
+
+test("SECURITY (stored tables): a table evicted between VALUE_COLUMNS' check of its holder and its read answers a page the same sentence, and our own surface the store's reason", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const put = (n) => seed.put(new Blob([`a\n${n}\n`]), { format: "csv", session: "page:9", source: "https://source.example/evicted.csv" });
+    const rows = [await put(1), await put(2), await put(3)];
+    const bg = loadBackground({ config: baseConfig(), indexedDB: idb, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const ask = (key, url) => bg.send({ type: "VALUE_COLUMNS", runId: "run-x", key, names: ["a"] }, { tab: { id: 9 }, url });
+
+    // The read is the store's transaction over its three stores. The eviction's own is made just before it, on the same
+    // connection, so the database runs it first: after the holder was checked, before the value is read.
+    const db = await new Promise((res, rej) => { const r = idb.open("ml-values"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const proto = Object.getPrototypeOf(db), transaction = proto.transaction;
+    let evict = null, evicted = 0;
+    proto.transaction = function (names, mode) {
+        if (evict && mode === "readwrite" && names.length === 3) {
+            const row = evict, tx = transaction.call(this, ["rows", "blobs", "tombstones"], "readwrite");
+            evict = null; evicted++;
+            tx.objectStore("rows").delete(row.key);
+            tx.objectStore("blobs").delete(row.blob ?? row.key);
+            tx.objectStore("tombstones").put({ key: row.key, reason: "budget", at: 1, bytes: row.bytes, source: row.source });
+        }
+        return transaction.call(this, names, mode);
+    };
+    try {
+        assert.deepEqual((await ask(rows[0].key, "https://shop.example/report")).columns?.a, [1], "control: the page's own table reads");
+        evict = rows[1];
+        assert.deepEqual(JSON.parse(JSON.stringify(await ask(rows[1].key, "https://shop.example/report"))), { error: NOT_HELD });
+        assert.equal(evicted, 1, "it was evicted after the check");
+        evict = rows[2];
+        assert.match((await ask(rows[2].key, "chrome-extension://test/sidebar.html")).error, /source\.example\/evicted\.csv\) was evicted to keep the value store within its storage budget/);
+        assert.equal(evicted, 2);
+    } finally { proto.transaction = transaction; db.close(); }
 });
 
 test("SECURITY (PYTHON_EXEC): a page may read a STORED table only while a run on its own tab holds it", async () => {

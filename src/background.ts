@@ -48,7 +48,8 @@ import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHu
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
 import { handleRunLogDump } from "./sw/sw-run-log";
 import { handleRunStateDump } from "./sw/sw-run-state";
-import { releaseSessionValues, startValueSweeps, TABLE_NOT_HELD, valueHolders, readStoredColumns } from "./sw/sw-values";   // where a table larger than its preview lives (docs/spec/POINTER_VALUES.md)   // what the system decided on its own (docs/dev/housekeeping.md)
+import { releaseSessionValues, startValueSweeps, valueHolders, readStoredColumns } from "./sw/sw-values";   // where a table larger than its preview lives (docs/spec/POINTER_VALUES.md)   // what the system decided on its own (docs/dev/housekeeping.md)
+import { TABLE_NOT_HELD } from "./pointers/value-store";
 import { costCalls } from "./sw/sw-prices";
 import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored table faked (ruling 133)
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
@@ -1201,7 +1202,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             try {
                 // Faked as code reads it (ruling 133), with the run's session's fakes, or the tab's for a page-hosted run.
                 const forms = await sessionFakeForms(viaPage ? `page:${tabId}` : runId).catch(() => null);
-                const r = await readStoredColumns(key, names, { ...(typeof message.delimiter === "string" ? { delimiter: message.delimiter } : {}), ...(message.headerless ? { headerless: true } : {}) }, forms, plan);
+                const r = await readStoredColumns(key, names, { ...(typeof message.delimiter === "string" ? { delimiter: message.delimiter } : {}), ...(message.headerless ? { headerless: true } : {}) }, forms, plan, isExtensionSender(sender) ? undefined : TABLE_NOT_HELD);
                 sendResponse(r);
             } catch (e) { sendResponse({ error: (e as Error)?.message || String(e) }); }
         })();

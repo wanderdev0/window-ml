@@ -35,7 +35,7 @@ try {
 /** A bench script's result when its Stop had to restart the sandbox: the cost is the point. */
 export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not answer the interrupt, so its variables are gone.";
 
-import { ValueStore } from "./pointers/value-store";
+import { TABLE_NOT_HELD, ValueStore } from "./pointers/value-store";
 import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
@@ -319,6 +319,7 @@ async function postWireAnswer(client: string, seq: number, answer: unknown): Pro
         ? await tableAnswerBytes(answer, {
             stored: async (key) => { const { row, blob } = await store().get(key); return { format: row.format, buffer: await blob.arrayBuffer() }; },
             file: (path) => readWholeFile(entry.principal, path, ML_TABLE_FILE_MAX),
+            ...(entry.principal.startsWith("page:") ? { unread: TABLE_NOT_HELD } : {}),
             forms: async () => {
                 const got = await chrome.runtime.sendMessage({ type: "FILES_SECRET_FORMS", session: entry.fakeKey }) as { forms?: FakedForm[] | null } | undefined;
                 if (!Array.isArray(got?.forms)) throw new Error("the secrets could not be read");

@@ -355,11 +355,15 @@ for (const { path, revoke, local, session, config } of REVOKE_PATHS) {
 }
 
 test("a revoke while the page is running the run's call: the call's answer is taken, and nothing further of the run reaches the page", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const mine = await new ValueStore({ idb, budgetBytes: () => 1e9 }).put(new Blob(["a\n1\n2\n"]), { format: "csv", session: "page:7" });
     let bgRef = null, handedMidCall = null, mark = null, columns = [];
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
-    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: "k", names: ["a"] }, sender)));
+    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: mine.key, names: ["a"] }, sender)));
     const w = await run({
-        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"],
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
         calls: [{ name: "exec", args: { js: FIRST_EXEC } }, { name: "look", args: { question: QUESTION } }, { name: "exec", args: { js: POINTER_EXEC } }],
         onStart: (bg) => { bgRef = bg; },
         page: async (p) => {
@@ -377,7 +381,7 @@ test("a revoke while the page is running the run's call: the call's answer is ta
     });
     assert.equal(w.driverBodies.length, 4);
     assert.equal(handedMidCall, true, "handed over while the page's call was in flight");
-    assert.match(String(columns[0]?.error), /^Refused: no run on this page holds that stored table\./, `positive control: before the revoke the site itself was not refused: ${JSON.stringify(columns[0])}`);
+    assert.deepEqual(columns[0]?.columns, { a: [1, 2] }, `positive control: before the revoke the page read the table its tab holds: ${JSON.stringify(columns[0])}`);
     assert.match(String(columns[1]?.error), /^Refused: this page's site may not use window\.ml\./, `after it, refused: ${JSON.stringify(columns[1])}`);
     assert.match(w.results()[0], new RegExp(POINTER_VALUE), "the in-flight call's answer reached the model");
     const got = pageGotAfter(w.bg.tabMessages.slice(mark).map(([, m]) => plain(m)));
