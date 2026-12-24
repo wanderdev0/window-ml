@@ -11,6 +11,7 @@ import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
 import { made } from "../made";
+import { RowHead, WarnCard } from "./settings-row";
 
 /** What the worker's `SECRET_REGISTRY` answers (`RegistryView`, src/sw/sw-secret-registry.ts): names and a count, never a value, and what cannot be read. */
 export interface SecretsView { names: string[]; count: number; unreadable?: UnreadableRegistry }
@@ -104,13 +105,10 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const confirming = bad !== undefined && asking === bad;
     const dropButton = (label: string) => confirming ? null : <button class="test-btn" onClick={() => setAsking(bad ?? null)}>{label}</button>;
     const question = confirming ? (
-        <div class="pol-confirm">
-            <div class="set-warn">Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</div>
-            <div class="pol-actions">
-                <button class="test-btn" onClick={() => { setAsking(null); void send({ op: "drop-unreadable" }); }}>Remove</button>
-                <button class="test-btn" onClick={() => setAsking(null)}>Cancel</button>
-            </div>
-        </div>
+        <WarnCard tone="amber" title="Warning: this cannot be undone" class="pol-confirm" actions={<>
+            <button class="test-btn" onClick={() => { setAsking(null); void send({ op: "drop-unreadable" }); }}>Remove</button>
+            <button class="test-btn" onClick={() => setAsking(null)}>Cancel</button>
+        </>}>Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</WarnCard>
     ) : null;
     return (
         <>
@@ -120,7 +118,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
             {gone ? <div class="set-hint secrets-gone">No secret is named <code>{gone}</code> now; it was removed after this run.</div> : null}
             {bad?.whole ? (
                 <div class="pol-row secrets-whole">
-                    <div class="set-warn">The stored list of secrets is in a form this version does not know. A newer version may have written it: update the extension to keep them, or remove them all and enter them again.</div>
+                    <WarnCard tone="amber" title="Warning: the list cannot be read">The stored list of secrets is in a form this version does not know. A newer version may have written it: update the extension to keep them, or remove them all and enter them again.</WarnCard>
                     {dropButton("Remove all")}
                     {question}
                 </div>
@@ -131,29 +129,22 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                         <div class="pol-rows" ref={listRef}>
                             {view.names.map((n) => (
                                 <div class="pol-row secrets-row" key={n} data-secret-name={n}>
-                                    <div class="pol-head">
-                                        <span class="pol-label"><code><VisibleText text={n} line /></code></span>
-                                        <button class="perm-x" aria-label={visibleControlsLine(`Remove the secret ${n}`)} {...cursorTipPlain(visibleControlsLine(`Remove the secret ${n}`))} onClick={() => { void send({ op: "remove", name: n }); }}>✕</button>
-                                    </div>
+                                    <RowHead name={<code><VisibleText text={n} line /></code>}
+                                        actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove the secret ${n}`)} {...cursorTipPlain(visibleControlsLine(`Remove the secret ${n}`))} onClick={() => { void send({ op: "remove", name: n }); }}>✕</button>} />
                                 </div>
                             ))}
                             {bad?.names.map((n) => (
                                 <div class="pol-row secrets-row secrets-bad" key={`bad:${n}`} data-secret-name={n}>
-                                    <div class="pol-head">
-                                        <span class="pol-label"><code><VisibleText text={n} line /></code> <span class="set-warn">Cannot be read.</span></span>
-                                        <div class="pol-actions">
-                                            <button class="test-btn" onClick={() => enterAgain(n)}>Enter again</button>
-                                            <button class="test-btn" onClick={() => { void send({ op: "remove", name: n }); }}>Remove</button>
-                                        </div>
-                                    </div>
+                                    <RowHead name={<code><VisibleText text={n} line /></code>} actions={<>
+                                        <button class="test-btn" onClick={() => enterAgain(n)}>Enter again</button>
+                                        <button class="test-btn" onClick={() => { void send({ op: "remove", name: n }); }}>Remove</button>
+                                    </>} chips={<span class="pol-tag row-chip-warn">Cannot be read</span>} />
                                 </div>
                             ))}
                             {bad?.unnamed ? (
                                 <div class="pol-row secrets-unnamed">
-                                    <div class="pol-head">
-                                        <span class="pol-label">{bad.unnamed} more {bad.unnamed === 1 ? "has" : "have"} no readable name.</span>
-                                        {dropButton(bad.unnamed === 1 ? "Remove it" : "Remove them")}
-                                    </div>
+                                    <RowHead name={<>{bad.unnamed} more {bad.unnamed === 1 ? "has" : "have"} no readable name.</>}
+                                        actions={dropButton(bad.unnamed === 1 ? "Remove it" : "Remove them")} />
                                     {question}
                                 </div>
                             ) : null}
