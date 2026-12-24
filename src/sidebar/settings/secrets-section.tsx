@@ -8,6 +8,8 @@ import { secretAsked } from "./secret-asked";
 import { entryRefusal, REGISTRY_MAX_ENTRIES, type UnreadableRegistry } from "../../secret-registry";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { SecretInput } from "../secret-input";
+import { VisibleText } from "../visible-text";
+import { visibleControlsLine } from "../../agent/security";
 
 /** What the worker's `SECRET_REGISTRY` answers (`RegistryView`, src/sw/sw-secret-registry.ts): names and a count, never a value, and what cannot be read. */
 export interface SecretsView { names: string[]; count: number; unreadable?: UnreadableRegistry }
@@ -129,15 +131,15 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                             {view.names.map((n) => (
                                 <div class="pol-row secrets-row" key={n} data-secret-name={n}>
                                     <div class="pol-head">
-                                        <span class="pol-label"><code>{n}</code></span>
-                                        <button class="perm-x" aria-label={`Remove the secret ${n}`} {...cursorTipPlain(`Remove the secret ${n}`)} onClick={() => { void send({ op: "remove", name: n }); }}>✕</button>
+                                        <span class="pol-label"><code><VisibleText text={n} line /></code></span>
+                                        <button class="perm-x" aria-label={visibleControlsLine(`Remove the secret ${n}`)} {...cursorTipPlain(visibleControlsLine(`Remove the secret ${n}`))} onClick={() => { void send({ op: "remove", name: n }); }}>✕</button>
                                     </div>
                                 </div>
                             ))}
                             {bad?.names.map((n) => (
                                 <div class="pol-row secrets-row secrets-bad" key={`bad:${n}`} data-secret-name={n}>
                                     <div class="pol-head">
-                                        <span class="pol-label"><code>{n}</code> <span class="set-warn">Cannot be read.</span></span>
+                                        <span class="pol-label"><code><VisibleText text={n} line /></code> <span class="set-warn">Cannot be read.</span></span>
                                         <div class="pol-actions">
                                             <button class="test-btn" onClick={() => enterAgain(n)}>Enter again</button>
                                             <button class="test-btn" onClick={() => { void send({ op: "remove", name: n }); }}>Remove</button>
