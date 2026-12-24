@@ -134,11 +134,28 @@ test("a version is good for its own file only: another file's, a made-up one and
     for (const v of [version, "attached", "", "0".repeat(32)]) assert.deepEqual(await w.server.read(HASH, "agent/a.txt", 0, 4, v), { fail: "conflict", message: S.changed }, v);
 });
 
+test("the same attached bytes under another handle or in another session have another version", T, async () => {
+    const w = await setup({});
+    w.attached.push({ ...w.attached[0], handle: "bbbbbbbb", key: "k2" });
+    const v = async (s, h) => (await w.server.read(s, `attached/${h}/in.txt`, 0, 3)).ok.version;
+    const a = await v(HASH, "aaaaaaaa");
+    assert.notEqual(await v(HASH, "bbbbbbbb"), a);
+    assert.notEqual(await v("another0", "aaaaaaaa"), a);
+});
+
 test("a reader that never answers is given up on, its channel let go", T, async () => {
     let gone = 0;
     const server = filesReadServer({ timeoutMs: 5, open: () => ({ setSession() {}, stat: () => new Promise(() => {}), dispose: () => { gone++; } }) });
     assert.deepEqual(await server.read(HASH, "agent/a", 0, 1), { fail: "unavailable", message: S.unavailable });
     assert.equal(gone, 1);
+});
+
+test("a short read and an unlisted error are unavailable", T, async () => {
+    const ch = { setSession() {}, dispose() {}, stat: async () => ({}), open: async () => ({ fd: 1, size: 3, version: "v" }), read: async () => 1 };
+    const none = { fail: "unavailable", message: S.unavailable };
+    assert.deepEqual(await filesReadServer({ open: () => ch }).read(HASH, "agent/a", 0, 3), none);
+    const eio = { ...ch, open: async () => { throw Object.assign(new Error("EIO: /files/agent/a"), { code: "EIO" }); } };
+    assert.deepEqual(await filesReadServer({ open: () => eio }).read(HASH, "agent/a", 0, 3), none);
 });
 
 // --- the client's loop ---
@@ -155,6 +172,15 @@ test("a download is saved under the file's own name, a control or direction char
     for (const [p, name] of [["agent/d/a b.txt", "a b.txt"], ["attached/aaaaaaaa/r.pdf", "r.pdf"], ["agent/x\u202Egnp.exe", "x_gnp.exe"], ["agent/a\nb", "a_b"], ["agent/👩‍💻.txt", "👩‍💻.txt"]]) assert.equal(downloadName(p), name);
 });
 
+test("the store asks the second range with the first one's version", T, async () => {
+    const { ChatStore } = await import("../src/chat/chat-store.ts");
+    const sent = [], b = (n) => Buffer.alloc(n).toString("base64");
+    const store = new ChatStore({ send: async (c) => { sent.push(c); return sent.length === 1 ? { ok: true, data: { size: FILE_READ_MAX + 1, version: "v1", base64: b(FILE_READ_MAX) } } : { ok: false, error: { code: "conflict", message: S.changed } }; } });
+    assert.deepEqual(await store.downloadFile(`local:${HASH}`, "agent/a"), { error: S.changed });
+    assert.deepEqual(sent.map((c) => [c.offset, c.version]), [[0, undefined], [FILE_READ_MAX, "v1"]]);
+    assert.deepEqual(store.notices.value, []);
+});
+
 // --- the worker ---
 
 test("the relay sends the resolved session, and passes on a range or a fixed sentence and nothing else", T, async () => {
@@ -166,6 +192,12 @@ test("the relay sends the resolved session, and passes on a range or a fixed sen
     assert.deepEqual((await via({ fail: "forbidden", message: S.hidden })).r, { fail: "forbidden", message: S.hidden });
     for (const bad of [undefined, null, {}, { ok: null }, { ok: { ...good, size: -1 } }, { ok: { ...good, base64: 1 } }, { fail: "forbidden", message: "EACCES: /files/agent/k" }, { fail: "odd", message: S.hidden }])
         assert.deepEqual((await via(bad)).r, { fail: "unavailable", message: S.unavailable }, JSON.stringify(bad));
+});
+
+test("the relay carries the version", T, async () => {
+    const sent = [];
+    await readSessionFile(HASH, "agent/a", 5, 5, "v1", { send: async (m) => { sent.push(m); return null; } });
+    assert.deepEqual(sent, [{ type: "FILES_READ", session: HASH, path: "agent/a", offset: 5, length: 5, version: "v1" }]);
 });
 
 test("the command answers this browser's own page, and refuses every hub sender before anything is asked", T, async () => {
