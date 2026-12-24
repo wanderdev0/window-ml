@@ -784,6 +784,7 @@ const FOREIGN = {
     "one in a list": ["f = [o]", "np.array(f)", "df.agg(f)", "df['c'].isin(f)"],
     "one as a dict's key": ["f = {}; f[o] = 1", "df.rename(columns=f)", "df.agg(f)"],
     "one in an object array": ["f = np.empty(1, dtype=object); f[0] = o", "np.sum(f)", "f[0]"],
+    "one in a frame's columns": ["_i = np.empty(1, dtype=object); _i[0] = o; f = pd.DataFrame({'c': [1.]}); f.columns = pd.Index(_i, dtype=object)", "repr(f)", "len([f])", "x = f"],
     "one in a frame's attrs": ["f = pd.DataFrame({'c': [1.]}); f.attrs['k'] = o", "f.copy()", "f.head()"],
     "one a function names": ["def f(): return o", "f()"],
     "one a function defaults to": ["def f(x=o): return x", "f()"],
@@ -809,6 +810,27 @@ for (const [label, [make, ...uses]] of Object.entries(FOREIGN)) {
         }
     });
 }
+test("a refused builtin an approved cell left under another name asks at that name", { timeout: 120000 }, async (t) => {
+    const names = MAN.whitelist.refused_builtins;
+    assert.ok(names.includes("eval") && names.includes("exec"), "the list is the dialect's own");
+    for (const name of names) if (name !== "memoryview") await asks(t, "len([m])", /the name m, which holds /, `m = ${name}`);
+});
+test("memoryview, the one refused builtin that is a class, asks at each use under another name", { timeout: 120000 }, async (t) => {
+    for (const code of ["m(b)", "m(b)[0]", "v = m(b)\nv[0] = 5.", "m(b).release()"]) await asks(t, code, /call on type/, "m = memoryview");
+    for (const code of ["list(map(m, [b]))", "sorted([b], key=m)", "df.agg(m)"]) await asks(t, code, /is handed a callable that is not the program's own function \(memoryview\)/, "m = memoryview");
+    await asks(t, "x = m", /it leaves 'x' holding a function or class/, "m = memoryview");
+});
+test("a value left under the name ml or MlError, in a run with no channel, asks at that name", { timeout: 60000 }, async (t) => {
+    for (const name of ["ml", "MlError"]) for (const code of [`repr(${name})`, `x = ${name}`]) await asks(t, code, new RegExp(`the name ${name}, which holds `), `${HOOKS}${name} = o\n${FORGET}`);
+});
+test("a bound method and a pandas object of no listed kind, left by an approved cell, ask at the name", { timeout: 60000 }, async (t) => {
+    for (const full of [`import types\nm = types.MethodType(open, '${NEW}')`, "import io\nfrom pandas.io.common import IOHandles\nm = IOHandles(handle=io.StringIO(), compression={'method': None})"]) {
+        for (const code of ["len([m])", "x = m"]) await asks(t, code, /the name m, which holds /, full);
+    }
+});
+test("a pandas caller handed a module asks", { timeout: 60000 }, async (t) => {
+    for (const code of ["df.assign(z=np)", "df.get(np, 3)"]) await asks(t, code, /is handed a value the dialect cannot look into \(module\)/);
+});
 test("a leftover of that kind runs nothing in a cell that does not name it", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     for (const r of await inside("1 + 1", `${HOOKS}f = [o, called, Odd]`)) assert.deepStrictEqual([r.refused, r.error, r.value], ["", "", "2"]);

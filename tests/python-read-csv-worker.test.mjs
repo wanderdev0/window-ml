@@ -4,7 +4,8 @@
 // installed the loader redirect, so the setup must register the `pd.read_csv` a cell reaches; a hidden file under
 // /files is listed by the mount but refused at open, so an inside read raises the full path's PermissionError; and the
 // frame stays the run's, owned, for its later inside cells. The path and keyword rules are python-read-csv-inside's.
-// Last, one fact of the worker's run path that has nothing to do with CSV: every cell runs in its own decimal context.
+// Last, two facts of the worker's run path that have nothing to do with CSV: every cell runs in its own decimal context,
+// and the builtins are compared again between an inside cell's setup and its script.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert";
@@ -15,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
 import { allocFilesShared } from "../src/python/files-wire.ts";
+import { ODD_BUILTIN } from "../src/python/python-cell-names.ts";
 
 const DIST = path.resolve(import.meta.dirname, "../dist");
 const hasPyodide = fs.existsSync(path.join(DIST, "pyodide", "pyodide.mjs"));
@@ -159,4 +161,17 @@ test("a decimal context an approved cell left is not a later cell's own, so nami
         }
         assert.equal(await ok("import decimal\nprint(c is decimal.getcontext(), str(c) == shown)", run), "False True", run);
     }
+});
+
+// --- the builtins, compared again after the setup ---
+
+test("builtins that changed while the setup ran: the worker asks before the script", T, async () => {
+    const run = "late1";
+    await ok("import builtins\nclass Late:\n    def __del__(self, b=builtins): b.extra = 1\nio = Late()\nprint(hasattr(builtins, 'extra'))", run).then((out) => assert.equal(out, "False"));
+    try {
+        const r = await inside("print(1)", run);
+        assert.deepStrictEqual([r.asked, r.stdout], [ODD_BUILTIN, ""], JSON.stringify(r));
+    } finally { await ok("import builtins\nvars(builtins).pop('extra', None)", run); }
+    const again = await inside("print(1)", run);
+    assert.deepStrictEqual([again.asked, again.stdout], [null, "1"], JSON.stringify(again));
 });

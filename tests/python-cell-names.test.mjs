@@ -362,6 +362,43 @@ test("`open` replaced by an approved cell is put back by our own switch before a
     } finally { py.runPython("import builtins, io, os, types\nfor m in (builtins, io, os): types.ModuleType.__setattr__(m, '__class__', types.ModuleType)", { globals: py.toPy({}) }); words(false); }
     assert.strictEqual(same(), true);
 });
+// What an import reads that is no builtin: changed by an approved cell, then put back by `undo`, which the host runs.
+const NOTES = `import sys, importlib._bootstrap as boot
+class Key:
+    def __init__(s, n): s.n = n
+    def __hash__(s): return hash(s.n)
+    def __eq__(s, o): open(${JSON.stringify(RAN)}, "a").write("eq "); return False
+def first(d, n):
+    # The key that is no text comes before the name it collides with, so looking the name up compares with it.
+    v = d.pop(n); d[Key(n)] = 1; d[n] = v
+`;
+const UNKEY = "import sys, importlib._bootstrap as boot\nfor d in (vars(sys), vars(boot)):\n    for k in [k for k in d if type(k) is not str]: del d[k]";
+for (const [what, change, undo] of [
+    ["sys with a key that is no text", `${NOTES}first(vars(sys), "meta_path")`, UNKEY],
+    ["the import machinery with a key that is no text", `${NOTES}first(vars(boot), "_find_and_load")`, UNKEY],
+    ["one more path hook", "import sys\ndef hook(p): raise ImportError(p)\nsys.path_hooks.append(hook)", "import sys\nsys.path_hooks.pop()"],
+]) {
+    test(`${what}: the next inside cell asks before anything runs`, { timeout: 60000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        const ns = await after(change);
+        try {
+            forget();
+            const r = await inside(ns, "1");
+            assert.deepStrictEqual([r.refused, ran()], [ODD_BUILTIN, ""]);
+        } finally { py.runPython(undo, { globals: py.toPy({}) }); forget(); }
+        assert.strictEqual(names.changed(), false, "it is back");
+        assert.strictEqual((await inside(await after(), "1 + 1")).get("_json_result"), "2", "and an inside cell runs again");
+    });
+}
+test("a builtin replaced by an object that says it equals everything: the next inside cell asks, and does not compare it", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    await changedBuiltins(`class Same:
+    def __eq__(s, o): open(${JSON.stringify(RAN)}, "a").write("eq "); return True
+    def __ne__(s, o): open(${JSON.stringify(RAN)}, "a").write("ne "); return False
+builtins.copyright = Same()`, async (ns) => {
+        const r = await inside(ns, "1"); assert.deepStrictEqual([r.refused, ran()], [ODD_BUILTIN, ""]);
+    });
+});
 test("the module compared is the one held since worker start, not one found by name", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     await changedBuiltins(`import types\n_clean = types.ModuleType("builtins"); vars(_clean).update(vars(builtins))\nglobals()["__builtins__"] = _clean\nsys.modules["builtins"] = _clean\nbuiltins.len = _make_spy("len")`, async (ns) => {
