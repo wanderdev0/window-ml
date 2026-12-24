@@ -46,7 +46,7 @@ const opener = (): ((hash: string, path: string) => void) | null =>
     fileGoToHere.value ? requestFileGoTo : services().openChatAtFile ?? null;
 
 /**
- * The `markdown()` option that draws a file link as a button (`button.md-link.md-file`, its path in `data-file`): the
+ * The `markdown()` option that draws a file link with the button role (`span.md-link.md-file`, its path in `data-file`): the
  * file, "label" where the target is the form but this surface can open no files panel, or null for a target that stays
  * text. Absent without a linker, so a surface that passes none draws every target as the text it was written as.
  */
@@ -56,14 +56,14 @@ export function fileOpt(l?: MsgLinker): ((target: string) => FileLinkTarget | "l
 }
 
 /**
- * Open the files panel of the message's own session at the file a `button.md-file` names, for a click in a view drawn
- * from `markdown()`'s HTML. The path is checked again from the button's own attribute, which holds it decoded.
+ * Open the files panel of the message's own session at the file a `span.md-file` names, for a click in a view drawn
+ * from `markdown()`'s HTML. The path is checked again from the link's own attribute, which holds it decoded.
  * @param e the click
  * @param l the message that holds the link
  * @returns whether the click was on a file link this surface opened
  */
 export function onFileLinkClick(e: Event, l?: MsgLinker): boolean {
-    const written = l && (e.target as Element | null)?.closest?.("button.md-file")?.getAttribute("data-file");
+    const written = l && (e.target as Element | null)?.closest?.("span.md-file")?.getAttribute("data-file");
     const f = written ? targetOf(written.split("/")) : null, open = f && opener();
     if (!l || !f || !open) return false;
     e.preventDefault();

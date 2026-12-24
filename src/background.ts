@@ -1678,7 +1678,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // capture is of its OWN tab only (sw-capture.ts): captureVisibleTab shoots
         // whatever its window shows, which for a tab in the background is another site.
         const doCapture = () => sender.tab
-            ? (sender.tab.id != null ? captureOwnTab(sender.tab.id) : Promise.reject(new Error(NOT_SHOWING)))
+            ? (sender.tab.id != null ? captureOwnTab(sender.tab.id, undefined, null) : Promise.reject(new Error(NOT_SHOWING)))
             : captureShowingTab();
         (async () => {
             const cfg = await getConfig();

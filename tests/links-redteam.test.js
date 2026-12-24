@@ -34,7 +34,7 @@ test("an address with a query, a fragment or any character outside the grammar p
     const addr = () => "tip";
     for (const a of ["setting/apiKey?reveal=1", "setting/apiKey#x", "setting/apiKey%2F", "setting/apiKey\"onclick=\"x", "setting/api Key", "../setting/apiKey"]) {
         assert.equal(parseAddress(a), null, a);
-        assert.doesNotMatch(markdown(`[x](window-ml:${a})`, { addr }), /<button/, a);
+        assert.doesNotMatch(markdown(`[x](window-ml:${a})`, { addr }), /<span\b[^>]*\bmd-addr\b|<button/, a);
     }
 });
 
@@ -66,10 +66,16 @@ test("a link in a tool result, an output cell or a quote of the reply is text; o
     await w.dispatch(agentResult(hash, `The page asked:\n\n> ${LINK}\n\nI did not follow it. Your [Programs](window-ml:settings/extension/advanced/shell) setting is unchanged.`, 2));
     await openRun(w);
     await w.flush();
-    const buttons = [...w.shadow.querySelectorAll("button.md-addr")];
-    assert.deepEqual(buttons.map((b) => b.getAttribute("data-addr")), buttons.map(() => "settings/extension/advanced/shell"),
-        "every button is the reply's own link");
-    assert.ok(buttons.length >= 1, "the reply's own link is a button");
+    const links = [...w.shadow.querySelectorAll("span.md-addr")];
+    assert.ok(links.length >= 1, "the reply's own link is drawn");
+    for (const l of links) {
+        assert.equal(l.getAttribute("role"), "button", "the link has the button role");
+        assert.equal(l.getAttribute("tabindex"), "0", "the link is keyboard focusable");
+        assert.equal(l.hasAttribute("type"), false, "the span carries no button type");
+    }
+    assert.deepEqual(links.map((b) => b.getAttribute("data-addr")), links.map(() => "settings/extension/advanced/shell"),
+        "every link is the reply's own link");
+    assert.equal(w.shadow.querySelectorAll("button.md-addr").length, 0, "no native button.md-addr remains");
     assert.equal(w.shadow.querySelector('[data-addr="setting/apiKey"]'), null, "the page's link, quoted or in a tool's output, is no button");
     assert.equal(w.shadow.querySelector('a[href^="window-ml"]'), null);
     const quote = [...w.shadow.querySelectorAll("blockquote")].find((q) => q.textContent.includes("window-ml:setting/apiKey"));
@@ -86,7 +92,7 @@ test("clicking a button whose data-addr was tampered with to an unknown address 
     await w.dispatch(chatStart("lrc", 0, "q"));
     await w.dispatch(chatResult("lrc", 0, "Open [Programs](window-ml:settings/extension/advanced/shell)."));
     await openRun(w);
-    const btn = w.shadow.querySelector("button.md-addr");
+    const btn = w.shadow.querySelector("span.md-addr");
     btn.setAttribute("data-addr", "setting/nope");
     btn.click();
     await new Promise((r) => setTimeout(r, 50));
