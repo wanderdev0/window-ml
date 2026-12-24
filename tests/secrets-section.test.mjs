@@ -135,3 +135,148 @@ test("remove sends the name", async () => {
     assert.deepEqual(sent.at(-1).payload, { op: "remove", name: "GITHUB_TOKEN" });
     assert.equal(host.querySelector('[data-secret-name="GITHUB_TOKEN"]'), null);
 });
+
+// --- a stored list the worker cannot read: what is said, and the repairs ---
+
+const HELD = "stored secrets cannot be read. Until you fix this, messages checked for secrets are refused and tool results are withheld.";
+const WARNING = `Some ${HELD}`;
+const WHOLE = "The stored list of secrets is in a form this version does not know. A newer version may have written it: update the extension to keep them, or remove them all and enter them again.";
+const ASK = "Remove for good? They cannot be brought back.";
+const mixed = (unnamed = 2) => ({ names: ["GITHUB_TOKEN", "DB_PASSWORD"], count: 3 + unnamed, unreadable: { names: ["STRIPE_KEY"], unnamed, whole: false } });
+const wholeList = () => ({ names: [], count: 0, unreadable: { names: [], unnamed: 0, whole: true } });
+
+/** Run `fn`, then every promise and render it caused: `act` flushes preact, `setImmediate` drains the microtasks. */
+async function settled(fn) {
+    const { act } = require_("preact/test-utils");
+    await act(async () => { fn?.(); await new Promise((r) => setImmediate(r)); });
+}
+/** Mount the page with the worker answering `reply` to every message, until the test ends. */
+async function showAnswering(t, reply) {
+    const prev = answer;
+    answer = reply;
+    const host = doc.getElementById("root");
+    t.after(() => { answer = prev; render(null, host); });
+    render(null, host);
+    sent.length = 0;
+    await settled(() => render(h(M.SecretsSectionBody, {}), host));
+    return host;
+}
+const showView = (t, view) => showAnswering(t, () => ({ data: structuredClone(view) }));
+const button = (root, label) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+const click = (root, label) => settled(() => button(root, label).click());
+const ops = () => sent.map((m) => m.payload).filter((p) => p.op);
+
+test("some unreadable: the warning, a row for each name with its two buttons, the nameless ones counted, the form kept", async (t) => {
+    const host = await showView(t, mixed());
+    assert.equal(host.querySelector(".secrets-unreadable").textContent, WARNING);
+    assert.equal(host.firstElementChild, host.querySelector(".secrets-unreadable"), "the warning is at the top");
+    const row = host.querySelector('[data-secret-name="STRIPE_KEY"]');
+    assert.equal(row.querySelector(".pol-label").textContent, "STRIPE_KEY Cannot be read.");
+    assert.deepEqual([...row.querySelectorAll("button")].map((b) => b.textContent), ["Enter again", "Remove"]);
+    assert.equal(host.querySelector(".secrets-unnamed .pol-label").textContent, "2 more have no readable name.");
+    assert.ok(button(host, "Remove them"));
+    assert.equal(host.querySelectorAll(".secrets-row").length, 3);
+    assert.match(host.querySelector(".secrets-count").textContent, /5 of 64/);
+    assert.ok(host.querySelector(".secrets-add"));
+});
+
+test("one nameless entry and nothing else: the singular, and no claim that nothing is registered", async (t) => {
+    const host = await showView(t, { names: [], count: 1, unreadable: { names: [], unnamed: 1, whole: false } });
+    assert.equal(host.querySelector(".secrets-unnamed .pol-label").textContent, "1 more has no readable name.");
+    assert.ok(button(host, "Remove it"));
+    assert.ok(!host.textContent.includes("No secret registered."));
+});
+
+test("the whole list unreadable: its text and Remove all, no form, no count, no 'No secret registered.'", async (t) => {
+    const host = await showView(t, wholeList());
+    assert.equal(host.querySelector(".secrets-unreadable").textContent, `The ${HELD}`);
+    assert.equal(host.querySelector(".secrets-whole .set-warn").textContent, WHOLE);
+    assert.ok(button(host, "Remove all"));
+    assert.equal(host.querySelector(".secrets-add"), null);
+    assert.equal(host.querySelector(".secrets-count"), null);
+    assert.ok(!host.textContent.includes("No secret registered."));
+});
+
+test("Enter again puts the name in the form, focuses the value and drops what was typed there, sending nothing", async (t) => {
+    const host = await showView(t, mixed());
+    await settled(() => type(host.querySelector(".secrets-value"), VALUE));
+    await click(host, "Enter again");
+    assert.equal(host.querySelector(".secrets-name").value, "STRIPE_KEY");
+    assert.equal(host.querySelector(".secrets-value").value, "");
+    assert.equal(doc.activeElement, host.querySelector(".secrets-value"));
+    assert.deepEqual(ops(), []);
+    await settled(() => type(host.querySelector(".secrets-value"), VALUE));
+    await click(host, "Add");
+    assert.deepEqual(ops(), [{ op: "add", name: "STRIPE_KEY", value: VALUE }]);
+});
+
+test("Remove on an unreadable row sends that name at once", async (t) => {
+    const host = await showView(t, mixed());
+    await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
+    assert.deepEqual(ops(), [{ op: "remove", name: "STRIPE_KEY" }]);
+});
+
+for (const [label, view, ask] of [
+    ["Remove them", mixed(), ASK],
+    ["Remove it", mixed(1), "Remove for good? It cannot be brought back."],
+    ["Remove all", wholeList(), ASK],
+]) {
+    test(`${label} asks first: nothing is sent before the second click, and none after Cancel`, async (t) => {
+        const host = await showView(t, view);
+        await click(host, label);
+        assert.equal(host.querySelector(".pol-confirm .set-warn").textContent, ask);
+        assert.equal(button(host, label), undefined);
+        assert.deepEqual(ops(), []);
+        await click(host, "Cancel");
+        assert.equal(host.querySelector(".pol-confirm"), null);
+        assert.deepEqual(ops(), []);
+        await click(host, label);
+        await click(host.querySelector(".pol-confirm"), "Remove");
+        assert.deepEqual(ops(), [{ op: "drop-unreadable" }]);
+        assert.equal(host.querySelector(".pol-confirm"), null);
+    });
+}
+
+test("a newer answer closes the question: a yes to one list is not a yes to another", async (t) => {
+    const listeners = [];
+    const prev = chrome.storage.onChanged;
+    chrome.storage.onChanged = { addListener: (f) => listeners.push(f), removeListener() {} };
+    t.after(() => { chrome.storage.onChanged = prev; });
+    let view = mixed();
+    const host = await showAnswering(t, () => ({ data: structuredClone(view) }));
+    await click(host, "Remove them");
+    view = wholeList();
+    await settled(() => listeners.forEach((f) => f({ ml_secret_registry: {} }, "local")));
+    assert.equal(host.querySelector(".pol-confirm"), null);
+    assert.ok(button(host, "Remove all"));
+    assert.deepEqual(ops(), []);
+});
+
+test("the form's own check takes an unreadable name as a replacement when the store is full, and refuses a new one", async (t) => {
+    const names = Array.from({ length: 62 }, (_, i) => `N${i}`);
+    const host = await showView(t, { names, count: 64, unreadable: { names: ["STRIPE_KEY"], unnamed: 1, whole: false } });
+    const fill = async (name) => {
+        await settled(() => { type(host.querySelector(".secrets-name"), name); type(host.querySelector(".secrets-value"), VALUE); });
+        await click(host, "Add");
+    };
+    await fill("ONE_MORE");
+    assert.match(host.querySelector(".secrets-err").textContent, /At most 64/);
+    assert.deepEqual(ops(), []);
+    await fill("STRIPE_KEY");
+    assert.deepEqual(ops(), [{ op: "add", name: "STRIPE_KEY", value: VALUE }]);
+});
+
+for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer", () => undefined]]) {
+    test(`a first read that ends in ${how} says the stored secrets could not be read`, async (t) => {
+        const host = await showAnswering(t, reply);
+        assert.equal(host.textContent, "The stored secrets could not be read. Reload the extension.");
+    });
+}
+
+test("an answer without `unreadable` draws with no warning and no repair", async (t) => {
+    const host = await showView(t, { names: [], count: 0 });
+    assert.equal(host.querySelector(".secrets-unreadable"), null);
+    assert.equal(host.querySelector(".secrets-whole, .secrets-unnamed, .secrets-bad"), null);
+    assert.ok(host.textContent.includes("No secret registered."));
+    assert.match(host.querySelector(".secrets-count").textContent, /0 of 64/);
+});
