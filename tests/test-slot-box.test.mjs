@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -12,7 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     BOX_JOBS, BOX_REASONS, BOX_STATES, boxLabel, boxStatus, boxState, boxFailureLine, boxRefusal,
-    attemptBoxJob, formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig,
+    attemptBoxJob, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
+    formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
 } from "../scripts/test-slot-box.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,6 +61,7 @@ function attempt(box, extra = {}) {
         job: "unit", sha: SHA, cwd: "/fake/repo",
         configDir: dir, logDir, pollMs: 0, maxPolls: 3, requestTimeoutMs: 100,
         cleanTree: () => true,
+        headSha: () => SHA,
         remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
         remoteHeads: () => [SHA],
         isAncestor: () => false,
@@ -83,6 +85,7 @@ test("boxRefusal refuses an unknown job, short sha, dirty tree, other remote and
         const common = {
             cwd: "/fake/repo", configDir: configFor(box.base), logDir: TMP(),
             cleanTree: () => true,
+            headSha: () => SHA,
             remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [HEAD],
             isAncestor: () => false,
@@ -93,6 +96,7 @@ test("boxRefusal refuses an unknown job, short sha, dirty tree, other remote and
             ["short sha", { job: "unit", sha: SHA.slice(0, 12) }, /full 40-character sha/],
             ["arbitrary ref", { job: "unit", sha: "origin/main" }, /full 40-character sha/],
             ["dirty tree", { job: "unit", sha: SHA, cleanTree: () => false }, /dirty/],
+            ["commit differs from HEAD", { job: "unit", sha: SHA, headSha: () => HEAD }, /must equal the checked-out HEAD/],
             ["other remote", { job: "unit", sha: SHA, remoteUrl: () => "https://github.com/other/repo.git" }, /window-ml's GitHub remote/],
             ["no remote refs", { job: "unit", sha: SHA, remoteHeads: () => null }, /cannot read pushed branch heads/],
             ["local-only sha", { job: "unit", sha: SHA, isAncestor: () => false }, /not reachable from a pushed branch/],
@@ -113,11 +117,12 @@ test("boxRefusal accepts a commit equal to a pushed head or an ancestor of one, 
         remoteUrl: () => "git@github.com:wanderdev0/window-ml.git",
         remoteHeads: () => [HEAD],
     };
-    assert.deepEqual(boxRefusal({ ...base, sha: HEAD.toUpperCase(), isAncestor: () => false }), { ok: true, sha: HEAD });
+    assert.deepEqual(boxRefusal({ ...base, sha: HEAD.toUpperCase(), headSha: () => HEAD, isAncestor: () => false }), { ok: true, sha: HEAD });
     const seen = [];
-    assert.deepEqual(boxRefusal({ ...base, sha: SHA, isAncestor: (_cwd, sha, head) => { seen.push([sha, head]); return true; } }), { ok: true, sha: SHA });
+    assert.deepEqual(boxRefusal({ ...base, sha: SHA, headSha: () => SHA, isAncestor: (_cwd, sha, head) => { seen.push([sha, head]); return true; } }), { ok: true, sha: SHA });
     assert.deepEqual(seen, [[SHA, HEAD]]);
-    assert.ok(boxRefusal({ ...base, sha: SHA, isAncestor: () => false }).refused, "a local-only commit is refused even when it is a local head");
+    assert.match(boxRefusal({ ...base, sha: SHA, headSha: () => HEAD, isAncestor: () => true }).refused, /must equal the checked-out HEAD/);
+    assert.match(boxRefusal({ ...base, sha: SHA, headSha: () => SHA, isAncestor: () => false }).refused, /not reachable from a pushed branch/);
 });
 
 test("isWindowMlRemote accepts window-ml's GitHub remote shapes and rejects every other repository or URL", () => {
@@ -248,6 +253,23 @@ for (const [name, makeBox, extra, reason] of failCases) {
 
 // --- stopping, counted waits and terminal results ---
 
+test("a server run id must be one safe path segment; dot, traversal and address-shaped ids are bad reply before more requests", async () => {
+    for (const id of ["ok", "run-1", "run_1.a"]) assert.equal(validRunId(id), true, id);
+    for (const id of ["", ".", "..", "../run", "a/b", "http://127.0.0.1:9/x", "a b", "a:b", "x".repeat(129)]) assert.equal(validRunId(id), false, id);
+    for (const id of [".", "..", "http://127.0.0.1:9/x", "../run", "a/b"]) {
+        const box = await fakeBox((r, res) => res.end(JSON.stringify({ dagRunId: id })));
+        try {
+            const r = await attempt(box);
+            assert.equal(r.ok, false, id);
+            assert.equal(r.fallback, true, id);
+            assert.equal(r.reason, "bad reply", id);
+            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["POST /dags/unit/enqueue"], `${id} made no status or stop request`);
+            assertNoLeak(JSON.stringify(r), box.base, KEY);
+        } finally { await box.close(); }
+    }
+});
+
+
 test("stop sends only the id this process enqueued, after the last counted poll, with the key on every configured request", async () => {
     const box = await fakeBox((r, res) => {
         if (r.path.endsWith("/enqueue")) res.end(JSON.stringify({ dagRunId: "run-own" }));
@@ -322,6 +344,7 @@ test("a queued then running job that succeeds writes the raw log to the laptop f
         assertNoLeak(JSON.stringify(r), box.base, KEY);
         assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0, "a terminal job is not stopped");
         assert.ok(r.rawLogPath.startsWith(logDir) && fs.existsSync(r.rawLogPath), "raw log saved under the laptop log folder");
+        assert.equal(fs.statSync(r.rawLogPath).mode & 0o777, 0o600, "raw log is readable only by the owner");
         assert.equal(fs.readFileSync(r.rawLogPath, "utf8"), log, "raw log is kept verbatim on the laptop only");
     } finally { await box.close(); }
 });
@@ -378,7 +401,8 @@ test("a config URL with credentials, a query or another scheme is refused as unr
             if (bad) { fs.writeFileSync(path.join(dir, "url"), bad); fs.writeFileSync(path.join(dir, "laptop_key"), KEY); }
             const r = await attemptBoxJob({
                 job: "unit", sha: SHA, cwd: "/c", configDir: dir, logDir: TMP(),
-                cleanTree: () => true, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+                cleanTree: () => true, headSha: () => SHA,
+                remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                 remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0,
             });
             assert.equal(r.reason, "unreachable", bad);
@@ -395,7 +419,8 @@ test("missing config or missing key files fall back unreachable without a reques
         fs.writeFileSync(path.join(dir, "url"), box.base);
         const r = await attemptBoxJob({
             job: "unit", sha: SHA, cwd: "/c", configDir: dir, logDir: TMP(),
-            cleanTree: () => true, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+            cleanTree: () => true, headSha: () => SHA,
+            remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0,
         });
         assert.equal(r.reason, "unreachable");
@@ -405,25 +430,130 @@ test("missing config or missing key files fall back unreachable without a reques
     } finally { await box.close(); }
 });
 
+// --- the default git checks, in a throwaway checkout with a local bare remote ---
+
+/** Run git in a throwaway repo with no global config; throws on failure. */
+function gitIn(cwd, args) {
+    return execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).trim();
+}
+
+/**
+ * A throwaway checkout with a local bare remote and `insteadOf` mapping window-ml's GitHub URL to it. The rewrite is
+ * configured before any remote operation, so no git command in these tests can reach GitHub.
+ */
+function makeGitRepo() {
+    const root = TMP();
+    const remote = path.join(root, "remote.git");
+    const repo = path.join(root, "repo");
+    execFileSync("git", ["init", "--bare", "-q", "-b", "main", remote], { stdio: "ignore" });
+    execFileSync("git", ["init", "-q", "-b", "main", repo], { stdio: "ignore" });
+    gitIn(repo, ["config", "user.email", "test@example.invalid"]);
+    gitIn(repo, ["config", "user.name", "Test"]);
+    gitIn(repo, ["config", `url.${remote}.insteadOf`, "https://github.com/wanderdev0/window-ml.git"]);
+    gitIn(repo, ["remote", "add", "origin", "https://github.com/wanderdev0/window-ml.git"]);
+    fs.writeFileSync(path.join(repo, "file.txt"), "one\n");
+    gitIn(repo, ["add", "file.txt"]);
+    gitIn(repo, ["commit", "-q", "-m", "initial"]);
+    gitIn(repo, ["push", "-q", "origin", "main"]);
+    const head = gitIn(repo, ["rev-parse", "HEAD"]).toLowerCase();
+    return { root, remote, repo, head, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+test("the default git checks read HEAD, dirty state, raw origin URL, pushed heads and ancestry in a throwaway repo", () => {
+    const g = makeGitRepo();
+    try {
+        assert.equal(defaultHeadSha(g.repo), g.head);
+        assert.equal(defaultRemoteUrl(g.repo), "https://github.com/wanderdev0/window-ml.git");
+        assert.deepEqual(defaultRemoteHeads(g.repo), [g.head]);
+        assert.equal(defaultCleanTree(g.repo), true);
+        assert.deepEqual(boxRefusal({ job: "unit", sha: g.head, cwd: g.repo }), { ok: true, sha: g.head });
+        gitIn(g.repo, ["checkout", "-q", "-b", "other"]);
+        fs.writeFileSync(path.join(g.repo, "file.txt"), "two\n");
+        gitIn(g.repo, ["commit", "-q", "-am", "second"]);
+        gitIn(g.repo, ["push", "-q", "origin", "other"]);
+        const head2 = gitIn(g.repo, ["rev-parse", "HEAD"]).toLowerCase();
+        assert.deepEqual(defaultRemoteHeads(g.repo).sort(), [g.head, head2].sort());
+        assert.equal(defaultIsAncestor(g.repo, g.head, head2), true, "the first commit is an ancestor of the second");
+        assert.equal(defaultIsAncestor(g.repo, head2, g.head), false, "the second commit is not an ancestor of its parent");
+        assert.equal(defaultIsAncestor(g.repo, "0".repeat(40), head2), false, "an unknown commit is not an ancestor");
+        assert.equal(defaultCleanTree(g.repo), true);
+        fs.writeFileSync(path.join(g.repo, "file.txt"), "dirty\n");
+        assert.equal(defaultCleanTree(g.repo), false, "a modified tracked file is dirty");
+        gitIn(g.repo, ["checkout", "--", "file.txt"]);
+        assert.equal(defaultCleanTree(g.repo), true);
+        fs.writeFileSync(path.join(g.repo, "new.txt"), "new\n");
+        assert.equal(defaultCleanTree(g.repo), false, "an untracked file is dirty");
+        fs.rmSync(path.join(g.repo, "new.txt"));
+        const notRepo = TMP();
+        try {
+            assert.equal(defaultHeadSha(notRepo), null);
+            assert.equal(defaultRemoteUrl(notRepo), null);
+            assert.equal(defaultRemoteHeads(notRepo), null);
+        } finally { fs.rmSync(notRepo, { recursive: true, force: true }); }
+    } finally { g.cleanup(); }
+});
+
 // --- the CLI opt-in flag ---
 
-function runCli(args, env = {}) {
-    return new Promise((resolve) => {
-        const child = spawn(process.execPath, [SLOT, ...args], {
-            cwd: ROOT,
-            env: { ...process.env, TEST_SLOT_MAX_RUNS: "1", ...env },
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        let stdout = "", stderr = "";
-        child.stdout.on("data", (d) => { stdout += d; });
-        child.stderr.on("data", (d) => { stderr += d; });
-        child.on("exit", (code) => resolve({ code, stdout, stderr }));
+/** A temp HOME with a decoy box config that must never be read when TEST_SLOT_BOX_DIR is set. */
+function tempHomeDecoy() {
+    const home = TMP();
+    const dir = path.join(home, ".config", "test-jobs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "url"), "http://127.0.0.1:9/\n");
+    fs.writeFileSync(path.join(dir, "laptop_key"), "DECOY-KEY\n");
+    return home;
+}
+
+/** A --require preload that logs every fs.readFileSync path to TEST_SLOT_BOX_TRACE. */
+function readTracePreload() {
+    const dir = TMP();
+    const file = path.join(dir, "trace-reads.cjs");
+    fs.writeFileSync(file, [
+        'const fs = require("node:fs");',
+        "const orig = fs.readFileSync;",
+        "fs.readFileSync = function (p, ...args) {",
+        '  try { if (process.env.TEST_SLOT_BOX_TRACE) fs.appendFileSync(process.env.TEST_SLOT_BOX_TRACE, String(p) + "\\n"); } catch {}',
+        "  return orig.call(this, p, ...args);",
+        "};",
+    ].join("\n"));
+    return { file, trace: path.join(dir, "trace.log") };
+}
+
+function withPreload(env, preload) {
+    const existing = env.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? "";
+    return { ...env, NODE_OPTIONS: `${existing ? `${existing} ` : ""}--require ${preload.file}` };
+}
+
+function spawnCli(args, env = {}, cwd = ROOT) {
+    const child = spawn(process.execPath, [SLOT, ...args], {
+        cwd,
+        env: { ...process.env, TEST_SLOT_MAX_RUNS: "1", ...env },
+        stdio: ["ignore", "pipe", "pipe"],
     });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    const done = new Promise((resolve) => {
+        child.on("exit", (code, signal) => resolve({ code, signal, stdout, stderr }));
+    });
+    return { child, done };
+}
+
+function runCli(args, env = {}, cwd = ROOT) {
+    return spawnCli(args, env, cwd).done;
 }
 
 test("the CLI refuses box flags it cannot validate before reading config or making a request", async () => {
     const box = await fakeBox();
     const dir = configFor(box.base);
+    const preload = readTracePreload();
+    const homes = [];
     try {
         const cases = [
             [["run", "--box", "bogus", "--commit", SHA, "--", process.execPath, "-e", ""], /unknown job/],
@@ -433,12 +563,107 @@ test("the CLI refuses box flags it cannot validate before reading config or maki
             [["submit", "--box", "unit", "--commit", SHA, "--", process.execPath, "-e", ""], /for run only/],
         ];
         for (const [args, why] of cases) {
-            const r = await runCli(args, { TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP() });
+            const home = tempHomeDecoy();
+            homes.push(home);
+            const r = await runCli(args, withPreload({ HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT_BOX_TRACE: preload.trace }, preload));
             assert.equal(r.code, 2, args.join(" "));
             assert.match(r.stderr, why, args.join(" "));
             assert.ok(r.stderr.startsWith("test-slot.mjs: refused:") || r.stderr.startsWith("test-slot.mjs:"), args.join(" "));
             assertNoLeak(r.stdout + r.stderr, box.base, KEY);
         }
+        const trace = fs.readFileSync(preload.trace, "utf8");
+        assert.ok(!trace.includes(dir), "a local refusal read no file from TEST_SLOT_BOX_DIR");
+        for (const home of homes) assert.ok(!trace.includes(path.join(home, ".config", "test-jobs")), "a local refusal read no default config");
         assert.equal(box.requests.length, 0, "no refused CLI call reached the fake box");
     } finally { await box.close(); }
+});
+
+test("the CLI prints the box summary and exits by state for succeeded and failed, without running the fallback", async () => {
+    const repo = makeGitRepo();
+    try {
+        for (const [state, code] of [["succeeded", 0], ["failed", 1]]) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) res.end(JSON.stringify({ dagRunId: "run-cli" }));
+                else if (r.path.endsWith("/log/download")) res.end("ℹ tests 7\nℹ pass 6\nℹ fail 0\nℹ skipped 1\n");
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state } }));
+            });
+            const dir = configFor(box.base);
+            const home = tempHomeDecoy();
+            const preload = readTracePreload();
+            try {
+                const r = await runCli(
+                    ["run", "--box", "unit", "--commit", repo.head, "--", process.execPath, "-e", "process.stdout.write('LAPTOP-RAN')"],
+                    withPreload({ HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT: "off", TEST_SLOT_BOX_TRACE: preload.trace }, preload),
+                    repo.repo,
+                );
+                assert.equal(r.code, code, state);
+                assert.match(r.stdout, new RegExp(`^box unit ${repo.head}: ${state}; tests 7, pass 6, fail 0, skipped 1`));
+                assert.ok(!r.stdout.includes("LAPTOP-RAN"), `${state}: no fallback command ran`);
+                assert.match(r.stderr, /raw log: /);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                assert.equal(box.requests.length, 3, `${state}: enqueue, status and log only`);
+                const trace = fs.readFileSync(preload.trace, "utf8");
+                assert.ok(trace.includes(path.join(dir, "url")) && trace.includes(path.join(dir, "laptop_key")), "config read from TEST_SLOT_BOX_DIR");
+                assert.ok(!trace.includes(path.join(home, ".config", "test-jobs")), "the default HOME config was not read");
+                assert.ok(!trace.includes("DECOY-KEY"));
+            } finally { await box.close(); }
+        }
+    } finally { repo.cleanup(); }
+});
+
+test("the CLI falls back to the laptop queue and runs the fallback command when the box fails", async () => {
+    const repo = makeGitRepo();
+    const box = await fakeBox((r, res) => { res.statusCode = 500; res.end(KEY); });
+    const dir = configFor(box.base);
+    const home = tempHomeDecoy();
+    const preload = readTracePreload();
+    try {
+        const r = await runCli(
+            ["run", "--box", "unit", "--commit", repo.head, "--", process.execPath, "-e", "process.stdout.write('LAPTOP-RAN')"],
+            withPreload({ HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT: "off", TEST_SLOT_BOX_TRACE: preload.trace }, preload),
+            repo.repo,
+        );
+        assert.equal(r.code, 0, "the fallback command's exit");
+        assert.match(r.stderr, /test-slot: box job unavailable \(bad reply\); falling back to the laptop queue/);
+        assert.equal(r.stdout, "LAPTOP-RAN");
+        assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+        assert.equal(box.requests.length, 1);
+        const trace = fs.readFileSync(preload.trace, "utf8");
+        assert.ok(trace.includes(path.join(dir, "url")));
+        assert.ok(!trace.includes(path.join(home, ".config", "test-jobs")), "the default HOME config was not read");
+    } finally { await box.close(); repo.cleanup(); }
+});
+
+test("SIGINT and SIGTERM while polling stop the run this process enqueued and exit nonzero without fallback", { timeout: 20_000 }, async () => {
+    const repo = makeGitRepo();
+    try {
+        for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+            let statusSeen;
+            const firstStatus = new Promise((resolve) => { statusSeen = resolve; });
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) res.end(JSON.stringify({ dagRunId: "run-signal" }));
+                else if (r.path.endsWith("/stop")) res.end("{}");
+                else { res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } })); statusSeen(); }
+            });
+            const dir = configFor(box.base);
+            const home = tempHomeDecoy();
+            try {
+                const { child, done } = spawnCli(
+                    ["run", "--box", "unit", "--commit", repo.head, "--", process.execPath, "-e", "process.stdout.write('LAPTOP-RAN')"],
+                    { HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT: "off" },
+                    repo.repo,
+                );
+                await firstStatus;
+                const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
+                child.kill(sig);
+                const r = await done;
+                clearTimeout(killer);
+                assert.equal(r.code, code, sig);
+                assert.ok(!r.stdout.includes("LAPTOP-RAN"), `${sig}: no fallback command ran`);
+                assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), ["POST /dag-runs/unit/run-signal/stop"]);
+                assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), `${sig}: no log fetch after cancel`);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+            } finally { await box.close(); }
+        }
+    } finally { repo.cleanup(); }
 });

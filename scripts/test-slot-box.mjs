@@ -68,9 +68,15 @@ export function defaultCleanTree(cwd) {
     return diff.out.length === 0 && !untracked.out.split("\0").some(Boolean);
 }
 
+/** The checked-out HEAD commit, or null when `cwd` is not a git checkout with a commit. */
+export function defaultHeadSha(cwd) {
+    const r = gitOut(cwd, ["rev-parse", "HEAD"]);
+    return r.ok ? fullSha(r.out) : null;
+}
+
 /** The configured `origin` URL, or null; never a local branch list. */
 export function defaultRemoteUrl(cwd) {
-    const r = gitOut(cwd, ["remote", "get-url", "origin"]);
+    const r = gitOut(cwd, ["config", "--get", "remote.origin.url"]);
     return r.ok ? r.out.trim() || null : null;
 }
 
@@ -93,12 +99,14 @@ export function defaultIsAncestor(cwd, sha, headSha) {
 
 /**
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, the sha is full, the tree
- * is clean, the origin is window-ml's GitHub remote and the commit is reachable from one of that remote's pushed
- * branch heads. Every dependency is injectable so tests never touch the network or the user's config.
+ * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
+ * from one of that remote's pushed branch heads. Every dependency is injectable so tests never touch the network or
+ * the user's config.
  */
 export function boxRefusal({
     job, sha, cwd = process.cwd(),
     cleanTree = defaultCleanTree,
+    headSha = defaultHeadSha,
     remoteUrl = defaultRemoteUrl,
     remoteHeads = defaultRemoteHeads,
     isAncestor = defaultIsAncestor,
@@ -107,6 +115,7 @@ export function boxRefusal({
     const full = fullSha(sha);
     if (!full) return { refused: "commit must be a full 40-character sha" };
     if (!cleanTree(cwd)) return { refused: "working tree is dirty or not a git checkout" };
+    if (fullSha(headSha(cwd)) !== full) return { refused: "commit must equal the checked-out HEAD" };
     if (!isWindowMlRemote(remoteUrl(cwd))) return { refused: "only window-ml's GitHub remote is supported" };
     const heads = remoteHeads(cwd);
     if (!Array.isArray(heads) || !heads.length) return { refused: "cannot read pushed branch heads from the GitHub remote" };
@@ -143,7 +152,7 @@ function parseJsonObject(text) {
 }
 
 /** One box API request with a timeout and manual redirects; failures collapse to a fixed reason and never carry error text. */
-async function boxRequest({ base, origin, key, method, pathName, body = null, requestTimeoutMs, fetchImpl }) {
+async function boxRequest({ base, origin, key, method, pathName, body = null, requestTimeoutMs, fetchImpl, signal = null }) {
     let url;
     try {
         url = new URL(`${base}${pathName}`);
@@ -151,10 +160,14 @@ async function boxRequest({ base, origin, key, method, pathName, body = null, re
         return { ok: false, reason: "bad reply" };
     }
     if (url.origin !== origin) return { ok: false, reason: "bad reply" };
+    if (signal?.aborted) return { ok: false, cancelled: true };
     const headers = { Authorization: `Bearer ${key}` };
     if (body !== null) headers["Content-Type"] = "application/json";
     const ctrl = new AbortController();
     let timedOut = false;
+    let externalAbort = false;
+    const onAbort = () => { externalAbort = true; ctrl.abort(); };
+    signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, requestTimeoutMs);
     let res, text;
     try {
@@ -167,13 +180,37 @@ async function boxRequest({ base, origin, key, method, pathName, body = null, re
         });
         text = await res.text();
     } catch {
+        if (externalAbort || signal?.aborted) return { ok: false, cancelled: true };
         return { ok: false, reason: timedOut || ctrl.signal.aborted ? "timeout" : "unreachable" };
     } finally {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
     }
     if (res.status === 401) return { ok: false, reason: "unauthorized" };
     if (res.status !== 200) return { ok: false, reason: "bad reply" };
     return { ok: true, text };
+}
+
+/** Wait up to `ms`, returning early when `signal` aborts; `sleep` stays injectable for counted-wait tests. */
+function waitForPoll(sleep, ms, signal) {
+    if (!signal) return sleep(ms);
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener("abort", finish);
+            resolve();
+        };
+        signal.addEventListener("abort", finish, { once: true });
+        Promise.resolve().then(() => sleep(ms)).then(finish, finish);
+    });
+}
+
+/** Whether a server-chosen run id is a safe single path segment for the run URL and raw-log file name. */
+export function validRunId(id) {
+    return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
 
 function safeRunId(id) {
@@ -214,37 +251,44 @@ export function formatBoxSummary({ job, sha, state, logText = null }) {
 export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); falling back to the laptop queue`;
 
 /**
- * Try a named box job for a full, clean, pushed window-ml commit. Returns `{ ok: true, state, exit, summary, rawLogPath }`
- * or `{ refused }` (a local input refusal, before any request) or `{ ok: false, fallback: true, reason }` (the box
- * could not deliver a result; the caller runs the laptop queue exactly as today). The raw log is written only to
- * `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock deadline; a job left
- * queued/running at the poll limit is stopped by its own id before falling back.
+ * Try a named box job for a full, clean, pushed window-ml commit at the checked-out HEAD. Returns `{ ok: true, state,
+ * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
+ * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
+ * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
+ * The raw log is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a
+ * wall-clock deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
  */
 export async function attemptBoxJob({
     job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     pollMs = 15_000, maxPolls = 120, requestTimeoutMs = 15_000,
-    fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
-    cleanTree, remoteUrl, remoteHeads, isAncestor,
+    fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
+    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor,
 } = {}) {
-    const check = boxRefusal({ job, sha, cwd, cleanTree, remoteUrl, remoteHeads, isAncestor });
+    const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
+    if (signal?.aborted) return { cancelled: true };
     const full = check.sha;
     const cfg = readBoxConfig(configDir);
     if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
+    if (signal?.aborted) return { cancelled: true };
     const limit = Math.max(1, Number.isFinite(maxPolls) ? Math.floor(maxPolls) : 1);
-    const req = (method, pathName, body = null) => boxRequest({
+    const req = (method, pathName, body = null, opts = {}) => boxRequest({
         base: cfg.base, origin: cfg.origin, key: cfg.key, method, pathName, body, requestTimeoutMs, fetchImpl,
+        signal: opts.signal ?? null,
     });
     const encJob = encodeURIComponent(job);
     const enq = await req("POST", `/dags/${encJob}/enqueue`, { params: JSON.stringify({ commit: full }) });
-    if (!enq.ok) return { ok: false, fallback: true, reason: enq.reason };
+    if (!enq.ok) {
+        if (signal?.aborted) return { cancelled: true };
+        return { ok: false, fallback: true, reason: enq.reason };
+    }
     const enqJson = parseJsonObject(enq.text);
-    if (!enqJson) return { ok: false, fallback: true, reason: "bad reply" };
+    if (!enqJson) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
     const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
         .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
-    if (rawId === undefined) return { ok: false, fallback: true, reason: "bad reply" };
+    if (rawId === undefined) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
     const runId = String(rawId).trim();
-    if (!runId || runId.length > 512) return { ok: false, fallback: true, reason: "bad reply" };
+    if (!validRunId(runId)) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
     const encId = encodeURIComponent(runId);
     const runPath = `/dag-runs/${encJob}/${encId}`;
     const stopOwn = async () => { await req("POST", `${runPath}/stop`); };
@@ -252,9 +296,16 @@ export async function attemptBoxJob({
         try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
         return { ok: false, fallback: true, reason };
     };
+    const cancelled = async () => {
+        try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
+        return { cancelled: true };
+    };
+    if (signal?.aborted) return cancelled();
     let state = "unknown";
     for (let polls = 1; ; polls++) {
-        const st = await req("GET", runPath);
+        if (signal?.aborted) return cancelled();
+        const st = await req("GET", runPath, null, { signal });
+        if (st.cancelled || signal?.aborted) return cancelled();
         if (!st.ok) return abandon(st.reason);
         const json = parseJsonObject(st.text);
         if (!json) return abandon("bad reply");
@@ -262,9 +313,12 @@ export async function attemptBoxJob({
         if (state === "unknown") return abandon("unknown state");
         if (state === "succeeded" || state === "failed" || state === "aborted") break;
         if (polls >= limit) return abandon("frozen");
-        await sleep(pollMs);
+        await waitForPoll(sleep, pollMs, signal);
+        if (signal?.aborted) return cancelled();
     }
-    const logRes = await req("GET", `${runPath}/steps/${encJob}/log/download`);
+    if (signal?.aborted) return cancelled();
+    const logRes = await req("GET", `${runPath}/steps/${encJob}/log/download`, null, { signal });
+    if (logRes.cancelled || signal?.aborted) return cancelled();
     if (!logRes.ok) return { ok: false, fallback: true, reason: logRes.reason };
     let rawLogPath;
     try {

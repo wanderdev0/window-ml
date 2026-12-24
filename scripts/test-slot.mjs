@@ -1454,7 +1454,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error("test-slot.mjs: refused: --box <build|unit> and --commit <full sha> must be given together");
                     process.exit(2);
                 }
-                const boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd() });
+                const ac = new AbortController();
+                let signalName = null;
+                const onSignal = (name) => { signalName ??= name; ac.abort(); };
+                const onInt = () => onSignal("SIGINT");
+                const onTerm = () => onSignal("SIGTERM");
+                process.once("SIGINT", onInt);
+                process.once("SIGTERM", onTerm);
+                let boxed;
+                try {
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd(), signal: ac.signal });
+                } finally {
+                    process.removeListener("SIGINT", onInt);
+                    process.removeListener("SIGTERM", onTerm);
+                }
+                if (boxed.cancelled || signalName) {
+                    console.error("test-slot.mjs: box job cancelled");
+                    process.exit(signalName === "SIGTERM" ? 143 : 130);
+                }
                 if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
                 if (boxed.ok) {
                     console.log(boxed.summary);
