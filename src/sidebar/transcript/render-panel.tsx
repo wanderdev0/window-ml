@@ -29,6 +29,7 @@ import { markdown, truncate, pretty, highlight } from "../format";
 import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
 import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
+import { stepBefore } from "../../pointers/answer-tokens";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
@@ -635,6 +636,9 @@ function PyInTable({ fold, label, children }: { fold: boolean; label: ComponentC
  *  data and knows nothing about the run it came from. Absent (the export, a preview) → no tools. */
 export interface CodeCtx { hash: string; seq: number; result?: string; }
 
+/** The last step a tool's name in a call's own code may mean (`stepBefore`), from the run the panel holds. */
+const ctxStep = (ctx?: { hash?: string; seq?: number }): number | undefined => stepBefore(sessionMap.get(ctx?.hash ?? "")?.steps ?? [], ctx?.seq);
+
 /** The affordances on a rendered code block: annotate it, show/hide those annotations, and get the source
  *  somewhere you can run it. Deliberately quiet — half-opacity until the block is hovered, because a
  *  toolbar competing with the code for attention is the opposite of what a code block is for. */
@@ -761,7 +765,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery-flow maximised tests/gallery-flows/CodeDiff.mjs {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const a = [1, 2, 3];\nconst n = a.length;\nreturn n;","claim":"Counts both lists."},"after":"const a = [1, 2, 3];\nconst b = [4, 5];\nconst n = a.length + b.length;\nreturn n;","lang":"javascript","view":"split"}
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
-export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; children?: ComponentChildren }) {
+export function CodeDiff({ revision, after, lang, hash, seq, failed, view: initial, splitMinPx = SPLIT_MIN_PX, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; seq?: number; failed?: boolean; view?: RevisionView; splitMinPx?: number; children?: ComponentChildren }) {
     const mark = useSurfaceText();
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
@@ -783,6 +787,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     const seeded = useRef(focus);
     if (seeded.current !== focus) { seeded.current = focus; setPicked(dflt); }
     const [maxed, setMaxed] = useState(false);
+    const atStep = ctxStep({ hash, seq });
     const root = useRef<HTMLDivElement>(null);
     const narrow = useNarrow(root, splitMinPx);
     const before = lang === "python" ? pyFormat(revision.before).text : displaySource(revision.before, lang, true);
@@ -792,12 +797,12 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     const stat = rows ? diffStat(rows) : { added: 0, removed: 0 };
     const shown: RevisionView = !rows ? "code" : picked === "split" && narrow ? "diff" : picked;
     const bodyOf = (v: RevisionView, plain: boolean): ComponentChildren => v === "code"
-        ? (plain || !children ? <Code text={after} lang={lang} hash={hash} /> : children)
-        : v === "split" ? <SplitLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash)} />
-        : <DiffLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash)} />;
+        ? (plain || !children ? <Code text={after} lang={lang} hash={hash} atStep={atStep} /> : children)
+        : v === "split" ? <SplitLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash, atStep)} />
+        : <DiffLines rows={rows!} lang={lang} numbers={nums} class="r-diff-body" links={panelCodeLinks(hash, atStep)} />;
     const claimFor = (v: RevisionView): ComponentChildren => v !== "code" && revision.claim
         ? <div class="r-diff-claim"{...cursorTipOn("The model's own account of what it changed. The diff below is computed from the two sources; this is not.")}>
-            <span class="r-diff-claim-tag">the model says:</span> <Prose md={revision.claim} steps={sessionMap.get(hash || "")?.steps} hash={hash} /></div>
+            <span class="r-diff-claim-tag">the model says:</span> <Prose md={revision.claim} steps={sessionMap.get(hash || "")?.steps} hash={hash} atStep={atStep} /></div>
         : null;
     const claim = claimFor(shown);
     // The maximised view is as wide as the panel gives it, so `split` is not folded to the diff there on the strength of
@@ -912,9 +917,9 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
+                        <Code text={fmt.text} lang="python" hash={ctx?.hash} atStep={ctxStep(ctx)} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
                     </div>);
-                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}>{blk}</CodeDiff> : blk;
+                return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} seq={ctx?.seq} failed={failed}>{blk}</CodeDiff> : blk;
             })()}
         </div>
     );
@@ -1828,7 +1833,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
             {d.rules.map((r, i) => (
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
-                    <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
+                    <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} atStep={ctxStep(ctx)} />
                     <div class="rp-note"><SurfaceText text={r.note} /></div>
                 </section>
             ))}
@@ -1844,7 +1849,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
                 unconditional caveat is noise that undermines the times it is true. */}
-            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} hash={ctx?.hash}
+            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} hash={ctx?.hash} atStep={ctxStep(ctx)}
                 lineIds="line" markLine={shownFail}
                 markTitle={shownFail != null && shownFail !== failLine
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
@@ -1858,7 +1863,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
             {/* The toolbar is positioned against its nearest positioned ancestor. On a revising call that has to be
                 the CODE (`.code-body`), or it sits over the REVISES header above it. */}
             {d.revision
-                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} failed={failed}>
+                ? <CodeDiff revision={d.revision} after={shown} lang={d.lang === "python" ? "python" : "javascript"} hash={ctx?.hash} seq={ctx?.seq} failed={failed}>
                     <div class="code-body">{inner}</div>
                 </CodeDiff>
                 : inner}

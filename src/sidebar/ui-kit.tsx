@@ -11,7 +11,7 @@ import type { AnswerMedia, PkgRow } from "../contract/contract-render";
 import type { Status, AgentStep } from "./store";
 import { codeLineNumbers, sessionMap } from "./store";
 import { SurfaceText } from "./visible-text";
-import { resolveTokenStep } from "../pointers/answer-tokens";
+import { citedCalls } from "../pointers/answer-tokens";
 import { scrollToStepSeq } from "./transcript/step-scroll";
 import type { CodeLinks } from "./code-links";
 import { shortStamp, fullStamp, pretty, truncate, mdInline } from "./format";
@@ -64,11 +64,11 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
 );
 
 /** What makes an address or `@tool:` pointer in code clickable in the panel: an address opens a tab through
- *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`), and the tip is
+ *  `services().openLink`, a pointer scrolls to the step of run `hash` that it names (none, with no `hash`; a tool's name means its last call by step `atStep`, `citedCalls`), and the tip is
  *  the panel's cursor tip. */
-export const panelCodeLinks = (hash?: string): CodeLinks => ({
+export const panelCodeLinks = (hash?: string, atStep?: number): CodeLinks => ({
     step: (id) => {
-        const step = hash ? resolveTokenStep(id, sessionMap.get(hash)?.steps ?? []) : null;
+        const step = hash ? citedCalls(sessionMap.get(hash)?.steps ?? [], atStep).resolve(id) : null;
         return step && step.seq != null ? { seq: step.seq, tip: `Go to step ${step.localStep ?? step.step} · ${step.tool || "tool"} — the call that produced this.` } : null;
     },
     open: (url) => services().openLink(url),
@@ -77,9 +77,9 @@ export const panelCodeLinks = (hash?: string): CodeLinks => ({
 });
 
 /** A code block as the panel draws one, with the panel's line-number setting and its cursor tooltip on a marked line, and
- *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in). `noLinks` leaves them text, for
+ *  an address or `@tool:` pointer in it clickable (`hash` is the run a pointer is resolved in, `atStep` the last step a tool's name may mean). `noLinks` leaves them text, for
  *  outside text a person is reading rather than following. */
-export const Code = ({ hash, noLinks, ...props }: CodeProps & { hash?: string; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash)} />;
+export const Code = ({ hash, atStep, noLinks, ...props }: CodeProps & { hash?: string; atStep?: number; noLinks?: boolean }) => <CodeBlock {...props} lineNumbers={codeLineNumbers.value} markTip={cursorTipPlain} links={noLinks ? undefined : panelCodeLinks(hash, atStep)} />;
 
 /** THE POINTER CHIP — the one shell every `@tool:` reference is drawn in: the copy chip under a step, the
  *  "revises" pill on a retry's diff, and whatever names a pointer next. It was a CSS copy for a while and

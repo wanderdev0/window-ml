@@ -47,6 +47,7 @@ export interface RunAgentConfig {
     seqBase?: number;              // per-turn seq offset so a multi-turn run mints globally-unique token ids (see AgentLoopOptions.seqBase)
     tokenStore?: import("../pointers/token-pipe").TokenStore;
     labelMatch?: import("../contract").LexicalMetric;   // which lexical metric ranks a near-miss on a pointer label   // the SESSION's `@tool:` pointer store, so pointers span a handle's turns
+    renderSite?: () => string | undefined;   // the site the run's tab is on (see AgentLoopOptions.renderSite)
     after?: "human";               // this turn's first request follows a person (a follow-up, Continue, Retry) — see AgentLoopOptions.after
     resumeMessages?: NeutralMessage[];   // RESUME: continue this prior history (+ `task` as a new user turn) instead of a fresh system+task
     origin?: import("../contract/contract-run").PromptOrigin | null;   // where this turn's prompt was typed: stamped on the task's `meta` and what `chat_metadata` reports until a steer says otherwise
@@ -333,7 +334,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         toolThrew: deps.toolThrew,
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
-    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
+    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, renderSite: cfg.renderSite, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
         .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
 }
 
