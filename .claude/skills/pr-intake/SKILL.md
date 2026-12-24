@@ -44,7 +44,7 @@ line of its own. Only the coordinator's session may write it (`work=repl-specs` 
 spec hunks and red-team rows. It is not a verdict on code: the PR still needs a reviewer's naming. The post may say more,
 and its id goes into `--read`, so read it before you arm. A line that names an older head does not count, so after a new
 push, a merge of main included, the coordinator writes it again. A line inside a code fence or an HTML comment does not
-count. A post that says `change asked` anywhere, `no change asked` included, does not count. A post that does not count
+count. A post that says `change asked` or `changes asked` anywhere, `no change asked` included, does not count. A post that does not count
 is still a post to read (`posts after the naming`).
 
 To check a merge by hand, run `git show --remerge-diff <sha>` WITHOUT `--stat` (the stat form prints nothing for a

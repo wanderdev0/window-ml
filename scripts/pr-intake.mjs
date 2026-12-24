@@ -430,7 +430,7 @@ export function mergeEditReads(commits, comments, prBody = "") {
  * @returns {Set<string|number>} the ids of the posts that do not void a naming they come after
  */
 export function clearancePosts(comments, head) {
-    return new Set(comments.filter((c) => agentPost(c.body).work === CLEARANCE_WORK && !/change\s+asked/i.test(c.body)
+    return new Set(comments.filter((c) => agentPost(c.body).work === CLEARANCE_WORK && !/changes?\s+asked/i.test(c.body)
         && shasNamed(c.body, CLEARANCE_LINE).some((sha) => head.startsWith(sha))).map((c) => c.id));
 }
 

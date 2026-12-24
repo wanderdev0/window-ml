@@ -1165,7 +1165,7 @@ test("a clearance under another work slug, or with no agent-post line, is still 
 });
 
 test("a clearance that also says change asked is still one to read", () => {
-    for (const text of ["One change asked in the spec.", "Change asked: reword section 2."]) stillToRead(clearedChecks(`${CLEAR}\n\n${text}`), text);
+    for (const text of ["One change asked in the spec.", "Change asked: reword section 2.", "Two changes asked in the spec.", "The spec hunk is cleared, no change asked."]) stillToRead(clearedChecks(`${CLEAR}\n\n${text}`), text);
     // as a verdict's first line it is the verdict, and the naming no longer stands
     assert.match(m.armLine(clearedChecks(`Reviewed at ${H}, change asked.\n${CLEAR}`), { pr: 9 }), /^not armable: verdict/);
 });
