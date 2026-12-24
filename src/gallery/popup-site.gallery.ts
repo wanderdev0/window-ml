@@ -199,7 +199,6 @@ const CSS = /* css */ `
 
 /* settings fields: the hint under one, a choice of corner laid out as the screen's corners, and the fetch hosts */
 .sv-body .seg button { padding:4px 6px; }
-.sv-body .sv-h { color:var(--fg); font-weight:600; font-size:12px; margin-top:6px; }
 .corners { display:grid; grid-template-columns:1fr 1fr; gap:2px; padding:2px; border-radius:9px; background:var(--panel-2); border:1px solid var(--border); }
 .corners button { border:none; background:transparent; border-radius:7px; padding:5px 0; font-size:12px; font-weight:600; color:var(--fg-dim) !important; transition:background .2s, color .2s; }
 .corners button:hover { color:var(--fg) !important; }
@@ -498,7 +497,7 @@ const DENY_TIP = "Refuse it, and stop it asking. Undo in DevTools Settings → P
 /** One site asking: its line, its words, and the answers its kind and standing allow. */
 function requestItem(p: SiteMockProps, r: Request, i: number): string {
     const allowed = requesterAllowed(p, r);
-    const line = r.kind === "selfApprove" ? "asks to approve its own actions." : r.agents ? "asks to use window.ml and to start agents." : "asks to use window.ml.";
+    const line = r.kind === "selfApprove" ? "asks to approve its own actions." : allowed ? "asks to start agents." : r.agents ? "asks to use window.ml and to start agents." : "asks to use window.ml.";
     const deny = tipped("Deny", DENY_TIP, `data-req="${i}" data-wait="deny"`);
     const buttons = r.kind === "selfApprove" ? `<button class="pm-btn" data-req="${i}" data-wait="review">Review…</button>`
         : allowed ? `<button class="pm-btn" data-req="${i}" data-wait="agents">Let it start agents</button>${deny}`
@@ -623,7 +622,7 @@ function settingsPane(p: SiteMockProps): string {
     const look = `<label>${SETTING_TEXT.theme!.name}</label>${seg("theme", [["Auto", "auto"], ["Dark", "dark"], ["Light", "light"]], p.theme)}
 <label>${SETTING_TEXT.debugMode!.name}</label>${seg("debug", [["Off", "off"], ["Sidebar", "overlay"], ["DevTools", "devtools"]], p.debug)}
 <div class="pm-hint">Where the ml-call debug log renders: a slide-out on every page, or the “window.ml” tab in DevTools.</div>
-<div class="sv-h">Agent HUD</div>
+<label>Agent HUD</label>
 ${seg("hud", [["Progress", "progress"], ["Quiet", "quiet"]], p.hud)}
 <div class="pm-hint"><b class="pm-k">Progress</b> shows a small pill in the corner while an agent runs. <b class="pm-k">Quiet</b> hides it; an approval or the answer still shows.</div>
 <label>${SETTING_TEXT.cardCorner!.name}</label>${corners(p.corner)}
