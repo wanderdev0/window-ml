@@ -397,6 +397,15 @@ test("upgrade: entering such a secret again with a whole value heals too", async
     assert.equal((await S.forModel(`a abcdefgh🔑ijkl ${VALUE}`)).text, `a [REDACTED:HALF] ${MARK}`);
 });
 
+test("a readable entry of a list with an unknown one replaces the last good entry of its name", async () => {
+    cold(GOOD);
+    await R.registryReady();
+    change([{ name: GOOD[0].name, value: LATER.value }, 7]);
+    assert.equal(R.registryIsReady(), false);
+    assert.ok(R.registrySubsNow().some((s) => s.find === LATER.value), "the new value");
+    assert.ok(!R.registrySubsNow().some((s) => s.find === VALUE), "the replaced value");
+});
+
 test("a list that changes to one with an unknown entry: its readable entries join the last good ones in memory", async () => {
     cold(GOOD);
     await R.registryReady();

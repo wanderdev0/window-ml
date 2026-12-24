@@ -127,8 +127,6 @@ test("an invalid name or a short value is refused on the page with its reason, n
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
-// --- remove ---
-
 test("a value holding half of a character is refused on the page with its reason, nothing sent, value cleared", async () => {
     const host = await show();
     const before = sent.length;
@@ -141,6 +139,8 @@ test("a value holding half of a character is refused on the page with its reason
     assert.equal(sent.length, before);
     assert.equal(host.querySelector(".secrets-value").value, "");
 });
+
+// --- remove ---
 
 test("remove sends the name", async () => {
     const host = await show();
