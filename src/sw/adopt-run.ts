@@ -45,7 +45,7 @@ export async function adoptOnTab(tabId: number, runId: string, rebuild: RebuildC
         return refuseIfRunCovered("delegate", null, tabId, [(await tabNow(tabId))?.url]);
     };
     const judged = async (m: unknown): Promise<{ pageInfo?: string; error?: string; needInject?: boolean } | undefined> => {
-        const r = await delegateSend(tabId, m, undefined, covered) as { pageInfo?: string; error?: string; needInject?: boolean } | undefined;
+        const r = await delegateSend(tabId, m, undefined, covered, null) as { pageInfo?: string; error?: string; needInject?: boolean } | undefined;
         await covered();
         return r;
     };

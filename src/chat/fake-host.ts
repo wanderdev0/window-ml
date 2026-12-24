@@ -16,6 +16,8 @@ import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } fro
 import type { SentFile } from "../contract/contract-run";
 import { holds } from "./grants";
 import { fakePng } from "./fake-png";
+import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { holdsRefusedChar } from "../session/new-name";
 
 interface Logged { cursor: number; event: MlDebugEvent }
 interface Held {
@@ -477,6 +479,52 @@ export class FakeHost implements SessionHost {
         } };
     }
 
+    /** `files.delete` and `files.rename` on the scripted tree, under `agent/` only, with the runtime's refusals: all or
+     *  nothing, then `files-changed`. The tree is copied first, since `DEMO_FILES` is shared by every session. */
+    private manageFiles(key: SessionKey, c: Extract<Command, { type: "files.delete" | "files.rename" }>): CommandResult<Command["type"]> {
+        const bad = (code: "invalid" | "not-found" | "conflict" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
+        const tree = structuredClone(this.filesOf.get(key) ?? DEMO_FILES);
+        type Found = { list: FakeFsNode[]; node: FakeFsNode; stored: string };
+        const find = (path: string): Found | "shared" | null => {
+            let level: FakeFsNode[] | undefined = tree, found: Found | null = null;
+            const stored: string[] = [];
+            for (const part of path.split("/")) {
+                const hits: FakeFsNode[] = level?.filter((n) => n.name === part) ?? [];
+                if (hits.length > 1) return "shared";
+                if (!hits.length) return null;
+                stored.push(hits[0].realName ?? hits[0].name);
+                found = { list: level!, node: hits[0], stored: stored.join("/") };
+                level = hits[0].children;
+            }
+            return found;
+        };
+        const hidden = (n: FakeFsNode, stored: string): boolean => {
+            const rule = this.ruleFor(key, stored);
+            return (rule ? rule.effect === "hide" : !!n.hidden) || !!n.children?.some((k) => hidden(k, `${stored}/${k.realName ?? k.name}`));
+        };
+        const from = c.type === "files.delete" ? c.path : c.from;
+        if (!isAgentPath(from) || (c.type === "files.rename" && !isAgentPath(c.to))) return bad("invalid", MANAGE_SENTENCE.path);
+        const at = find(from);
+        if (at === "shared") return bad("invalid", MANAGE_SENTENCE.shared);
+        if (!at) return bad("not-found", MANAGE_SENTENCE.missing);
+        if (c.type === "files.rename") {
+            const slash = c.to.lastIndexOf("/"), name = c.to.slice(slash + 1);
+            if (c.to.startsWith(`${from}/`)) return bad("invalid", MANAGE_SENTENCE.inside);
+            if (holdsRefusedChar(name)) return bad("invalid", MANAGE_SENTENCE.name);
+            const into = find(c.to.slice(0, slash));
+            if (into === "shared") return bad("invalid", MANAGE_SENTENCE.shared);
+            if (!into?.node.children) return bad("not-found", MANAGE_SENTENCE.noFolder);
+            if (into.node.children.some((n) => n.name === name)) return bad("conflict", MANAGE_SENTENCE.taken);
+            if (hidden(at.node, at.stored) || this.ruleFor(key, `${into.stored}/${name}`)?.effect === "hide") return bad("forbidden", MANAGE_SENTENCE.hidden);
+            at.list.splice(at.list.indexOf(at.node), 1);
+            const { realName: _was, ...node } = at.node;
+            into.node.children.push({ ...node, name });
+        } else at.list.splice(at.list.indexOf(at.node), 1);
+        this.filesOf.set(key, tree);
+        this.filesChanged(key);
+        return { ok: true, data: c.type === "files.delete" ? { files: 1, folders: 0, hidden: 0 } : {} } as CommandResult<Command["type"]>;
+    }
+
     /** Deliver a raw stream message to a session's subscribers, for tests of what a misbehaving host could send. */
     inject(key: SessionKey, message: SessionStreamMessage): void {
         for (const sub of this.subs) if (sessionKey(sub.session) === key) this.later(() => { if (sub.live) sub.listener(message); });
@@ -630,6 +678,10 @@ export class FakeHost implements SessionHost {
         switch (c.type) {
             case "files.list":
                 return this.listFiles(key, c);
+            case "files.delete":
+            case "files.rename":
+                if (!caps.manageFiles) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
+                return this.manageFiles(key!, c);
             case "files.thumbnail":
                 return this.thumbnail(key, c);
             case "files.preview":

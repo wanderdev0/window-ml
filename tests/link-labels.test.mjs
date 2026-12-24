@@ -1,11 +1,12 @@
-// What a link's LABEL is, for every form markdown() draws as a link: `[…](https://…)`, `[…](msg:-N)`, `[…](window-ml:…)`.
+// What a link's LABEL is, for every form markdown() draws as a link: `[…](https://…)`, `[…](msg:-N)`, `[…](window-ml:…)`, `[…](/files/…)`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 const { markdown } = await import("../src/sidebar/format.ts");
+const { parseFileLink } = await import("../src/sidebar/transcript/file-links.ts");
 
-const OPTS = { math: true, addr: () => "tip", msg: () => true };
+const OPTS = { math: true, addr: () => "tip", msg: () => true, file: parseFileLink };
 /** Every form the renderer draws as a link: its target. A form added to markdown() is added here. */
-const FORMS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings" };
+const FORMS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings", file: "/files/agent/a.csv" };
 const each = Object.entries(FORMS);
 /** The inner HTML of each link or button drawn. */
 const labels = (html) => [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]);

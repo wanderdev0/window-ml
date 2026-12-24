@@ -1235,7 +1235,9 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    table that failed to load — where the same empty space below an unbordered grid reads as what it is. The
    cap becomes the pane instead of the log's fixed 320px, so a long frame still uses everything you gave it
    and scrolls inside. */
-.bench-outbody > .r-df > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bench-outbody > .r-df > .r-df-body > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body > .r-df-pages { flex: 0 0 auto; }
 .bench-outpane .r-ranfor { flex: 0 0 auto; margin-top: 4px; }
 .sp { flex: 1; }
 .tag { font-size: 0.75em; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 999px; text-transform: uppercase; }
@@ -1780,6 +1782,13 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+/* The page control under a grid longer than one page (PageControl), at its right: which rows are on screen, previous, next. */
+.r-df-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
+.r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
+.r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
+.r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
+/* Which rows of a long table are on screen, "201-400 of 50,000", or what a sort covered. */
+.r-df-range { font-size: 0.8em; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 /* The table view's SUMMARY mode (TableSummary): one row per column. `.r-df-basis` says what it was computed over (all
    rows, or only the preview), because a prefix summary must never pass for the table's. */
 .r-df-basis { padding: 4px 8px; font-size: 0.8em; border-bottom: 1px solid var(--border); position: sticky; left: 0; }
@@ -2678,10 +2687,11 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
-/* A `window-ml:` link (links.ts) and a `msg:-N` one (msg-links.ts) are buttons that read as the same inline link. */
-.md button.md-addr, button.md-addr, .md button.md-msg { display: inline; padding: 0; border: none; background: none; font: inherit; color: var(--fg);
+/* A `window-ml:` link (links.ts) and a `msg:-N` one (msg-links.ts) or a `/files/` one (file-links.ts) are buttons that read as the same inline link. A browser
+   lays a button out as one box, so a label too long for the line wraps inside that box, from its start edge. */
+.md button.md-addr, button.md-addr, .md button.md-msg, .md button.md-file { display: inline; padding: 0; border: none; background: none; font: inherit; text-align: start; color: var(--fg);
     text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.md button.md-addr:hover, button.md-addr:hover, .md button.md-msg:hover { text-decoration-style: solid; }
+.md button.md-addr:hover, button.md-addr:hover, .md button.md-msg:hover, .md button.md-file:hover { text-decoration-style: solid; }
 .md code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em var(--mono); }
 
 /* `--code-bg`/`--code-fg` are the CODE THEME's surface colours (prefs.ts applyCodeTheme), set for any theme but

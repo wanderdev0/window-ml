@@ -738,9 +738,16 @@ calls, each surfaced to Shane:
 - **What it says (ruling 42).** The item recommends setting the store up, and says why: most people's models have
   `ml.sh`, and what it reads (files, command output, the environment) is where secrets reach a model. Its two actions
   are set up and dismiss.
-- **Whose gesture.** Filling is the person's alone. No model tool, page message, `change_setting` or `ml.settings`
+- **Whose gesture.** Filling is the person's alone (one narrow exception to who may ASK, in the next bullet). No
+  model tool, page message, `change_setting` or `ml.settings`
   can create, fill or dismiss the item, and the model never sees the form's fields or values: ruling 30's channel mask
   applies to our own form as to any page's.
+- **A model may propose keeping one value (Shane, 2026-12-24; proposed, not built).** When the person has typed a
+  value into a masked box of ours during a run, the model may propose that it be kept in the store. The proposal
+  reaches the person as a card of its own ([POLICIES.md](POLICIES.md), "A setting offered on a card"). Only the
+  person's click on that card fills the store. The model never sees the value, learns only that the proposal was
+  accepted or declined, and keeping a value gives no permission to use it. The card's fields are specified with the
+  masked box that offers it.
 - **The form.** Each row is a name, a value and a type, the type `mask` by default. The text says in plain words what
   each type does: `mask` is recognised and redacted, never usable by the model, and stored as hashes only; `use` is
   kept as a value so the model can use it through a handle without reading it. It also says the limits: a value
