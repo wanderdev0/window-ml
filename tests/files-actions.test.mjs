@@ -985,3 +985,177 @@ test("a read that fails after the panel moved to another session says nothing th
     assert.deepEqual(notes(), []);
     assert.equal(saved.length, 0);
 });
+
+// --- download: the note after a save with secret values replaced ---
+
+const masked = (name) => file(name, { masked: true });
+const SECRETS = () => [dir("agent", [masked("keys.json"), masked("more.json"), file("plain.txt"), dir("sub", [file("in.txt")])])];
+const noteFor = (name) => `${name}: ${A.MASKED_SAYS}`;
+const gone = async () => { await frame(); await flush(); };
+/** Download a file and wait for it to be saved and drawn. */
+async function save(path) {
+    const n = saved.length;
+    await item(path, "Download");
+    await until(() => saved.length > n);
+    await gone();
+}
+const show = async (key) => { render(h(FilesPanel, { store, sessionKey: key, narrow: false }), root); await gone(); };
+
+test("a save with values replaced says so with the file's name, and Dismiss takes it away", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    assert.equal($(".fp-act-note").getAttribute("role"), "status");
+    await click($('.fp-act-note button[aria-label="Dismiss"]'));
+    assert.deepEqual(notes(), []);
+});
+
+test("a save with nothing replaced says nothing", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/plain.txt");
+    assert.deepEqual(notes(), []);
+});
+
+test("the note stays through a selection, another action, a folder change, a change of view and a re-listing", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    await select("agent/plain.txt");
+    assert.deepEqual(notes(), [noteFor("keys.json")], "after a selection");
+    await item("agent/plain.txt", "Rename…");
+    assert.ok(field(), "renaming");
+    await key(field(), "Escape");
+    assert.deepEqual(notes(), [noteFor("keys.json")], "after another action");
+    await openFolder("agent/sub");
+    assert.ok(row("agent/sub/in.txt"), "opened");
+    assert.deepEqual(notes(), [noteFor("keys.json")], "after a folder opened");
+    filesMode.value = "list";
+    await gone();
+    for (let i = 0; i < 2 && !row("agent/keys.json"); i++) await click($(".fp-up"));
+    await until(() => row("agent/keys.json"));
+    assert.ok(row("agent/keys.json") && !row("agent/sub/in.txt"), "in the folder");
+    assert.deepEqual(notes(), [noteFor("keys.json")], "after a folder change");
+    await store.send({ type: "files.delete", session: { runtime: "r", hash: "aaaa0001" }, path: "agent/plain.txt" });
+    await until(() => !row("agent/plain.txt"));
+    assert.equal(row("agent/plain.txt"), undefined, "listed again");
+    assert.deepEqual(notes(), [noteFor("keys.json")], "after a re-listing");
+});
+
+test("the next Download clears the note as it starts, whatever it goes on to answer", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    const held = holdReads();
+    await item("agent/plain.txt", "Download");
+    assert.deepEqual(notes(), []);
+    held.release();
+    await until(() => saved.length === 2);
+});
+
+test("a save that finishes after the panel closed is said when the panel is next shown", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/keys.json", "Download");
+    unmountAll();
+    held.release();
+    await until(() => saved.length);
+    await flush();
+    root = await mount();
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    // Drawn once, it is still there after the panel closes again.
+    unmountAll();
+    root = await mount();
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+});
+
+test("another session's panel never shows the note, and its own session's does again", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/keys.json", "Download");
+    await show(OTHER);
+    held.release();
+    await until(() => saved.length);
+    await gone();
+    assert.deepEqual(notes(), [], "the panel that moved away");
+    await show(KEY);
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    await show(OTHER);
+    assert.deepEqual(notes(), [], "after it was drawn");
+});
+
+test("two overlapping saves with values replaced each have their note, dismissed one at a time", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/keys.json", "Download");
+    await item("agent/more.json", "Download");
+    held.release();
+    await until(() => saved.length === 2);
+    await gone();
+    assert.deepEqual(notes().sort(), [noteFor("keys.json"), noteFor("more.json")]);
+    const second = notes()[1];
+    await click($('.fp-act-note button[aria-label="Dismiss"]'));
+    assert.deepEqual(notes(), [second]);
+});
+
+test("the name in the note has its direction and invisible characters marked, never drawn raw", async () => {
+    for (const code of [0x202e, 0x200b]) {
+        unmountAll();
+        saved = [];
+        const name = `a${String.fromCodePoint(code)}<b>.txt`;
+        const mark = `\u27e8U+${code.toString(16).toUpperCase()}\u27e9`;
+        await panel({ rt: reads(), tree: [dir("agent", [masked(name)])] });
+        await save(`agent/${name}`);
+        assert.deepEqual(notes(), [noteFor(`a${mark}<b>.txt`)]);
+        assert.equal($(".fp-act-note bdi .ctl-mark").textContent, mark);
+        assert.equal($(".fp-act-note b"), null, "the name is text");
+    }
+});
+
+test("a deleted session's note is dropped, and a save still being read then adds none", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    host.deleteSession(KEY);
+    await gone();
+    unmountAll();
+    root = await mount();
+    assert.deepEqual(notes(), []);
+
+    unmountAll();
+    saved = [];
+    await panel({ rt: reads(), tree: SECRETS() });
+    const held = holdReads();
+    await item("agent/more.json", "Download");
+    host.deleteSession(KEY);
+    await gone();
+    held.release();
+    await until(() => saved.length);
+    await gone();
+    unmountAll();
+    root = await mount();
+    assert.deepEqual(notes(), []);
+});
+
+test("an archived session's note does not come back when it is brought out of the archive", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    unmountAll();
+    // Archiving reaches a client as the session's removal; the archive then holds it.
+    host.deleteSession(KEY);
+    host.archive.set(KEY, { summary: summary("aaaa0001"), events: [] });
+    await gone();
+    await store.send({ type: "session.unarchive", session: { runtime: "r", hash: "aaaa0001" } });
+    await gone();
+    assert.ok(store.listed().some((s) => s.id.hash === "aaaa0001"), "back");
+    root = await mount();
+    assert.deepEqual(notes(), []);
+});
+
+test("a session missing from a fresh snapshot of its runtime drops its note, one still in it keeps it", async () => {
+    for (const [sessions, left] of [[[summary("aaaa0001")], 1], [[summary("bbbb0002")], 0]]) {
+        unmountAll();
+        saved = [];
+        await panel({ rt: reads(), tree: SECRETS() });
+        await save("agent/keys.json");
+        for (const l of host.indexL) l.fn({ type: "snapshot", runtime: "r", sessions });
+        await gone();
+        assert.equal(notes().length, left);
+    }
+});

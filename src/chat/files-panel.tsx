@@ -27,7 +27,7 @@ import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
 import { labelPath, rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, dragProps, GO_TO_SENTENCE, type RowExtra, type RowExtras } from "./files-rows";
-import { findRow, inertActs, isTargetFolder, offerAt, useFileActions, type FileActs } from "./files-actions";
+import { MASKED_SAYS, PanelNote, findRow, inertActs, isTargetFolder, offerAt, useFileActions, type FileActs } from "./files-actions";
 import { FileRenameField } from "./files-dialogs";
 import { VisibleText } from "../sidebar/visible-text";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
@@ -491,9 +491,8 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
         <PathBar cwd={cwd} cwdText={labelPath(dirs, cwd)} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
             takesDrop={takesDrop} dropOn={acts?.dropOn}
             trailing={sel.selected.size ? <SelectionBar n={sel.selected.size} onClear={sel.clear} onMove={bar.move} onDelete={bar.remove} onDownload={bar.download} /> : null} />
-        {acts?.notes.map((n, i) => <div key={i} class="fp-path-err fp-act-note" role="alert">
-            {n.name != null ? <><bdi><VisibleText text={n.name} line /></bdi>: </> : null}<VisibleText text={n.sentence} line />
-        </div>)}
+        {acts?.notes.map((n, i) => <PanelNote key={i} {...n} />)}
+        {acts?.masked.map((n, i) => <PanelNote key={`masked-${i}`} name={n.name} sentence={MASKED_SAYS} onDismiss={() => acts.dismissMasked(n)} />)}
         {mode !== "tree" && cwd !== "" ? (
             <button class="fp-up" aria-label="Up to the parent folder" {...cursorTipOn("Up to the parent folder")} onClick={onUp}><IconJumpUp /><span>Up</span></button>
         ) : null}

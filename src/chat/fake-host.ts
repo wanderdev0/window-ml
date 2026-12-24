@@ -17,7 +17,7 @@ import type { SentFile } from "../contract/contract-run";
 import { holds } from "./grants";
 import { fakePng } from "./fake-png";
 import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
-import { READ_SENTENCE, isReadRange } from "../session/files-read";
+import { READ_SENTENCE, isReadRange, tellsMasked } from "../session/files-read";
 import { isFilePath } from "../session/mount-path";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { holdsRefusedChar } from "../session/new-name";
@@ -90,6 +90,8 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     preview?: { text?: string; size?: number; read?: number; stopped?: boolean } | { refuse: string };
     /** the bytes `files.read` answers for this file (its size is then theirs); absent: `size` bytes made from the name */
     content?: Uint8Array;
+    /** a registered secret value is replaced in what `files.read` answers, which says so as the runtime does (`tellsMasked`) */
+    masked?: true;
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -111,7 +113,7 @@ export const DEMO_FILES: FakeFsNode[] = [
         { name: "e77b0d4", children: [{ name: "notes.txt", size: 1204, mtimeMs: DEMO_MTIME }] },
     ] }),
     { name: "agent", children: [
-        { name: "out.json", size: 700, mtimeMs: DEMO_MTIME + 7_200_000 },
+        { name: "out.json", size: 700, mtimeMs: DEMO_MTIME + 7_200_000, masked: true },
         { name: "data.csv", size: 2048, mtimeMs: DEMO_MTIME },
         { name: "data.csv", size: 4096, mtimeMs: DEMO_MTIME + 60_000 },
         { name: "plots", children: [{ name: "fig1.png", size: 20480, mtimeMs: DEMO_MTIME + 7_300_000 }] },
@@ -506,7 +508,7 @@ export class FakeHost implements SessionHost {
         const bytes = node.content ?? Uint8Array.from({ length: node.size ?? 0 }, (_, i) => node.name.charCodeAt(i % node.name.length) & 255);
         const version = `${stored.join("/")}@${node.mtimeMs ?? DEMO_MTIME}:${bytes.length}`;
         if (c.version !== undefined && c.version !== version) return bad("conflict", READ_SENTENCE.changed);
-        return { ok: true, data: { size: bytes.length, version, base64: bytesToB64(bytes.subarray(c.offset, c.offset + c.length)) } };
+        return { ok: true, data: { size: bytes.length, version, base64: bytesToB64(bytes.subarray(c.offset, c.offset + c.length)), ...(node.masked && tellsMasked(c.offset, c.length) ? { masked: true as const } : {}) } };
     }
 
     /** `files.delete` and `files.rename` on the scripted tree, under `agent/` only, with the runtime's refusals: all or

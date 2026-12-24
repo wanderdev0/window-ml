@@ -570,6 +570,18 @@ export class ChatStore {
         return () => { this.filesListeners.delete(fn); };
     }
 
+    private goneListeners = new Set<(key: SessionKey) => void>();
+
+    /** Be told of each session this client learns is gone: deleted, or moved to the archive. */
+    onSessionGone(fn: (key: SessionKey) => void): Unsubscribe {
+        this.goneListeners.add(fn);
+        return () => { this.goneListeners.delete(fn); };
+    }
+
+    private sessionGone(key: SessionKey): void {
+        for (const fn of [...this.goneListeners]) fn(key);
+    }
+
     /** Stop following the open session. What it showed stays reduced, for a quick return. */
     close(): void {
         this.eventsOff?.();
@@ -606,8 +618,11 @@ export class ChatStore {
         const next = new Map(this._index.value);
         if (u.type === "snapshot") {
             const prefix = `${u.runtime}:`;
-            for (const k of [...next.keys()]) if (k.startsWith(prefix) && parseSessionKey(k)?.runtime === u.runtime) next.delete(k);
+            const held = [...next.keys()].filter((k) => k.startsWith(prefix) && parseSessionKey(k)?.runtime === u.runtime);
+            for (const k of held) next.delete(k);
             for (const s of u.sessions) if (s.id.runtime === u.runtime) next.set(sessionKey(s.id), s);
+            // One removed while this client was not listening is only missing here.
+            for (const k of held) if (!next.has(k)) this.sessionGone(k);
         } else if (u.type === "upsert") {
             next.set(sessionKey(u.session.id), u.session);
         } else if (u.type === "remove") {
@@ -647,6 +662,7 @@ export class ChatStore {
         this.applied.delete(key);
         this.setEarlier(key, null);
         this.forgetReduced(key);
+        this.sessionGone(key);
         const v = view.value;
         if (v.name === "detail" && v.hash === key) view.value = { name: "list" };
         if (announce && had) this.notify("That session was deleted.");

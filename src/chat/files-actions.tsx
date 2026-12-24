@@ -7,13 +7,17 @@
 //
 // Paths are SHOWN names, as the commands resolve them; a label a person reads is the STORED name (`rowLabel`).
 
+import { signal, type Signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
 import { READ_SENTENCE } from "../session/files-read";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
+import { IconClose } from "../sidebar/icons";
 import { services } from "../sidebar/services";
+import { cursorTipOn } from "../sidebar/ui-kit";
+import { VisibleText } from "../sidebar/visible-text";
 import type { ChatStore } from "./chat-store";
 import { downloadName } from "./file-download";
 import { FILE_DIALOG_SAYS, FilesDeleteDialog, FilesMoveDialog, type DeleteRow } from "./files-dialogs";
@@ -204,6 +208,27 @@ export interface Refused { row: ActRow; sentence: string }
 /** A line about a refusal: the sentence, and the row's name where several rows were acted on (drawn as marked text). */
 export interface ActNote { name?: string; sentence: string }
 
+/** A save in which values were replaced: the file's shown name and which sentence says so. Nothing of its content. */
+export interface MaskedSave { name: string; says: "masked" }
+
+/** What a person is told after saving a file in which registered secret values were replaced. */
+export const MASKED_SAYS = "Secret values in this file were replaced with made-up ones in the saved copy.";
+
+/**
+ * One line of the panel's notes, under the path bar: a refusal, or with `onDismiss` information that stays until the person closes it.
+ *
+ * @group chat
+ * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with made-up ones in the saved copy."}
+ */
+export function PanelNote({ name, sentence, onDismiss }: { name?: string; sentence: string; onDismiss?: () => void }) {
+    const text = <>{name != null ? <><bdi><VisibleText text={name} line /></bdi>: </> : null}<VisibleText text={sentence} line /></>;
+    if (!onDismiss) return <div class="fp-path-err fp-act-note" role="alert">{text}</div>;
+    return <div class="fp-path-err fp-act-note fp-act-info" role="status">
+        <span class="fp-act-text">{text}</span>
+        <button class="hbtn fp-selbtn fp-note-x" aria-label="Dismiss" {...cursorTipOn("Dismiss")} onClick={onDismiss}><IconClose /></button>
+    </div>;
+}
+
 type SendRename = (from: string, to: string) => Promise<{ ok: true } | { ok: false; message: string }>;
 type SendDelete = (path: string) => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -236,6 +261,24 @@ const notesFor = (refused: readonly Refused[], many: boolean): ActNote[] => refu
 /** The files being read for a Download, by session and shown path. Outside the panel: closing it does not end a read. */
 const reading = new WeakMap<ChatStore, Set<string>>();   // state: plumbing (a second pick of a file being read sends nothing)
 
+/**
+ * The notes about saves whose secret values were replaced, by session: in this page's memory only. Outside the panel, since
+ * a save may finish after it closed. A session that is deleted or archived drops its own.
+ */
+const maskedSaves = new WeakMap<ChatStore, Map<SessionKey, Signal<readonly MaskedSave[]>>>();   // state: ui (kept until dismissed, the session's next Download, or the session is gone)
+function maskedOf(store: ChatStore, key: SessionKey): Signal<readonly MaskedSave[]> {
+    let sessions = maskedSaves.get(store);
+    if (!sessions) {
+        const made = sessions = new Map<SessionKey, Signal<readonly MaskedSave[]>>();
+        maskedSaves.set(store, made);
+        // The signal is dropped whole: a save still being read writes to the old one, which nothing draws.
+        store.onSessionGone((gone) => { const s = made.get(gone); made.delete(gone); if (s) s.value = []; });
+    }
+    const notes = sessions.get(key) ?? signal<readonly MaskedSave[]>([]);
+    sessions.set(key, notes);
+    return notes;
+}
+
 /** What the panel's body needs to offer and run the actions. */
 export interface FileActs {
     /** the runtime manages files and the shelf is shown: rows may offer actions and folders may take a drop */
@@ -249,6 +292,9 @@ export interface FileActs {
     /** the folder a drag of rows is over */
     dropOn: string | null;
     notes: readonly ActNote[];
+    /** this session's saves in which secret values were replaced */
+    masked: readonly MaskedSave[];
+    dismissMasked(note: MaskedSave): void;
     /** the row an open dialog is about, so focus can go back to it */
     dialogFor: string | null;
     startRename(key: string): void;
@@ -270,7 +316,7 @@ export interface FileActs {
 /** Acts that draw and do nothing: the gallery's. */
 export function inertActs(over: Partial<FileActs> = {}): FileActs {
     const no = () => {};
-    return { manage: true, read: true, renaming: null, renameBusy: false, renameRefusal: null, dropOn: null, notes: [], dialogFor: null, startRename: no, commitRename: no, cancelRename: no, move: no, remove: no, download: no, selectionChanged: no, dragStart: () => false, dragOver: no, dragLeave: no, drop: no, ...over };
+    return { manage: true, read: true, renaming: null, renameBusy: false, renameRefusal: null, dropOn: null, notes: [], masked: [], dismissMasked: no, dialogFor: null, startRename: no, commitRename: no, cancelRename: no, move: no, remove: no, download: no, selectionChanged: no, dragStart: () => false, dragOver: no, dragLeave: no, drop: no, ...over };
 }
 
 /** The rows a drag under way carries, and the one data type that marks it as this panel's own. */
@@ -386,12 +432,16 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
         if (busy.has(file)) return;
         reading.set(store, busy.add(file));
         setNotes([]);
+        const masked = maskedOf(store, sessionKey);
+        masked.value = [];
         const at = epoch.current;
         try {
             // Saved even when the panel has moved on: the person asked for this file.
             const got = await store.downloadFile(sessionKey, path);
             if ("error" in got) throw new Error(got.error);
             services().saveFile(downloadName(path), got.ok);
+            // The SHOWN name, unaltered: the note draws it with its marks, where the saved name has `_` for some of them.
+            if (got.masked) masked.value = [...masked.value, { name: path.slice(path.lastIndexOf("/") + 1), says: "masked" }];
         } catch {
             // One sentence for every failure (FILE_MANAGE.md, "The person-facing strings"), and only in the panel that asked.
             if (at === epoch.current) setNotes([{ sentence: READ_SENTENCE.unavailable }]);
@@ -488,8 +538,10 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
         if (at === epoch.current) setNotes(notesFor(refused, d.rows.length > 1));
     };
 
+    const masked = maskedOf(store, sessionKey);
     const acts: FileActs = {
         manage, read, renaming, renameBusy, renameRefusal, dropOn, notes,
+        masked: masked.value, dismissMasked: (note) => { masked.value = masked.value.filter((n) => n !== note); },
         dialogFor: moving?.rows[0]?.path ?? deleting?.rows[0]?.path ?? null,
         startRename, commitRename: (typed) => void commitRename(typed), cancelRename,
         move, remove: (keys) => void remove(keys), download: (key, asTree) => void download(key, asTree),

@@ -578,6 +578,10 @@ Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one
 folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
 is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
 
+A save in which registered values were replaced (`masked` on the download) leaves a note, `PanelNote`, in the panel of the
+file's session. Its state is outside the panel too, by store and session (`maskedSaves`), so a save that ends after the
+panel closed is still told; `ChatStore.onSessionGone` drops it with a deleted or archived session.
+
 ### Attaching files
 
 The `＋`, a drop on the box and a paste take TEXT FILES as well as images (`useImageAttach` with its `files` option,
