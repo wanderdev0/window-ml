@@ -1263,7 +1263,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-sheet-table thead th, .chat-sheet-table thead th:hover { cursor: default; color: var(--fg-dim); }
 .chat-sheet-table tbody th { font-weight: normal; }
 .chat-sheet-table th, .chat-sheet-table td { vertical-align: top; }
-/* A cell keeps its own line breaks and direction; a long one wraps, and a very tall one scrolls in place. */
+/* A cell keeps its own line breaks and direction; a long one wraps, and a very tall one scrolls in place, its bar always drawn (the themed scrollbar rules, `.tp-list`). */
 .chat-sheet-cell { max-width: min(28em, 60vw); max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: isolate; }
 .chat-sheet-nocalc { color: var(--fg-faint); font-style: italic; white-space: nowrap; }
 @media (max-width: 520px) { .chat-overlay-body:has(.chat-sheet) { max-width: calc(100vw - 16px); margin: 8px 8px 12px; padding: 6px; } }
@@ -2206,10 +2206,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A picker's list draws its bar from the `::-webkit-scrollbar` rules only, 6px to fit the popup's padding (`.tp-list`):
    Chrome ignores those rules once `scrollbar-width` or `scrollbar-color` is set, so those two are for Firefox alone. */
 .tp-list::-webkit-scrollbar { width: 6px; }
-@supports not selector(::-webkit-scrollbar) { .tp-list { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
-.rt-models::-webkit-scrollbar-track, .tp-list::-webkit-scrollbar-track { background: transparent; }
-.rt-models::-webkit-scrollbar-thumb, .tp-list::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
-.tp-list::-webkit-scrollbar-thumb { border-width: 1px; }
+.chat-sheet-cell::-webkit-scrollbar { width: 6px; height: 6px; }
+@supports not selector(::-webkit-scrollbar) { .tp-list, .chat-sheet-cell { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
+.rt-models::-webkit-scrollbar-track, .tp-list::-webkit-scrollbar-track, .chat-sheet-cell::-webkit-scrollbar-track { background: transparent; }
+.rt-models::-webkit-scrollbar-thumb, .tp-list::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+.tp-list::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb { border-width: 1px; }
+/* darker than a list's: the grid's striped rows are the grey of those */
+.chat-sheet-cell::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb:hover { background-color: var(--fg-faint); }
 .rt-models::-webkit-scrollbar-thumb:hover, .tp-list::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
 /* THE LONG LIST ARRIVES AND SCROLLS SOFTLY. A hundred models in a 360px box has to scroll, so what can be made gentler
    is how it announces that: the box fades in when the answer lands (it used to pop from one line of "Asking…" to a

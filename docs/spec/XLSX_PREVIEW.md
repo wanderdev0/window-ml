@@ -169,6 +169,8 @@ does not change.
   scheme, `//`, a backslash, a `.`, `..` or empty segment, or `TargetMode="External"` gives the binary answer. Nothing
   is ever fetched.
 - A part that is not UTF-8, is not whole and well formed, nests past 256 elements or holds a tag past 64 KiB is refused.
+  Attributes are checked only on an element whose attributes are read: `<f a=b c>` is accepted, and nothing of it is
+  used.
 - An element the reader does not know among the rows, a row's cells, a cell's parts or a shared string refuses the
   workbook: leaving it out could leave out values without saying so. `extLst`, which holds no value, is passed over.
   This one refusal has its own fixed sentence, "this sheet holds something the preview does not read", as
@@ -197,7 +199,8 @@ A figure a person reads is true or absent.
   format with a `y` or `d` outside quotes, brackets and escapes. The workbook's 1904 flag is honoured. A count below
   61 in the 1900 system (where Excel has a day that did not exist), a negative one, one past the year 9999, and every
   time-only or elapsed format are drawn as the stored number. Only a format's first section is read, and a format that
-  picks its section by a condition (`[>100]`) is not a date.
+  picks its section by a condition (`[>100]`) is not a date. A stored number longer than a cell shows is not one either:
+  it is cut like any other text.
 - **A date's tip is the number as stored.** The date is our reading of a style, so the number behind it can be seen.
   The tip is plain text (`cursorTipPlain`). When the mask changes the stored number, the cell shows that masked number
   and no date: the date would give the value back. When it changes the date's text, the cell shows the masked text and

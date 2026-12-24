@@ -35,7 +35,10 @@ export function maskedSheet(raw: RawSheet, forms: readonly FakedForm[]): SheetPr
                 return shown;
             }
             const date = after[at++]!, stored = after[at++]!;
-            return stored !== c.stored ? stored : date !== c.date ? date : { date, stored };
+            if (stored === c.stored && date === c.date) return { date, stored };
+            const text = stored !== c.stored ? stored : date, shown = cutTo(text, XLSX_BOUNDS.cell);
+            if (shown !== text) rowCut = true;
+            return shown;
         });
         for (const c of cells) size += c === null ? 0 : typeof c === "string" ? utf8.encode(c).length : "date" in c ? c.date.length + c.stored.length : 0;
         if (size > FILE_PREVIEW_MAX) { cut.add("rows"); break; }

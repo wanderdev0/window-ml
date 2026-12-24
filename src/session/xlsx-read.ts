@@ -156,7 +156,7 @@ interface Sheet { rows: Row[]; moreRows: boolean; moreColumns: boolean }
 /** The kinds of cell the format has. */
 const TYPES = new Set(["n", "s", "str", "inlineStr", "b", "e", "d"]);
 /** What may stand in each element among the rows. `extLst` holds no value of a cell. */
-const KNOWN: Record<string, readonly string[]> = { sheetData: ["row", "extLst"], row: ["c", "extLst"], c: ["f", "v", "is", "extLst"], is: ["t", "r", "rPh", "phoneticPr"], r: ["t", "rPr"] };
+const KNOWN: ReadonlyMap<string, readonly string[]> = new Map([["sheetData", ["row", "extLst"]], ["row", ["c", "extLst"]], ["c", ["f", "v", "is", "extLst"]], ["is", ["t", "r", "rPh", "phoneticPr"]], ["r", ["t", "rPr"]]]);   // a Map: a file may name an element `toString`
 
 /** A cell reference's column from 1 and row, or a refusal. */
 function refOf(ref: string): [number, number] {
@@ -211,7 +211,7 @@ async function sheetOf(b: Uint8Array, e: ZipEntry, keep: number): Promise<Sheet>
             if (path[1] !== "sheetData") return;
             if (d === 2) { if (data++) throw new Refused(); return; }
             if (path.includes("extLst")) return;
-            const known = KNOWN[path[d - 2]!];
+            const known = KNOWN.get(path[d - 2]!);
             if (known ? !known.includes(name) : path[d - 2] === "v" || path[d - 2] === "t") throw new Unread();
             if (d === 3 && name === "row") openRow(attrs);
             else if (d === 4 && name === "c") openCell(attrs);
@@ -251,7 +251,7 @@ async function stringsOf(b: Uint8Array, e: ZipEntry, wanted: ReadonlySet<number>
             if (path[1] !== "si") return;
             if (d === 2) { n++; text = wanted.has(n) ? new Kept(keep) : null; return; }
             if (path.includes("rPh") || path.includes("rPr") || path.includes("extLst")) return;
-            if (d === 3 ? !KNOWN.is!.includes(name) && name !== "extLst" : !KNOWN[path[d - 2]!]?.includes(name)) throw new Unread();
+            if (d === 3 ? !KNOWN.get("is")!.includes(name) && name !== "extLst" : !KNOWN.get(path[d - 2]!)?.includes(name)) throw new Unread();
         },
         text(path, s) {
             const d = path.length;
@@ -286,15 +286,18 @@ export async function readWorkbook(b: Uint8Array, sheet: number | undefined, ove
 
         const shows = XLSX_BOUNDS.cell + over;
         // an escape writes one character as seven, so this much holds every character kept after it is read
-        const grid = await sheetOf(b, entryOf(entries, followed(rels.get(picked.rel))), 7 * (shows + 1));
+        const keep = 7 * (shows + 1);
+        /** A value that is no text, without the white space round it; refused when that space is so long that what follows was not all kept. */
+        const plain = (v: string): string => { const t = v.trim(); if (v.length >= keep && t.length <= XLSX_BOUNDS.cell) throw new Refused(); return t; };
+        const grid = await sheetOf(b, entryOf(entries, followed(rels.get(picked.rel))), keep);
         const cells = grid.rows.flatMap((r) => r.cells.filter((c): c is Cell => c !== undefined));
         const wanted = new Set<number>();
         for (const c of cells) if (c.type === "s" && !(c.formula && !c.value) && !(c.value === null && c.inline !== null)) {
-            const i = whole(c.value?.trim());
+            const i = whole(plain(c.value ?? ""));
             if (i === null) throw new Refused();
             wanted.add(i);
         }
-        const strings = wanted.size ? await stringsOf(b, entryOf(entries, followed(only(rels, "sharedStrings"))), wanted, 7 * (shows + 1)) : new Map<number, string>();
+        const strings = wanted.size ? await stringsOf(b, entryOf(entries, followed(only(rels, "sharedStrings"))), wanted, keep) : new Map<number, string>();
         const styles = only(rels, "styles");
         const dates = styles && cells.some((c) => c.type === "n" && c.value) ? await datesOf(b, entryOf(entries, followed(styles))) : [];
 
@@ -308,12 +311,13 @@ export async function readWorkbook(b: Uint8Array, sheet: number | undefined, ove
                 case "s": return clip(xstring(strings.get(Number(v.trim()))!));
                 case "inlineStr": return clip(xstring(c.inline ?? v));
                 case "str": return clip(xstring(v));
-                case "b": return { text: v.trim() === "1" || v.trim() === "true" ? "TRUE" : v.trim() === "0" || v.trim() === "false" ? "FALSE" : v.trim() };
+                case "b": { const t = plain(v); return clip(t === "1" || t === "true" ? "TRUE" : t === "0" || t === "false" ? "FALSE" : t); }
                 case "n": {
-                    const stored = v.trim(), date = dates[c.style] ? dateOf(stored, book.from1904) : null;
+                    // a number longer than a cell shows is no date: it is cut like any other text
+                    const stored = plain(v), date = dates[c.style] && stored.length <= XLSX_BOUNDS.cell ? dateOf(stored, book.from1904) : null;
                     return date === null ? clip(stored) : { date, stored };
                 }
-                default: return clip(v.trim());
+                default: return clip(plain(v));
             }
         };
         // What is sent stops once the shown text alone is over the answer's bound: the document cuts to that bound itself.

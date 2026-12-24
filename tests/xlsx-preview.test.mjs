@@ -110,6 +110,15 @@ test("a value the ranged reader replaced inside an uncompressed part gives the b
     assert.ok((await serve({ "a.xlsx": b }, { forms: [] }).get("a.xlsx")).ok.table, "with nothing registered it reads");
 });
 
+test("a first row of dates with very long numbers is drawn cut, never answered as no rows", async () => {
+    const long = `46380.${"0".repeat(5000)}`, ref = (i) => (i < 26 ? "" : "A") + String.fromCharCode(65 + (i % 26));
+    const row = (n) => `<row r="${n}">${Array.from({ length: 50 }, (_, i) => c(`${ref(i)}${n}`, long, 's="1"')).join("")}</row>`;
+    const { table } = (await one(row(1) + row(2))).ok;
+    assert.ok(table.rows.length >= 1);
+    assert.deepEqual(table.rows[0].cells, Array(50).fill(long.slice(0, 1000)));
+    assert.ok(table.cut.includes("cells"));
+});
+
 // --- the answer's size ---
 
 test("the answer holds whole rows up to its bound, says rows were cut, and never cuts through a character", async () => {
