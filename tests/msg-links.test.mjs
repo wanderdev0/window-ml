@@ -384,7 +384,7 @@ test("outside the body: a search snippet and a session row's title draw it as wr
         assert.equal(root.querySelector("button, [role=button], a"), null);
         assert.equal(root.textContent, "before [x](msg:-1) after");
         render(h(SessionRow, { s: { hash: "r1", title: "[x](msg:-1)", turns: [], lastTs: T0, createdTs: T0, status: "ok", config: {}, tag: "session" }, profile: null }), root);
-        assert.equal(root.querySelector(".row-title button, .row-title a"), null);
+        assert.equal(root.querySelector(".row-title button, .row-title [role=button], .row-title a"), null);
         assert.match(root.querySelector(".row-title").textContent, /\[x\]\(msg:-1\)/);
     } finally { render(null, root); root.remove(); }
 });

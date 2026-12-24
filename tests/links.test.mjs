@@ -317,7 +317,7 @@ test("agent_api_docs' programs section points at an address the renderer accepts
 
 // --- the keys of a link: a span with the button role gets none from the browser ---
 
-test("Enter acts once as it goes down, Space once as it comes up without scrolling, and nothing else acts", async () => {
+test("each form carries only its own attributes; Enter acts once as it goes down, Space once as it comes up, and nothing else acts", async () => {
     const { JSDOM } = await import("jsdom");
     const { linkKeys } = await import("../src/sidebar/links.ts");
     const { window } = new JSDOM("<body></body>");
@@ -333,6 +333,9 @@ test("Enter acts once as it goes down, Space once as it comes up without scrolli
     const key = (el, type, k, more = {}) => { const e = new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...more }); el.dispatchEvent(e); return e.defaultPrevented; };
     const links = [...view.querySelectorAll("span.md-link")];
     assert.equal(links.length, 3);
+    // the whole list for each form: no href, no target and nothing else a browser navigates by (LINKS.md, rule 4)
+    assert.deepEqual(links.map((el) => el.getAttributeNames().sort()), [["class", "data-addr", "data-tip", "role", "tabindex"],
+        ["class", "data-msg", "role", "tabindex"], ["class", "data-file", "data-tip", "role", "tabindex"]]);
     for (const el of links) {
         assert.equal(el.getAttribute("role"), "button");
         assert.equal(el.tabIndex, 0);

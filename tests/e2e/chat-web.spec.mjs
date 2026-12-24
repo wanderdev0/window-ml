@@ -6941,14 +6941,34 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
     const filler = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
     const reply = await emitFileReply(page, `Saved [the output](/files/agent/out.json).\n\n${filler}`);
     const link = reply.locator("span.md-file"), opened = page.getByRole("dialog", { name: "File out.json" });
+    // A new reply holds the transcript at its end, where no key can scroll it further: wheel up to let go of the end first.
+    const body = page.locator(".chat-transcript"), room = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await body.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await link.scrollIntoViewIfNeeded();
+    /** Where the link is once it has not moved for 15 frames running. A scroll a key starts is under way by the next frame. */
+    const settled = () => link.evaluate((el) => new Promise((done) => {
+        let last = NaN, still = 0;
+        const look = () => {
+            const y = el.getBoundingClientRect().top;
+            still = y === last ? still + 1 : 0;
+            last = y;
+            if (still >= 15) done(y); else requestAnimationFrame(look);
+        };
+        look();
+    }));
+    // control: with the focus on plain text of the same reply, Space does scroll, and `settled` sees it
+    let was = await settled();
+    await reply.locator("p").first().evaluate((el) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+    await page.keyboard.press("Space");
+    await expect.poll(async () => Math.abs((await settled()) - was), { message: "Space scrolls the page from plain text" }).toBeGreaterThan(100);
     await link.scrollIntoViewIfNeeded();
     await link.focus();
-    await page.waitForTimeout(400);   // a new reply's arrival may still be scrolling
-    const top = async () => (await link.boundingBox()).y;
-    const was = await top();
+    was = await settled();
+    expect(await room(), "there is room below for Space to scroll into").toBeGreaterThan(100);
     await page.keyboard.down("Space");
-    await page.waitForTimeout(400);   // a scroll the key starts is animated
-    expect(Math.abs((await top()) - was)).toBeLessThan(2);
+    expect(await settled()).toBe(was);
     await expect(opened).toHaveCount(0);
     await page.keyboard.up("Space");
     await expect(opened).toBeVisible();

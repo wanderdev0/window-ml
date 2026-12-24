@@ -16,6 +16,9 @@ const { parseFileLink } = await import("../src/sidebar/transcript/file-links.ts"
 const { installTooltipLayer } = await import("../src/sidebar/tooltip-layer.ts");
 const { AnswerBody } = await import("../src/sidebar/transcript/answer-render.tsx");
 const { StreamingMd } = await import("../src/sidebar/transcript/streaming-md.tsx");
+const { ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx");
+const { Prose } = await import("../src/sidebar/transcript/prose.tsx");
+const { installServices, services } = await import("../src/sidebar/services.ts");
 const { fileGoTo, fileGoToHere } = await import("../src/sidebar/transcript/file-goto.ts");
 
 const { document } = dom.window;
@@ -88,7 +91,10 @@ test("a citation written in a label is the label's text", () => {
 
 // --- the views that draw a reply with something else in it ---
 
-/** Draw a reply's view on a surface that has a files panel, and check its one file link and what a click on it asks for. */
+/** Press a key on an element and let it go. */
+const press = (el, key) => { for (const type of ["keydown", "keyup"]) el.dispatchEvent(new dom.window.KeyboardEvent(type, { key, bubbles: true, cancelable: true })); };
+
+/** Draw a reply's view on a surface that has a files panel, and check its one file link and what a click and each key on it ask for. */
 async function linkIn(vnode, also) {
     const root = document.createElement("div");
     document.body.appendChild(root);
@@ -105,6 +111,11 @@ async function linkIn(vnode, also) {
         btns[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
         assert.equal(fileGoTo.value?.hash, "f1");
         assert.equal(fileGoTo.value?.path, "agent/report.csv");
+        for (const [k, type] of [["Enter", "keydown"], [" ", "keyup"]]) {   // the view hands its links their keys, too
+            fileGoTo.value = null;
+            press(btns[0], k);
+            assert.equal(fileGoTo.value?.path, "agent/report.csv", `${JSON.stringify(k)}, as its ${type} arrives`);
+        }
     } finally { render(null, root); root.remove(); fileGoToHere.value = false; fileGoTo.value = null; }
 }
 const MSG = { key: "r:f1", index: 0 };
@@ -123,4 +134,30 @@ test("an answer that also carries an @tool: citation draws its file link, in the
 test("a reply still streaming draws a finished file link, and an unfinished one after it is no link yet", async () => {
     for (const content of [`See ${LINK} and`, `See ${LINK} and [another](/files/agent/oth`, `See ${LINK} for ![the count](@tool:abcdef5) and`])
         await linkIn(h(StreamingMd, { content, live: true, msg: MSG }), (root) => assert.ok(root.querySelector(".md-live"), "still live"));
+});
+
+test("a settled reply and an answer with no citation act on a click and on the keys alike", async () => {
+    const run = { hash: "f1", kind: "agent", status: "ok", turns: [], config: {}, createdTs: 1, lastTs: 2, answers: [], steps: [] };
+    await linkIn(h(ReplyBubble, { content: `See ${LINK}.`, status: "ok", model: "m", profile: null, ts: 1, msg: MSG }), (root) => assert.equal(root.querySelector(".md-live"), null));
+    await linkIn(h(AnswerBody, { text: `See ${LINK}.`, run, msg: MSG }), (root) => assert.equal(root.querySelector(".answer-rendered"), null));
+});
+
+test("prose beside a run's steps opens its settings link on a click and on the keys, with a step's link in it and without", async () => {
+    const before = services(), opened = [], root = document.createElement("div");
+    document.body.appendChild(root);
+    installServices({ ...before, openAddress: (r) => opened.push(r) });
+    const steps = [{ seq: 1, step: 1, tool: "exec", token: "abcdef5", result: "42" }];
+    try {
+        for (const md of ["Open [Backup](window-ml:settings/extension/backup).", "From [the count](@tool:abcdef5), open [Backup](window-ml:settings/extension/backup)."]) {
+            render(h(Prose, { md, steps, hash: "f1" }), root);
+            const link = root.querySelector("span.md-addr");
+            assert.ok(link, root.innerHTML);
+            opened.length = 0;
+            link.click(); press(link, "Enter"); press(link, " ");
+            assert.equal(opened.length, 3, md);
+            assert.deepEqual(opened[1], opened[0]);
+            assert.deepEqual(opened[2], opened[0]);
+            render(null, root);
+        }
+    } finally { installServices(before); render(null, root); root.remove(); }
 });
