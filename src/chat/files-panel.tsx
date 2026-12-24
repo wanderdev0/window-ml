@@ -422,11 +422,12 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
     /** What every one of these rows offers; the selection bar, the menu of several and F2 and Delete all ask here. */
     const actsFor = (keys: readonly string[]): SelectionActs => {
         if (!acts || !keys.length) return {};
-        const offers = keys.map((k) => offerAt(dirs, k, acts.manage, mount));
+        const offers = keys.map((k) => offerAt(dirs, k, acts, mount, mode === "tree"));
         return {
             ...(keys.length === 1 && offers[0]!.rename ? { rename: () => acts.startRename(keys[0]!) } : {}),
             ...(offers.every((o) => o.move) ? { move: () => acts.move(keys) } : {}),
             ...(offers.every((o) => o.remove) ? { remove: () => acts.remove(keys) } : {}),
+            ...(keys.length === 1 && offers[0]!.download ? { download: () => acts.download(keys[0]!, mode === "tree") } : {}),
         };
     };
     const sel = useFilesSelection(body, scope, mode === "grid", initial, actsFor);
@@ -436,7 +437,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
     const takesDrop = (path: string): boolean => !!acts?.manage && !mount && isTargetFolder(path);
     const extras: RowExtras = (key, entry) => {
         if (!acts) return {};
-        const offer = offerAt(dirs, key, acts.manage, mount);
+        const offer = offerAt(dirs, key, acts, mount);
         const row = acts.renaming === key ? findRow(dirs, key) : null;
         return {
             ...(row && offer.rename ? { field: <FileRenameField name={rowLabel(row.entry)} kind={row.entry.kind} busy={acts.renameBusy} refusal={acts.renameRefusal} onCommit={acts.commitRename} onCancel={acts.cancelRename} /> } : {}),
@@ -489,7 +490,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
         </div></PanelHead>
         <PathBar cwd={cwd} cwdText={labelPath(dirs, cwd)} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
             takesDrop={takesDrop} dropOn={acts?.dropOn}
-            trailing={sel.selected.size ? <SelectionBar n={sel.selected.size} onClear={sel.clear} onMove={bar.move} onDelete={bar.remove} /> : null} />
+            trailing={sel.selected.size ? <SelectionBar n={sel.selected.size} onClear={sel.clear} onMove={bar.move} onDelete={bar.remove} onDownload={bar.download} /> : null} />
         {acts?.notes.map((n, i) => <div key={i} class="fp-path-err fp-act-note" role="alert">
             {n.name != null ? <><bdi><VisibleText text={n.name} line /></bdi>: </> : null}<VisibleText text={n.sentence} line />
         </div>)}
@@ -624,9 +625,10 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     const { acts, dialogs } = useFileActions({ store, sessionKey, tree, mount: loc.mount });
     const menuFor: RowMenuFor = (e, stored, detail, key) => {
         const action = fileAction(e, stored, detail);
-        const offer = offerAt(tree.dirs.value, key, acts.manage, loc.mount);
-        return action || offer.remove ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action}
-            onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined} /> : null;
+        const offer = offerAt(tree.dirs.value, key, acts, loc.mount, mode === "tree");
+        return action || offer.remove || offer.download ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action}
+            onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined}
+            onDownload={offer.download ? () => acts.download(key, mode === "tree") : undefined} /> : null;
     };
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
     const go = async (path: string, live?: () => boolean, typed = false): Promise<string | null> => {

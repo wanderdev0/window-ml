@@ -1,6 +1,6 @@
 // files-actions.test.mjs — the files panel's Rename, Move and Delete (src/chat/files-actions.tsx, docs/spec/FILE_MANAGE.md):
 // what a row offers, which command each gesture sends and which send none, over the client store and the fake host.
-import { test, before, afterEach } from "node:test";
+import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
@@ -798,4 +798,190 @@ test("a hostile name is marked in the panel's note", async () => {
     await drag(row("agent/to"), "drop", t);
     await until(() => notes().length);
     drawnSafely($(".fp-act-note"));
+});
+
+// --- download: what offers it ---
+
+test("download's offer table: a file, not hidden, listed with detail, its own name, on a runtime that reads files", () => {
+    const base = { mount: undefined, detail: true, manageFiles: true, readFiles: true, kind: "file", path: "agent/a", shared: false, hidden: false };
+    const yes = (over) => assert.equal(A.rowActions({ ...base, ...over }).download, true, JSON.stringify(over));
+    const no = (over) => assert.ok(!A.rowActions({ ...base, ...over }).download, JSON.stringify(over));
+    for (const over of [{}, { path: "attached/3fa91c2/in.txt" }, { path: "top.txt" }, { manageFiles: false }]) yes(over);
+    for (const over of [{ kind: "dir" }, { hidden: true }, { shared: true }, { mount: "disk" }, { detail: false }, { readFiles: false }]) no(over);
+    assert.deepEqual(A.rowActions({ ...base, manageFiles: false }), { rename: false, move: false, remove: false, download: true }, "readFiles without manageFiles");
+    assert.deepEqual(A.rowActions({ ...base, readFiles: false }), { rename: true, move: true, remove: true }, "manageFiles without readFiles");
+});
+
+const reads = () => runtime({ readFiles: true });
+const sentReads = () => host.commands.filter((c) => c.type === "files.read");
+/** A menu's labels, or null where the row has no ⋮; the menu is closed again. */
+const labelsOf = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? null; if (m) await key(document.body, "Escape"); return out; };
+
+test("the row menu has Download on a shown file, a masked one included, and on no folder or hidden file", async () => {
+    await panel({ rt: reads() });
+    assert.deepEqual(await labelsOf("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Download", "Delete…"]);
+    assert.ok((await labelsOf("agent/fake-key.txt")).includes("Download"), "masked");
+    for (const p of ["agent/secret.txt", "agent/plots", "agent/twin\u00001\u00001795100000000\u00000"]) assert.ok(!(await labelsOf(p)).includes("Download"), p);
+});
+
+test("under attached/ a file offers Hide and Download, and a row with only Download still has its menu", async () => {
+    await setup({ rt: reads(), tree: [dir("attached", [dir("3fa91c2", [file("in.txt")]), dir("9b20e11", [file("a[1].txt")])])] });
+    host.filesOnly = true;
+    root = await mount();
+    await openFolder("attached");
+    // A one-file handle folder is drawn as its file, under the folder's key.
+    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model", "Download"]);
+    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download"], "no rule can hold this name, so Download is alone");
+});
+
+test("readFiles and manageFiles are asked apart", async () => {
+    await panel({ rt: runtime({ readFiles: true, manageFiles: false }) });
+    assert.deepEqual(await labelsOf("agent/a.txt"), ["Hide from the model", "Download"]);
+    unmountAll();
+    await panel({ rt: runtime({ readFiles: false }) });
+    assert.deepEqual(await labelsOf("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Delete…"]);
+    await select("agent/a.txt");
+    assert.equal($(".fp-seldownload"), null);
+});
+
+test("a hub client's listing and a mount offer no Download", async () => {
+    await setup({ rt: reads() });
+    host.filesDetail = false;
+    root = await mount();
+    await openFolder("agent");
+    assert.equal(await menuOf("agent/a.txt"), null);
+});
+
+test("the bar has Download for exactly one row, and neither the bar nor the menu has it for two", async () => {
+    await panel({ rt: reads() });
+    await select("agent/a.txt");
+    const bar = $$(".fp-selbtn").map((b) => b.getAttribute("aria-label"));
+    assert.deepEqual(bar, ["Move to…", "Download", "Delete…", "Clear selection"]);
+    await select("agent/a.txt", "agent/b.txt");
+    assert.equal($(".fp-seldownload"), null);
+    await fire(row("agent/b.txt"), "contextmenu");
+    assert.ok(!$$(".fp-menu .chat-menu-item").some((b) => b.textContent === "Download"));
+});
+
+// --- download: reading and saving ---
+
+/** What the panel saved, through the platform's `saveFile`. */
+let saved = [];
+let services, installServices, baseServices, READ_SENTENCE;
+before(async () => {
+    ({ services, installServices } = await import("../src/sidebar/services.ts"));
+    ({ READ_SENTENCE } = await import("../src/session/files-read.ts"));
+    baseServices = services();
+});
+beforeEach(() => { saved = []; installServices({ ...baseServices, saveFile: (name, data) => saved.push({ name, data }) }); });
+afterEach(() => installServices(baseServices));
+
+const bytesOfSaved = async (i = 0) => Buffer.from(await saved[i].data.arrayBuffer());
+const BIG = Uint8Array.from({ length: 512 * 1024 + 4321 }, (_, i) => (i * 31 + (i >> 11)) & 255);
+const DOWNLOADS = () => [dir("agent", [file("big.bin", { content: BIG }), file("fail.txt"), file("other.txt")])];
+/** Hold every `files.read` short of the host until `release`. */
+function holdReads() {
+    const held = { out: [] };
+    const gate = new Promise((r) => { held.release = r; });
+    const real = store.send.bind(store);
+    store.send = async (c, o) => {
+        if (c.type !== "files.read") return real(c, o);
+        held.out.push(c);
+        await gate;
+        return real(c, o);
+    };
+    return held;
+}
+const refuseReads = (message) => { host.handlers["files.read"] = () => ({ ok: false, error: { code: "conflict", message } }); };
+
+test("one click saves the file's bytes under its name, a file past one range included", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    await item("agent/big.bin", "Download");
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => [c.path, c.offset]), [["agent/big.bin", 0], ["agent/big.bin", 512 * 1024]]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].name, "big.bin");
+    assert.ok((await bytesOfSaved()).equals(Buffer.from(BIG)), "every byte, in order");
+    assert.deepEqual(notes(), []);
+});
+
+test("the bar's Download reads the selected file, and a handle row reads the file it draws", async () => {
+    await setup({ rt: reads(), tree: [dir("attached", [dir("3fa91c2", [file("in.txt")])])] });
+    root = await mount();
+    await openFolder("attached");
+    await select("attached/3fa91c2");
+    await click($(".fp-seldownload"));
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => c.path), ["attached/3fa91c2/in.txt"]);
+    assert.equal(saved[0].name, "in.txt");
+});
+
+test("every failure says the one sentence, never the runtime's own, and saves nothing", async () => {
+    for (const fail of [
+        () => refuseReads(READ_SENTENCE.changed),
+        () => refuseReads(READ_SENTENCE.hidden),
+        () => { store.downloadFile = async () => { throw new Error("the port closed"); }; },
+    ]) {
+        unmountAll();
+        await panel({ rt: reads(), tree: DOWNLOADS() });
+        fail();
+        await item("agent/fail.txt", "Download");
+        await until(() => notes().length);
+        assert.deepEqual(notes(), [READ_SENTENCE.unavailable]);
+        assert.ok(!document.body.textContent.includes(READ_SENTENCE.changed));
+        assert.ok(!document.body.textContent.includes("port closed"));
+        assert.equal(saved.length, 0);
+    }
+});
+
+test("a second pick of a file being read sends nothing, after a reopened panel too; another file reads meanwhile", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    const held = holdReads();
+    await item("agent/fail.txt", "Download");
+    await item("agent/fail.txt", "Download");
+    unmountAll();
+    root = await mount();
+    await openFolder("agent");
+    await item("agent/fail.txt", "Download");
+    await item("agent/other.txt", "Download");
+    assert.deepEqual(held.out.map((c) => c.path), ["agent/fail.txt", "agent/other.txt"]);
+    held.release();
+    await until(() => saved.length === 2);
+    await frame(); await flush();
+    assert.deepEqual(saved.map((s) => s.name).sort(), ["fail.txt", "other.txt"]);
+    // Read through, the file may be asked for again.
+    await item("agent/fail.txt", "Download");
+    await until(() => saved.length === 3);
+});
+
+test("a file being read is still saved after the panel moves to another session or closes", async () => {
+    for (const leave of [async () => { render(h(FilesPanel, { store, sessionKey: OTHER, narrow: false }), root); await frame(); }, async () => unmountAll()]) {
+        unmountAll();
+        saved = [];
+        await panel({ rt: reads(), tree: DOWNLOADS() });
+        const held = holdReads();
+        await item("agent/big.bin", "Download");
+        await leave();
+        held.release();
+        await until(() => saved.length);
+        assert.equal(saved[0].name, "big.bin");
+        assert.ok((await bytesOfSaved()).equals(Buffer.from(BIG)));
+    }
+});
+
+test("a read that fails after the panel moved to another session says nothing there", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    refuseReads(READ_SENTENCE.changed);
+    const held = holdReads();
+    let answered = false;
+    const download = store.downloadFile.bind(store);
+    store.downloadFile = async (...a) => { const r = await download(...a); answered = true; return r; };
+    await item("agent/fail.txt", "Download");
+    render(h(FilesPanel, { store, sessionKey: OTHER, narrow: false }), root);
+    await frame();
+    held.release();
+    await until(() => answered);
+    await frame(); await flush();
+    assert.deepEqual(notes(), []);
+    assert.equal(saved.length, 0);
 });

@@ -17,6 +17,9 @@ import type { SentFile } from "../contract/contract-run";
 import { holds } from "./grants";
 import { fakePng } from "./fake-png";
 import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { READ_SENTENCE, isReadRange } from "../session/files-read";
+import { isFilePath } from "../session/mount-path";
+import { bytesToB64 } from "../contract/bytes-b64";
 import { holdsRefusedChar } from "../session/new-name";
 
 interface Logged { cursor: number; event: MlDebugEvent }
@@ -85,6 +88,8 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     thumb?: "refuse" | "error";
     /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. Absent: the empty text. */
     preview?: { text?: string; size?: number; read?: number; stopped?: boolean } | { refuse: string };
+    /** the bytes `files.read` answers for this file (its size is then theirs); absent: `size` bytes made from the name */
+    content?: Uint8Array;
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -462,7 +467,7 @@ export class FakeHost implements SessionHost {
             // A node hidden with no session rule stands for a default (`.env`): only a `show` releases it.
             const why = !hidden ? {} : rule ? { hiddenBy: rule.id, unhide: rule.source === `/files/${stored}` ? "remove" as const : "show" as const } : { hiddenBy: "default:dotenv", unhide: "show" as const };
             return {
-                name: f.name, kind: f.children ? "dir" : "file", size: f.size ?? 0, mtimeMs: f.mtimeMs ?? DEMO_MTIME, hidden, readonly: !!f.readonly,
+                name: f.name, kind: f.children ? "dir" : "file", size: f.content?.length ?? f.size ?? 0, mtimeMs: f.mtimeMs ?? DEMO_MTIME, hidden, readonly: !!f.readonly,
                 ...(detail && f.realName ? { realName: f.realName } : {}), ...(detail ? why : {}),
             };
         };
@@ -477,6 +482,31 @@ export class FakeHost implements SessionHost {
             entries, ...(at + n < level!.length ? { next: String(at + n) } : {}), ...(detail ? { detail: true as const } : {}),
             ...(c.path === "" ? { count: { attached: files(shelf("attached")), ...(this.filesCountsAgent ? { agent: files(shelf("agent")) } : {}) } } : {}),
         } };
+    }
+
+    /** `files.read`: one range of a scripted file, with the runtime's refusals. The version names the path, time and size. */
+    private readFile(key: SessionKey | undefined, c: Extract<Command, { type: "files.read" }>): CommandResult<"files.read"> {
+        const bad = (code: "invalid" | "not-found" | "forbidden" | "conflict", message: string) => ({ ok: false as const, error: { code, message } });
+        if (!isFilePath(c.path)) return bad("invalid", READ_SENTENCE.path);
+        if (!isReadRange(c.offset, c.length, c.version)) return bad("invalid", READ_SENTENCE.range);
+        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        let node: FakeFsNode | undefined;
+        const stored: string[] = [];
+        for (const part of c.path.split("/").filter(Boolean)) {
+            const hits: FakeFsNode[] = level?.filter((n) => n.name === part) ?? [];
+            if (hits.length > 1) return bad("invalid", READ_SENTENCE.shared);
+            node = hits[0];
+            if (!node) return bad("not-found", READ_SENTENCE.missing);
+            stored.push(node.realName ?? node.name);
+            const rule = this.ruleFor(key, stored.join("/"));
+            if (rule ? rule.effect === "hide" : node.hidden) return bad("forbidden", READ_SENTENCE.hidden);
+            level = node.children;
+        }
+        if (!node || node.children) return bad("invalid", READ_SENTENCE.notAFile);
+        const bytes = node.content ?? Uint8Array.from({ length: node.size ?? 0 }, (_, i) => node.name.charCodeAt(i % node.name.length) & 255);
+        const version = `${stored.join("/")}@${node.mtimeMs ?? DEMO_MTIME}:${bytes.length}`;
+        if (c.version !== undefined && c.version !== version) return bad("conflict", READ_SENTENCE.changed);
+        return { ok: true, data: { size: bytes.length, version, base64: bytesToB64(bytes.subarray(c.offset, c.offset + c.length)) } };
     }
 
     /** `files.delete` and `files.rename` on the scripted tree, under `agent/` only, with the runtime's refusals: all or
@@ -678,6 +708,9 @@ export class FakeHost implements SessionHost {
         switch (c.type) {
             case "files.list":
                 return this.listFiles(key, c);
+            case "files.read":
+                if (!caps.readFiles) return fail("unsupported", READ_SENTENCE.noRuntime);
+                return this.readFile(key, c);
             case "files.delete":
             case "files.rename":
                 if (!caps.manageFiles) return fail("unsupported", MANAGE_SENTENCE.noRuntime);

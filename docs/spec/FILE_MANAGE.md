@@ -6,8 +6,8 @@ for several rows at once when every one offers it) and the arrow, Enter and Esca
 `files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
 panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
 (`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
-(`src/chat/file-download.ts`), which nothing in the panel sends yet. Proposed: the rest, which includes the panel's
-Download, and Delete under `attached/`. This is
+(`src/chat/file-download.ts`), which the panel's Download sends, by the row menu and the selection bar. Proposed: the
+rest, which includes Delete under `attached/`. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -58,7 +58,7 @@ on a phone too.
 - **Cmd-click (Ctrl-click) adds or removes one row; Shift-click selects the range** from the last row clicked, in the
   order drawn. Selection is within one panel's listing; changing folder in the list or grid clears it.
 - **The selection bar.** While anything is selected, the path bar's row shows `<n> selected`, the actions that apply to
-  every selected row (Move to… and Delete…, built; Download, only while one row is selected, not built) and a clear
+  every selected row (Move to… and Delete…, built; Download, only while one row is selected, built) and a clear
   button. An action not offered on one selected row is not offered for the selection. Download of several rows is not in
   this slice: one save prompt per file is a prompt storm, and an archive of them is its own design. The bar never moves
   the rows below it.

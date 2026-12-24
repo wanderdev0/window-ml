@@ -1,6 +1,6 @@
-// files-actions.tsx — the files panel's RENAME, MOVE and DELETE: what a row offers, what each sends, and the drag of rows onto a folder (docs/spec/FILE_MANAGE.md).
+// files-actions.tsx — the files panel's RENAME, MOVE, DELETE and DOWNLOAD: what a row offers, what each sends, and the drag of rows onto a folder (docs/spec/FILE_MANAGE.md).
 //
-// The dialogs and the rename field are files-dialogs.tsx's; the commands are `files.delete` and `files.rename`. A command
+// The dialogs and the rename field are files-dialogs.tsx's; the commands are `files.delete`, `files.rename` and `files.read`. A command
 // starts only from a person's gesture in the panel: a menu item, a selection bar button, a key, a confirm, or a drop of
 // this panel's own rows. Nothing here reads a route, a link or a page's event, and nothing updates the list itself: the
 // runtime's `files-changed` re-lists it.
@@ -10,18 +10,21 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { READ_SENTENCE } from "../session/files-read";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
+import { services } from "../sidebar/services";
 import type { ChatStore } from "./chat-store";
+import { downloadName } from "./file-download";
 import { FILE_DIALOG_SAYS, FilesDeleteDialog, FilesMoveDialog, type DeleteRow } from "./files-dialogs";
 import type { DirState, FilesTree } from "./files-panel";
-import { join, rowLabel } from "./files-rows";
+import { join, rowLabel, rowOf } from "./files-rows";
 
 /** The open folders of the panel, by shown path. */
 type Dirs = ReadonlyMap<string, DirState>;
 
-/** Which of the three actions a row offers. */
-export interface Offer { rename: boolean; move: boolean; remove: boolean }
+/** Which actions a row offers. `download` is present only when offered. */
+export interface Offer { rename: boolean; move: boolean; remove: boolean; download?: boolean }
 
 /** A row that offers none of them. */
 export const NO_OFFER: Offer = { rename: false, move: false, remove: false };
@@ -30,13 +33,16 @@ export const NO_OFFER: Offer = { rename: false, move: false, remove: false };
 const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
 /**
- * What a row offers, decided in this one place. All three need the `/files/` shelf, a page listed with `detail`, a runtime
- * that manages files, a path under `agent/` and a name no sibling shares (the commands resolve shown names). Rename and
- * Move also need the row not hidden, since a hiding rule would not follow the new path.
+ * What a row offers, decided in this one place. All of them need the `/files/` shelf, a page listed with `detail` and a name
+ * no sibling shares (the commands resolve shown names). Rename, Move and Delete also need a runtime that manages files and a
+ * path under `agent/`, and Rename and Move a row that is not hidden, since a hiding rule would not follow the new path.
+ * Download needs a runtime that reads files and a FILE that is not hidden, anywhere on the shelf.
  */
-export function rowActions(r: { mount?: string; detail: boolean; manageFiles: boolean; path: string; shared: boolean; hidden: boolean }): Offer {
-    if (r.mount || !r.detail || !r.manageFiles || r.shared || !isAgentPath(r.path)) return NO_OFFER;
-    return { rename: !r.hidden, move: !r.hidden, remove: true };
+export function rowActions(r: { mount?: string; detail: boolean; manageFiles: boolean; readFiles?: boolean; kind?: FileListEntry["kind"]; path: string; shared: boolean; hidden: boolean }): Offer {
+    if (r.mount || !r.detail || r.shared) return NO_OFFER;
+    const download = r.readFiles && r.kind === "file" && !r.hidden ? { download: true } : {};
+    if (!r.manageFiles || !isAgentPath(r.path)) return { ...NO_OFFER, ...download };
+    return { rename: !r.hidden, move: !r.hidden, remove: true, ...download };
 }
 
 /** One row an action is about: its shown path (its selection key), its entry, and whether its page carried `detail`. */
@@ -51,10 +57,24 @@ export function findRow(dirs: Dirs, key: string): ActRow | null {
     return hits.length === 1 ? { path: key, entry: hits[0]!, detail: d!.detail === true } : null;
 }
 
-/** What the row with this key offers. */
-export function offerAt(dirs: Dirs, key: string, manageFiles: boolean, mount?: string): Offer {
+/**
+ * The row as it is DRAWN: a handle folder holding one file is drawn as that file (`rowOf`), so its row is about the file's
+ * path. Only the tree draws an open folder as a folder.
+ */
+export function drawnRow(dirs: Dirs, key: string, asTree: boolean): ActRow | null {
     const row = findRow(dirs, key);
-    return row ? rowActions({ mount, detail: row.detail, manageFiles, path: row.path, shared: false, hidden: row.entry.hidden }) : NO_OFFER;
+    if (!row) return null;
+    const drawn = rowOf(dirs.get(parentOf(key))!, row.entry, asTree && dirs.has(key), false);
+    return drawn.handle == null ? row : { path: join(key, drawn.entry.name), entry: drawn.entry, detail: row.detail };
+}
+
+/** What the row with this key offers. Rename, Move and Delete are about the row's own entry, Download about what it draws. */
+export function offerAt(dirs: Dirs, key: string, can: { manage: boolean; read: boolean }, mount?: string, asTree = false): Offer {
+    const offerOf = (row: ActRow) => rowActions({ mount, detail: row.detail, manageFiles: can.manage, readFiles: can.read, kind: row.entry.kind, path: row.path, shared: false, hidden: row.entry.hidden });
+    const row = findRow(dirs, key), drawn = drawnRow(dirs, key, asTree);
+    if (!row || !drawn) return NO_OFFER;
+    const { rename, move, remove } = offerOf(row);
+    return { rename, move, remove, ...(offerOf(drawn).download ? { download: true } : {}) };
 }
 
 /** The rows a command is sent for: a row inside another of them that is a folder is covered by that folder. */
@@ -213,10 +233,15 @@ export async function deleteRows(rows: readonly ActRow[], folderOf: (row: ActRow
 /** The notes for refusals: each names its row when several were acted on. */
 const notesFor = (refused: readonly Refused[], many: boolean): ActNote[] => refused.map((r) => ({ ...(many ? { name: rowLabel(r.row.entry) } : {}), sentence: r.sentence }));
 
-/** What the panel's body needs to offer and run the three actions. */
+/** The files being read for a Download, by session and shown path. Outside the panel: closing it does not end a read. */
+const reading = new WeakMap<ChatStore, Set<string>>();   // state: plumbing (a second pick of a file being read sends nothing)
+
+/** What the panel's body needs to offer and run the actions. */
 export interface FileActs {
     /** the runtime manages files and the shelf is shown: rows may offer actions and folders may take a drop */
     manage: boolean;
+    /** the runtime reads files out and the shelf is shown: a file may offer Download */
+    read: boolean;
     /** the key of the row whose name is a text field */
     renaming: string | null;
     renameBusy: boolean;
@@ -231,6 +256,8 @@ export interface FileActs {
     cancelRename(): void;
     move(keys: readonly string[]): void;
     remove(keys: readonly string[]): void;
+    /** read the file the row with this key draws, and save it on the person's device */
+    download(key: string, asTree: boolean): void;
     /** the selection changed: a count under way is for another one */
     selectionChanged(): void;
     /** the drag of rows; `start` returns false when these rows may not be moved */
@@ -243,14 +270,14 @@ export interface FileActs {
 /** Acts that draw and do nothing: the gallery's. */
 export function inertActs(over: Partial<FileActs> = {}): FileActs {
     const no = () => {};
-    return { manage: true, renaming: null, renameBusy: false, renameRefusal: null, dropOn: null, notes: [], dialogFor: null, startRename: no, commitRename: no, cancelRename: no, move: no, remove: no, selectionChanged: no, dragStart: () => false, dragOver: no, dragLeave: no, drop: no, ...over };
+    return { manage: true, read: true, renaming: null, renameBusy: false, renameRefusal: null, dropOn: null, notes: [], dialogFor: null, startRename: no, commitRename: no, cancelRename: no, move: no, remove: no, download: no, selectionChanged: no, dragStart: () => false, dragOver: no, dragLeave: no, drop: no, ...over };
 }
 
 /** The rows a drag under way carries, and the one data type that marks it as this panel's own. */
 interface Drag { rows: ActRow[]; type: string }
 
 /**
- * The panel's rename, move and delete: their state, and the dialogs to draw.
+ * The panel's rename, move, delete and download: their state, and the dialogs to draw.
  *
  * A dragged row is held HERE, set at dragstart and cleared at dragend. A drop never reads a path from the event: it acts
  * only when a drag of this panel is under way AND the event carries that drag's own one-off data type, so a link, text, a
@@ -284,11 +311,12 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
 
     const id = parseSessionKey(sessionKey);
     const manage = !mount && !!id && store.runtime(id.runtime)?.capabilities.manageFiles === true;
+    const read = !mount && !!id && store.runtime(id.runtime)?.capabilities.readFiles === true;
     const list: ListPage = (path, cursor) => store.listFiles(sessionKey, path, cursor);
     /** The rows of these keys, when every one offers the action. */
-    const rowsFor = (keys: readonly string[], action: keyof Offer): ActRow[] | null => {
+    const rowsFor = (keys: readonly string[], action: "rename" | "move" | "remove"): ActRow[] | null => {
         const dirs = tree.dirs.value;
-        if (!keys.length || !keys.every((k) => offerAt(dirs, k, manage, mount)[action])) return null;
+        if (!keys.length || !keys.every((k) => offerAt(dirs, k, { manage, read }, mount)[action])) return null;
         return keys.map((k) => findRow(dirs, k)!);
     };
     const answer = (r: { ok: boolean; error?: { message: string } }) => (r.ok ? { ok: true as const } : { ok: false as const, message: r.error!.message });
@@ -348,6 +376,26 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
         if (!counts) { setNotes([{ sentence: UNAVAILABLE_SAYS }]); return; }
         dialog.current = {};
         setDeleting({ rows, counts, refused: [] });
+    };
+
+    const download = async (key: string, asTree: boolean) => {
+        const dirs = tree.dirs.value;
+        if (!offerAt(dirs, key, { manage, read }, mount, asTree).download) return;
+        const { path } = drawnRow(dirs, key, asTree)!;
+        const busy = reading.get(store) ?? new Set<string>(), file = `${sessionKey}\n${path}`;
+        if (busy.has(file)) return;
+        reading.set(store, busy.add(file));
+        setNotes([]);
+        const at = epoch.current;
+        try {
+            // Saved even when the panel has moved on: the person asked for this file.
+            const got = await store.downloadFile(sessionKey, path);
+            if ("error" in got) throw new Error(got.error);
+            services().saveFile(downloadName(path), got.ok);
+        } catch {
+            // One sentence for every failure (FILE_MANAGE.md, "The person-facing strings"), and only in the panel that asked.
+            if (at === epoch.current) setNotes([{ sentence: READ_SENTENCE.unavailable }]);
+        } finally { busy.delete(file); }
     };
 
     const confirmDelete = async () => {
@@ -441,10 +489,10 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
     };
 
     const acts: FileActs = {
-        manage, renaming, renameBusy, renameRefusal, dropOn, notes,
+        manage, read, renaming, renameBusy, renameRefusal, dropOn, notes,
         dialogFor: moving?.rows[0]?.path ?? deleting?.rows[0]?.path ?? null,
         startRename, commitRename: (typed) => void commitRename(typed), cancelRename,
-        move, remove: (keys) => void remove(keys),
+        move, remove: (keys) => void remove(keys), download: (key, asTree) => void download(key, asTree),
         selectionChanged: () => { walk.current++; },
         dragStart, dragOver, dragLeave: () => setDropOn(null), drop: (t, e) => void drop(t, e),
     };
