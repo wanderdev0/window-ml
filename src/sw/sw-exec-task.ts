@@ -388,17 +388,19 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             const left = leaseMs - charged();
             if (left <= 0) void detach(); else timer = setTimeout(check, left);
         };
+        /** Whether the call was stopped: its task's cancel, or its turn's Stop, attached or detached (it is turn-bound). */
+        const stopped = (): boolean => cancelling || !!signal?.aborted;
         const ctl: ExecLeaseCtl = {
             tag,
             ...(o.onStream ? { stream: (text: string, ts?: number) => { tail.push(text); if (!detached) o.onStream?.(text, ts); } } : {}),
-            // Every end of its task cancels the lease first (`cancelOnce`), so this refuses each call from then on, a policy's allow included.
-            guard: (serve) => (req) => (cancelling ? Promise.resolve({ error: REFUSED }) : serve(req)),
+            // Every end of its task cancels the lease first (`cancelOnce`), and a Stop of its turn is read here too, so this refuses each call from then on, a policy's allow included.
+            guard: (serve) => (req) => (stopped() ? Promise.resolve({ error: REFUSED }) : serve(req)),
             inner: async (f) => {
                 if (innerOpen++ === 0) { innerSince = Date.now(); if (timer) { clearTimeout(timer); timer = undefined; } }
                 try { return await f(); } finally { if (--innerOpen === 0) { innerMs += Date.now() - innerSince; check(); } }
             },
             onContext: (id) => { contextId = id; },
-            stopped: () => cancelling,
+            stopped,
         };
         const detach = async (): Promise<void> => {
             detached = true;
@@ -460,9 +462,9 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             if (timer) clearTimeout(timer);
             signal?.removeEventListener("abort", onAbort);
             if (!detached) { ended = true; if ("ok" in x) resolve(x.ok); else reject(x.err); return; }
-            // Detached: a cancel under way keeps its verdict unless the script really returned (a terminated script's call
-            // ends in an error, or in nothing at all).
-            if (cancelling && ("err" in x || o.late(x.ok).status !== "done")) return;
+            // Detached: a cancel under way, or the one a Stop of the turn brings (`endTurnTasks`), keeps its verdict unless the
+            // script really returned (a terminated script's call ends in an error, or in nothing at all).
+            if (stopped() && ("err" in x || o.late(x.ok).status !== "done")) return;
             ended = true;
             settleTask?.(x);
         });
