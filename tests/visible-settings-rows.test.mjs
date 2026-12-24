@@ -120,9 +120,25 @@ test("a manifest's JSON block shows such a character as a JSON escape, and the b
     assert.deepEqual(JSON.parse(code.textContent), m);
 });
 
-test("a line break in a one-line text is marked, and the lines of a source stay lines", () => {
-    assert.equal(mount(TEXTS["a policy's label"]("a\nb")).querySelector(".pol-label").textContent, "a⟨U+000A⟩b");
-    assert.equal(mount(TEXTS["a policy's source"]("a\n\tb")).querySelector(".pol-code").textContent, "a\n\tb");
+/** The texts drawn as blocks, where a line feed and a tab are layout; every other text is one line. */
+const BLOCKS = ["a policy's source", "a library's source"];
+/** What a row shows outside its code blocks, whose own lines are real. */
+const outsideBlocks = (root) => { const c = root.cloneNode(true); for (const p of c.querySelectorAll("pre")) p.remove(); return c.textContent; };
+const ONE_LINE = {
+    ...Object.fromEntries(Object.entries(TEXTS).filter(([name]) => !BLOCKS.includes(name))),
+    "a library's hash": (t) => h(LibraryRow, { entry: library({ sha256: t }), onRemove: noop }),
+};
+
+for (const [name, draw] of Object.entries(ONE_LINE)) test(`${name}: a line feed and a tab in it are marked, on screen and in the spoken label and tip`, () => {
+    const root = mount(draw("a\nb\tc"));
+    const spoken = drawn(root).filter(([where]) => where !== "text").map(([, s]) => s).join(" ");
+    const shown = outsideBlocks(root);
+    assert.deepEqual([shown, spoken].map((s) => /[\n\t]/.test(s)), [false, false], "neither is left raw");
+    assert.ok(`${shown} ${spoken}`.includes("a⟨U+000A⟩b⟨U+0009⟩c"), "both are marked");
+});
+
+for (const name of BLOCKS) test(`${name}: its lines and tabs stay as they are`, () => {
+    assert.equal(mount(TEXTS[name]("a\n\tb")).querySelector(".pol-code").textContent, "a\n\tb");
 });
 
 // --- the whole row at once ---
