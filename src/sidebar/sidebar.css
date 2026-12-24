@@ -5264,8 +5264,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The table of what the rule admits, one row per dimension. */
 .rulec-rows { margin: 2px 0 0; border-top: 1px solid var(--border); }
 /* One dimension: a narrow label column beside its value. */
-.rulec-row { display: grid; grid-template-columns: minmax(0, clamp(6em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); }
-.rulec-row dt { color: var(--fg-dim); }
+.rulec-row { display: grid; grid-template-columns: minmax(0, clamp(6.8em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.rulec-row dt { color: var(--fg-dim); overflow-wrap: break-word; }
 .rulec-row dd { margin: 0; }
 /* A value that leaves an allow open. */
 .rulec-warn { color: var(--warn-text); }
@@ -5276,7 +5276,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-also-title { font-weight: 600; }
 .rulec-also.warn .rulec-also-title { color: var(--warn-text); }
 /* One effect and the options that have it. */
-.rulec-effect { display: grid; grid-template-columns: minmax(0, clamp(6em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.rulec-effect { display: grid; grid-template-columns: minmax(0, clamp(6.8em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .rulec-effect-label { color: var(--fg-dim); }
 /* An effect's option chips, wrapping. */
 .rulec-flags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -5286,7 +5286,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-code { min-width: 0; }
 .rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A strip of its own above the first line for the toolbar: over the line, it covers part of the rule being approved. */
-.rulec-code pre.code { padding-top: 28px; }
+.rulec-code pre.code { padding-top: 16px; }
 .code-block.finding .rulec-code .code-tools { display: none; }
 /* The rule in words, inside its disclosure. */
 .rulec-sentence { color: var(--fg-dim); padding: 2px 0 2px 18px; }
