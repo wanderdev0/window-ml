@@ -377,8 +377,8 @@ test("a revoke while the page is running the run's call: the call's answer is ta
     });
     assert.equal(w.driverBodies.length, 4);
     assert.equal(handedMidCall, true, "handed over while the page's call was in flight");
-    assert.doesNotMatch(String(columns[0]?.error), /^Refused/, `positive control: before the revoke the page was not refused: ${JSON.stringify(columns[0])}`);
-    assert.match(String(columns[1]?.error), /^Refused/, `after it, refused: ${JSON.stringify(columns[1])}`);
+    assert.match(String(columns[0]?.error), /^Refused: no run on this page holds that stored table\./, `positive control: before the revoke the site itself was not refused: ${JSON.stringify(columns[0])}`);
+    assert.match(String(columns[1]?.error), /^Refused: this page's site may not use window\.ml\./, `after it, refused: ${JSON.stringify(columns[1])}`);
     assert.match(w.results()[0], new RegExp(POINTER_VALUE), "the in-flight call's answer reached the model");
     const got = pageGotAfter(w.bg.tabMessages.slice(mark).map(([, m]) => plain(m)));
     assert.deepEqual(got.calls, [], `no tool call after the in-flight one: ${JSON.stringify(got.calls)}`);
@@ -701,6 +701,36 @@ test("VALUE_COLUMNS: a value disclosed to an APPROVED page reads back under the 
     const no = plain(await bg.send({ type: "VALUE_COLUMNS", runId: "x", key: mine.key, names: ["a"] }, page));
     assert.match(String(no.error), /^Refused/);
     assert.equal(no.columns, undefined);
+});
+
+test("VALUE_COLUMNS: while the page is running a worker-hosted run's call, every key the call did not name is answered the same", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const body = (n) => new Blob([`a\n${n}\n`]);
+    const tight = new ValueStore({ idb, budgetBytes: () => 6 });
+    const evicted = await tight.put(body(1), { format: "csv", session: "run-elsewhere", source: "https://source.example/evicted.csv" });
+    await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
+    const unnamed = await seed.put(body(4), { format: "csv", session: "page-run" });
+    let bgRef = null;
+    const got = {};
+    await run({
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
+        calls: [{ name: "exec", args: { js: FIRST_EXEC } }],
+        onStart: (bg) => { bgRef = bg; },
+        page: async (p) => {
+            if (p.name !== "exec") return undefined;
+            const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
+            for (const [what, key] of Object.entries({ elsewhere: elsewhere.key, unnamed: unnamed.key, unknown: "v00000000000000ff", evicted: evicted.key })) {
+                got[what] = plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key, names: ["a"] }, sender));
+            }
+            return { result: "ok" };
+        },
+    });
+    const same = { error: "Refused: no run on this page holds that stored table. Re-run the step that made it." };
+    assert.deepEqual(got, { elsewhere: same, unnamed: same, unknown: same, evicted: same });
 });
 
 // --- what a run the worker holds sends its page when it ends: the finish, with nothing of the run ---

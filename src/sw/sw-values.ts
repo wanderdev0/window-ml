@@ -165,7 +165,12 @@ export async function withHeldValuesOnly<T>(env: T, session: string, may: (holde
         : { ...env, ...("renderIn" in e ? { renderIn } : {}), ...("renderOut" in e ? { renderOut } : {}) };
 }
 
-/** The sessions holding a stored value, or null when the key is not stored (or there is no store). */
+/** What a page is answered for a stored table's key it may not read. One text for every case (held by another run, held by
+ *  nobody, never stored, evicted, the store could not be listed), so the answer says nothing about any key. */
+export const TABLE_NOT_HELD = "Refused: no run on this page holds that stored table. Re-run the step that made it.";
+
+/** The sessions holding a stored value, or null when the key is not stored, there is no store or its rows could not be
+ *  read: null entitles nobody. */
 export async function valueHolders(key: string): Promise<string[] | null> {
     const row = (await values()?.rows().catch(() => []))?.find((r) => r.key === key);
     return row ? row.sessions : null;

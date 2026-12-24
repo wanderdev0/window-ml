@@ -48,7 +48,7 @@ import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHu
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
 import { handleRunLogDump } from "./sw/sw-run-log";
 import { handleRunStateDump } from "./sw/sw-run-state";
-import { releaseSessionValues, startValueSweeps, valueHolders, readStoredColumns } from "./sw/sw-values";   // where a table larger than its preview lives (docs/spec/POINTER_VALUES.md)   // what the system decided on its own (docs/dev/housekeeping.md)
+import { releaseSessionValues, startValueSweeps, TABLE_NOT_HELD, valueHolders, readStoredColumns } from "./sw/sw-values";   // where a table larger than its preview lives (docs/spec/POINTER_VALUES.md)   // what the system decided on its own (docs/dev/housekeeping.md)
 import { costCalls } from "./sw/sw-prices";
 import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored table faked (ruling 133)
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
@@ -1189,14 +1189,14 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // in the message is then decorative, and deliberately not trusted for anything.
             const viaPage = tabId != null && !!holders?.includes(pageValueSession(tabId));
             if (!viaPage && (!derefByRun.has(runId) || tabId == null || !activeRuns.get(tabId)?.has(runId))) {
-                sendResponse({ error: `No run on this page holds a stored table to read ("${runId}").` });
+                sendResponse({ error: TABLE_NOT_HELD });
                 return;
             }
-            if (!viaPage && holders && !holders.includes(runId)) { sendResponse({ error: "That stored table is not held by this run." }); return; }
+            if (!viaPage && !holders?.includes(runId)) { sendResponse({ error: TABLE_NOT_HELD }); return; }
             // A run this worker hosts reads columns only for a key sent with its in-flight approved call: the page
             // shares that call's world, and a key it saw earlier in the run must not be enough (named-reads.ts).
             if (!viaPage && !(execReads.get(runId) ?? []).some((r) => r.meta?.table && r.meta.value === key)) {
-                sendResponse({ error: "That stored table was not named by the running script." }); return;
+                sendResponse({ error: TABLE_NOT_HELD }); return;
             }
             try {
                 // Faked as code reads it (ruling 133), with the run's session's fakes, or the tab's for a page-hosted run.

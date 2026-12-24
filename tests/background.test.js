@@ -5495,6 +5495,47 @@ test("FETCH_URL: the value store's budget is the setting, and each eviction or r
     assert.deepEqual(none.events.map((e) => [e.kind, e.reason, e.key]), [["refuse", "budget", "https://api.example/c.csv"]]);
 });
 
+/** The one text a page is answered for a stored table's key it may not read (sw-values.ts `TABLE_NOT_HELD`). */
+const NOT_HELD = "Refused: no run on this page holds that stored table. Re-run the step that made it.";
+
+test("SECURITY (stored tables): a page is answered the same for every key it may not read, on PYTHON_EXEC and VALUE_COLUMNS, and no cell starts", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const body = (n) => new Blob([`a\n${n}\n`]);
+    // Room for one body: the second put evicts the first, whose tombstone names its source.
+    const tight = new ValueStore({ idb, budgetBytes: () => 6 });
+    const evicted = await tight.put(body(1), { format: "csv", session: "run-elsewhere", source: "https://source.example/evicted.csv" });
+    await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
+    const reason = await tight.get(evicted.key).then(() => null, (e) => e.message);
+    assert.match(reason, /source\.example\/evicted\.csv\) was evicted/, "setup: the store's own reason names the source");
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
+    const loose = await seed.put(body(4), { format: "csv" });
+    const mine = await seed.put(body(5), { format: "csv", session: "page:9" });
+    const failing = { open() { throw new Error("the store cannot be opened"); } };
+
+    const world = (indexedDB) => loadBackground({ config: baseConfig(), indexedDB, playTables: true, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const page = { tab: { id: 9 }, url: "https://shop.example/report" };
+    const cell = (bg, key, from = page) => bg.send({ type: "PYTHON_EXEC", payload: { code: 'df = ml.table("@tool:abc1234")\nreturn len(df)', hoisted: [{ src: "@tool:abc1234", opts: {}, answer: { source: { kind: "pointer", label: "@tool:abc1234" }, data: { kind: "value", key, label: "@tool:abc1234", columns: ["a"] } } }] } }, from);
+    const columns = (bg, key) => bg.send({ type: "VALUE_COLUMNS", runId: "run-x", key, names: ["a"] }, page);
+    const ran = (bg) => bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key);
+
+    const bg = world(idb);
+    for (const [what, key, at] of [["held by another run", elsewhere.key, bg], ["held by nobody", loose.key, bg], ["never stored", "v00000000000000ff", bg], ["evicted, with a source", evicted.key, bg], ["the listing failed", mine.key, world(failing)]]) {
+        for (const [route, send] of [["PYTHON_EXEC", cell], ["VALUE_COLUMNS", columns]]) {
+            assert.deepEqual(JSON.parse(JSON.stringify(await send(at, key))), { error: NOT_HELD }, `${route}, ${what}`);
+        }
+        assert.deepEqual(ran(at), [], `${what}: no cell started`);
+    }
+    // Control, on the same two routes: the tab's own value still reads.
+    assert.deepEqual((await columns(bg, mine.key)).columns.a, [5]);
+    await cell(bg, mine.key);
+    // Our own surface is not a page: its cell starts, and reads the store's own reason.
+    await cell(bg, evicted.key, { tab: { id: 9 }, url: "chrome-extension://test/sidebar.html" });
+    assert.deepEqual(ran(bg), [mine.key, evicted.key]);
+});
+
 test("SECURITY (PYTHON_EXEC): a page may read a STORED table only while a run on its own tab holds it", async () => {
     const { IDBFactory } = await import("fake-indexeddb");
     const { ValueStore } = await import("../src/pointers/value-store.ts");
@@ -5509,15 +5550,13 @@ test("SECURITY (PYTHON_EXEC): a page may read a STORED table only while a run on
 
     for (const key of [held.key, loose.key]) {
         const r = await bg.send({ type: "PYTHON_EXEC", payload: table(key) }, page);
-        assert.match(r.error, /^Refused: that stored table belongs to a run that is not running on this page\./, `${key} is not this page's`);
+        assert.equal(r.error, NOT_HELD, `${key} is not this page's`);
     }
     assert.equal(bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "nothing reached the sandbox");
 
-    // A key the store no longer holds goes through, so the offscreen read fails with the store's own reason.
-    await bg.send({ type: "PYTHON_EXEC", payload: table("v00000000000000ff") }, page);
-    // And our own surface (the bench) is trusted, as for every other PYTHON_EXEC decision.
+    // Our own surface (the bench) is trusted, as for every other PYTHON_EXEC decision.
     await bg.send({ type: "PYTHON_EXEC", payload: table(held.key) }, { tab: { id: 9 }, url: "chrome-extension://test/sidebar.html" });
-    assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), ["v00000000000000ff", held.key]);
+    assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), [held.key]);
 });
 
 test("SECURITY (VALUE_COLUMNS): a stored table's columns are read only for a background run this worker hosts on the sender's tab", async () => {
@@ -5529,7 +5568,7 @@ test("SECURITY (VALUE_COLUMNS): a stored table's columns are read only for a bac
     const page = { tab: { id: 9 }, url: "https://evil.example/attack" };
     for (const runId of ["run-1", "", "no-such-run"]) {
         const r = await bg.send({ type: "VALUE_COLUMNS", runId, key: held.key, names: ["a"] }, page);
-        assert.match(r.error, /^No run on this page holds a stored table to read\b/, `runId ${JSON.stringify(runId)}: knowing a key and a run's id is not enough`);
+        assert.equal(r.error, NOT_HELD, `runId ${JSON.stringify(runId)}: knowing a key and a run's id is not enough`);
         assert.equal(r.columns, undefined);
     }
 });
@@ -5568,13 +5607,13 @@ test("SECURITY (page-hosted values): a tab reads a stored value the worker discl
     assert.equal(ok.error, undefined, "a value disclosed to this tab reads back");
     assert.deepEqual(ok.columns.a, [1, 2]);
     const no = await bg.send({ type: "VALUE_COLUMNS", runId: "page-run-whatever", key: theirs.key, names: ["a"] }, page);
-    assert.match(no.error, /^No run on this page holds a stored table to read\b/, "another tab's value is not this tab's to read");
+    assert.equal(no.error, NOT_HELD, "another tab's value is not this tab's to read");
     assert.equal(no.columns, undefined);
 
     // PYTHON_EXEC takes the same entitlement.
     const table = (key) => ({ code: 'df = ml.table("@tool:abc1234")\nreturn len(df)', hoisted: [{ src: "@tool:abc1234", opts: {}, answer: { source: { kind: "pointer", label: "@tool:abc1234" }, data: { kind: "value", key, label: "@tool:abc1234", columns: ["a"] } } }] });
     const bad = await bg.send({ type: "PYTHON_EXEC", payload: table(theirs.key) }, page);
-    assert.match(bad.error, /^Refused: that stored table belongs to a run that is not running on this page\./);
+    assert.equal(bad.error, NOT_HELD);
     await bg.send({ type: "PYTHON_EXEC", payload: table(mine.key) }, page);
     assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), [mine.key], "only the disclosed one reached the sandbox");
 });

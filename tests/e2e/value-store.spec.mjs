@@ -112,7 +112,7 @@ test("a table past the parse cap is stored whole and held by its run; the next o
         .toEqual([["evict", "budget", data.bytes]]);
 });
 
-test("python_exec reads a stored table WHOLE by pointer; once a later fetch evicts it, the same pointer fails with why", async () => {
+test("python_exec reads a stored table WHOLE by pointer; once a later fetch evicts it, the same pointer is refused", async () => {
     test.skip(!HAS_PYODIDE, "needs the bundled Pyodide (npm run fetch-pyodide)");
     test.setTimeout(180_000);
     const py = { mode: "readonly", code: "df = ml.table('@tool:\"the orders\"')\nreturn [len(df), round(float(df['revenue'].sum()), 1), str(df.dtypes['order_id'])]" };
@@ -128,7 +128,8 @@ test("python_exec reads a stored table WHOLE by pointer; once a later fetch evic
     for (let i = 0; i < ROWS; i++) sum += (i % 97) + 0.5;
     expect(seen[1]).toContain(`[250000,${sum},"int64"]`);
     expect(seen[1], "and the note says the size that was loaded, not the preview's").toContain('[ml.table read] "@tool:\\"the orders\\"" (250000×3).');
-    expect(seen[3], "the evicted value fails loudly, never the preview").toMatch(/ml\.table could not read the stored table: the stored value v[0-9a-f]{16} \(http[^)]*copy=3\) was evicted to keep the value store within its storage budget/);
+    // This run's Python runs on the page, which is told that no run holds the table and not why (docs/spec/ML_TABLE.md, "Page callers").
+    expect(seen[3], "the evicted value fails loudly, never the preview").toMatch(/^Error: Refused: no run on this page holds that stored table\. Re-run the step that made it\./);
 });
 
 test("a DataFrame python_exec returns is stored whole, and a later python_exec reads every row by its pointer", async () => {
@@ -227,7 +228,7 @@ test("a PAGE-hosted run reads its stored table too, and only on the tab the work
         };
         ch.asInjected({ type: "PAGE_VALUE_COLUMNS", id, runId: "anything", key, names: ["revenue"] });
     }), stored.key);
-    expect(refused, "another tab holding the key is not entitled to the value").toMatch(/No run on this page holds a stored table to read/);
+    expect(refused, "another tab holding the key is not entitled to the value").toMatch(/^Refused: no run on this page holds that stored table\./);
     await other.close();
 
     // Navigating away ends the entitlement, because the page-hosted loop died with the document.
