@@ -322,7 +322,7 @@ export async function attemptBoxJob({
     }
     const returnedId = String(rawId).trim();
     if (!validRunId(returnedId) || returnedId !== ownId) {
-        return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
+        return resolvedFailedReply("bad reply");
     }
     const runPath = ownPath;
     const abandon = async (reason) => {

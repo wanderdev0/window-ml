@@ -258,17 +258,22 @@ for (const [name, makeBox, extra, reason] of failCases) {
 
 // --- stopping, counted waits and terminal results ---
 
-test("a server run id must be one safe path segment; dot, traversal and address-shaped ids are bad reply before more requests", async () => {
+test("a returned run id that is not the client's own safe id is bad reply and is never addressed", async () => {
     for (const id of ["ok", "run-1", "run_1.a"]) assert.equal(validRunId(id), true, id);
     for (const id of ["", ".", "..", "../run", "a/b", "http://127.0.0.1:9/x", "a b", "a:b", "x".repeat(129)]) assert.equal(validRunId(id), false, id);
-    for (const id of [".", "..", "http://127.0.0.1:9/x", "../run", "a/b"]) {
+    for (const id of [".", "..", "http://127.0.0.1:9/x", "../run", "a/b", "run-other"]) {
         const box = await fakeBox((r, res) => res.end(JSON.stringify({ dagRunId: id })));
         try {
             const r = await attempt(box);
+            const own = sentRunId(box.requests[0]);
             assert.equal(r.ok, false, id);
             assert.equal(r.fallback, true, id);
             assert.equal(r.reason, "bad reply", id);
-            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["POST /dags/unit/enqueue"], `${id} made no status or stop request`);
+            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
+                "POST /dags/unit/enqueue",
+                `GET /dag-runs/unit/${own}`,
+            ], `${id} queried only the client's own id`);
+            assert.ok(box.requests.every((x) => !x.path.includes(id)), `${id} was never addressed`);
             assertNoLeak(JSON.stringify(r), box.base, KEY);
         } finally { await box.close(); }
     }
@@ -409,7 +414,7 @@ test("a lost enqueue reply whose own id is found queued stops that id once then 
         res.end(JSON.stringify({ dagRunDetails: { statusLabel: "queued" } }));
     });
     try {
-        const r = await attempt(box, { requestTimeoutMs: 30, maxPolls: 1 });
+        const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
         const own = sentRunId(box.requests[0]);
         assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
         assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
@@ -429,7 +434,7 @@ test("a lost enqueue reply whose own id is not found falls back timeout without 
         res.end();
     });
     try {
-        const r = await attempt(box, { requestTimeoutMs: 30, maxPolls: 1 });
+        const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
         const own = sentRunId(box.requests[0]);
         assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
         assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
@@ -454,7 +459,7 @@ test("a failed enqueue reply (HTTP 500 or malformed JSON) queries its own id, st
                 else { res.statusCode = 404; res.end(); }
             });
             try {
-                const r = await attempt(box, { requestTimeoutMs: 100, maxPolls: 1 });
+                const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
                 const own = sentRunId(box.requests[0]);
                 assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, `${mode}/${state}`);
                 const expected = ["POST /dags/unit/enqueue", `GET /dag-runs/unit/${own}`];
@@ -468,6 +473,51 @@ test("a failed enqueue reply (HTTP 500 or malformed JSON) queries its own id, st
     }
 });
 
+test("a 200 enqueue reply carrying another safe id queries and stops the client's own id and never addresses the replied id", async () => {
+    for (const state of ["found", "notfound"]) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) return res.end(JSON.stringify({ dagRunId: "otherrun123" }));
+            if (r.path.endsWith("/stop")) return res.end("{}");
+            if (state === "found") return res.end(JSON.stringify({ dagRunDetails: { statusLabel: "queued" } }));
+            res.statusCode = 404;
+            res.end();
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
+            const own = sentRunId(box.requests[0]);
+            assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, state);
+            const expected = ["POST /dags/unit/enqueue", `GET /dag-runs/unit/${own}`];
+            if (state === "found") expected.push(`POST /dag-runs/unit/${own}/stop`);
+            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), expected, state);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 1, state);
+            assert.ok(box.requests.every((x) => !x.path.includes("otherrun123")), `${state}: replied id never addressed`);
+            assertNoLeak(JSON.stringify(r), box.base, KEY);
+        } finally { await box.close(); }
+    }
+});
+
+test("a 200 enqueue reply with no id queries and stops the client's own id and never resubmits", async () => {
+    for (const state of ["found", "notfound"]) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) return res.end(JSON.stringify({ ok: true, note: "no run id" }));
+            if (r.path.endsWith("/stop")) return res.end("{}");
+            if (state === "found") return res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } }));
+            res.statusCode = 404;
+            res.end();
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
+            const own = sentRunId(box.requests[0]);
+            assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, state);
+            const expected = ["POST /dags/unit/enqueue", `GET /dag-runs/unit/${own}`];
+            if (state === "found") expected.push(`POST /dag-runs/unit/${own}/stop`);
+            assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), expected, state);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 1, state);
+            assertNoLeak(JSON.stringify(r), box.base, KEY);
+        } finally { await box.close(); }
+    }
+});
+
 test("a lost enqueue reply whose own-id state query times out or cannot reach the API falls back timeout once", async () => {
     for (const mode of ["timeout", "unreachable"]) {
         const box = await fakeBox((r, res) => {
@@ -476,7 +526,7 @@ test("a lost enqueue reply whose own-id state query times out or cannot reach th
             res.destroy();
         });
         try {
-            const r = await attempt(box, { requestTimeoutMs: 30, maxPolls: 1 });
+            const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
             const own = sentRunId(box.requests[0]);
             assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" }, mode);
             assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
@@ -554,7 +604,7 @@ test("an unanswering poll followed by a cap-ended failed state reports timeout, 
         else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
     });
     try {
-        const r = await attempt(box, { requestTimeoutMs: 30, maxPolls: 5, pollMs: 0 });
+        const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 5, pollMs: 0 });
         assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
         assert.equal(statusCalls, 2, "one unanswered poll then the failed state");
         assert.ok(!JSON.stringify(r).includes("tests 7"));
@@ -856,7 +906,13 @@ test("the CLI keeps a host-shaped or key-equal server run id out of stdout and s
                 assert.equal(r.code, 0, which);
                 assert.equal(r.stdout, "LAPTOP-RAN", `${which}: a mismatched reply id falls back`);
                 assert.match(r.stderr, /test-slot: box job unavailable \(bad reply\); falling back to the laptop queue/);
-                assert.equal(box.requests.length, 1, `${which}: mismatched reply id makes no run request`);
+                const own = sentRunId(box.requests[0]);
+                assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
+                    "POST /dags/unit/enqueue",
+                    `GET /dag-runs/unit/${own}`,
+                    `POST /dag-runs/unit/${own}/stop`,
+                ], `${which}: the mismatch rule queries and stops the client's own id`);
+                assert.ok(box.requests.every((x) => !x.path.includes(which === "host" ? host : KEY)), `${which}: replied id never addressed`);
                 const output = r.stdout + r.stderr;
                 assert.ok(!output.includes(host), `${which}: output carries the box host`);
                 assertNoLeak(output, box.base, KEY);
