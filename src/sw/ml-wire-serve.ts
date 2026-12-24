@@ -10,6 +10,10 @@ import { askSiteOf } from "../ask-site";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 
+/** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
+ *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
+export const WIRE_VALUE_CAP = 1 << 20;
+
 /** A per-call decision on a gated member: run it, refuse it, or ask the person and wait for `decided`. */
 export type WireGateDecision = { allow: true } | { deny: string } | { ask: string; decided: Promise<boolean> };
 

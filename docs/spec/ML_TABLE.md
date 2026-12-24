@@ -218,7 +218,10 @@ its rows have no other read to name, so their refusals end at the reason.
   JSON list was read as a CSV before; `delimiter=","` still reads it so.
 - **A refusal gives code that reads the same source,** where there is some: in the caller's language, with every name from
   outside as a string literal. A name longer than 64 characters, or with characters that do not show, is given by its
-  place. A cell a page started, a file named by an `@file:` pointer and a file read inside the Python dialect get the reason alone.
+  place. The reason stands alone where no such code would run: a cell a page started; the JavaScript sandbox, whose
+  `ml.table` takes no list; a file named by an `@file:` pointer or read inside the Python dialect; and an `@tool:` pointer
+  whose text carries a note or is past the wire's cap. The Python it gives is outside the read-only dialect, so a cell
+  that was read without asking then asks.
 - **In the read-only dialect** a list in hand is read without asking only when the script built the list, each record and
   each object in a record. This is decided by provenance, before anything reads a property. A list from `JSON.parse` or
   from a fetch result asks; the fetch result itself, its URL and its pointer do not.

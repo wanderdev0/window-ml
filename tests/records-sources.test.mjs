@@ -80,6 +80,9 @@ test("worker: a Python cell is given code that names the source; the JavaScript 
     assert.match(await said("@tool:abc1234", { deref: pointer(LONG) }), /json\.loads\(\(await ml\.dereference\("@tool:abc1234"\)\)\["text"\]\)/);
     const noted = `${LONG}\n\n(ml.sh waited 12 s for the person to approve.)`;
     assert.doesNotMatch(await said("@tool:abc1234", { deref: pointer(noted) }), /json\.loads|import json/, "the note is in what the cell reads, so the code would fail");
+    const large = `[{"id":9007199254740993,"pad":"${"x".repeat(90000)}"}${`,{"pad":"${"x".repeat(90000)}"}`.repeat(12)}]`;
+    assert.match(await said("@tool:abc1234", { deref: pointer("[{", { value: "k" }), stored: async () => large }), /every digit|whole number/);
+    assert.doesNotMatch(await said("@tool:abc1234", { deref: pointer("[{", { value: "k" }), stored: async () => large }), /json\.loads/, "past the wire's cap the cell is handed a pointer, not the text");
     for (const [src, more] of [[r.url, {}], ["@tool:abc1234", { deref: pointer(LONG) }]]) {
         const reason = await said(src, { lang: "js", ...more });
         assert.match(reason, /9007199254740993|every digit|whole number/, "the reason is there");

@@ -41,7 +41,7 @@ import { runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
-import { markWireTask } from "./ml-wire-serve";
+import { markWireTask, WIRE_VALUE_CAP } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
@@ -548,8 +548,10 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
             notRecords(call);
             if (key && !(await deps.holds(key))) throw new Error(`${call}: that stored value is not held by this run.`);
             const text = key ? await deps.stored(key) : withoutModelNotes(read.value);
-            // The cell reads the pointer with any note still in it, which `json.loads` refuses: then no code is suggested.
-            const host = deps.lang === "python" && (key || text === read.value.trimEnd()) ? recordsHost({ pointer: s }, "python") : null;
+            // No code is suggested where it would fail: the cell reads the pointer with any note still in it, which
+            // `json.loads` refuses, and a value past the wire's cap comes back as a pointer (the margin is for its meta).
+            const readsWhole = (key || text === read.value.trimEnd()) && JSON.stringify(text).length + 4096 <= WIRE_VALUE_CAP;
+            const host = deps.lang === "python" && readsWhole ? recordsHost({ pointer: s }, "python") : null;
             let value: unknown;
             // The parser's message quotes the text it stopped at, so it is not passed on.
             try { value = JSON.parse(text); } catch { throw new Error(`${call}: that pointer does not hold one whole JSON value, so nothing from it was used.`); }
