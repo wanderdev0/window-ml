@@ -160,6 +160,7 @@ This removes facts 2 and 3.
 | cancel | `ml.tasks.cancel(h)`: total where we own the runtime, partial on a page |
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
+| bound to its cell | an ordinary `ml.sh` process: a cancel of the cell ends it; what a Stop of the turn and a turn that ends normally do to it is the plan's to state (`ASYNC_CALLS.md` "(b)", item 3) |
 | bound to the run | an `ml.sh` process started explicitly as background; an approved Python cell's leftovers |
 | parent and children | cancelling a cell cancels what it started, an ordinary `ml.sh` process included; one started explicitly as background belongs to the run |
 | a wait that cannot end | refused at the call: self-await, a cycle, awaiting the cell queued behind you |
@@ -185,7 +186,7 @@ are stopped from the task list. A cancel of a parent reaches its children.
 Every task, a cell that never returns included, lives in the browser: it ends when its runtime is reaped, the
 browser closes or the worker's owner goes. A cell is the wrong place for work meant to run for days.
 
-- A long job is started from `ml.sh`. An ordinary process dies with its cell. One started explicitly as background
+- A long job is started from `ml.sh`. Cancelling a cell ends an ordinary process it started. One started explicitly as background
   belongs to the run, has its own Tasks row, and its card says it outlives the cell (`ASYNC_CALLS.md` "(b)", item 3). It may be asked for with no time limit: explicitly on the call, on a card that says so, or under a saved policy the person accepted that
   grants it (Shane: "I think users should be able to approve a policy that does this if they want it."). Deleting
   the session stops it. After the browser closes it keeps running only if the Tasks tab can find it again;

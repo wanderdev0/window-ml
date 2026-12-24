@@ -1216,7 +1216,8 @@ the coordinator first:
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
      task registered explicitly.)
    - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
-     however many children; it ends when the last child has. Children get no rows of their own.
+     however many children; it ends when the last child has. An asyncio child gets no row of its own; an `ml.sh` process keeps the row
+     it has today, child or not.
    - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
    - An `ml.sh` process a cell started IS its child (Shane, 2026-12-24, reversing the rule of 2026-12-23): cancelling
      the cell ends it, so a script that polls or loops over `ml.sh` stops whole. The rarer case is asked for: a
@@ -1224,7 +1225,10 @@ the coordinator first:
      the cell; cancelling the cell leaves it running. NOT built: today every `ml.sh` task belongs to the run. The
      plan states the explicit form and the upgrade for a task started by the old build. It also settles a turn that
      ends NORMALLY under a detached script: proposed, the script ends and its `ml.sh` processes pass to the run with
-     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them.
+     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them. And mode 1: an
+     `ml.sh` call that passes its lease hands the script `Detached` while the turn goes on; whether that process
+     stays the cell's child or passes to the run then, and what a Stop of the turn does to an ordinary process, are
+     the plan's to state.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
      pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
