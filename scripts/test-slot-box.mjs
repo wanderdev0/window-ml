@@ -2,6 +2,7 @@
 // falling back to the laptop queue on any box failure. Imported only by test-slot.mjs.
 
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -208,18 +209,15 @@ function waitForPoll(sleep, ms, signal) {
     });
 }
 
-/** Whether a server-chosen run id is a safe single path segment for the run URL and raw-log file name. */
+/** Whether a server-chosen run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
 
-function safeRunId(id) {
-    return String(id).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_").slice(0, 80) || "run";
-}
-
-function writeRawLog(dir, job, sha, runId, text) {
+function writeRawLog(dir, job, sha, text) {
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${job}-${sha.slice(0, 12)}-${safeRunId(runId)}.log`);
+    const part = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const file = path.join(dir, `${job}-${sha.slice(0, 12)}-${part}.log`);
     fs.writeFileSync(file, text, { mode: 0o600 });
     return file;
 }
@@ -322,7 +320,7 @@ export async function attemptBoxJob({
     if (!logRes.ok) return { ok: false, fallback: true, reason: logRes.reason };
     let rawLogPath;
     try {
-        rawLogPath = writeRawLog(logDir, job, full, runId, logRes.text);
+        rawLogPath = writeRawLog(logDir, job, full, logRes.text);
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
     }

@@ -344,6 +344,7 @@ test("a queued then running job that succeeds writes the raw log to the laptop f
         assertNoLeak(JSON.stringify(r), box.base, KEY);
         assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0, "a terminal job is not stopped");
         assert.ok(r.rawLogPath.startsWith(logDir) && fs.existsSync(r.rawLogPath), "raw log saved under the laptop log folder");
+        assert.ok(!path.basename(r.rawLogPath).includes("run-ok"), "the server run id is not part of the raw log file name");
         assert.equal(fs.statSync(r.rawLogPath).mode & 0o777, 0o600, "raw log is readable only by the owner");
         assert.equal(fs.readFileSync(r.rawLogPath, "utf8"), log, "raw log is kept verbatim on the laptop only");
     } finally { await box.close(); }
@@ -477,11 +478,17 @@ test("the default git checks read HEAD, dirty state, raw origin URL, pushed head
         gitIn(g.repo, ["commit", "-q", "-am", "second"]);
         gitIn(g.repo, ["push", "-q", "origin", "other"]);
         const head2 = gitIn(g.repo, ["rev-parse", "HEAD"]).toLowerCase();
+        assert.equal(defaultHeadSha(g.repo), head2, "reads the checked-out branch's tip, not main");
         assert.deepEqual(defaultRemoteHeads(g.repo).sort(), [g.head, head2].sort());
         assert.equal(defaultIsAncestor(g.repo, g.head, head2), true, "the first commit is an ancestor of the second");
         assert.equal(defaultIsAncestor(g.repo, head2, g.head), false, "the second commit is not an ancestor of its parent");
         assert.equal(defaultIsAncestor(g.repo, "0".repeat(40), head2), false, "an unknown commit is not an ancestor");
         assert.equal(defaultCleanTree(g.repo), true);
+        fs.writeFileSync(path.join(g.repo, "file.txt"), "unpushed\n");
+        gitIn(g.repo, ["commit", "-q", "-am", "not pushed"]);
+        const unpushed = gitIn(g.repo, ["rev-parse", "HEAD"]).toLowerCase();
+        assert.deepEqual(defaultRemoteHeads(g.repo).sort(), [g.head, head2].sort(), "local branches do not replace the pushed heads");
+        assert.match(boxRefusal({ job: "unit", sha: unpushed, cwd: g.repo }).refused, /not reachable/, "an unpushed commit is refused");
         fs.writeFileSync(path.join(g.repo, "file.txt"), "dirty\n");
         assert.equal(defaultCleanTree(g.repo), false, "a modified tracked file is dirty");
         gitIn(g.repo, ["checkout", "--", "file.txt"]);
@@ -489,6 +496,8 @@ test("the default git checks read HEAD, dirty state, raw origin URL, pushed head
         fs.writeFileSync(path.join(g.repo, "new.txt"), "new\n");
         assert.equal(defaultCleanTree(g.repo), false, "an untracked file is dirty");
         fs.rmSync(path.join(g.repo, "new.txt"));
+        gitIn(g.repo, ["remote", "set-url", "origin", "https://github.com/other/window-ml-fork.git"]);
+        assert.equal(defaultRemoteUrl(g.repo), "https://github.com/other/window-ml-fork.git", "reads the configured origin URL itself");
         const notRepo = TMP();
         try {
             assert.equal(defaultHeadSha(notRepo), null);
@@ -611,6 +620,39 @@ test("the CLI prints the box summary and exits by state for succeeded and failed
     } finally { repo.cleanup(); }
 });
 
+test("the CLI keeps a host-shaped or key-equal server run id out of stdout and stderr", async () => {
+    const repo = makeGitRepo();
+    try {
+        for (const which of ["host", "key"]) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) {
+                    const id = which === "host" ? new URL(box.base).hostname : KEY;
+                    res.end(JSON.stringify({ dagRunId: id }));
+                } else if (r.path.endsWith("/log/download")) {
+                    res.end("ℹ tests 3\nℹ pass 3\nℹ fail 0\nℹ skipped 0\n");
+                } else if (r.path.endsWith("/stop")) res.end("{}");
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+            });
+            const host = new URL(box.base).hostname;
+            const dir = configFor(box.base);
+            const home = tempHomeDecoy();
+            try {
+                const r = await runCli(
+                    ["run", "--box", "unit", "--commit", repo.head, "--", process.execPath, "-e", "process.stdout.write('LAPTOP-RAN')"],
+                    { HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT: "off" },
+                    repo.repo,
+                );
+                assert.equal(r.code, 0, which);
+                assert.match(r.stdout, new RegExp(`^box unit ${repo.head}: succeeded; tests 3, pass 3, fail 0, skipped 0`));
+                const output = r.stdout + r.stderr;
+                assert.ok(!output.includes(host), `${which}: output carries the box host`);
+                assertNoLeak(output, box.base, KEY);
+                assert.ok(!output.includes(KEY), `${which}: output carries the fake key`);
+            } finally { await box.close(); }
+        }
+    } finally { repo.cleanup(); }
+});
+
 test("the CLI falls back to the laptop queue and runs the fallback command when the box fails", async () => {
     const repo = makeGitRepo();
     const box = await fakeBox((r, res) => { res.statusCode = 500; res.end(KEY); });
@@ -634,6 +676,29 @@ test("the CLI falls back to the laptop queue and runs the fallback command when 
     } finally { await box.close(); repo.cleanup(); }
 });
 
+test("a signal while the enqueue reply is held still learns the id, stops it once and returns cancelled", async () => {
+    let heldResolve;
+    const enqueueHeld = new Promise((resolve) => { heldResolve = resolve; });
+    const box = await fakeBox((r, res) => {
+        if (r.path.endsWith("/enqueue")) heldResolve(res);
+        else if (r.path.endsWith("/stop")) res.end("{}");
+        else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+    });
+    try {
+        const ac = new AbortController();
+        const pending = attempt(box, { signal: ac.signal, requestTimeoutMs: 1_000 });
+        const held = await enqueueHeld;
+        ac.abort();
+        held.end(JSON.stringify({ dagRunId: "run-held" }));
+        assert.deepEqual(await pending, { cancelled: true });
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), [
+            "POST /dags/unit/enqueue",
+            "POST /dag-runs/unit/run-held/stop",
+        ]);
+        assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 1);
+    } finally { await box.close(); }
+});
+
 test("SIGINT and SIGTERM while polling stop the run this process enqueued and exit nonzero without fallback", { timeout: 20_000 }, async () => {
     const repo = makeGitRepo();
     try {
@@ -653,16 +718,17 @@ test("SIGINT and SIGTERM while polling stop the run this process enqueued and ex
                     { HOME: home, TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP(), TEST_SLOT: "off" },
                     repo.repo,
                 );
-                await firstStatus;
                 const killer = setTimeout(() => { child.kill("SIGKILL"); }, 8_000);
-                child.kill(sig);
-                const r = await done;
-                clearTimeout(killer);
-                assert.equal(r.code, code, sig);
-                assert.ok(!r.stdout.includes("LAPTOP-RAN"), `${sig}: no fallback command ran`);
-                assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), ["POST /dag-runs/unit/run-signal/stop"]);
-                assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), `${sig}: no log fetch after cancel`);
-                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                try {
+                    await Promise.race([firstStatus, done]);
+                    child.kill(sig);
+                    const r = await done;
+                    assert.equal(r.code, code, sig);
+                    assert.ok(!r.stdout.includes("LAPTOP-RAN"), `${sig}: no fallback command ran`);
+                    assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), ["POST /dag-runs/unit/run-signal/stop"]);
+                    assert.ok(!box.requests.some((x) => x.path.endsWith("/log/download")), `${sig}: no log fetch after cancel`);
+                    assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                } finally { clearTimeout(killer); }
             } finally { await box.close(); }
         }
     } finally { repo.cleanup(); }
