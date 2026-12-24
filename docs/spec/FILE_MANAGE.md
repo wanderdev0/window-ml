@@ -182,6 +182,27 @@ there to the person's disk; no web page, hub device or model sees them, and noth
 `attached/` and `agent/` alike: the person gets the masked copy, never the stored bytes where the two differ. No run log,
 housekeeping record, transcript or export takes a `files.read` answer or its bytes.
 
+**The person is told when the saved copy differs.** A `files.read` answer carries `masked: true` when the mask changed a
+byte of the range it answers.
+
+- It is about that range. A value cut by a range's edge marks each range in which it changed a byte; a match beside the
+  range, in the window the mask reads around it, does not. A file that already holds a fake's text is not marked by it.
+- The download reads each range once and marks the save when any of its ranges was marked: no second pass, nothing kept.
+  A file replaced between two ranges fails the download and marks nothing.
+- It is given only for a Download's own ranges: 512 KiB asked for, from a multiple of 512 KiB. On such a
+  range an absent field means the mask changed no byte of it. Any other range never has the field, and there its absence
+  means nothing, so no caller can place a value or measure its length by moving or narrowing ranges.
+- It reaches this browser's own extension pages, as the rest of the answer does, and nothing else: no hub sender, page,
+  model, run log or export. The channels code reads through are not told either (`onMasked`, `ranged-reader.ts`).
+- The panel shows a note with the file's name, without a click, in the panel of the session the file is from, also when
+  that panel was closed or showed another session when the save was made. The name comes from outside: it is drawn as
+  text through the marked-text path, so a control, direction or invisible character shows as a mark.
+- The note is kept in the page's memory, by session, and holds the file's name and nothing of its content. It ends when
+  it is dismissed, at the next Download in that session, when the session is archived or deleted, and when the page is
+  reloaded or closed (the browser closed included).
+- Privacy mode does not cover `files.read` (no run and no tab is in it: the person takes their own file), so a Download
+  in a session whose page is covered works and shows its note as in any other.
+
 **A live run.** Each delete, rename or move is told to every live run of the session through its inbox, the same as
 any notice ("The person deletes or moves a file"), with the shown paths. A move is told as a rename. A run that has
 ended is told nothing; its next run reads the directory as it is.
@@ -368,7 +389,8 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   - `This file or folder is no longer there.` and `A folder cannot be moved into itself.`
   - `The session's files could not be changed.` (the store failed, or any answer
     not listed here); for one row among several, `It could not be changed.`
-- Download: no new string; a failure reads `The file could not be read.`
+- Download: a failure reads `The file could not be read.` A save with a value replaced reads, after the file's name,
+  `Secret values in this file were replaced with made-up ones in the saved copy.`
 
 The model-facing inbox lines, for the coordinator's prompt review:
 

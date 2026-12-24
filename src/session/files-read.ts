@@ -21,10 +21,19 @@ export const FILE_READ_MAX = 512 * 1024;
 /** A failure kind `files.read` answers with. */
 export type ReadFail = "invalid" | "not-found" | "conflict" | "forbidden" | "unsupported" | "unavailable";
 /** One range of a file: its bytes, the whole file's size, and which stored version they are of (opaque; sent back with
- *  the next range, so a file replaced between two is refused and never read half old and half new). */
-export interface FileRange { size: number; version: string; base64: string }
+ *  the next range, so a file replaced between two is refused and never read half old and half new). `masked` is present
+ *  when a registered value in this range was replaced ({@link tellsMasked}); absent means nothing is said. */
+export interface FileRange { size: number; version: string; base64: string; masked?: true }
 /** An answer: the range, or the command's failure kind with its fixed sentence. */
 export type FileReadAnswer = { ok: FileRange } | { fail: ReadFail; message: string };
+
+/**
+ * May an answer to this range say it was masked? Only a Download's own ranges, whole chunks from a chunk's edge: a free
+ * offset or a shorter length would let a caller narrow down where a value is and how long.
+ * @param offset the first byte asked for
+ * @param length the length asked for
+ */
+export const tellsMasked = (offset: number, length: number): boolean => length === FILE_READ_MAX && offset % FILE_READ_MAX === 0;
 
 const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n);
 

@@ -744,7 +744,8 @@ export type Command =
     | { type: "files.rename"; session: SessionId; from: string; to: string }
     /** One range of a file under a session's `/files/`, for the person's Download (FILE_MANAGE.md, "The commands"): at most
      *  512 KiB, the bytes the model's reader gives (a hidden file refused, a masked value its fake). `version` is what the
-     *  range before answered: a file replaced since is a `conflict`. Who may send it: as `files.delete`. */
+     *  range before answered: a file replaced since is a `conflict`. The answer's `masked`
+     *  says a value in the range was replaced (files-read.ts). Who may send it: as `files.delete`. */
     | { type: "files.read"; session: SessionId; path: string; offset: number; length: number; version?: string }
     /** A small model call on the client's behalf, for work the UI does about a session: its title, a block
      *  summary, `explain` notes. The runtime always uses its UTILITY model profile and caps `maxTokens`; the client
