@@ -623,8 +623,11 @@ person's, so a Stop by the mouse ends a run that is typing. `src/sw/trusted-wind
 - The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
   and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
   sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.
-  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again.
-- A decision that arrives later is judged by the time of its event: inside a stretch of that kind of input it is refused.
+  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again. The
+  person is then told that the tab has not confirmed, and to use the other kind of input or reload the tab; the run's log
+  names the route (`input` `mark-unanswered`).
+- The time of its event is read for a decision that arrives later, only to refuse it: inside a stretch of that kind of
+  input it is not taken. While input is sent or a mark is out the time is not read, so no time lets a decision through.
 - What our UI writes itself (a setting, a permission) it writes only after the worker has said yes (`MAY_DECIDE`), and the
   shell takes the page's route only after the worker took the message. With no worker to answer, no input is being sent,
   and both go ahead.

@@ -7,18 +7,26 @@
 //
 // Order first: after the last event the worker sends a mark to each of our documents in the tab, and the window stays open
 // until the mark is back on every route a decision travels (what was sent before it arrives before it), or the document is
-// gone. Nothing here waits on a clock. A decision sent late, after its handler awaited something, is told by the time of
-// its event instead.
+// gone. Nothing here waits on a clock. A decision sent late, after its handler awaited something, is also judged by the
+// time of its event, which can only refuse it: what the order refuses, no time lets through.
 
 import { isExtensionSender } from "./sw-site-access";
 import { PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES } from "../page-relay";
-import { COMMAND_READS, isRead, readMade, type InputKind } from "../trusted-window-rules";
+import { activeRuns } from "./sw-runs";
+import { recordRunLog } from "./sw-run-log";
+import { COMMAND_READS, INPUT_MADE, inputUnconfirmed, isRead, readMade, type InputKind } from "../trusted-window-rules";
 
 /** A stretch of trusted input that ended: its kind, and when it began and ended (ms since the epoch). */
 interface Past { kind: InputKind; from: number; to: number }
 
 /** A mark that is not back everywhere yet: the kind it closes, and the routes it is still out on. */
-interface Mark { kind: InputKind; shell: boolean; documents: Set<string>; ports: Set<chrome.runtime.Port> }
+interface Mark {
+    kind: InputKind; shell: boolean; documents: Set<string>; ports: Set<chrome.runtime.Port>;
+    /** The routes already written to the run's log as silent. */
+    noted: Set<string>;
+    /** The runs the tab held when the input ended: a refusal may come after they have. */
+    runs: string[];
+}
 
 /** What the worker holds about one tab. */
 interface TabInput {
@@ -97,7 +105,7 @@ export function openInput(tabId: number, kind: InputKind): () => void {
         t.past.push({ kind, from, to: Date.now() });
         if (t.past.length > PAST_MAX) t.floor = Math.max(t.floor, t.past.shift()!.to);
         // The mark is held before the stretch stops counting, so there is no moment between the two.
-        const id = crypto.randomUUID(), mark: Mark = { kind, shell: true, documents: new Set([UNREAD]), ports: new Set(ports.get(tabId)) };
+        const id = crypto.randomUUID(), mark: Mark = { kind, shell: true, documents: new Set([UNREAD]), ports: new Set(ports.get(tabId)), noted: new Set(), runs: [...activeRuns.get(tabId) ?? []] };
         // One mark per kind is enough: what came before the older one came before this one too, on every route.
         for (const [old, m] of t.marks) if (m.kind === kind) t.marks.delete(old);
         t.marks.set(id, mark);
@@ -110,18 +118,46 @@ export function openInput(tabId: number, kind: InputKind): () => void {
     };
 }
 
-/** Is a decision made this way, at that time, one the trusted input of the tab may have made? */
-function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>): boolean {
-    const open = (k: InputKind): boolean => t.live[k] > 0 || [...t.marks.values()].some((m) => m.kind === k);
-    if (!made) return open("key") || open("pointer") || t.past.length > 0;
-    if (open(made.by) || made.at <= t.floor) return true;
-    return t.past.some((p) => p.kind === made.by && made.at >= p.from - CLOCK_SLACK_MS && made.at <= p.to + CLOCK_SLACK_MS);
+/**
+ * May the trusted input of the tab have made a decision made this way, at that time? The answer is the sentence the person
+ * is given, or undefined for no. The time only ever adds a refusal: while input is sent or a mark is out it is not read.
+ */
+function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>): string | undefined {
+    const kinds: InputKind[] = made ? [made.by] : ["key", "pointer"];
+    if (kinds.some((k) => t.live[k] > 0)) return INPUT_MADE;
+    const inside = !made ? t.past.length > 0
+        : made.at <= t.floor || t.past.some((p) => p.kind === made.by && made.at >= p.from - CLOCK_SLACK_MS && made.at <= p.to + CLOCK_SLACK_MS);
+    const out = [...t.marks.values()].find((m) => kinds.includes(m.kind));
+    // With a mark out, only an event known to be inside a stretch is told that it was; for any other the way out differs.
+    if (out && !(made && inside)) return inputUnconfirmed(out.kind);
+    return inside ? INPUT_MADE : undefined;
 }
 
-/** Refuse, and ask again after the marks still out, so a route that answers late opens on its own. */
-function refused(tabId: number, t: TabInput): true {
-    for (const id of t.marks.keys()) void chase(tabId, id);
-    return true;
+/** The routes a mark is still out on, as the run's log names them. */
+const silent = (m: Mark): string[] => [...(m.shell ? ["shell"] : []), ...(m.documents.has(UNREAD) ? ["documents-unread"] : m.documents.size ? ["document"] : []), ...(m.ports.size ? ["sessions-port"] : [])];
+
+/**
+ * Ask again after the marks still out, so a route that answers late opens on its own. A route that was out when a decision
+ * was refused, and is there still when the browser has been asked, is written once to the log of the runs the input was sent in.
+ */
+function askAgain(tabId: number, t: TabInput): void {
+    for (const [id, m] of t.marks) {
+        const before = silent(m);
+        void chase(tabId, id).then(() => {
+            if (t.marks.get(id) !== m) return;
+            for (const route of silent(m)) if (before.includes(route) && !m.noted.has(route)) {
+                m.noted.add(route);
+                for (const run of m.runs) recordRunLog(run, { level: "warn", subsystem: "input", kind: "mark-unanswered", reason: route, detail: { sent: m.kind, tab: tabId } });
+            }
+        });
+    }
+}
+
+/** Why a decision made this way is not taken in this tab, or undefined when it is. */
+function whyNot(tabId: number, t: TabInput, made: unknown): string | undefined {
+    const why = mayBeOurs(t, readMade(made));
+    if (why) askAgain(tabId, t);
+    return why;
 }
 
 /**
@@ -129,21 +165,22 @@ function refused(tabId: number, t: TabInput): true {
  * worker's door, before any handler. What a page sends on its own is not our UI's and is not judged here.
  * @param message the message
  * @param sender the browser's facts about who sent it
+ * @returns what the person is told when it is not taken, or undefined when it goes on to its handler
  */
-export function inputMadeDecision(message: { type?: unknown; payload?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender): boolean {
+export function inputMadeDecision(message: { type?: unknown; payload?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender): string | undefined {
     const tabId = sender.tab?.id, t = tabId == null ? undefined : tabs.get(tabId);
-    if (tabId == null || !t) return false;
+    if (tabId == null || !t) return undefined;
     const type = String(message?.type);
-    if (!isExtensionSender(sender) && (PAGE_STARTED_TYPES.has(type) || PAGE_UNGATED_TYPES.has(type))) return false;
-    if (isRead(message)) return false;
-    return mayBeOurs(t, readMade(message.made)) && refused(tabId, t);
+    if (!isExtensionSender(sender) && (PAGE_STARTED_TYPES.has(type) || PAGE_UNGATED_TYPES.has(type))) return undefined;
+    if (isRead(message)) return undefined;
+    return whyNot(tabId, t, message.made);
 }
 
 /** The same of a command on the sessions port, which our UI in a tab holds too. */
-export function inputMadeCommand(command: { cmd?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender | undefined): boolean {
+export function inputMadeCommand(command: { cmd?: unknown; made?: unknown }, sender: chrome.runtime.MessageSender | undefined): string | undefined {
     const tabId = sender?.tab?.id, t = tabId == null ? undefined : tabs.get(tabId);
-    if (tabId == null || !t || COMMAND_READS.has(String(command?.cmd))) return false;
-    return mayBeOurs(t, readMade(command.made)) && refused(tabId, t);
+    if (tabId == null || !t || COMMAND_READS.has(String(command?.cmd))) return undefined;
+    return whyNot(tabId, t, command.made);
 }
 
 /**

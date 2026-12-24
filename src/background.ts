@@ -3,7 +3,6 @@
 // server JSON is genuinely opaque, so it's typed `any`; our own data uses the
 // shared contract types.
 import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
-import { INPUT_MADE } from "./trusted-window-rules";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
@@ -369,7 +368,8 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
     if (message?.type === "INPUT_BACK") { inputMarkBack(message, sender); return; }
     // Before any handler: while the worker sends keys or clicks to a tab, a decision our own UI there made by them is not
     // the person's (trusted-window.ts). `refused` is what the shell reads to keep the action from the page's route too.
-    if (inputMadeDecision(message ?? {}, sender)) { sendResponse({ error: INPUT_MADE, refused: INPUT_MADE }); return; }
+    const notTheirs = inputMadeDecision(message ?? {}, sender);
+    if (notTheirs) { sendResponse({ error: notTheirs, refused: notTheirs }); return; }
     // An ungated type (page-relay.ts PAGE_UNGATED_TYPES) skips the gate, never the scrub: its handler judges the sender.
     const ungated = PAGE_UNGATED_TYPES.has(message?.type);
     if ((!PAGE_STARTED_TYPES.has(message?.type) && !ungated) || isExtensionSender(sender) || sender.tab == null) return route(message, sender, sendResponse);

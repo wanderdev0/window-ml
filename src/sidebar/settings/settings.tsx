@@ -43,8 +43,8 @@ import { SettingLbl } from "./settings-label";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
-import { made, mayDecide } from "../made";
-import { INPUT_MADE, type Made } from "../../trusted-window-rules";
+import { made, mayDecide, whyNotDecide } from "../made";
+import { type Made } from "../../trusted-window-rules";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -744,7 +744,7 @@ function SheetsGrant() {
     }, []);
     const enable = async () => {
         setErr("");
-        if (!(await mayDecide())) { setErr(INPUT_MADE); return; }
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: SHEETS_ORIGINS }, (g) => {
                 setGranted(!!g);
@@ -991,7 +991,7 @@ function HostAccess() {
     const add = async () => {
         if (!pat) return;
         setErr("");
-        if (!(await mayDecide())) { setErr(INPUT_MADE); return; }
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: [pat] }, (granted: boolean) => {
                 if (granted) { setQuery(""); refresh(); }
@@ -999,7 +999,7 @@ function HostAccess() {
             });
         } catch (e: any) { setErr(`Couldn't request access: ${e?.message || e}.`); }
     };
-    const revoke = async (origin: string) => { if (!(await mayDecide())) { setErr(INPUT_MADE); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
+    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
     const all = origins.includes("<all_urls>");
     const hosts = origins.filter(o => o !== "<all_urls>");
     const q = query.trim().toLowerCase();
