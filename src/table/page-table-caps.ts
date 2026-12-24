@@ -60,9 +60,11 @@ const count = (n: number): string => n.toLocaleString("en-US");
 /** Counts what a walk of a page table has read, and throws {@link TableNotWhole} at the first limit it passes. */
 export class TableMeter {
     private rows = 0; private cells = 0; private chars = 0; private bytes = 0; private ticks = 0;
-    private readonly end: number;
-    /** @param now the clock, in milliseconds */
-    constructor(private readonly now: () => number) { this.end = now() + PAGE_WALK_MS; }
+    /**
+     * @param now the clock, in milliseconds
+     * @param end when the walk must be over; a table's second pass counts afresh and keeps the first one's
+     */
+    constructor(private readonly now: () => number, readonly end: number = now() + PAGE_WALK_MS) {}
     /** The bytes counted so far: never fewer than the read table's message takes. */
     get size(): number { return this.bytes; }
     /** One more step of the walk: the clock is read every 1,024th. */

@@ -6,6 +6,7 @@
 
 import type { FetchResult, TableCell, TableLike } from "../contract/contract-fetch";
 import { tableFromDelimited, MAX_TABLE_ROWS } from "./table-data";
+import { LOG_TABLE_ROWS } from "./table-preview";
 
 /** The most bytes a DELIMITED table body (CSV/TSV, by its media type or extension) is read to (sw-fetch.ts). The page still
  *  gets only the first `FETCH_URL_MAX` as text; the rest is read so the whole body can go to the value store, where a table
@@ -56,8 +57,16 @@ export function fetchedTable(cached: FetchResult & { table: TableLike }, call: s
     const head = overridden
         ? tableFromDelimited(cached.text, { raw: true, maxRows: HEAD_ROWS, delimiter: own.delimiter, ...(opts.delimiter === undefined ? { header: !own.headerless } : {}), ...given })
         : own;
+    // The log's rows are the ones this call reads: the same text under the same delimiter, header and raw.
+    const preview = overridden
+        ? tableFromDelimited(cached.text, { raw: !!opts.raw, maxRows: LOG_TABLE_ROWS, delimiter: head.delimiter, header: !head.headerless }).rows
+        : own.rows;
+    // The source's records are counted once, by the cache's parse: a header line is one of them, or it is not. Another
+    // delimiter can join or split lines at its quotes, so there the count is left out and the log says "first rows".
+    const total = own.shape?.[0], recount = head.delimiter !== own.delimiter;
+    const rowCount = typeof total !== "number" || recount ? undefined : total + (own.headerless ? 0 : 1) - (head.headerless ? 0 : 1);
     return {
-        kind: "stored", key: cached.valueKey, columns: [...head.columns], preview: own.rows, ...(typeof own.shape?.[0] === "number" ? { rowCount: own.shape[0] } : {}),
+        kind: "stored", key: cached.valueKey, columns: [...head.columns], preview, ...(rowCount !== undefined ? { rowCount } : {}),
         ...(head.delimiter ? { delimiter: head.delimiter } : {}), ...(head.headerless ? { headerless: true } : {}), ...(opts.raw ? { raw: true } : {}),
     };
 }

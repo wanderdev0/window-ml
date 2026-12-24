@@ -154,7 +154,7 @@ async function readSource(ml: MlApi, k: TableSourceKind, opts: TableOpts): Promi
         case "url": {
             const cached = mlFetchCache.get(k.url);
             if (!cached) throw new Error(mlFetchCache.wasEvicted(k.url)
-                ? `ml.table — "${k.url}" was fetched earlier, but it has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again (it is already approved), then read it here.`
+                ? `ml.table — "${k.url}" was fetched earlier, but it has since been dropped from the page's fetch cache to keep memory bounded. Fetch it again, then read it here.`
                 : `ml.table — "${k.url}" is not in this page's fetch cache: it was not fetched here, it was fetched with credentials or rendered (never cached), or it was fetched on a page the run has since left. Fetch it without credentials or rendered, then read it here.`);
             if (cached.type !== "csv" || typeof cached.text !== "string") throw new Error(`ml.table — "${k.url}" was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`);
             const parsed = (cached as FetchResult).table;
@@ -165,7 +165,7 @@ async function readSource(ml: MlApi, k: TableSourceKind, opts: TableOpts): Promi
             }
             const t = fetchedTable(cached as FetchResult & { table: TableLike }, call, o);
             // A stored body is not read into the page: its pointer reads any column or row of it.
-            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${t.preview.length.toLocaleString("en-US")} rows. The whole table is stored: \`const t = await ml.table("@tool:<id>")\` with the fetch's pointer, then \`await t.records()\` or \`await t.col("<name>")\` reads every row; \`t.rows\` is a preview.`);
+            if (t.kind === "stored") throw new Error(`${call}: it was not read whole, so nothing from it was used: the page holds only its first ${parsed.rows.length.toLocaleString("en-US")} rows. The whole table is stored: \`const t = await ml.table("@tool:<id>")\` with the fetch's pointer, then \`await t.records()\` or \`await t.col("<name>")\` reads every row; \`t.rows\` is a preview.`);
             // The cache's own parse is shared, so read-only; a parse made for this call is the caller's.
             return t.table === parsed ? frozen(parsed) : unshared(t.table);
         }

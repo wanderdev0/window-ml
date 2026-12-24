@@ -104,6 +104,25 @@ test("a nested table's cells count each time they are read", () => {
     assert.deepEqual(t.rows, [["abc", "b", "c"], ["b", "c"]]);
 });
 
+test("a nested table's cells count against the cell limit in both rows that read them", () => {
+    // The walk is a stub that meets nothing; the read is 2,001 rows of the same 2,000 cells, as rows that repeat inner cells are.
+    const cells = new Array(PAGE_TABLE_CAPS.columns).fill({ textContent: "" });
+    const rows = new Array(PAGE_TABLE_CAPS.cells / PAGE_TABLE_CAPS.columns + 1).fill({ querySelectorAll: () => cells, querySelector: () => null });
+    const table = { ...walked(0).table, querySelectorAll: (s) => (s === "tr" || s === "tbody tr" ? rows : []), querySelector: () => null };
+    assert.equal(refusal(() => extractTable(table, () => 0)), `has more than ${count(PAGE_TABLE_CAPS.cells)} cells`);
+});
+
+test("merged cells with too much HTML are refused through ml.table as too large, not handed on as HTML", async (t) => {
+    const { _resolveTable } = await import("../src/ml/ml-python.ts");
+    const { table } = await import("../src/ml/ml-table.ts");
+    const merged = el(`<table><tr><td colspan="2">x</td></tr></table>`);
+    merged.setAttribute("data-pad", "x".repeat(PAGE_TABLE_CAPS.html));
+    // ml.table names an element source by its path, read from the page's document.
+    globalThis.document = merged.ownerDocument;
+    t.after(() => { delete globalThis.document; });
+    await assert.rejects(table.call({ _resolveTable }, merged), new RegExp(`has merged or nested cells and more than ${count(PAGE_TABLE_CAPS.html)} characters of HTML`));
+});
+
 // --- the size on the wire ---
 
 test("jsonBytes is the UTF-8 size JSON.stringify gives, for every kind of character", () => {
@@ -120,6 +139,13 @@ test("the counted size is never under the message's, whatever the number cast tu
         for (const read of [rows, castTableColumns([], rows)])
             assert.ok(m.size + 2 >= Buffer.byteLength(JSON.stringify(read)), `${JSON.stringify([fill, odd])}: ${m.size} < ${JSON.stringify(read)}`);
     }
+});
+
+test("two number columns of blank cells: each travels as null, and the count is not under the message", () => {
+    const rows = range(20).map((i) => (i ? ["", ""] : ["1", "1"])), m = new TableMeter(() => 0);
+    for (const r of rows) { m.row(); for (const c of r) m.text(c); }
+    const sent = Buffer.byteLength(JSON.stringify(castTableColumns([], rows)));
+    assert.ok(m.size + 2 >= sent, `${m.size} counted, ${sent} sent`);
 });
 
 test("the HTML of a merged-cell table: kept at the limit, refused past it and past the wire size", () => {
@@ -140,6 +166,23 @@ test("the walk's time limit: at it the walk ends, one millisecond past it is ref
     const late = walked(4096);
     assert.equal(refusal(() => extractTable(late.table, at(PAGE_WALK_MS + 1))), "took too long to read");
     assert.deepEqual(late.seen.touches, []);
+});
+
+test("the count and the read share one time limit: two passes each under it are refused when their sum is over", () => {
+    /** 2,048 one-cell rows: the walk ends at `survey` ms and the cells are read at `both` ms. */
+    const read = (survey, both) => {
+        let t = 0;
+        const { table } = walked(2048), walk = table.ownerDocument.createTreeWalker();
+        const cell = { get textContent() { t = both; return "1"; } };
+        const rows = range(2048).map(() => ({ querySelectorAll: () => [cell], querySelector: () => null }));
+        table.ownerDocument = { createTreeWalker: () => ({ nextNode: () => walk.nextNode() ?? ((t = survey), null) }) };
+        table.querySelectorAll = (s) => (s === "tr" || s === "tbody tr" ? rows : []);
+        table.querySelector = () => null;
+        return extractTable(table, () => t);
+    };
+    const half = PAGE_WALK_MS / 2;
+    assert.equal(read(half - 1, PAGE_WALK_MS - 1).rows.length, 2048, "control: under the limit in all");
+    assert.equal(refusal(() => read(PAGE_WALK_MS - 1_000, 2 * PAGE_WALK_MS - 2_000)), "took too long to read");
 });
 
 test("the wire size in the page's own count: a table exactly at it is one the worker takes, one byte more is refused", () => {

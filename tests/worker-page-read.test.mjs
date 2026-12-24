@@ -101,6 +101,12 @@ test("a page table is rebuilt field by field, and anything malformed or past a c
     assert.equal(checkPageTable({ label: "x".repeat(5000), data: TABLE.data }).label.length, 1000, "a long label is cut, not refused");
 });
 
+test("a page table whose columns are within the limit and one row is wider than it is refused", () => {
+    const answer = (width) => ({ label: "t", data: { kind: "rows", columns: ["a"], rows: [[1], Array(width).fill(1)] } });
+    assert.ok(checkPageTable(answer(PAGE_TABLE_CAPS.columns)) !== null, "control: a row at the limit");
+    assert.ok(checkPageTable(answer(PAGE_TABLE_CAPS.columns + 1)) === null, "a row past it");
+});
+
 // --- python_exec over a page table runs in the worker ---
 
 test("a worker-run python_exec over a page table: the cell's ml.table asks the page for the table only, and the call never reaches the page", T, async () => {

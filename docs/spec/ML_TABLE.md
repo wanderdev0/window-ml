@@ -175,7 +175,8 @@ its rows have no other read to name, so their refusals end at the reason.
   `await t.col(name)` read every row, and the refusal that names the pointer says so.
 - **A page table is counted before it is read.** `extractTable` walks the elements once and stops at the first limit
   passed, so a refused table costs no more than the walk up to that limit, and the refusal says "more than N", never a
-  count it did not finish. The walk stops itself after `PAGE_WALK_MS`.
+  count it did not finish. The count and the
+  read share one limit of time, `PAGE_WALK_MS`.
 - **The size that counts is the size of the message.** Chrome drops a message over 64 MiB with no word to its sender,
   and one character can take six bytes, so the text cap alone does not bound it. `PAGE_TABLE_WIRE_MAX` does.
 - **The worker checks a page's answer again.** It holds it to the same limits, counts its bytes while it checks and
@@ -188,7 +189,9 @@ its rows have no other read to name, so their refusals end at the reason.
   that names its own columns and types (Parquet, Arrow).
 - **The log keeps less than the cell got.** A step keeps the first 5,000 rows of a table its cell read (fewer when the
   rows are wide: `LOG_TABLE_ROWS`, `LOG_TABLE_CELLS`, `src/table/table-preview.ts`) with the source's row count, and the
-  panel and the exports say that the rows are only the first ones.
+  panel and the exports say that the rows are only the first ones. The
+  rows of a stored table are read for the log as the call asked (its delimiter, header and raw); under another delimiter
+  no count is given, since quotes can then join lines.
 
 ## Ownership (ruling 57, amended by ruling 89)
 

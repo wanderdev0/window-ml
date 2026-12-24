@@ -1203,10 +1203,12 @@ export function extractTable(el: Element, now: () => number = Date.now): { colum
         : el.matches(GRID) ? el
         : el.querySelector("table") || el.querySelector(GRID);
     if (!table) return null;
-    if (surveyTable(table, new TableMeter(now))) return null;   // col/rowspans misalign a flat walk → let read_html handle it
+    const survey = new TableMeter(now);
+    if (surveyTable(table, survey)) return null;   // col/rowspans misalign a flat walk → let read_html handle it
 
-    // Counted again as it is read: a nested table's cells are in its outer row as well as in their own.
-    const meter = new TableMeter(now);
+    // Counted again as it is read: a nested table's cells are in its outer row as well as in their own. The time is one
+    // for both passes, or the walk could outlast the worker's wait for the answer.
+    const meter = new TableMeter(now, survey.end);
     const line = (cells: Element[]): string[] => {
         meter.row();
         meter.width(cells.length);

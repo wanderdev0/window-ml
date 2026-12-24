@@ -9,14 +9,15 @@ export const LOG_TABLE_ROWS = 5_000, LOG_TABLE_CELLS = 1_000_000;
 
 /**
  * One `ml.table` read as the log keeps it: its first rows and the source's row count, so the whole table is let go once
- * the cell has it.
+ * the cell has it. A stored table's rows are its preview, which is as long as the fetch cache's parse.
  * @param l the read
- * @returns the same read, its rows cut to {@link LOG_TABLE_ROWS} and {@link LOG_TABLE_CELLS}; `l` itself when they fit
+ * @returns the same read, its rows or preview cut to {@link LOG_TABLE_ROWS} and {@link LOG_TABLE_CELLS}; `l` itself when they fit
  */
-export function logRead<T extends { data: { kind: string; columns?: string[]; rows?: Rows }; rowCount?: number; truncated?: boolean }>(l: T): T {
+export function logRead<T extends { data: { kind: string; columns?: string[]; rows?: Rows }; preview?: Rows; rowCount?: number; truncated?: boolean }>(l: T): T {
     const d = l.data;
-    if (d.kind !== "rows" || !d.rows) return l;
     const most = Math.min(LOG_TABLE_ROWS, Math.max(1, Math.floor(LOG_TABLE_CELLS / Math.max(1, d.columns?.length ?? 1))));
+    if (d.kind === "value" && l.preview && l.preview.length > most) return { ...l, preview: l.preview.slice(0, most) };
+    if (d.kind !== "rows" || !d.rows) return l;
     if (d.rows.length <= most) return l;
     return { ...l, data: { ...d, rows: d.rows.slice(0, most) }, ...(l.truncated ? {} : { rowCount: l.rowCount ?? d.rows.length }) };
 }

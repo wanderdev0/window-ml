@@ -177,6 +177,28 @@ test("the log's copy of a read: cut by rows or by cells, counted, and the read i
     assert.equal(logRead(stored), stored);
 });
 
+test("the log's copy of a stored read: its preview is cut by rows or by cells, and keeps its whole count", async () => {
+    const { logRead, LOG_TABLE_ROWS, LOG_TABLE_CELLS } = await import("../src/table/table-preview.ts");
+    const stored = (n, cols) => ({ source: { kind: "fetch", label: "u" }, data: { kind: "value", key: "v", label: "u", columns: Array.from({ length: cols }, (_, i) => `c${i}`) }, preview: Array.from({ length: n }, (_, i) => [i]), rowCount: 200_101 });
+    for (const [n, cols, kept] of [[LOG_TABLE_ROWS + 1, 1, LOG_TABLE_ROWS], [501, 2000, LOG_TABLE_CELLS / 2000]]) {
+        const read = stored(n, cols), cut = logRead(read);
+        assert.deepEqual([cut.preview.length, cut.preview.at(-1), cut.rowCount, read.preview.length], [kept, [kept - 1], 200_101, n], `${n} rows of ${cols} columns`);
+        assert.equal(cut.data, read.data);
+    }
+});
+
+test("a stored fetched table's data carries the caller's header and raw, from the page's reader and the worker's", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/stored.csv";
+    const cached = { ok: true, url, type: "csv", text: "a,b\n1,2\n", table: { columns: ["a", "b"], rows: [[1, 2]] }, truncated: true, valueKey: "v7" };
+    mlFetchCache.set(url, cached);
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map([[url, cached]]) };
+    const want = { kind: "value", key: "v7", label: url, columns: ["0", "1"], delimiter: ",", headerless: true, raw: true };
+    const opts = { raw: true, header: false };
+    assert.deepEqual((await _hoistTable.call({}, url, opts)).data, want, "page");
+    assert.deepEqual((await workerTableRead(ctx, url, opts, { ...noDeps, holds: async () => true })).data, want, "worker");
+});
+
 test("a page reader's answer that says it is a part is passed on as that by neither host, and the worker's check refuses it", async () => {
     const { workerTableRead } = await import("../src/sw/worker-tools.ts");
     const { checkPageTable } = await import("../src/sw/worker-page-read.ts");

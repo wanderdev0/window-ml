@@ -44,6 +44,44 @@ test("a body past the text cap: raw, delimiter and header go with the stored rea
     assert.deepEqual([semi.columns, semi.delimiter], [["id,v"], ";"]);
 });
 
+test("a stored body past the row cap: the log's columns, first row and count are those of the parse the caller asked for", async () => {
+    const n = MAX_TABLE_ROWS + 101, text = "id,v,w;x\n" + "7,00,5;z\n".repeat(n);
+    const r = csv(text, { valueKey: "k3" });
+    const bytes = new TextEncoder().encode(text).buffer;
+    for (const [opts, columns, first, rowCount] of [
+        [{}, ["id", "v", "w;x"], [7, 0, "5;z"], n],
+        [{ raw: true }, ["id", "v", "w;x"], ["7", "00", "5;z"], n],
+        [{ header: false }, ["0", "1", "2"], [null, null, "w;x"], n + 1],
+        [{ header: true }, ["id", "v", "w;x"], [7, 0, "5;z"], n],
+        [{ delimiter: ";" }, ["id,v,w", "x"], [7005, "z"], undefined],
+    ]) {
+        const t = fetchedTable(r, CALL, opts), name = JSON.stringify(opts);
+        assert.deepEqual([t.kind, t.columns, t.preview[0]], ["stored", columns, first], name);
+        assert.equal(t.rowCount, rowCount, opts.delimiter ? `${name}: under another delimiter quotes can join or split lines, so the cache's count does not carry over and none is given` : name);
+        // The stored bytes read back as that split says, by the reader a column read uses (it takes no raw).
+        if (opts.raw) continue;
+        const read = await storedColumns(bytes, "csv", t.columns, { delimiter: t.delimiter, headerless: t.headerless });
+        assert.deepEqual(t.columns.map((c) => read.columns[c][0]), t.preview[0], name);
+        if (rowCount !== undefined) assert.equal(read.rowCount, rowCount, name);
+    }
+});
+
+test("the head of a stored body keeps the whole parse's header: numbers in its first rows do not turn the header line into a record", () => {
+    // The column is numbers through the head's 200 rows and text further down, so only the whole body reads line 1 as a header.
+    const r = csv("1,a\n" + "2,b\n".repeat(200) + "x,b\n".repeat(100), { truncated: true, bodyLines: 302, valueKey: "k4" });
+    assert.equal(r.table.headerless, undefined, "the whole parse takes line 1 as a header");
+    assert.equal(tableFromDelimited(r.text, { maxRows: 200 }).headerless, true, "the head alone would not");
+    const t = fetchedTable(r, CALL, { raw: true });
+    assert.deepEqual([t.columns, t.headerless, t.preview[0]], [["1", "a"], undefined, ["2", "b"]]);
+});
+
+test("another delimiter decides the header afresh: a header line under the fetch's own split can be a record under it", () => {
+    const r = csv("x,y;2\n" + "3,z;5\n".repeat(50), { truncated: true, bodyLines: 52, valueKey: "k5" });
+    assert.equal(r.table.headerless, undefined);
+    const t = fetchedTable(r, CALL, { delimiter: ";" });
+    assert.deepEqual([t.columns, t.headerless, t.preview[0]], [["0", "1"], true, ["x,y", 2]]);
+});
+
 // --- the worker's read of a stored body: the check a pointer to it passes, and no request ---
 
 test("a stored body is read only while this run holds it, with the caller's raw, and nothing is fetched or asked of the page", async (t) => {
@@ -174,6 +212,16 @@ test("the refusal's own code, run as written over the real value store: records(
     assert.deepEqual([got.col.length, got.col[0], got.col.at(-1)], [ROWS, 0, ROWS - 1]);
     assert.ok(got.t.rows.length < got.t.shape[0], `${got.t.rows.length} rows in hand`);
     assert.equal(got.t.truncated, true);
+});
+
+test("page code's refusal counts the rows the page holds, not the log's shorter preview of them, whatever the option", async () => {
+    const { table } = await import("../src/ml/ml-table.ts");
+    const { mlFetchCache } = await import("../src/ml/ml-fetch-cache.ts");
+    const url = "https://a.example/long.csv";
+    // 6,000 data lines, the last one clipped: the page holds 5,999, over the 5,000 a preview parsed for the call keeps.
+    mlFetchCache.set(url, csv(lines(6000), { truncated: true, bodyLines: 9001, valueKey: "k8", url }));
+    for (const opts of [{}, { raw: true }, { header: true }, { delimiter: "," }])
+        await assert.rejects(table.call({}, url, opts), /the page holds only its first 5,999 rows\./, JSON.stringify(opts));
 });
 
 // --- what fetch_url promises ---
