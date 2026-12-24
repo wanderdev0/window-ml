@@ -5300,6 +5300,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-switch { flex: 0 0 auto; background: none; border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; min-height: 24px; color: var(--fg-dim); font-family: var(--mono); font-size: .82em; cursor: pointer; }
 .rulec-switch:hover { color: var(--fg); background: var(--panel-2); }
 .rulec-switch[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--fg-dim); }
+/* On a touch screen each half of the choice between the rule's two texts takes a tap from 12px above and below it. */
+@media (pointer: coarse) { .rulec-which .rr-toggle button::before { content: ""; position: absolute; inset: -12px 0; } }
 /* The model's own text of the rule, in the code block's place: a dashed edge tells it from the code that runs. */
 .rulec-written .code { border-style: dashed; border-color: var(--fg-faint); }
 /* A comment is often the part that differs, so it is drawn at the readable grey, not the code theme's fainter one. */
