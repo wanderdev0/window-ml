@@ -853,7 +853,8 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
 - It says "heavy computation", so short sums stay in `python_exec`, as the Python clause asks.
 - The route it names is the argv in and stdout back. `ml.sh.run` takes no stdin, and the `/files/` a cell reads is the
   browser's own, not a folder on the host's disk. When a session's folder backs `/files`, this sentence changes with it.
-- One sentence (82 characters) names `timeoutMs` and the host's default, read from `SH_HOST_TIMEOUT_MS`: the work this
-  clause sends to a program is the work that default would stop. It takes the text past 500 characters, so the bound in
+- One sentence (82 characters) names `timeoutMs` and the host's default, which `SH_HOST_TIMEOUT_MS` copies (the worker
+  sends no limit for a call that names none, so a change of the host's needs one here): the work this clause sends to a
+  program is the work that default would stop. It takes the text past 500 characters, so the bound in
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
