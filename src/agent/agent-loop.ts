@@ -21,7 +21,7 @@ import type { PromptOrigin } from "../contract/contract-run";
 import { promptSurfaceNote } from "./prompt-surface";
 import { clientOf } from "./current-client";
 import { tableOfRender } from "../table/table-data";
-import { runStats, fmtTokPerSec, UI_OUT_CAP } from "../contract/contract-chat";
+import { runStats, usageTokens, fmtTokPerSec, UI_OUT_CAP } from "../contract/contract-chat";
 import { clipOut } from "../dom/dom";
 import { formatBytes } from "../resource/resource-model";
 import { type Capacity } from "../resource/resource-capacity";
@@ -29,8 +29,8 @@ import { UNATTENDED_REFUSAL } from "./prompts";
 import { toolToken } from "../util";
 import { gapNote, panelHead, tailStart } from "./output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
-import { recordAppended, snapshotCurrent, type CurrentSnapshot, type RecordedMeta } from "./current-context";
-import type { RunLogEvent } from "../log/run-log";
+import { recordAppended, snapshotCurrent, type CurrentExtra, type CurrentSnapshot, type RecordedMeta } from "./current-context";
+import { usageOf } from "./current-usage";
 import { TokenStore, derefPipe, pipeEntry, pipeStages, describeToken, extraBeyondModel, memoryFault, cleanLabel, nameOf, shortType, isAliasRef, parseLabel, DEREF_TOOL, type TokenKind, type TokenValue, type DerefRead } from "../pointers/token-pipe";
 import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
 import { fileKindSaid, fileRef, fileSections, firstRead, isTextFile, LOOK_DOC_PAGES_MAX, quoteName } from "../pointers/file-pointer";
@@ -288,20 +288,6 @@ export interface ChatMeta {
     userFocus?: string | null;
 }
 
-/** prompt/completion token counts from a usage object. The extension NORMALIZES usage to camelCase
- *  (TokenUsage: promptTokens/completionTokens/totalTokens — see extractUsage), so read that FIRST; fall
- *  back to the raw OpenAI (prompt_tokens) / Ollama (prompt_eval_count) names for any un-normalized source.
- *  Non-numbers → 0. (Reading only snake_case was the "generated: 0 tokens" bug — the real field is
- *  completionTokens.) */
-function usageTokens(u: unknown): { prompt: number; completion: number } {
-    const o = (u || {}) as Record<string, unknown>;
-    const n = (x: unknown) => (typeof x === "number" && isFinite(x) ? x : 0);
-    return {
-        prompt: n(o.promptTokens) || n(o.prompt_tokens) || n(o.input_tokens) || n(o.prompt_eval_count),
-        completion: n(o.completionTokens) || n(o.completion_tokens) || n(o.output_tokens) || n(o.eval_count),
-    };
-}
-
 /** The `chat_metadata` tool's human-readable dump: the run's model facts (from the dep) + the live token /
  *  conversation stats the loop tracks. Deliberately plain text — the model relays it. */
 function formatChatMeta(
@@ -401,7 +387,7 @@ export interface AgentLoopOptions { tools: ToolMeta[]; maxSteps?: number | (() =
      *  thing holding the messages and what it recorded about each, so it hands out the reader. The host adds what
      *  the loop does not know (the model's name, the run's execution log) and passes the result to the evaluator.
      *  Each call is a fresh copy at that instant, so a survey's messages and meta always describe the same moment. */
-    contextSink?: (snapshot: (extra?: { model?: string | null; log?: readonly RunLogEvent[] }) => CurrentSnapshot) => void;
+    contextSink?: (snapshot: (extra?: CurrentExtra) => CurrentSnapshot) => void;
     /** Which lexical metric ranks a near-miss on a pointer label (config `labelMatch`). Omitted = the
      *  default; the benchmark varies it. */
     labelMatch?: import("../contract").LexicalMetric;
@@ -656,11 +642,14 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             recordAppended(recorded, i, i + 1, { ts: startedTs, step: 0, surface: opts.origin?.surface ?? null, client: clientOf(opts.origin) });
     });
     let currentStep = 0;
+    // One entry per model call this turn, reported or not: `ml.current.usage` must tell a silent call from none.
+    const callUsages: (TokenUsage | undefined)[] = [];
     // A run with no hash still gets stable ids within itself.
     const contextId = opts.runHash ?? `run-${startedTs.toString(36)}`;
     opts.contextSink?.((extra) => snapshotCurrent({
-        run: { id: contextId, model: extra?.model ?? null, step: currentStep, maxSteps: maxSteps(), startedTs },
+        run: { id: contextId, model: extra?.model ?? null, backend: extra?.backend ?? null, step: currentStep, maxSteps: maxSteps(), startedTs },
         messages: messages as import("../contract/contract-chat").NeutralMessage[], recorded, log: extra?.log, now: Date.now(),
+        usage: usageOf(callUsages, deps.subcallTokens?.(), extra?.overhead),
     }));
     /** Run one of the host's push helpers and record whatever it appended. */
     const pushed = (push: () => void, fact: Partial<RecordedMeta>): void => {
@@ -1115,6 +1104,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         waited = undefined;
         turnReturnedAt = Date.now();
         if (signal?.aborted) return cancelled(step - 1);
+        callUsages.push(msg.usage as TokenUsage | undefined);
         if (msg.usage) { const u = usageTokens(msg.usage); modelCalls++; if (u.prompt) promptLast = u.prompt; genTotal += u.completion; usages.push(msg.usage as TokenUsage); }
         if (!msg.tool_calls || !msg.tool_calls.length) {
             // Final-answer step: emit its usage (the run's peak context) + any reasoning so the sidebar's

@@ -687,7 +687,7 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
 /** The live turn's context snapshot per background-hosted run (the loop's `contextSink`): what `ml.current` and the
  *  state inspector read while a turn runs. A per-TURN closure like `derefByRun`, dropped with it in `untrackRun`;
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
-export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
+export const contextByRun = new Map<string, (extra?: import("../agent/current-context").CurrentExtra) => CurrentSnapshot>();
 
 /** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
  *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in

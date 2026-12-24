@@ -89,7 +89,7 @@ export interface RunAgentHostDeps {
     tokenSink?(resolve: (ref: string, pipe?: string | string[], limits?: PipeLimits, mask?: (v: import("../pointers/token-pipe").TokenValue) => import("../pointers/token-pipe").TokenValue) => DerefRead): void;
     /** Receives the run's context snapshot function (agent-loop.ts `contextSink`), for `ml.current` in a read-only
      *  survey evaluated in the worker (sw-readonly.ts). */
-    contextSink?(snapshot: (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => import("./current-context").CurrentSnapshot): void;
+    contextSink?(snapshot: (extra?: import("./current-context").CurrentExtra) => import("./current-context").CurrentSnapshot): void;
     /** Hold a stored value for this run's session (the value store; see AgentLoopOptions.claimValue). */
     claimValue?(key: string): void;
     /** The whole of a stored text this run holds (see AgentLoopOptions.readText). */

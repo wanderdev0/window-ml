@@ -19,7 +19,7 @@ import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
 import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, MSG_LINKS_CLAUSE, FILE_LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, HEAVY_COMPUTE_CLAUSE, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
-import { dropsFromOffer } from "../tools/tool-registry";
+import { dropsFromOffer, isPageSurvey, type OfferFacts } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
 import { secretsSystemSection } from "../tools/secrets-docs-arm";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
@@ -299,9 +299,11 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     if (toolTokens) toolset = [...toolset, buildDereferenceTool(ml.defineTool)];
     // The function surface (docs/spec/FUNCTION_SURFACE.md): a tool the run can call as a function from code leaves the
     // offer. Which tools, and under what condition, is registry data; this reads nothing else.
-    const offered = toolset.map(t => t.name);
-    const codeSurvey = functionSurface && offered.some(n => dropsFromOffer(n, { functionSurface, names: offered, autoApproveReadonly: autoRO }));
-    if (codeSurvey) toolset = toolset.filter(t => !dropsFromOffer(t.name, { functionSurface, names: offered, autoApproveReadonly: autoRO }));
+    const hasCurrent = !!(selfIntro && autoRO);   // the offer and the prompt's `ml.current` clause go by this one value
+    const facts: OfferFacts = { functionSurface, names: toolset.map(t => t.name), autoApproveReadonly: autoRO, hasCurrent };
+    const dropped = facts.names.filter(n => dropsFromOffer(n, facts));
+    const codeSurvey = dropped.some(isPageSurvey);
+    if (dropped.length) toolset = toolset.filter(t => !dropped.includes(t.name));
     toolset = modelFacing(toolset, { unattended, autoRO, autoPy, toolTokens, codeSurvey });
     const byName = Object.fromEntries(toolset.map(t => [t.name, t]));
     const toolDefs = toolset.map(t => ({
@@ -313,7 +315,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     const systemPrompt = composeSystemPrompt({
         system, systemAppend, names, vision: hasCap("vision"), toolTokens, answer: !!byName.answer, pierceClosed,
         pipe: toolset.some(t => !!(t.parameters?.properties as Record<string, unknown> | undefined)?.pipe),
-        current: !!(selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
+        current: hasCurrent, unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
     });
 
     return {

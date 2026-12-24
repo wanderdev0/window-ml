@@ -88,6 +88,9 @@ export interface CurrentRun {
     /** The run's session hash: the same in every turn of the conversation. */
     id: string;
     model: string | null;
+    /** How your model calls are routed, as a label ("Ollama (native)", "OpenAI-compatible"), never an address. Null when
+     *  not known. */
+    backend: string | null;
     /** Model calls so far in THIS TURN, counting the one that is reading it: 1 on a turn's first call. It restarts when a
      *  new message starts a turn, so it is not a session-wide count (a real model read 2, then 1 after the next message,
      *  and took the watch it was reading for a stale snapshot). */
@@ -97,6 +100,47 @@ export interface CurrentRun {
     /** When THIS TURN started, epoch ms. A message whose `meta[i].ts` is earlier (or null, carried in) is from an
      *  earlier turn: this is where the boundary between turns is visible from inside one read. */
     startedTs: number;
+}
+
+/** What this turn's model calls cost, as the engine counted it. EVERY FIGURE IS TRUE OR NULL: null means a call did not
+ *  report it, never zero. The counts restart when a new message starts a turn, as `run.step` does; only `vision` covers
+ *  the whole conversation. The context window's size is not here: `ml.ps()` has it for a local model, as `contextLength`. */
+export interface CurrentUsage {
+    /** Model calls so far this turn, the one reading it included. */
+    calls: number;
+    /** The context in use: the prompt of the LAST call, which is the whole conversation as it was re-sent. Not a sum. */
+    contextTokens: number | null;
+    /** Prompt tokens summed over the turn's calls: what is billed, since each call re-sends the conversation. Not the
+     *  size of the context. */
+    inTokens: number | null;
+    /** Tokens generated this turn, thinking included. */
+    outTokens: number | null;
+    /** Generation speed over the calls that reported a time. */
+    tokensPerSec: number | null;
+    /** What that time was: `eval` the engine's own generation time, `wall` the whole call, network and queue included,
+     *  `mixed` some of each. */
+    rateBasis: "eval" | "wall" | "mixed" | null;
+    /** The system prompt's size and the tool list's, which every request carries, ESTIMATED from their characters. */
+    estimatedSystemTokens: number | null;
+    estimatedToolTokens: number | null;
+    /** Calls to a vision model made for you (`locate`, or `look` when you cannot see), over the whole conversation. They
+     *  are a separate cost: none of it is in the figures above or in your context. Absent when there were none. */
+    vision?: { calls: number; inTokens: number | null; outTokens: number | null; byModel: { model: string; calls: number; inTokens: number | null; outTokens: number | null }[] };
+}
+
+/** Where the person is, when they are known to be somewhere other than your tab, read as the exec starts:
+ *  `chat-this-session` the extension's chat page, open on this conversation; `chat-other` the chat page, not on it;
+ *  `other-tab` another tab; `no-tab` a browser window with no tab in view; `away` not in the browser. */
+export interface CurrentFocus { where: "chat-this-session" | "chat-other" | "other-tab" | "no-tab" | "away" }
+
+/** What the HOST knows and the loop does not, given with each request for a snapshot. */
+export interface CurrentExtra {
+    model?: string | null;
+    log?: readonly RunLogEvent[];
+    /** The label of `run.backend` (chat-meta.ts `backendLabel`). */
+    backend?: string | null;
+    /** The fixed part of each request, estimated (chat-meta.ts `overheadTokens`). */
+    overhead?: { systemTokens: number; toolTokens: number };
 }
 
 /** One execution-log record as the model reads it. `ts` is the log's `t`, renamed so a time is spelled one way across
@@ -132,6 +176,8 @@ export interface CurrentSnapshot {
     /** Parallel to `messages`: same length, same order. */
     meta: MessageMeta[];
     log: CurrentLog;
+    /** What this turn's model calls cost: the context in use, tokens in and out, the speed. */
+    usage: CurrentUsage;
     /** What the PERSON pointed the model at. Present only where the host adds it (a worker-hosted run). */
     debug?: { userWatches: UserWatch[] };
     /** The environment the run acts in, read now: what you would otherwise learn by trying and reading the refusal.
@@ -168,6 +214,11 @@ export interface CurrentSnapshot {
      *  `used` in bytes, exact or null (on `/files/agent`: the quota and this session's files). `ml.fs.statfs` reads the
      *  space left live. Absent unless the script names it. */
     mounts?: TableLike;
+    /** Where the person is, when they are NOT on your tab. Read only for a script that spells out the word `focus`: one
+     *  that takes `ml.current` whole, or by a computed key, gets no `focus`. ABSENT MEANS NOT KNOWN, OR ON YOUR TAB: the
+     *  person may have turned this off, or the browser may not say. So never tell them they are on your page because it
+     *  is absent. */
+    focus?: CurrentFocus;
 }
 
 /** The runtime a run executes in, as it describes itself to its clients: what kind it is, and what it can do. */
@@ -258,13 +309,17 @@ export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord
     }).sort((a, b) => a.ts - b.ts);
 }
 
+/** The usage of a snapshot whose maker keeps no counts: nothing known, and no call claimed. */
+const NO_USAGE = (): CurrentUsage => ({ calls: 0, contextTokens: null, inTokens: null, outTokens: null, tokensPerSec: null, rateBasis: null, estimatedSystemTokens: null, estimatedToolTokens: null });
+
 /** Assemble a snapshot. `recorded` may be shorter than `messages` (a host appended outside the loop's pushes), and
  *  each missing entry reads as {@link UNRECORDED}: absent, never invented. */
 export function snapshotCurrent(src: {
-    run: CurrentRun;
+    run: Omit<CurrentRun, "backend"> & { backend?: string | null };
     messages: readonly NeutralMessage[];
     recorded: readonly (RecordedMeta | undefined)[];
     log?: readonly RunLogEvent[];
+    usage?: CurrentUsage;
     now: number;
 }): CurrentSnapshot {
     const messages = structuredClone(src.messages) as NeutralMessage[];
@@ -293,7 +348,7 @@ export function snapshotCurrent(src: {
     let lastUser: MessageMeta | undefined;
     // A task's result is no one's message: the latest SENDER is whoever wrote the last one someone did.
     messages.forEach((m, i) => { if (m.role === "user" && !meta[i].task) lastUser = meta[i]; });
-    return { run: { ...src.run }, messages, meta, log, ...(lastUser?.client ? { client: structuredClone(lastUser.client) } : {}) };
+    return { run: { ...src.run, backend: src.run.backend ?? null }, messages, meta, log, usage: src.usage ?? NO_USAGE(), ...(lastUser?.client ? { client: structuredClone(lastUser.client) } : {}) };
 }
 
 /** The most of `ml.current` an approved `exec` is SENT, as JSON characters. An approved exec runs in a world of its own

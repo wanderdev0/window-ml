@@ -16,6 +16,8 @@ const { workerMl } = await import("../src/sw/worker-ml.ts");
 
 /** The tools slice 1 drops (Shane, option A). Written out, so a change to the registry's data changes this row too. */
 const SEVEN = ["findByText", "interactives", "describeElement", "ancestors", "countMatches", "sampleText", "pageInfo"].sort();
+/** Leaves only where the run can read `ml.current`: its form is that, not a page survey. */
+const META = "chat_metadata";
 /** The names the guard checks: every builtin with a function form, read from the registry. */
 const DROPPABLE = builtinTools().filter((d) => d.fn).map((d) => d.name).sort();
 
@@ -27,9 +29,9 @@ function realTools() {
 }
 
 /** A run assembled the way the worker assembles one, over the given facts. */
-async function assemble({ functionSurface, autoRO, toolTokens = true, unattended = false, answer = false, shell = false, tools }) {
+async function assemble({ functionSurface, autoRO, toolTokens = true, unattended = false, answer = false, shell = false, selfIntrospection = true, tools }) {
     const { ml, tools: all } = realTools();
-    const m = { ...ml, config: async () => ({ autoApproveReadonly: autoRO }), _modelVision: async () => null, _resolveVisionModel: async () => null };
+    const m = { ...ml, config: async () => ({ autoApproveReadonly: autoRO, selfIntrospection }), _modelVision: async () => null, _resolveVisionModel: async () => null };
     return assembleRun(m, "t", { tools: tools ? all.filter((t) => tools.includes(t.name)) : all, toolTokens, unattended, answer, shell, functionSurface, navigate: true });
 }
 
@@ -59,43 +61,59 @@ test("upgrade: settings stored before the switch existed read it as off, and ass
 
 // --- which builtins leave the offer (enumerated) ---
 
-test("every builtin × switch × autoApproveReadonly × exec offered: only the seven drop, only with all three", () => {
-    assert.deepEqual(DROPPABLE, SEVEN, "the registry's function forms are the seven");
+test("every builtin × switch × autoApproveReadonly × exec offered: the seven and chat_metadata drop, each only with its own conditions", () => {
+    assert.deepEqual(DROPPABLE, [...SEVEN, META].sort(), "the registry's function forms are the seven and chat_metadata");
     let rows = 0;
-    for (const d of builtinTools()) for (const functionSurface of [false, true]) for (const autoApproveReadonly of [false, true]) for (const exec of [false, true]) {
+    for (const d of builtinTools()) for (const functionSurface of [false, true]) for (const autoApproveReadonly of [false, true]) for (const exec of [false, true]) for (const hasCurrent of [false, true]) {
         const names = exec ? ["exec", d.name] : [d.name];
-        const want = functionSurface && autoApproveReadonly && exec && SEVEN.includes(d.name);
-        assert.equal(dropsFromOffer(d.name, { functionSurface, names, autoApproveReadonly }), want, JSON.stringify({ name: d.name, functionSurface, autoApproveReadonly, exec }));
+        const want = functionSurface && exec && ((autoApproveReadonly && SEVEN.includes(d.name)) || (hasCurrent && d.name === META));
+        assert.equal(dropsFromOffer(d.name, { functionSurface, names, autoApproveReadonly, hasCurrent }), want, JSON.stringify({ name: d.name, functionSurface, autoApproveReadonly, exec, hasCurrent }));
         rows++;
     }
-    assert.equal(rows, builtinTools().length * 8);
+    assert.equal(rows, builtinTools().length * 16);
 });
 
 test("the default (switch off) drops nothing, whatever else holds", () => {
     const names = builtinTools().map((d) => d.name);
     for (const autoApproveReadonly of [false, true]) for (const n of names) {
-        assert.equal(dropsFromOffer(n, { functionSurface: DEFAULT_CONFIG.functionSurface, names, autoApproveReadonly }), false, n);
+        assert.equal(dropsFromOffer(n, { functionSurface: DEFAULT_CONFIG.functionSurface, names, autoApproveReadonly, hasCurrent: true }), false, n);
     }
 });
 
 test("a tool with no declaration (a site's own) never drops, whatever its name", () => {
     for (const n of ["myTool", "findByText2", "FindByText", "find_by_text", "", "exec "]) {
         assert.equal(isBuiltinTool(n), false, n);
-        assert.equal(dropsFromOffer(n, { functionSurface: true, names: ["exec", n], autoApproveReadonly: true }), false, n);
+        assert.equal(dropsFromOffer(n, { functionSurface: true, names: ["exec", n], autoApproveReadonly: true, hasCurrent: true }), false, n);
     }
 });
 
-test("an assembled run: the seven leave only with the switch on and read-only exec auto-approved; the rest are untouched", async () => {
+test("an assembled run: the seven and chat_metadata leave only with the switch on and read-only exec auto-approved; the rest are untouched", async () => {
     const base = (await assemble({ functionSurface: false, autoRO: true })).toolset.map((t) => t.name);
     for (const functionSurface of [false, true]) for (const autoRO of [false, true]) {
         const got = (await assemble({ functionSurface, autoRO })).toolset.map((t) => t.name);
-        const want = functionSurface && autoRO ? base.filter((n) => !SEVEN.includes(n)) : base;
+        const want = functionSurface && autoRO ? base.filter((n) => !DROPPABLE.includes(n)) : base;
         assert.deepEqual(got, want, JSON.stringify({ functionSurface, autoRO }));
     }
     // An unattended run with read-only exec off has no exec: nothing to survey with, so nothing drops.
     const noExec = await assemble({ functionSurface: true, autoRO: false, unattended: true });
     assert.equal(noExec.byName.exec, undefined);
-    for (const n of SEVEN) assert.ok(noExec.byName[n], n);
+    for (const n of DROPPABLE) assert.ok(noExec.byName[n], n);
+});
+
+test("chat_metadata stays offered when any one of its conditions is off, and leaves with the prompt naming ml.current", async () => {
+    const on = { functionSurface: true, autoRO: true };
+    const has = async (over, facts = {}) => { const a = await assemble({ ...on, ...over, ...facts }); return [!!a.byName[META], a.systemPrompt.includes("`ml.current`")]; };
+    assert.deepEqual(await has({}), [false, true], "all hold");
+    assert.equal((await has({ functionSurface: false }))[0], true, "the switch off");
+    assert.equal((await has({ autoRO: false }))[0], true, "read-only exec asks");
+    assert.deepEqual(await has({ selfIntrospection: false }), [true, false], "the run has no ml.current, and the prompt names none");
+    assert.equal((await has({ tools: ["python_exec", META] }))[0], true, "no exec: Python has no ml.current");
+});
+
+test("chat_metadata leaving alone does not say the run surveys the page in code", async () => {
+    const a = await assemble({ functionSurface: true, autoRO: true, tools: ["exec", META] });
+    assert.equal(a.byName[META], undefined);
+    assert.ok(!a.systemPrompt.includes(STEP2_CODE));
 });
 
 // --- switch off: byte-identical to main ---

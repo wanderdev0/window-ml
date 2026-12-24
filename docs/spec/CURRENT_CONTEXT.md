@@ -38,7 +38,7 @@ today and both come up constantly:
 ## The shape
 
 ```js
-ml.current.run        // { id, model, step, maxSteps, startedTs } — which run this is; step (1 on a turn's first call), maxSteps and startedTs are THIS turn's
+ml.current.run        // { id, model, backend, step, maxSteps, startedTs } — which run this is; step (1 on a turn's first call), maxSteps and startedTs are THIS turn's
 ml.current.messages   // `NeutralMessage[]` VERBATIM — the exact array `ml.step()` takes, system prompt first, as of the exec reading it (its own call in, its result not)
 ml.current.meta       // a PARALLEL array, same length and order: what we KNOW about each message
 ml.current.log        // this run's execution log: records, carrying `.text` for ml.pipe
@@ -46,6 +46,8 @@ ml.current.debug      // { userWatches: [{ expression, note?, value | error }] }
 ml.current.env        // this run's environment: page approved, isolation available, where an exec would run (sw-current-env.ts)
 ml.current.runtime    // what the runtime this run executes in can do (below, "The runtime and the client")
 ml.current.client     // who sent the latest user message, and what they can do and see from there (meta[i].client: each one's)
+ml.current.usage      // what this turn's model calls cost, each figure true or null (below, "Usage and focus")
+ml.current.focus      // { where }: where the person is when not on the run's tab; only for a script that names it
 ```
 
 Five decisions make it survive the write half. Each is the non-obvious choice.
@@ -491,6 +493,26 @@ id or name, no text of anything typed, and no count that tells two devices of th
 - `ui` is in: worth the client's half, and it needs no hub change.
 - `attention` crosses by name, with the inbox's title for each code (above).
 - Scope is the local runtime the run executes on; remote runtimes are out.
+
+## Usage and focus (built for the function surface, FUNCTION_SURFACE.md)
+
+What `chat_metadata` reports and `ml.current` did not hold. Each comes from the state the tool reads, so the two agree.
+
+- **`usage`** (`current-usage.ts`): `calls`, `contextTokens`, `inTokens`, `outTokens`, `tokensPerSec`, `rateBasis`,
+  `estimatedSystemTokens`, `estimatedToolTokens`, `vision`. **Each figure is true or null.** A sum is null when any call it
+  covers reported nothing, since the sum of the others would read as the whole. The counts are THIS TURN's, because
+  the loop's counters restart with each turn; `vision` alone is kept on the run's record and covers the conversation.
+  A tally stored without its single calls cannot show that each one reported, so its tokens read null.
+- **`run.backend`**: the label `chat_metadata` prints (`backendLabel`), never an address.
+- **`focus`**: `{ where }`, one of `chat-this-session`, `chat-other`, `other-tab`, `no-tab`, `away`. Coarse only: no
+  site, title or word about a private window. There is no key when the person is on the run's own tab, when
+  `agentSeesFocus` is off, when privacy mode covers the tab they are on, and when the browser does not answer. The four
+  read the same on purpose: a value for "on your tab" would make an absent key mean a covered tab. `focusWhere`
+  (`user-focus.ts`) is the one decision behind the field and the tool's line.
+- **`focus` is asked for by name.** The browser is read only when the script's source holds the word `focus`. A script that
+  takes `ml.current` whole, or by a computed key, gets no key.
+- `focus` is not `presence` (next section): presence is when the person last did something, per surface; focus is what
+  the browser shows at this moment.
 
 ## Where the person is now (PROPOSED, decided by Shane 2026-12-14; not built)
 
