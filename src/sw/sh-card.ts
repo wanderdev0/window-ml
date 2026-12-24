@@ -18,15 +18,15 @@ const folders = SETTING_TEXT.shellRoots!.name.toLowerCase();
 export const SH_CARD = {
     folders,
     does: {
-        allow: "Proposed by the model for this run: run an ml.sh call without asking when this rule matches it.",
-        ask: "Proposed by the model for this run: ask before an ml.sh call this rule matches.",
-        deny: "Proposed by the model for this run: refuse an ml.sh call without asking when this rule matches it.",
+        allow: "Proposed by the model for this session: run an ml.sh call without asking when this rule matches it.",
+        ask: "Proposed by the model for this session: ask before an ml.sh call this rule matches.",
+        deny: "Proposed by the model for this session: refuse an ml.sh call without asking when this rule matches it.",
     } satisfies Record<PolicyEffect, string>,
     /** The card's first line where it is drawn as fields ({@link shRuleCard}). */
     title: {
-        allow: "Run matching ml.sh calls without asking, in this run",
-        ask: "Ask before matching ml.sh calls, in this run",
-        deny: "Refuse matching ml.sh calls without asking, in this run",
+        allow: "Run matching ml.sh calls without asking, in this session",
+        ask: "Ask before matching ml.sh calls, in this session",
+        deny: "Refuse matching ml.sh calls without asking, in this session",
     } satisfies Record<PolicyEffect, string>,
     /** Under an allow's first line, when a program it admits has a manifest: how far the allow reaches. */
     describedOnly: PROPOSED_SH_REACH,
@@ -153,8 +153,9 @@ function warning(w: BreadthWarning): string {
 function matches(p: Pick<PolicyProposal, "source" | "effect">, r: ShCallRecord): string {
     const n = r.calls.filter((c) => { const v = evalPolicy(p.source, c as Record<string, unknown>, p.effect); return !v.broken && v.decision === p.effect; }).length;
     const m = r.calls.length;
-    if (r.whole) return r.dropped ? `Matches ${n} of this run's last ${m} sh calls.` : `Matches ${n} of this run's ${m} sh calls.`;
-    return `Matches ${n} of the ${r.dropped ? "last " : ""}${m} sh calls this run made since the extension last restarted.`;
+    if (!m) return r.whole ? "No ml.sh calls in this run yet." : "No ml.sh calls in this run since the extension last restarted.";
+    if (r.whole) return r.dropped ? `Matches ${n} of this run's last ${m} ml.sh calls.` : `Matches ${n} of this run's ${m} ml.sh calls.`;
+    return `Matches ${n} of the ${r.dropped ? "last " : ""}${m} ml.sh calls this run made since the extension last restarted.`;
 }
 
 /** Whether some program the rule admits may have a manifest: false only when every one is named and nobody annotated it. */
@@ -271,18 +272,22 @@ export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
     };
 }
 
+/** What a proposed rule says when the session holds it already: accepting it adds nothing. */
+export const HELD_RULE = "Already in this session. Accept adds nothing for this one.";
+
 /**
  * A proposal's card: the one rule's code and note, or each rule its own section with its own note.
- * @param proposals the checked rules
+ * @param proposals the checked rules, a repeated one left out
  * @param noteOf one rule's measured note, by its place in the list
  * @param cardOf one rule's card as fields, for a consumer that has one
+ * @param held by place, whether the session holds the rule already, which its note and its card then say first
  */
-export function proposalRender(proposals: readonly PolicyProposal[], noteOf: (p: PolicyProposal, i: number) => string, cardOf: (p: PolicyProposal) => RuleCard | undefined = () => undefined): RenderDescriptor {
-    const notes = proposals.map(noteOf), n = proposals.length;
-    const cards = proposals.map((q) => { const card = cardOf(q); return card ? { card } : {}; });
+export function proposalRender(proposals: readonly PolicyProposal[], noteOf: (p: PolicyProposal, i: number) => string, cardOf: (p: PolicyProposal) => RuleCard | undefined = () => undefined, held: readonly boolean[] = []): RenderDescriptor {
+    const notes = proposals.map((q, i) => (held[i] ? `${HELD_RULE}\n${noteOf(q, i)}` : noteOf(q, i))), n = proposals.length;
+    const cards = proposals.map((q, i) => { const card = cardOf(q); return card ? { card: held[i] ? { ...card, under: [HELD_RULE, ...card.under] } : card } : {}; });
     const sent = proposals.some((q) => q.consumer === "sh") ? { rawNote: SH_CARD.raw } : {};
-    if (n === 1) return { type: "code", text: proposals[0].source, lang: "javascript", format: true, note: notes[0], ...sent, ...cards[0] };
+    if (n === 1) return { type: "code", text: proposals[0].source, lang: "javascript", format: true, note: notes[0], ...(held[0] ? { adds: 0 } : {}), ...sent, ...cards[0] };
     return { type: "code", text: proposals.map((q, i) => `// Rule ${i + 1} of ${n}: ${q.effect}\n${q.source}`).join("\n\n"), lang: "javascript",
         note: notes.map((t, i) => `Rule ${i + 1} of ${n}. ${t}`).join("\n\n"),
-        rules: proposals.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i], ...cards[i] })), ...sent };
+        rules: proposals.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i], ...cards[i] })), adds: proposals.filter((_, i) => !held[i]).length, ...sent };
 }

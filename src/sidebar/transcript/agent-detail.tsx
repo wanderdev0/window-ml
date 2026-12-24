@@ -703,8 +703,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
                         in — the rendered arguments are directly above either way. */}
-                    {approvalWords(st.tool)
-                        ? <span class="appr-ask">{approvalWords(st.tool)!.ask}</span>
+                    {approvalWords(st.tool, st.renderIn)
+                        ? <span class="appr-ask">{approvalWords(st.tool, st.renderIn)!.ask}</span>
                         : intent
                         ? <IntentSentence intent={intent} />
                         : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
@@ -713,7 +713,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
                     {live
-                        ? <ApprovalRow tool={st.tool} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <ApprovalRow tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                 </div>
                 : null}

@@ -11,10 +11,10 @@ after(closeSidebarWorlds);
 
 const MARKUP = "<img src=x onerror=alert(1)> [a](javascript:alert(1)) **b**";
 const card = (over = {}) => ({
-    effect: "allow", title: "Run matching ml.sh calls without asking, in this run", under: ["A call its manifest does not describe still asks."],
+    effect: "allow", title: "Run matching ml.sh calls without asking, in this session", under: ["A call its manifest does not describe still asks."],
     rows: [{ label: "Program", value: "git", code: true }, { label: "Paths", value: "also secret files", wide: true }, { label: MARKUP, value: MARKUP }],
     also: { title: "This also allows", effects: [{ label: "Runs a program", flags: ["--ext-diff", "--textconv"] }, { label: "Writes a file", flags: ["--output"] }], lines: [{ code: "frob", text: "no manifest describes this program" }, { text: "a secret file" }] },
-    matches: "Matches 1 of this run's 3 sh calls.", label: { title: "The model calls this rule", text: MARKUP },
+    matches: "Matches 1 of this run's 3 ml.sh calls.", label: { title: "The model calls this rule", text: MARKUP },
     sentence: "argv[0] is git.", sentenceOpen: false, ...over,
 });
 const SOURCE = 'c.argv[0] === "git"';
@@ -77,8 +77,12 @@ test("a card from another version with fields missing draws what it has", async 
 
 test("several rules draw one card each", async () => {
     const rules = ["allow", "deny"].map((effect) => ({ effect, source: SOURCE, note: "N", card: card({ effect }) }));
-    const w = await shown("two", step("two", { renderIn: { type: "code", text: SOURCE, lang: "javascript", note: "N", rules } }));
+    const w = await shown("two", step("two", { renderIn: { type: "code", text: SOURCE, lang: "javascript", note: "N", rules, adds: 2 } }));
     assert.equal(w.shadow.querySelectorAll(".rule-section .rulec").length, 2);
+    assert.equal(w.shadow.querySelector(".astep-approve .appr-ask").textContent, "Accept these 2 policies?");
+    w.shadow.querySelector(".astep-approve .appr-info").click();
+    await w.flush();
+    assert.match(w.shadow.querySelector(".chat-dialog .appr-why").textContent, /One Accept adds these 2 policies to this session/);
 });
 
 // --- the question and the button, by the step's tool name -----------------------------------------------
@@ -92,7 +96,7 @@ test("the step asks 'Accept this policy?' with Accept and Deny, for every kind o
     gate.querySelector(".appr-info").click();
     await w.flush();
     const why = w.shadow.querySelector(".chat-dialog .appr-why").textContent;
-    assert.match(why, /Accept adds what is proposed here to this run/);
+    assert.match(why, /Accept adds what is proposed here to this session/);
     assert.doesNotMatch(why, /Approve runs this one call/);
 });
 

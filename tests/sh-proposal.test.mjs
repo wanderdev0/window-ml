@@ -859,11 +859,13 @@ test("the card reads only counts from the record, never an argv or a path; after
     const calls = [callOf(["git", "log", "SECRET_ARG"]), callOf(["git", "push"], { cwd: { path: "/w/SECRET_DIR", inRoot: true } }), callOf(["ls"])];
     const when = '(c) => c.argv[0] === "git" && c.argv[1] === "log"';
     const note = cardOf(when, { calls });
-    assert.ok(note.split("\n").includes("Matches 1 of this run's 3 sh calls."), note);
+    assert.ok(note.split("\n").includes("Matches 1 of this run's 3 ml.sh calls."), note);
     assert.ok(!/SECRET_/.test(note));
-    assert.ok(cardOf(when, { calls, whole: false }).includes("Matches 1 of the 3 sh calls this run made since the extension last restarted."));
-    assert.ok(cardOf(when, { calls, dropped: true }).includes("Matches 1 of this run's last 3 sh calls."), "a capped record is not called the whole run");
-    assert.ok(cardOf(when, { calls, effect: "deny" }).includes("Matches 1 of this run's 3 sh calls."), "a deny's matches are the calls it would refuse");
+    assert.ok(cardOf(when, { calls, whole: false }).includes("Matches 1 of the 3 ml.sh calls this run made since the extension last restarted."));
+    assert.ok(cardOf(when, { calls, dropped: true }).includes("Matches 1 of this run's last 3 ml.sh calls."), "a capped record is not called the whole run");
+    assert.ok(cardOf(when, { calls, effect: "deny" }).includes("Matches 1 of this run's 3 ml.sh calls."), "a deny's matches are the calls it would refuse");
+    assert.ok(cardOf(when).split("\n").includes("No ml.sh calls in this run yet."), "with no call there is no count");
+    assert.ok(cardOf(when, { whole: false }).split("\n").includes("No ml.sh calls in this run since the extension last restarted."));
 });
 
 test("a recorded call the rule admits and its derivation says it cannot refuses the proposal", () => {
@@ -883,7 +885,7 @@ const HEADS = ["Program", "Subcommand", "Arguments", "Paths", "Working folder", 
 
 test("an sh proposal's card says what is proposed, then the derived block, the count, the label line, and the sentence rendered from the tree", () => {
     const when = '/* MODEL_TEXT */ (c) => c.argv[0] === "git" && c.argv[1] === "log"';
-    const note = cardOf(when, { label: "Read the log" });
+    const note = cardOf(when, { label: "Read the log", calls: [callOf(["git", "log"])] });
     const at = (t) => { const i = note.indexOf(t); assert.ok(i >= 0, `${t} in:\n${note}`); return i; };
     const order = [CARD.SH_CARD.does.allow, "Program: git", "Runs: ", "Matches ", "This also allows:", "The model calls this rule: Read the log", TREE.renderSentence(SHP.checkShRule(when).tree, "sh")].map(at);
     assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -981,7 +983,7 @@ test("a dimension whose list is cut says \"and N more\", and no warning item is 
 });
 
 test("an ask's card speaks to the person reading it", () => {
-    assert.equal(cardOf('(c) => c.argv[0] === "git"', { effect: "ask" }).split("\n")[0], "Proposed by the model for this run: ask before an ml.sh call this rule matches.");
+    assert.equal(cardOf('(c) => c.argv[0] === "git"', { effect: "ask" }).split("\n")[0], "Proposed by the model for this session: ask before an ml.sh call this rule matches.");
 });
 
 test("a rule that names program.path shows the whole path in its sentence, however long it or the rest of the rule is", () => {
@@ -1293,15 +1295,80 @@ test("no policy can read whether the program has a manifest: a hand-written rule
 });
 
 test("an accepted rule answers in the session's next turn too, and once the person removes it the same call asks", WK_T, async () => {
-    const w = wkGit(), STATUS = wkExec(wkSh("git", "status"));
-    const first = await w.run([GIT_ALLOW, STATUS]);
+    const w = wkGit(), PUSH = wkExec(wkSh("git", "push"));
+    assert.equal((await wkGit().run([PUSH])).asks.length, 1, "control: with no rule the call asks");
+    const first = await w.run([GIT_ALLOW, PUSH]);
     assert.equal(first.asks.length, 0, "control: the accepted rule answers in the turn it was accepted in");
-    const second = await w.run([STATUS], first.hash);
+    const second = await w.run([PUSH], first.hash);
     assert.deepEqual([second.asks.length, wkRan(w.host).length], [0, 2], "after the resume the call runs with no ask");
     const [rule] = (await w.stored())[first.hash];
     assert.equal((await w.bg.send({ type: "POLICIES", payload: { op: "remove", id: rule.id } }, WK_EXT)).error, undefined);
-    const third = await w.run([STATUS], first.hash);
+    const third = await w.run([PUSH], first.hash);
     assert.deepEqual([third.asks.length, wkRan(w.host).length], [1, 2], "with the rule removed the call asks, and denied it does not run");
+});
+
+test("the question counts the rules one Accept adds: two, the most a call may send, and a repeated or held one not at all; Deny adds none", WK_T, async () => {
+    const { approvalWords } = await import("../src/sidebar/transcript/approval-row.tsx");
+    const { PROPOSAL_ROWS_MAX } = await import("../src/sw/policy-valid.ts");
+    const rule = (i) => ({ consumer: "sh", effect: "deny", when: `(c) => c.argv[0] === "tool${i}"`, label: `No tool${i}` });
+    const many = (n) => Array.from({ length: n }, (_, i) => rule(i));
+    const of = (rules) => ({ name: "propose_policy", args: { rules } });
+    const asked = (card) => approvalWords("propose_policy", card.renderIn).ask;
+    for (const [rules, adds] of [[many(2), 2], [many(PROPOSAL_ROWS_MAX), PROPOSAL_ROWS_MAX], [[rule(0), rule(1), rule(0)], 2], [[rule(0), rule(0)], 1]]) {
+        const w = wkGit(), r = await w.run([of(rules)]);
+        assert.equal(((await w.stored())[r.hash] ?? []).length, adds, "the store's own count");
+        assert.equal(asked(r.cards[0]), adds > 1 ? `Accept these ${adds} policies?` : "Accept this policy?");
+        const drawn = r.cards[0].renderIn.rules ?? [r.cards[0].renderIn];
+        assert.equal(drawn.length, adds, "every rule keeps its own section, a repeat drawn once");
+        assert.ok(drawn.every((x) => x.card?.rows.length > 0 && !x.note.includes(CARD.HELD_RULE)), "and its own card");
+        if (rules.length !== 2 || adds !== 2) continue;
+        const next = await w.run([of([rule(1), rule(2), rule(3)])], r.hash);
+        assert.equal(asked(next.cards[0]), "Accept the 2 new policies?", "a rule the session holds is not counted");
+        const one = await w.run([of([rule(3), rule(4)])], r.hash);
+        assert.equal(asked(one.cards[0]), "Accept the new policy?");
+        assert.deepEqual(next.cards[0].renderIn.rules.map((x) => [x.note.startsWith(`${CARD.HELD_RULE}\n`), x.card.under[0] === CARD.HELD_RULE]), [[true, true], [false, false], [false, false]], "and says so on its own card");
+        assert.equal((await w.stored())[r.hash].length, 5);
+        assert.deepEqual((await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").map((e) => e.detail.policy), (await w.stored())[r.hash].map((p) => p.id), "one record per rule added, none for a held one");
+    }
+    const no = wkGit({ card: () => false }), refused = await no.run([of(many(2))]);
+    assert.equal(refused.cards.length, 1, "control: the card was shown");
+    assert.deepEqual((await no.stored())[refused.hash] ?? [], []);
+});
+
+test("a call whose every rule the session holds: the card says so, and neither answer stores anything", WK_T, async () => {
+    const { approvalWords, approvalMechanics } = await import("../src/sidebar/transcript/approval-row.tsx");
+    const rule = (i, label) => ({ consumer: "sh", effect: "deny", when: `(c) => c.argv[0] === "tool${i}"`, label });
+    let yes = true;
+    const w = wkGit({ card: () => yes }), first = await w.run([{ name: "propose_policy", args: { rules: [rule(0, "A"), rule(1, "B")] } }]);
+    const added = async () => (await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "added").length;
+    const before = (await w.stored())[first.hash];
+    assert.deepEqual([before.length, await added()], [2, 2], "control: the first call stored and logged both");
+    for (const [args, told] of [[{ rules: [rule(0, "C"), rule(1, "D")] }, /already held the rule "A", so "C" was not kept.*already held the rule "B", so "D" was not kept/], [rule(0, "C"), /already held the rule "A", so "C" was not kept/]]) {
+        const r = await w.run([{ name: "propose_policy", args }], first.hash);
+        const { renderIn } = r.cards[0], words = approvalWords("propose_policy", renderIn);
+        assert.ok((renderIn.rules ?? [renderIn]).every((x) => x.note.startsWith(CARD.HELD_RULE) && x.card.under[0] === CARD.HELD_RULE), "every drawn rule says it");
+        assert.deepEqual([words.ask, words.yes], ["Nothing new to accept. Continue?", "Continue"]);
+        assert.match(approvalMechanics({ grants: false, tool: "propose_policy", render: renderIn })[0], /^Continue adds nothing: .* Deny does not remove it\.$/);
+        assert.match(r.results.at(-1), told);
+        assert.deepEqual([(await w.stored())[first.hash], await added()], [before, 2], "Continue leaves every stored field as it was, and logs no rule as added");
+        yes = false;
+        const no = await w.run([{ name: "propose_policy", args }], first.hash);
+        yes = true;
+        assert.equal(no.cards.length, 1, "control: the card was shown and denied");
+        assert.deepEqual([(await w.stored())[first.hash], await added()], [before, 2], "Deny too");
+    }
+});
+
+test("a rule added between the card and the answer: the count on the card is stale, and the result says what the store did", async () => {
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const run = newRun(), of = (i) => ({ consumer: "sh", effect: "deny", source: `(c) => c.argv[0] === "tool${i}"`, label: `No tool${i}` }), rules = [of(0), of(1)];
+    assert.deepEqual(P.newToRun(run, rules).map((d) => d.held), [false, false], "the card counts two");
+    P.addRunPolicy(run, { ...of(1), label: "Mine", origin: "card" });
+    for (const q of rules) P.addRunPolicy(run, { ...q, origin: "proposed" });
+    assert.deepEqual(P.runPolicies(run).map((p) => p.label), ["Mine", "No tool0"]);
+    const tool = proposePolicyTool((d) => d, { check: () => ({ proposals: rules }), added: (q) => P.runPolicies(run).find((r) => r.source === q.source && r.effect === q.effect)?.label }, { shell: true });
+    assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(the run already held the rule "Mine", so "No tool1" was not kept\)/);
 });
 
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {

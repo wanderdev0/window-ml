@@ -223,7 +223,7 @@ export function measureBreadth(p: PolicyProposal, calls: readonly RecordedFetch[
  */
 export function breadthNote(p: PolicyProposal, b: ProposalBreadth): string {
     const verb = p.effect === "allow" ? "fetch without asking" : p.effect === "ask" ? "ask the person before a fetch" : "refuse without asking";
-    const head = `Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const hosts = [...new Set(b.matched.map((c) => hostOf(c.url)))];
     const shown = hosts.slice(0, 3).join(", ") + (hosts.length > 3 ? `, and ${hosts.length - 3} more` : "");
     const past = !b.calls ? "This run has made no fetch_url call to measure it against."
@@ -277,7 +277,7 @@ export function measureActBreadth(p: PolicyProposal, acts: readonly ActRecord[],
  */
 export function actBreadthNote(p: PolicyProposal, b: ActBreadth): string {
     const verb = p.effect === "allow" ? "click or type without asking" : p.effect === "ask" ? "ask the person before a click or a type" : "refuse a click or a type without asking";
-    const head = `Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const line = (a: ActRecord): string => `${a.action} "${a.element.name ?? ""}" on ${a.url}`;
     const past = !b.recorded ? "This run has made no click or type to measure it against."
         : !b.matched.length ? `It matches none of this run's ${b.recorded} clicks and types.`
@@ -570,7 +570,7 @@ export function settingBreadthNote(p: PolicyProposal, b: SettingBreadth): string
     const hit = asked.filter((key) => b.keys.find((k) => k.key === key)!.matched > 0);
     const run = !asked.length ? "" : hit.length ? ` Of the settings this run asked to change, it covers ${hit.map(settingName).join(", ")}.` : ` It covers none of the ${asked.length === 1 ? "one setting" : `${asked.length} settings`} this run asked to change.`;
     const verb = allow ? "change a setting without asking" : p.effect === "ask" ? "ask the person before a setting is changed" : "refuse a change to a setting without asking";
-    const head = ` Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = ` Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const full = !all && covered.length > COVER_NAMED_MAX ? ` Every setting it covers: ${covered.map(coverWords).join(", ")}.` : "";
     const silent = scope.filter((k) => k.sampled && k.tried > 0 && k.matched === 0);
     const residual = silent.length ? ` ${silent.length} sampled setting${silent.length === 1 ? "" : "s"} showed no match and could still be covered at a value not tried: ${names(silent)}.` : "";

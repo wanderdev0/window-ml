@@ -621,7 +621,7 @@ export function CardApp() {
                     const showGrants = hasPersistGrants(pendingStep.grants);
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
                     const filesRule = filesRuleAnswers(pendingStep.renderIn);
-                    const words = approvalWords(pendingStep.tool);
+                    const words = approvalWords(pendingStep.tool, pendingStep.renderIn);
                     return <div class="card-foot card-foot-appr">
                         {words ? <span class="appr-ask">{words.ask}</span> : null}
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}

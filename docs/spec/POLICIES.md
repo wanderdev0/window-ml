@@ -636,9 +636,13 @@ a call); the model's name for the rule; the predicate as code; and the sentence.
 - The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
   and a client that does not know the fields show.
 
-The question under it is "Accept this policy?", for every kind of proposed rule, and its answers are Deny and Accept. The
-card says how long an accepted rule lasts: it stays with the session, a resume included, until the person removes it or
-the session is archived.
+The question under it is "Accept this policy?", for every kind of proposed rule; a call that proposes several asks
+"Accept these <n> policies?" and one Accept takes them together. Its answers are Deny and Accept. A rule the session
+already holds says on its own card that Accept adds nothing for it, and the question then counts the new ones only
+("Accept the new policy?", "Accept the <n> new policies?"). Where every rule is already held it asks "Nothing new to
+accept. Continue?", with Deny and Continue, and neither answer adds or removes a rule. The card says how long an
+accepted rule lasts: it stays with the session, a resume included, until the person removes it or the session is
+archived.
 
 The model's `when` text is not on the card; the step's raw view shows it, under a line saying it is what the model sent
 and not the rule put to the person. Everything that came from the rule is drawn as plain text, and no warning is dropped

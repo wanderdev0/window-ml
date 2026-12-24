@@ -1411,6 +1411,9 @@
                     "additionalProperties": true
                   }
                 },
+                "adds": {
+                  "type": "number"
+                },
                 "rawNote": {
                   "type": "string"
                 },
@@ -2183,6 +2186,9 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "adds": {
+                  "type": "number"
                 },
                 "rawNote": {
                   "type": "string"

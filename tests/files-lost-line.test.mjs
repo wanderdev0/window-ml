@@ -448,6 +448,20 @@ test("a session the store evicts as deleted or archived takes its parked discard
 });
 
 
+// --- what else leaves with an evicted session: its run policies ---
+
+test("the session store's own eviction takes the run policies when it archived or deleted the session, and leaves them when the move failed", async () => {
+    const { sessionStore } = await import("../src/sw/sw-sessions.ts");
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    for (const [hash, outcome, left] of [["h-ev-arch", "archived", 0], ["h-ev-del", "deleted", 0], ["h-ev-kept", "kept", 1]]) {
+        P.addRunPolicy(hash, { consumer: "sh", effect: "allow", source: '(c) => c.argv[0] === "git"', label: "Run git", origin: "proposed" });
+        assert.equal(P.runPolicies(hash).length, 1, "control: the session holds the rule");
+        sessionStore.opts.onEvicted({ hash, reason: "retention", outcome, bytes: 1, idleMs: 1 });
+        assert.equal(P.runPolicies(hash).length, left, outcome);
+    }
+});
+
 // --- when the entries leave storage: held writes, a failed turn, an eviction mid-step ---
 
 // A worker-built run the person started (tab SITE), whose model and python cell play scripts, with hooks the rows below need:

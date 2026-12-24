@@ -7,17 +7,24 @@ import { useState, useRef } from "preact/hooks";
 import { Dialog } from "../dialog";
 import { IconInfo, IconChevron } from "../icons";
 import { cursorTipOn } from "../ui-kit";
+import type { RenderDescriptor } from "../../contract";
 
 /**
  * The words a tool's approval is asked in, where "Approve running <tool>?" would misname the answer: the question, the
  * approving button, and what pressing it does. Keyed on the step's tool NAME, never on its render descriptor, which a
  * page's own tool could imitate. Undefined for every other tool.
+ * @param render the call as the worker drew it, read only for how many rules one Accept adds
  */
-export function approvalWords(tool: string | undefined): { ask: string; yes: string; does: string } | undefined {
+export function approvalWords(tool: string | undefined, render?: RenderDescriptor): { ask: string; yes: string; does: string } | undefined {
     // The lifetime is the run scope's (`addRunPolicy`, docs/spec/POLICIES.md): the session's, resumes included.
-    return tool === "propose_policy"
-        ? { ask: "Accept this policy?", yes: "Accept", does: "Accept adds what is proposed here to this run. It stays with this session, a resume included, until you remove it or the session is archived." }
-        : undefined;
+    if (tool !== "propose_policy") return undefined;
+    // Only the rules one Accept adds are counted; "new" where the card also draws one the session holds already.
+    const code = render?.type === "code" ? render : undefined, n = code?.adds ?? 1, more = (code?.rules?.length ?? 1) > n && code?.adds !== undefined ? "new " : "";
+    if (!n) return { ask: "Nothing new to accept. Continue?", yes: "Continue", does: "Continue adds nothing: this session already has what is proposed here. Deny does not remove it." };
+    const until = "or the session is archived.";
+    return n > 1
+        ? { ask: more ? `Accept the ${n} new policies?` : `Accept these ${n} policies?`, yes: "Accept", does: `One Accept adds ${more ? "the" : "these"} ${n} ${more}policies to this session. They stay, a resume included, until you remove them ${until}` }
+        : { ask: more ? "Accept the new policy?" : "Accept this policy?", yes: "Accept", does: `Accept adds ${more ? "the new policy" : "what is proposed here"} to this session. It stays, a resume included, until you remove it ${until}` };
 }
 
 /**
@@ -31,7 +38,7 @@ export function approvalWords(tool: string | undefined): { ask: string; yes: str
  *
  * Pure and exported so a test can read the sentences without rendering an approval.
  */
-export function approvalMechanics({ grants, arrival, always, filesRule, tool }: { grants: boolean; arrival?: "ask" | "deny"; always?: string; filesRule?: { always: boolean }; tool?: string }): string[] {
+export function approvalMechanics({ grants, arrival, always, filesRule, tool, render }: { grants: boolean; arrival?: "ask" | "deny"; always?: string; filesRule?: { always: boolean }; tool?: string; render?: RenderDescriptor }): string[] {
     // A run held on the page its tab arrived on (src/sw/nav-arrival.ts): the answers are about the page, not a call.
     if (arrival === "deny") return ["Go back returns the tab to the page before. The run carries on there.", "End run stops the run here."];
     if (arrival === "ask") return ["Approve lets the run act on this page, and as you on its origin, for the rest of the run.", "Deny takes the tab back to the page before. The run carries on there."];
@@ -41,7 +48,7 @@ export function approvalMechanics({ grants, arrival, always, filesRule, tool }: 
         "Deny adds nothing. The run carries on and the agent may try another way.",
     ];
     return [
-        approvalWords(tool)?.does ?? "Approve runs this one call. The agent asks again the next time it wants something.",
+        approvalWords(tool, render)?.does ?? "Approve runs this one call. The agent asks again the next time it wants something.",
         "Deny refuses this call. The run carries on and the agent may try another way.",
         ...(grants ? ["Keep approves it AND stops the agent asking for these URLs for the rest of this session; what it fetches is cached."] : []),
         ...(always ? [`Always allow ${always} runs this call AND adds ${always} to the programs that may show other processes (Settings, Programs), so its calls that would otherwise run without asking stop asking. Remove it there to undo.`] : []),
@@ -60,7 +67,7 @@ export function approvalMechanics({ grants, arrival, always, filesRule, tool }: 
  * to something you read once. A dialog costs nothing until it is asked for and nothing after it is dismissed. The
  * control is deliberately not a warning colour: nothing is wrong, there is simply more to know.
  */
-export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held, guard, tool }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
+export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
     /** The program a third answer, "Always allow", lists in `shellRevealsAllow` before approving; absent draws no such answer. */
     always?: { program: string; allow: () => void };
     /** A hiding rule's card (`filesRuleAnswers`): Approve reads "This session", and "Always" (approve with `persist`) is
@@ -68,6 +75,8 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     filesRule?: { always: boolean };
     /** The call's tool name, for a tool whose answers have their own words ({@link approvalWords}). */
     tool?: string;
+    /** The call as the worker drew it, for how many rules one answer takes. */
+    render?: RenderDescriptor;
     /** A detached task's card in the deck (task-ask-deck.tsx): a third answer before Deny, its label naming the task.
      *  Not `.no`: the first `.appr-btn.no` of a card is its plain Deny, everywhere a key or a test answers one. */
     rest?: { label: string; answer: () => void };
@@ -80,7 +89,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     const [why, setWhy] = useState(false);
     const [saying, setSaying] = useState(false);
     const note = useRef<HTMLTextAreaElement>(null);
-    const lines = approvalMechanics({ grants, arrival, ...(always ? { always: always.program } : {}), ...(filesRule ? { filesRule } : {}), ...(tool ? { tool } : {}) });
+    const lines = approvalMechanics({ grants, arrival, ...(always ? { always: always.program } : {}), ...(filesRule ? { filesRule } : {}), ...(tool ? { tool } : {}), ...(render ? { render } : {}) });
     const list = <ul class="appr-why-list">{lines.map((l) => <li key={l}>{l}</li>)}</ul>;
     // An answer button's gate: held or refused by the guard, a press does nothing.
     const gated = (extra: string, tip: string | undefined, act: () => void) => ({
@@ -111,7 +120,7 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                     <button {...gated("no", tips?.deny, () => decide(false))}>Deny</button>
                     <button {...gated("no appr-deny-more", undefined, () => setSaying(true))} aria-label="Deny with a message" aria-haspopup="dialog"><IconChevron /></button>
                 </span>
-                <button {...gated("yes", tips?.approve, () => decide(true))}>{filesRule ? "This session" : approvalWords(tool)?.yes ?? "Approve"}</button>
+                <button {...gated("yes", tips?.approve, () => decide(true))}>{filesRule ? "This session" : approvalWords(tool, render)?.yes ?? "Approve"}</button>
                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                 {grants ? <button class="appr-btn yes remember" onClick={() => decide(true, true)}>Keep</button> : null}
                 {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow <VisibleText text={always.program} line /></button> : null}

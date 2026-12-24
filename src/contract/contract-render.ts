@@ -165,11 +165,12 @@ export type RenderDescriptor = (
     // `rules`: a proposal of several policy rules, one entry per rule, so a renderer may draw each as its own section
     // (effect, code, measured note). `text` and `note` still carry the whole proposal as one block — the raw view,
     // the export and a renderer that ignores `rules` read those, and they name each rule by its own `// Rule i of n: <effect>` line.
+    // `adds`: how many of those rules one Accept adds, which leaves out one the run already holds; on a one-rule card it is sent only as 0.
     // `rawNote`: a line the panel draws above the raw view, for a descriptor whose `text` is not what the model sent (a
     // rule written from it, which is what the person approves), so the raw view is not read as that text.
     // `card`: the same facts as `note`, as fields, for a proposed rule drawn as a table; `note` is still sent whole, for a
     // renderer without it and for the exports. A one-rule proposal carries it here, several rules on their own entries.
-    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string; card?: RuleCard }[]; rawNote?: string; card?: RuleCard }
+    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string; card?: RuleCard }[]; adds?: number; rawNote?: string; card?: RuleCard }
     // `null` is a real cell: a numeric column's blanks become null (pandas NaN) when a table is cast, and
     // RenderTable has always drawn them as empty — this type was simply narrower than both.
     // `rowCount` is the SOURCE's row count when `rows` is only a PREFIX of it (a fetched CSV caps what it
