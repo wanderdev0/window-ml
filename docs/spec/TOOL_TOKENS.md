@@ -95,7 +95,8 @@ deterministic output instead of hallucinated re-typing.
   The rule covers more than the renderer draws, so no drawn token ever stands inside a link or button of the reply.
   `tests/citation-mention.test.mjs` holds it to that: it takes every form from the renderer's own patterns, puts a
   citation in its label and runs `markdown()`, so a new drawn form fails there until it is covered. Today's forms:
-  `[…](http(s)://…)` (the image form draws `!` and the same link), `[…](msg:-N)`, `[…](window-ml:…)`.
+  `[…](http(s)://…)` (the image form draws `!` and the same link), `[…](msg:-N)`, `[…](window-ml:…)`,
+  `[…](/files/agent/…)` and `[…](/files/attached/…)`.
 
 ## Surfacing the token to the model (flag: `toolTokens`)
 
