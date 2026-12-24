@@ -5,6 +5,57 @@ import { foldCase, githubTokenSpans, GITHUB_TOKEN_FRONT, GITHUB_TOKEN_MAX, GITHU
 /** One registered secret: the NAME written into model-facing text in its place, and the value that is never shown. */
 export interface RegistryEntry { name: string; value: string }
 
+/** What an extension page is told of a stored list that cannot be read: never a value, and a name only when it has a
+ *  registered name's shape, so no other stored text is shown. */
+export interface UnreadableRegistry {
+    /** the names of the entries that cannot be read */
+    names: string[];
+    /** how many entries that cannot be read have no usable name */
+    unnamed: number;
+    /** the stored thing is not a list at all: nothing in it can be told apart */
+    whole: boolean;
+}
+
+/** The two keys a stored entry has, the only form ever written. */
+const ENTRY_KEYS = ["name", "value"];
+
+/**
+ * One stored entry, when it has exactly the form this code writes. An entry with a further key is not one: a later form
+ * may keep `name` and `value` and mean something else by them.
+ * @param e the stored entry
+ * @returns whether it is a `{ name, value }` pair of strings
+ */
+export function isStoredEntry(e: unknown): e is RegistryEntry {
+    if (!e || typeof e !== "object" || Array.isArray(e)) return false;
+    const o = e as Record<string, unknown>;
+    return typeof o.name === "string" && typeof o.value === "string" && Object.keys(o).every((k) => ENTRY_KEYS.includes(k));
+}
+
+/**
+ * The name an entry that cannot be read is listed and repaired by.
+ * @param e the stored entry
+ * @returns its name when that has a registered name's shape, else null
+ */
+export function unreadableName(e: unknown): string | null {
+    const n = e && typeof e === "object" ? (e as { name?: unknown }).name : undefined;
+    return typeof n === "string" && REGISTRY_NAME.test(n) ? n : null;
+}
+
+/**
+ * The stored list, read. A form this code does not know is never "no secrets": one entry of another form makes the whole
+ * list unreadable, since what that entry hides is not known, and the scrub then fails closed.
+ * @param v what storage held under the registry's key; undefined when the key is absent, which is an empty list
+ * @returns the entries, or what cannot be read
+ */
+export function readStoredRegistry(v: unknown): { entries: RegistryEntry[] } | { unreadable: UnreadableRegistry } {
+    if (v === undefined) return { entries: [] };
+    if (!Array.isArray(v)) return { unreadable: { names: [], unnamed: 0, whole: true } };
+    const bad = v.filter((e) => !isStoredEntry(e));
+    if (!bad.length) return { entries: v as RegistryEntry[] };
+    const names = bad.map(unreadableName);
+    return { unreadable: { names: [...new Set(names.filter((n): n is string => n !== null))], unnamed: names.filter((n) => n === null).length, whole: false } };
+}
+
 /** One substitution of the registry: a form of a value, the marker that replaces it, and whose it is. */
 export type RegistrySub = SecretSub & { name: string };
 
