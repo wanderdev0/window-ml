@@ -599,7 +599,7 @@ test("RED TEAM (ml.table whole): a page-started cell reads a stored table only w
     for (const raw of [false, true]) {
         for (const key of [elsewhere.key, loose.key]) {
             const r = await bg.send({ type: "PYTHON_EXEC", payload: payload(key, raw) }, page);
-            assert.match(r.error, /^Refused: that stored table belongs to a run that is not running on this page\./, `${key} raw=${raw} is not this page's`);
+            assert.equal(r.error, "Refused: no run on this page holds that stored table. Re-run the step that made it.", `${key} raw=${raw} is not this page's`);
         }
     }
     assert.equal(bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "nothing reached the sandbox");
