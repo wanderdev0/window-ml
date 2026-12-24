@@ -38,13 +38,16 @@
 // always-starts rule is for a run sized from free memory, not a declared count). A submit is refused (exit 2) when N
 // exceeds the machine's worker cap, or when nothing runs and N workers' memory exceeds the room: waiting would never
 // end on a small box, and granting fewer breaks all-or-nothing. It counts toward
-// the run and worker caps like any run, at most ONE runs at a time, and every queued test job is judged before any
-// batch job, whatever the submit order. Its footprints are its own (`priceFor` with kind batch, the unit price until it
-// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance). A batch job
-// submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes) by default, and a submit asking for
-// more is refused (exit 2): split longer work into chunks, each its own batch job, so other batch tickets interleave.
-// Tickets queued before that version keep the cap they were queued under, so nothing waiting is shortened. A batch run
-// past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so the chunk can be tuned.
+// the run and worker caps like any run, and at most ONE runs at a time. Every queued test job is judged before a batch
+// job, whatever the submit order, until that batch job has waited BATCH_AGE_MS (30 minutes): from then on it is judged
+// in submit order with the tests. A batch job passed over because it does not fit the memory budget stays queued and
+// the jobs behind it are still judged; it is retried on the next pass. Its footprints are its own (`priceFor` with
+// kind batch, the unit price until it has any), so it never sizes a test run. Submitters chunk it to about five
+// minutes or less (guidance). A batch job submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes)
+// by default, and a submit asking for more is refused (exit 2): split longer work into chunks, each its own batch job,
+// so other batch tickets interleave. Tickets queued before that version keep the cap they were queued under, so
+// nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
+// the chunk can be tuned.
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
@@ -124,6 +127,8 @@ export const BATCH_OVERRUN_MS = 15 * 60_000;
 /** The most a batch job may be asked for, and the default cap for a batch job submitted under BATCH_CAP_VERSION:
  *  longer work is split into chunks, each its own batch job, so other batch tickets interleave. */
 export const BATCH_TIME_CAP_MS = 20 * 60_000;
+/** How long a batch job waits before it is judged in submit order with the tests instead of after every test job. */
+export const BATCH_AGE_MS = 30 * 60_000;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -1005,9 +1010,11 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     return reaped;
 }
 
-/** Start every queued job that is admissible (`admit`), test jobs first in queue order, then batch jobs: an attached one is GRANTED (its runner sees it
- *  and goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
- *  Records why the first job left waiting waits (`state.waiting`). Returns the started records. */
+/** Start every queued job that is admissible (`admit`): queued jobs in submit order, with any batch job that has waited
+ *  BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is GRANTED (its runner sees it and
+ *  goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
+ *  Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or ms) is the clock used to
+ *  judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
@@ -1019,8 +1026,10 @@ export function startNext(state, dir, deps = {}) {
     let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
     let batches = running.filter((j) => j.kind === "batch").length;
+    const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
+    const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
     const cooled = state.jobs.find((j) => diedBySignal(j));
-    for (const job of [...queued.filter((j) => j.kind !== "batch"), ...queued.filter((j) => j.kind === "batch")]) {
+    for (const job of [...queued.filter((j) => j.kind !== "batch" || aged(j)), ...queued.filter((j) => j.kind === "batch" && !aged(j))]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
@@ -1028,6 +1037,8 @@ export function startNext(state, dir, deps = {}) {
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
+        // queued for the next pass.
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
