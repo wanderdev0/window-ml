@@ -15,7 +15,8 @@ import { HostAccessNote, JsBridgeNote, OutputRaiseNote, externalSheetGrant } fro
 
 /** THE CONSENT SURFACE for a gated call — what the agent wants to do, said as an intent sentence with
  *  the part that matters picked out, plus the actual code or arguments (you cannot approve what you
- *  cannot see). The utility model glosses a code snippet in plain English above it, best-effort. */
+ *  cannot see). The utility model glosses a code snippet in plain English above it, best-effort.
+ *  @gallery unquoted JSX template {"st": {"step": 1, "seq": 1, "tool": "exec", "arguments": {"js": "x"}, "pending": true, "awaitingApproval": true, "renderIn": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n    <span>{d.price}</span>\\n</p>\");\nreturn v0;", "format": true, "note": "1 unquoted JSX template read as a string", "templates": [{"start": 27, "end": 95, "from": "(d) => <p>\n    <b>{d.title}</b>\n    <span>{d.price}</span>\n</p>"}]}}, "hash": "g1", "goal": "Draw the fare card"} */
 export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; goal: string }) {
     const rv = rev.value;   // subscribe: the utility-model gloss lands on a rev bump (this reads a signal →
                             // auto-memoized, so without this it wouldn't re-render for it). Retained via data-rev.
@@ -41,7 +42,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                 ? <div class="action-card action-code">
                     <div class="action-verb">{st.tool === "python_exec" ? "Run Python" : "Run JavaScript"}</div>
                     {summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
-                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} /></div>
+                    <div class="action-codeblk"><Code text={code.text} lang={code.lang} format={code.lang === "javascript"} templates={st.renderIn?.type === "code" ? st.renderIn.templates : undefined} /></div>
                     <JsBridgeNote tool={st.tool} args={st.arguments} why={st.askWhy} />
                     <OutputRaiseNote tool={st.tool} args={st.arguments} />
                   </div>

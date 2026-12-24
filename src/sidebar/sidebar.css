@@ -3616,7 +3616,30 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The box's right edge, on its last piece. */
 .tpl-box-last { box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent), inset -1px 0 var(--accent); border-radius: 0 3px 3px 0; }
 .tpl-box-first.tpl-box-last { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 3px; }
-/* The template's source as the model wrote it, under the code that runs. */
+/* The box is the control that opens the template's source. Only paint changes with its state, so no code text moves. */
+.tpl-box { cursor: pointer; }
+.tpl-box:hover, .tpl-box.is-open { background: color-mix(in srgb, var(--accent) 36%, transparent); }
+.tpl-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The preview of the source as the model wrote it (code-template-preview.tsx): in the top layer where there is one, at
+   the place the component gives it. `inset`/`margin` undo the browser's own popover placement. */
+.tpl-pop {
+    position: fixed; inset: auto; margin: 0; z-index: 2147482000; box-sizing: border-box; padding: 0; overflow: hidden;
+    display: flex; flex-direction: column; width: max-content; min-width: min(240px, calc(100vw - 16px)); max-width: min(560px, calc(100vw - 16px));
+    background: var(--panel); color: var(--fg); border: 1px solid color-mix(in srgb, var(--fg) 20%, var(--panel));
+    border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); text-align: left; font-weight: normal; cursor: auto; white-space: normal;
+}
+.tpl-pop.pinned { border-color: var(--accent); }
+/* What the source under it is. */
+.tpl-pop-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 6px 10px 4px; font: .85em/1.4 var(--font-ui, system-ui); }
+.tpl-pop-title { font-weight: 600; }
+.tpl-pop-sub { color: var(--fg-dim); }
+/* The scroller: a template runs to 8,000 characters. */
+.tpl-pop-body { min-height: 0; overflow: auto; padding: 0 10px 8px; }
+.tpl-pop-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Its lines wrap rather than scroll sideways, so it reads at 320 px. */
+.tpl-pop .tpl-pop-body pre.code { margin: 0; max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; tab-size: 4; }
+.tpl-pop .tpl-pop-body pre.code code { white-space: inherit; }
+/* A template whose literal could not be boxed: its source under the code. */
 .tpl-source { margin-top: 8px; }
 /* What the source under it is, and its number among several. */
 .tpl-label { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; }

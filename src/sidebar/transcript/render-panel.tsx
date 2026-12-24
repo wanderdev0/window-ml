@@ -1121,7 +1121,7 @@ let nextCellId = 1;
 // Text that is ON SCREEN BUT NOT THE CONTENT: a line-number gutter, a tooltip's hidden prose, a margin note under
 // a code line, a code block's own toolbar and find bar. Searching "3" in a numbered block matched every gutter
 // digit, and a JSON tree's key descriptions matched as invisible hits the reader could never see.
-const FIND_SKIP = ".lno, .tt-pop, .lnote, .code-tools, .r-find, .r-df-idx, .r-df-basis";
+const FIND_SKIP = ".lno, .tt-pop, .lnote, .code-tools, .r-find, .r-df-idx, .r-df-basis, .tpl-pop";
 
 /** Map match offsets over a container's concatenated text back onto real DOM Ranges, so matches can be painted
  *  with the CSS Custom Highlight API — no DOM surgery, so the syntax highlighting underneath is untouched. */
@@ -1808,11 +1808,12 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  purely because of where it was cited. Pass `ctx` to get the tools; without it this is just the block.
  *
  *  A descriptor with several `rules` (a policy proposal) draws one section per rule instead. One with `templates` boxes
- *  each string that stands for an unquoted JSX template, and shows the model's source under the code.
+ *  each string that stands for an unquoted JSX template; the box opens the model's source in a preview (`TemplatePreview`).
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}}
- *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template read as a string","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
+ *  @gallery unquoted JSX template {"d":{"type":"code","text":"const view = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\"\n\n    );\nreturn view;","lang":"javascript","format":true,"note":"1 unquoted JSX template read as a string","templates":[{"start":29,"end":69,"from":"(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}}
+ *  @gallery two templates {"d": {"type": "code", "lang": "javascript", "text": "const v0 = ml.view.compile(\"(d) => <table>\\n    <tbody>\\n        {d.rows.map((r) => <tr key={r.id}>\\n            <td>{r.name}</td>\\n            <td class=\\\"num\\\">{r.price.toFixed(2)}</td>\\n        </tr>)}\\n    </tbody>\\n</table>\");\nconst v1 = ml.view.compile(\"(d) => <p>\\n    <b>{d.title}</b>\\n</p>\");\nreturn v0, v1;", "format": true, "note": "2 unquoted JSX templates read as a string", "templates": [{"start": 27, "end": 229, "from": "(d) => <table>\n    <tbody>\n        {d.rows.map((r) => <tr key={r.id}>\n            <td>{r.name}</td>\n            <td class=\"num\">{r.price.toFixed(2)}</td>\n        </tr>)}\n    </tbody>\n</table>"}, {"start": 259, "end": 299, "from": "(d) => <p>\n    <b>{d.title}</b>\n</p>"}]}} */
 export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
@@ -1823,7 +1824,12 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
     // beside it still resolves through this map.
     const map = useMemo(() => (shown === d.text ? null : lineMapBetween(d.text, shown)), [d.text, shown]);
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
-    const boxes = useMemo(() => templateSites(d.text, shown, d.templates), [d.text, shown, d.templates]);
+    // A template with no box has no control to open it from, so its source is drawn under the code instead.
+    const tplSources = templateSources(d.templates);
+    const boxed = new Set(templateSites(d.text, shown, d.templates).map((t) => t.i));
+    const unboxed = tplSources.filter((_, i) => !boxed.has(i));
+    // Where every template has its box, the preview's title says it was read as a string and the note need not.
+    const note = tplSources.length && !unboxed.length ? d.note?.replace(/(^|\. )\d+ unquoted JSX templates? read as a string/, "") : d.note;
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     // A several-rule proposal draws one section per rule. `text` stays the whole proposal (the raw view and the export
@@ -1844,12 +1850,12 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
+            {note ? <div class="rp-note"><SurfaceText text={note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
                 unconditional caveat is noise that undermines the times it is true. */}
-            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={boxes} hash={ctx?.hash}
+            <Code text={d.text} lang={d.lang} format={d.format} marks={d.marks} templates={d.templates} hash={ctx?.hash}
                 lineIds="line" markLine={shownFail}
                 markTitle={shownFail != null && shownFail !== failLine
                     ? "This line failed. It is shown reflowed for reading — in the code as written this was one line, so the failure is somewhere in the statement starting here."
@@ -1869,7 +1875,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                 : inner}
             {/* Outside the diff, so a revising call shows it whichever view it opens on. The model's own text, through the
                 highlighter like any code. */}
-            {templateSources(d.templates).map((t, i) => (
+            {unboxed.map((t, i) => (
                 <div class="tpl-source" key={i}>
                     <div class="tpl-label">{t.label}</div>
                     <Code text={t.from} lang="jsx" hash={ctx?.hash} />
