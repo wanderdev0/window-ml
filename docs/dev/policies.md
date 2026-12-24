@@ -357,7 +357,10 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   `SH_CARD` (`sw/sh-card.ts`). `SH_LIFT_REASONS` is the only source of a refusal's reason. An argument position or
   count past `BREADTH_REACH_CAP` has its own reason there, and so has a constant with a character that is not visible
   (`UnseenConstant`); past the atom cap it is the general refusal. The descriptor's `rawNote` (`SH_CARD.raw`) is the
-  line the panel draws above the raw view, before the answer and after it. The sentence is
+  line the panel draws above the raw view, before the answer and after it. The card goes out twice in one descriptor: as
+  prose (`shCardNote`, its `note`) and as fields (`shRuleCard`, its `card`, `RuleCard`), both from the same `block`, so an
+  older client and the exports lose nothing; `tests/sh-rule-card.test.mjs` holds every field line to a line of the prose.
+  `rowsSayAll` decides whether the sentence may be closed, and answers no for any condition it does not know. The sentence is
   never cut when the rule names `program.path`, which has no line of its own on the card. A refusal for the caps or a
   disagreement leaves a `policy` run-log record, `over-cap` or `derive-disagree`, with the atom count and the probe's
   kind and no token of the rule. The count comes from `run.shCalls` (`sw/sh-calls.ts`): the facts of each judged call,

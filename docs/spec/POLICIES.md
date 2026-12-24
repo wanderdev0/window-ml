@@ -621,10 +621,23 @@ fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undesc
 answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its
 effects.
 
-The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
-order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
-for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
-step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
+The card leads with what the rule does; an `allow` adds that a call its program's manifest does not describe still asks
+(where the program has a manifest), and that a stricter rule still wins. Then its DERIVED breadth, one row per dimension,
+always the same rows in the same order; what else it covers; how many of the run's judged calls it matches (a count, never
+a call); the model's name for the rule; the predicate as code; and the sentence. Four rules hold for how it is drawn:
+
+- A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
+  one, and a folder named by its path does not say that it is outside the workspace, so that warning keeps its line.
+- Nothing a person needs to decide is only behind a closed disclosure. The sentence is closed only when the rows say every
+  condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
+- An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
+  of its own.
+- The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
+  and a client that does not know the fields show.
+
+The question under it is "Accept this policy?", for every kind of proposed rule, and its answers are Deny and Accept.
+
+The model's `when` text is not on the card; the step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
 from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
 admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
 of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
