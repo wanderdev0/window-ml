@@ -127,6 +127,19 @@ test("an invalid name or a short value is refused on the page with its reason, n
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
+test("a value holding half of a character is refused on the page with its reason, nothing sent, value cleared", async () => {
+    const host = await show();
+    const before = sent.length;
+    type(host.querySelector(".secrets-name"), "HALF");
+    type(host.querySelector(".secrets-value"), "abcdefgh\ud83dijkl");
+    await tick();
+    addBtn(host).click();
+    await tick();
+    assert.equal(host.querySelector(".secrets-err").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
+    assert.equal(sent.length, before);
+    assert.equal(host.querySelector(".secrets-value").value, "");
+});
+
 // --- remove ---
 
 test("remove sends the name", async () => {
