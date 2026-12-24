@@ -2316,13 +2316,18 @@ IndexedDB database of its own in the extension's origin, and no copy goes into a
 the key has committed before the first record is written.
 
 - An eviction of the worker loses neither half: the next worker reads the key and the records again.
-- When the browser closes, session storage is gone and the key is left with nothing to open. The first worker of the
-  next browser session finds no record and deletes the key. The next submit makes a new one, with a new `keyId`.
-- An extension reload empties session storage too, and is handled the same way.
-- The key's bytes are on disk, in the clear. "Non-extractable" binds script: no code can export the key. IndexedDB still
-  writes the raw key into the browser's profile folder (measured in Chromium 151 with a known key: its 32 bytes stood in
-  the store's log file), and a deleted key's bytes can stay there until the store is compacted. Session storage keeps
-  the ciphertext in memory, so what the profile holds after the browser closes is a key with nothing to open.
+- **A fresh key per browser session.** Session storage carries a mark holding the current `keyId`. A worker that starts
+  and finds no mark is in a new browser session, or after an extension reload: it deletes the key an earlier session
+  left before anything else here runs. A submit waits for that, then makes a new key with a new `keyId`, commits it and
+  writes the mark. If the old key cannot be deleted, the submit is refused.
+- The hash key of the hash-only entries is made, marked and deleted by the same rule.
+- **Where the bytes are.** Non-extractable stops script from exporting the key. Its bytes sit in the browser profile, in
+  the files IndexedDB writes, and a deleted key's bytes can stay there until the store is compacted. The ciphertext lives
+  only in session storage, so after the browser closes the key on disk decrypts nothing.
+
+*Method.* A known key was imported as non-extractable and stored in IndexedDB in a throwaway profile. After the browser
+closed, the profile's files were searched for its bytes, and they were in the store's log file. One browser (Chromium
+151) on one platform.
 
 **What this protects.** Whatever shows that storage's content (a log, an export, the state inspector, a bug that hands
 an entry to the wrong reader) shows ciphertext.
@@ -2333,7 +2338,8 @@ an entry to the wrong reader) shows ciphertext.
   be used. Non-extractable stops the key being copied, not being used.
 - The worker's memory. While an entry lives, the worker holds its value to scrub by it, and a value being used exists
   there in the clear.
-- Someone who can read both the browser's memory and its profile folder: one holds the ciphertext, the other the key.
+- While the browser runs, a reader of both the profile folder and the browser's memory gets the value: the key is in the
+  one, the ciphertext in the other.
 - What the page does with a value once it is filled.
 
 **Who can read it.** Session storage stays at Chrome's default access level, trusted extension contexts only: no content
@@ -2382,4 +2388,6 @@ value nor an unkeyed digest of it; records of a short and a long value have one 
 storage area holds the key; a content script reads neither the entry nor the key; a record moved to another entry,
 session or purpose does not decrypt; a failed key write refuses the submit and stores nothing; the inspector, the logs
 and both exports hold no value and no record; each removal moment in the table, read from the store itself, with a
-control that shows the record was there; the key gone after a browser restart.
+control that shows the record was there; after a browser restart the old encryption key is absent and an entry stored
+before it cannot be opened; the same for the hash key, where an entry from before confirms nothing; a submit made while
+the worker starts waits until the old keys are deleted.
