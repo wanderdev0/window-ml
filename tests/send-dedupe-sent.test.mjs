@@ -106,6 +106,7 @@ const NOT_DEDUPED_UNAVAILABLE = [
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumbnail of a mount
     "PREVIEW_SENTENCE.unavailable", "PREVIEW_SENTENCE.unavailable",           // files.preview of a mount
     "MANAGE_SENTENCE.unavailable", "MANAGE_SENTENCE.unavailable",             // files.delete, files.rename
+    "READ_SENTENCE.unavailable",                                              // files.read
 ];
 
 // --- an unavailable after the hand-off is remembered; one before it is forgotten ---
