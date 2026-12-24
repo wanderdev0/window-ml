@@ -11,6 +11,7 @@ import type { RuleCard } from "../../contract/contract-render";
 import { CodeBlock } from "../code-block";
 import { Disclosure } from "../disclosure";
 import { codeLineNumbers } from "../store";
+import { RawToggle } from "../transcript/user-text";
 import { Code } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 
@@ -99,8 +100,7 @@ export function RuleCardRender({ card, source, children, args }: { card: RuleCar
                 ? <div class="rulec-code">
                     {written
                         ? <div class="rulec-which" role="group" aria-label="Which text of the rule">
-                            <button type="button" aria-pressed={own ? "false" : "true"} onClick={() => setOwn(false)}>What runs</button>
-                            <button type="button" aria-pressed={own ? "true" : "false"} onClick={() => setOwn(true)}>As the model wrote it</button>
+                            <RawToggle raw={own} onRaw={setOwn} labels={{ rendered: "What runs", raw: "As the model wrote it" }} />
                         </div>
                         : null}
                     {written && own

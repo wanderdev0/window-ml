@@ -940,6 +940,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    standing rule is that a raw view may never be UNAVAILABLE; it does not say it must be on the screen at all times,
    and the way to it is a control this page carries in its header. */
 .chat.calm .rr-toggle { display: none; }
+/* The two texts of a proposed rule are a choice about what is being accepted, so the calm view keeps it. */
+.chat.calm .rulec-which .rr-toggle { display: inline-flex; }
 
 /* ===================== THE LIST ARRIVES, RATHER THAN APPEARING =====================
    Two halves, and the order is the point: the PANE opens first, and what is in it comes in after, from the left

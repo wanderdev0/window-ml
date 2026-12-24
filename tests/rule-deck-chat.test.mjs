@@ -107,7 +107,7 @@ test("the phone shows the model's own text from the step's arguments, and withou
             await p.press(".rulec button.rulec-switch");
             assert.ok(p.root.querySelector(".rulec-code").textContent.includes(SOURCE));
             assert.equal(p.root.querySelectorAll(".rulec-which button").length, want ? 2 : 0);
-            if (want) await p.press(".rulec-which button:last-child");
+            if (want) await p.press(".rulec-which .tt:last-child button");
             assert.equal(p.root.querySelector(".rulec-written pre")?.textContent, want);
             assert.equal(/as the model wrote it/i.test(p.root.querySelector(".rulec").textContent), !!want);
         } finally { p.cleanup(); }
