@@ -173,6 +173,9 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - Only the isolated routes are leased; a page's-world exec gets `EXEC_EXPECT_IGNORED_NOTE` when it was given an estimate,
   and `withoutWorld` drops `expect_ms` with `world` before anything goes to the page. `withExecLease` adds the parameter
   and the description's sentence beside `withExecWorld`, so only a run the worker drives is told of either.
+- `on_ask` (`src/sw/sw-on-ask.ts`): `withOnAsk` adds it to `exec` and `python_exec` where they offer `expect_ms`, right after it, so one
+  place decides who is offered it; an unattended run is not. `onAskOf` is its one reading (only the exact string "refuse"
+  refuses), `onAskSentence` the detach texts' sentence, and `withoutWorld` drops it before anything goes to the page.
 - The lease gives the run its controls (`ExecLeaseCtl`): the console tap, present only while the run streams tool output
   (the tail ring, and the step's sink only while attached; `redteam-isolated` pins that a call opens no messaging or
   binding it would not otherwise, so with streaming off `task tail` answers `EXEC_TAIL_ABSENT`), `guard` over the call's server (every served call refused once a cancel began), `inner` around each `ml.sh`

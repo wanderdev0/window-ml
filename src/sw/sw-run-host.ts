@@ -68,6 +68,7 @@ import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, tur
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { noteDispatch, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
+import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
@@ -1064,7 +1065,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
             // fetch_url's lease (`expect_ms`) needs nothing here: the worker's own text for it, which `asOurBuiltins` prefers,
             // is built by `leasedFetchTool` and already carries it, and a run the worker does not drive returned above.
-            const leased = withExecLease(withExecWorld(o.tools));
+            const leased = withOnAsk(withExecLease(withExecWorld(o.tools)), !!p.unattended);
             return { worker, withheld: o.withheld, tools: leased };
         };
         const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -1942,7 +1943,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // task's (sw-asks.ts `AskRequest.task`), stamped when it reached the worker.
                             let isoTask: string | undefined;
                             const taskNow = (): { task?: { id: string; arrivedAt: number } } => isoTask !== undefined ? { task: { id: isoTask, arrivedAt: Date.now() } } : {};
-                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; },
+                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; },
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
                             let shWaited = 0;

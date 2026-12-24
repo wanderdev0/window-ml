@@ -437,6 +437,14 @@
                 "expect_ms": {
                   "type": "number",
                   "description": "Your estimate of this script's run time in ms. Past it, or 15 s without it, an isolated-world exec detaches into a task. At most 150 s: a longer one counts as that. Ignored in the page's world."
+                },
+                "on_ask": {
+                  "type": "string",
+                  "enum": [
+                    "ask",
+                    "refuse"
+                  ],
+                  "description": "Only matters if this call detaches. \"ask\" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. \"refuse\": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does."
                 }
               },
               "required": [
@@ -692,6 +700,14 @@
                 "expect_ms": {
                   "type": "number",
                   "description": "Your estimate of this cell's run time in ms. Past it, or a short default without it, the call detaches into a task. At most 150 s: a longer one counts as that."
+                },
+                "on_ask": {
+                  "type": "string",
+                  "enum": [
+                    "ask",
+                    "refuse"
+                  ],
+                  "description": "Only matters if this call detaches. \"ask\" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. \"refuse\": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does."
                 },
                 "maxChars": {
                   "type": "number",
@@ -1324,6 +1340,14 @@
                 "expect_ms": {
                   "type": "number",
                   "description": "Your estimate of this script's run time in ms. Past it, or 15 s without it, an isolated-world exec detaches into a task. At most 150 s: a longer one counts as that. Ignored in the page's world."
+                },
+                "on_ask": {
+                  "type": "string",
+                  "enum": [
+                    "ask",
+                    "refuse"
+                  ],
+                  "description": "Only matters if this call detaches. \"ask\" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. \"refuse\": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does."
                 }
               },
               "required": [
@@ -1579,6 +1603,14 @@
                 "expect_ms": {
                   "type": "number",
                   "description": "Your estimate of this cell's run time in ms. Past it, or a short default without it, the call detaches into a task. At most 150 s: a longer one counts as that."
+                },
+                "on_ask": {
+                  "type": "string",
+                  "enum": [
+                    "ask",
+                    "refuse"
+                  ],
+                  "description": "Only matters if this call detaches. \"ask\" (the default): a call its code then makes that needs the person's approval shows a card and waits for the answer. \"refuse\": such a call is refused without asking, and so is one already waiting when this call detaches. A refused call fails the way a call the person denied does."
                 },
                 "maxChars": {
                   "type": "number",
