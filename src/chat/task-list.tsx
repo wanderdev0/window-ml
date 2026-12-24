@@ -182,7 +182,7 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
 const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.owner.run}\n${r.id}`;
 
 /**
- * One background task as a row: its tool, what it runs, where it stands, when it started and for how long, which run and
+ * One background task as a row: its tool and id, what it runs, where it stands, when it started and for how long, which run and
  * step it belongs to, and Stop while it runs. A queued one says which task it waits for, with no elapsed time.
  * @gallery {"row":{"id":"t3","kind":"sh","lifetime":"survives","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000}
  * @gallery queued {"row":{"id":"t4","kind":"python","lifetime":"overran","summary":"score = evaluate(model, holdout)","status":"running","queuedBehind":"t3","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":5,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":false}
@@ -224,6 +224,8 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, onStop,
                 : null}
             <Dot {...dot} />
             <span class="task-tool" {...cursorTipPlain(about)}>{tool}</span>
+            {/* The id another row's "queued behind" names. From outside: a text node. */}
+            <span class="task-id">{r.id}</span>
             {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
             {/* The tip as a TEXT NODE: a string tip goes through `mdInline`, which would draw the model's link as a link. */}
             <span class="task-sum" {...cursorTipOn(<>{r.summary}</>)}>{r.summary}</span>

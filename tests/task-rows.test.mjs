@@ -90,9 +90,24 @@ test("stop all: the plan is the running rows shown, with how many may reset Pyth
     const p = T.stopAllPlan(rows());
     assert.deepEqual(p.tasks.map((t) => t.id), ["t1", "t2", "t5", "t8"]);
     assert.equal(p.pythonResets, 1);
-    assert.deepEqual(T.stopAllWords(p), { title: "Stop 4 running tasks?", cost: "1 of them may reset Python: their runs' Python names are lost." });
+    assert.deepEqual(T.stopAllWords(p), { title: "Stop 4 running tasks?", cost: "1 of them may reset Python: its run's Python names are lost." });
     assert.equal(T.stopAllWords(T.stopAllPlan(rows().filter((r) => r.id === "t1"))).cost, null, "no Python line when none");
     assert.equal(T.stopAllWords(T.stopAllPlan(rows().filter((r) => r.id === "t1"))).title, "Stop 1 running task?");
+});
+
+test("stop all words: none queued or some, one Python reset or two, one task or several", () => {
+    const py = (id, over) => row({ id, kind: "python", stopCost: "may-reset-python", ...over });
+    const words = (...rs) => T.stopAllWords(T.stopAllPlan(rs));
+    const one = "1 of them may reset Python: its run's Python names are lost.";
+    const two = "2 of them may reset Python: their runs' Python names are lost.";
+    const waiting = { queuedBehind: "t2" };
+    assert.deepEqual(words(py("t2"), row({ id: "t1" })), { title: "Stop 2 running tasks?", cost: one });
+    assert.deepEqual(words(py("t2"), py("t3")), { title: "Stop 2 running tasks?", cost: two });
+    assert.deepEqual(words(py("t2"), py("t4", waiting)), { title: "Stop 2 tasks?", cost: one });
+    assert.deepEqual(words(py("t2"), py("t3"), row({ id: "t4", ...waiting })), { title: "Stop 3 tasks?", cost: two });
+    assert.deepEqual(words(py("t4", waiting)), { title: "Stop 1 task?", cost: null });
+    assert.deepEqual(words(row(waiting)), { title: "Stop 1 task?", cost: null });
+    assert.deepEqual(words(py("t2")), { title: "Stop 1 running task?", cost: "It may reset Python: its run's Python names are lost." });
 });
 
 test("stop all: a row that ended between the confirm and the click is skipped; one that started after is never added", () => {
@@ -456,6 +471,13 @@ test("queued row drawn: no elapsed time and no pulsing dot, Stop offered with it
     assert.equal(b.getAttribute("aria-description"), "Nothing of it has run, so nothing is lost.");
     b.click();
     assert.equal(stopped, 1);
+});
+
+test("a row draws its id beside its tool, as text, so \"queued behind\" names a row on screen", () => {
+    const el = mount(h("ul", null, h(L.TaskRowView, { row: row(queued({ id: "<b>t4</b>" })), now: NOW })));
+    assert.equal(el.querySelector(".task-tool").nextElementSibling.className, "task-id");
+    assert.equal(el.querySelector(".task-id").textContent, "<b>t4</b>");
+    assert.equal(el.querySelector(".task-id b"), null);
 });
 
 test("queued row detail: says Queued and Behind, no Elapsed or Lifetime, and no output box of a running call", () => {

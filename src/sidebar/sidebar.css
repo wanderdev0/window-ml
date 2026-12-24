@@ -5206,6 +5206,8 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-row:last-child { border-bottom: none; }
 /* The tool a background task runs (ml.sh, python_exec, exec, fetch), its lifetime in the tip. */
 .task-tool { flex: 0 0 auto; font-family: var(--mono); font-size: .9em; color: var(--fg-dim); }
+/* A background task's id beside its tool, the name another row's "queued behind" uses. */
+.task-id { flex: 0 0 auto; margin-left: -5px; font-family: var(--mono); font-size: .85em; color: var(--fg-faint); }
 /* A background task's one-line summary, model-written, cut to one line with the whole in its tip. */
 .task-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A background task's status word, start time, elapsed time and owning run. */
@@ -5219,11 +5221,18 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-stop { flex: 0 0 auto; }
 /* A background task's row with its detail open: the row wraps so the detail takes the full line below it. */
 .task-row.task-open { flex-wrap: wrap; }
-/* A narrow LIST wraps its rows, wherever it is drawn: the summary takes its own line, and Stop stays in reach. */
+/* A narrow LIST wraps its rows, wherever it is drawn: the summary takes its own line, and Stop stays at the end of the first
+   one, out of the flow (DOM and tab order unchanged) in a gutter as wide as it. `--task-line` is Stop's size and the first
+   line's height. chat.css repeats these for `.chat.narrow`. */
 .task-list { container: tasklist / inline-size; }
 @container tasklist (max-width: 560px) {
     .task-row { flex-wrap: wrap; row-gap: 2px; }
     .task-sum { flex-basis: 100%; order: 3; }
+    .task-detail { order: 4; }
+    .task-row:has(> .task-stop) { position: relative; padding-right: calc(var(--task-line, 22px) + 10px); }
+    .task-row:has(> .task-stop) > .task-tool { line-height: var(--task-line, 22px); }
+    .task-row > .task-stop { position: absolute; top: 7px; right: 4px; width: var(--task-line, 22px); height: var(--task-line, 22px); }
+    .task-row:has(> .task-stop) > :is(.task-sum, .task-detail) { margin-right: calc(-1 * (var(--task-line, 22px) + 6px)); }
 }
 /* The disclosure button at a task row's start: a chevron that turns down while the detail is open. */
 .task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; background: none; border: 0; padding: 2px; color: var(--fg-dim); cursor: pointer; }

@@ -149,8 +149,9 @@ export function filterTasks(rows: readonly TaskRow[], f: TaskFilter): TaskRow[] 
 }
 
 /** What "Stop all running" will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
- *  Python. The ids are fixed then, so a task that starts after the count was shown is never stopped by it. */
-export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number }
+ *  Python. The ids are fixed then, so a task that starts after the count was shown is never stopped by it. `anyQueued`:
+ *  one of them was shown queued, so the confirm cannot call them all running. */
+export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number; anyQueued?: true }
 
 /**
  * The plan for "Stop all running" over the rows on screen. A Python task shown queued is not counted as one that may reset
@@ -160,19 +161,20 @@ export interface StopAllPlan { tasks: { session: string; run: string; id: string
 export function stopAllPlan(shown: readonly TaskRow[]): StopAllPlan {
     const running = shown.filter((r) => r.status === "running");
     const python = running.filter((r) => r.stopCost === "may-reset-python");
-    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id, ...(r.stopCost === "may-reset-python" && queuedBehind(r) ? { ifQueued: true as const } : {}) })), pythonResets: python.filter((r) => !queuedBehind(r)).length };
+    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id, ...(r.stopCost === "may-reset-python" && queuedBehind(r) ? { ifQueued: true as const } : {}) })), pythonResets: python.filter((r) => !queuedBehind(r)).length, ...(running.some((r) => queuedBehind(r)) ? { anyQueued: true as const } : {}) };
 }
 
 /**
- * The confirm's words for a plan: "Stop 4 running tasks?" and, when some may reset Python, "2 of them may reset Python:
- * their runs' Python names are lost."
+ * The confirm's words for a plan: "Stop 4 running tasks?" ("Stop 4 tasks?" when one of them is queued) and, when some may
+ * reset Python, "2 of them may reset Python: their runs' Python names are lost."
  * @param p the plan
  */
 export function stopAllWords(p: StopAllPlan): { title: string; cost: string | null } {
     const n = p.tasks.length;
-    const title = n === 1 ? "Stop 1 running task?" : `Stop ${n} running tasks?`;
+    const noun = `${p.anyQueued ? "" : "running "}${n === 1 ? "task" : "tasks"}`;
+    const title = `Stop ${n} ${noun}?`;
     const cost = p.pythonResets === 0 ? null : n === 1 ? "It may reset Python: its run's Python names are lost."
-        : `${p.pythonResets} of them may reset Python: their runs' Python names are lost.`;
+        : `${p.pythonResets} of them may reset Python: ${p.pythonResets === 1 ? "its run's" : "their runs'"} Python names are lost.`;
     return { title, cost };
 }
 

@@ -1772,8 +1772,14 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .task-group-head { font-size: 1em; font-weight: 600; margin: 0 0 4px; }
 /* A gone session's header on the tasks page: its last known title, as text. */
 .task-gone { color: var(--fg-dim); }
+/* sidebar.css's narrow-list rules again, for a narrow window whose list is wider than that container query (561-760px). */
 .chat.narrow .task-row { flex-wrap: wrap; row-gap: 2px; }
 .chat.narrow .task-sum { flex-basis: 100%; order: 3; }
+.chat.narrow .task-detail { order: 4; }
+.chat.narrow .task-row:has(> .task-stop) { position: relative; padding-right: calc(var(--task-line, 22px) + 10px); }
+.chat.narrow .task-row:has(> .task-stop) > .task-tool { line-height: var(--task-line, 22px); }
+.chat.narrow .task-row > .task-stop { position: absolute; top: 7px; right: 4px; width: var(--task-line, 22px); height: var(--task-line, 22px); }
+.chat.narrow .task-row:has(> .task-stop) > :is(.task-sum, .task-detail) { margin-right: calc(-1 * (var(--task-line, 22px) + 6px)); }
 /* The nav's way to the tasks page, with the running count beside the glyph. */
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
@@ -2295,6 +2301,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    chat-web.spec.mjs); a mouse keeps the compact sizes the desktop layout was drawn for. */
 @media (pointer: coarse) {
     .chat .hbtn { min-width: 40px; min-height: 40px; border-radius: 50%; }
+    /* A task row's Stop is that size, and its first line as tall. */
+    .chat .task-row { --task-line: 40px; }
     .chat-rt { min-height: 40px; }
     .chat-att-fix, .chat-att-dismiss, .chat-seg-opt { min-height: 40px; }
     .chat-menu-item { min-height: 44px; }
