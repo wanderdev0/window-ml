@@ -3,10 +3,11 @@
 **Status: being built, on Shane's word (2026-12-22), in slices.** Built: SELECTION and the click model, which are
 selecting rows, a double click to open, the count and clear button in the path bar's row, the right-click menu (Hide
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
-`files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; and the
+`files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
 panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
-(`files-actions.tsx`, `files-dialogs.tsx`). Proposed: the rest, which includes Download with `files.read`, and Delete
-under `attached/`. This is
+(`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
+(`src/chat/file-download.ts`), which nothing in the panel sends yet. Proposed: the rest, which includes the panel's
+Download, and Delete under `attached/`. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -102,10 +103,20 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
   store's transaction, so a file or folder that appears at `to` a moment before the commit still refuses it. The option is
   off for every other caller: `ml.fs` and Python replace a file or an empty folder, as before.
-- `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
-  shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
-  (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
-  page's memory, a stated limit for a file near the quota).
+- `files.read { session, path, offset, length, version? }`: a range of a file's bytes for Download, at most 512 KiB a call
+  (the shelf's chunk size), base64 in the answer beside the file's `size` and `version`. The page reads the file range by
+  range, each once and in order, and sends back the `version` the range before answered: a file replaced in between is
+  a `conflict`, so a download is never half the old file and half the new. `version` is a digest of
+  the session, the path and the stored version, keyed with a random value the offscreen document never sends. The stored
+  version itself never leaves: under `attached/` it is the hash of the real bytes, by which a guess at a value the mask
+  hides could be checked. A version is good for its own file only, and one from before the offscreen document restarted
+  is a `conflict` too: the person downloads again.
+- A file attached again gets its own handle, so its own path; the read under way goes on with the file it began. A
+  handle can come to hold other bytes (one given back by a refused message is given to the next file): the next range
+  is then a `conflict`, as under `agent/`.
+- The page keeps each range as a Blob, which the browser holds outside the page's memory, and saves the whole through the
+  platform's `saveFile` with no picker, as plain bytes whatever the file is. The saved name is the shown name, with each
+  character a new name may not hold ("A new name") as `_`.
 
 The names are proposals for the coordinator; `files.preview` stays the ml-fs lane's and is not reused for Download,
 since it answers text up to a cap and Download needs every byte.
@@ -114,7 +125,7 @@ since it answers text up to a cap and Download needs every byte.
 `ml-sessions` port (`from.via === "this browser"`, `src/sw/sw-sessions.ts`, which serves the port only to an
 extension sender). Refused, with no effect:
 
-- from a hub device (`from.via === "hub"`), whatever scopes its certificate carries: `unsupported`, "This runtime
+- from a hub device (`from.via === "hub"`), before the session or the path is looked at, whatever scopes its certificate carries: `unsupported`, "This runtime
   manages files only from this browser." Each gets a scope entry so the table stays total (`drive` for `files.read`,
   `admin` for `files.delete` and `files.rename`), and opening any of them to a hub is a later ruling, not a scope change;
 - from a content script or a page: the port does not attach, and none of the three is in `HANDLE_MAP`, so no
@@ -167,7 +178,9 @@ shown file and the masked copy for a masked file (each registered value replaced
 113, "the same bytes for every reader of the masked copy"). A registered secret value follows the existing copies
 rule: real bytes are restored only into the file they came from, so a Download, which is a copy outside the session,
 never carries a value the masked copy hides. The bytes go from the worker to the extension page that asked and from
-there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page.
+there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page. This holds under
+`attached/` and `agent/` alike: the person gets the masked copy, never the stored bytes where the two differ. No run log,
+housekeeping record, transcript or export takes a `files.read` answer or its bytes.
 
 **A live run.** Each delete, rename or move is told to every live run of the session through its inbox, the same as
 any notice ("The person deletes or moves a file"), with the shown paths. A move is told as a rename. A run that has
