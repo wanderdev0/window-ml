@@ -569,7 +569,8 @@ reload. On a phone the `＋` sits at the foot beside send: the choices row has n
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
 rename field are `files-dialogs.tsx` (the behaviour is `docs/spec/FILE_MANAGE.md`). Commands resolve SHOWN names while a
-row and the move dialog's completion carry STORED ones, so a typed folder goes through `shownFolder`. A drop reads no path
+row and the move dialog's completion carry STORED ones, so a typed folder goes through `shownFolder`; the path bar's typed
+path is matched the same way by `FilesTree.reveal` (`typed`), while a crumb, Back and a "go to" hold shown paths. A drop reads no path
 from the event: the rows are held by the panel from dragstart, and the event must carry that drag's one-off data type.
 Nothing is updated optimistically: `files-changed` re-lists.
 

@@ -19,7 +19,7 @@ import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskO
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runInboxes } from "./sw-runs";
-import { TURN_STOPPED, turnSignal } from "./sw-call-dispatch";
+import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
@@ -201,8 +201,9 @@ export function armExecTask(tabId: number): ExecArm {
         };
         chrome.debugger.onEvent.addListener(onEvent);
         chrome.debugger.onDetach.addListener(onDetach);
+        const stopped: StopCheck = () => arm.users === 0;   // every task it was for has ended: read right before the attach
         arm.armed = (async () => {
-            const at = await ensureDebuggerAttached(tabId).catch((e) => ({ error: String(e) }));
+            const at = await ensureDebuggerAttached(tabId, stopped).catch((e) => ({ error: String(e) }));
             if ("error" in at) { arm.state = "off"; return false; }
             try {
                 await send("Debugger.enable");
