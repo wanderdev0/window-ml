@@ -198,8 +198,9 @@ byte of the range it answers.
   that panel was closed or showed another session when the save was made. The name comes from outside: it is drawn as
   text through the marked-text path, so a control, direction or invisible character shows as a mark.
 - The note is kept in the page's memory, by session, and holds the file's name and nothing of its content. It ends when
-  it is dismissed, at the next Download in that session, when the session is archived or deleted, and when the page is
-  reloaded or closed (the browser closed included).
+  it is dismissed, at the next Download in that session, when the session is archived or deleted (a session missing from a
+  fresh list of the runtime's sessions counts as removed), and when the page is reloaded or closed (the browser closed
+  included).
 - Privacy mode does not cover `files.read` (no run and no tab is in it: the person takes their own file), so a Download
   in a session whose page is covered works and shows its note as in any other.
 
