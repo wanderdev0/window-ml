@@ -65,7 +65,10 @@ slot ahead of tests). The rule of 2026-11-09:
   recorded environment subset (the variables a detached job is given, sorted, secrets excluded), so a submit that
   differs in one of them (say `E2E_MODEL`) is a different job too. A variable the job is never given does not separate
   two submits.
-- Every queued test job is judged before any batch job, whatever the submit order; at most ONE batch job runs at a time.
+- Every queued test job is judged before a batch job, whatever the submit order, until the batch job has waited 30
+  minutes (`BATCH_AGE_MS`): a batch job that has waited 30 minutes is judged in submit order with the tests. One batch
+  job runs at a time, the 20-minute cap and the memory rule stay. An aged batch job that does not fit the memory budget
+  is passed over and stays queued, so tests behind it are still judged; it is retried on the next pass.
 - It counts toward the 3-run and 13-worker caps like any run.
 - Chunk it to about five minutes or less. A batch job is capped at 20 minutes (`BATCH_TIME_CAP_MS`): it defaults to
   that cap, and a submit or `run` asking for more with `--max-time` exits 2 with `a batch job may run at most 20
