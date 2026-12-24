@@ -27,13 +27,19 @@ conflict edit, a conflict with main, `ForTest` hooks added to `src`, red-team fi
 post whose FIRST line says `Named <sha>, no change asked.` or `Reviewed at <sha>, change asked.` (the sha may be in
 backticks), `ok` only at the head or behind merges that are clean AND of main (the second parent is on main).
 
-A hand-edited merge (its tree differs from a mechanical re-merge of its parents; every differing file is listed,
-conflicted or not) holds the arm line as `merge edits unread` until a reviewer says the edits were read, on a line of its
-own: `Merge edits read: <sha>` (8 to 40 hex characters of the merge). Only a `reviews-<n>` session other than the PR's
-own may write it, in its verdict comment or another post, never in a change-asked one; one post may hold several. A
-verdict alone does not cover a merge's hand edits, at whatever head it names, and neither does naming the sha in prose.
-A reading post keeps an older verdict current across that merge and goes into `--read`. It holds no first review: the
-message to the reviewer lists the merges. `--json` carries them as `mergeEdits`.
+A hand-edited merge (re-merging its parents conflicts, or gives a different tree; every conflicted and every differing
+file is listed, also a conflict settled as one side) holds the arm line as `merge edits unread` until a reviewer says
+the edits were read, on a line of its own: `Merge edits read: <sha>` (8 to 40 hex characters of the merge). Only a
+`reviews-<n>` session other than the PR's own may write it, in its verdict comment or another post, never in a
+change-asked one; one post may hold several. A line inside a code fence or an HTML comment does not count. A verdict
+alone does not cover a merge's hand edits, at whatever head it names, and neither does naming the sha in prose. A
+reading keeps an older verdict current across that merge. A post after the naming goes into `--read` only when it holds
+nothing but reading lines and the footer: one that reads a merge and says anything else is still a post to read (`posts
+after the naming`). An unread merge holds no first review: the message to the reviewer lists the merges. `--json`
+carries them as `mergeEdits`.
+
+To check a merge by hand, run `git show --remerge-diff <sha>` WITHOUT `--stat` (the stat form prints nothing for a
+conflict settled as one side), or `git merge-tree --name-only <sha>^1 <sha>^2`, which lists the conflicted files.
 
 The newer lines:
 
@@ -59,11 +65,11 @@ The newer lines:
   last 24 hours (number, merge sha8, title).
 
 The last line is the `merge-when-green` arm line, or `not armable: <checks>`: it needs `state`, `closing keywords`,
-`hand-merge files`, `deleted tests`, `verdict`, `posts after the naming` and `CI` all `ok`. Its `--read` lists the
-posts created up to and including the naming (the naming supersedes them, an earlier change asked included); a post
-or inline review comment created after the naming is flagged `post after the naming: <id>`, is never in `--read`,
-and blocks the arm line: read it, then name again. `--read` says you READ them, so read them first (`merge-when-green`
-skill).
+`hand-merge files`, `deleted tests`, `verdict`, `posts after the naming` and `CI` all `ok`. Its `--read` lists the posts
+created up to and including the naming (the naming supersedes them, an earlier change asked included); a post or inline
+review comment created after the naming (a post of reading lines alone excepted) is flagged `post after the naming:
+<id>`, is never in `--read`, and blocks the arm line: read it, then name again. `--read` says you READ them, so read
+them first (`merge-when-green` skill).
 
 The board's row columns: number, head sha8, branch, class, mergeStateStatus, the head's `tests` state, verdict (`named`,
 `change asked`, `none or stale`), count of flags, armable. It runs one PR at a time (about 15 API calls each).

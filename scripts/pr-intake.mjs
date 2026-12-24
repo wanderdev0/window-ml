@@ -305,7 +305,7 @@ export function verdictMarks(comments) {
  * clean or whose hand edits have been `read` (`mergeEditReads`).
  * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR
  * @param {{sha: string, parents: number, clean?: boolean, ofMain?: boolean, read?: boolean}[]} commits the PR's commits
- *   in order; for a merge, `clean` when its tree is the merge of its parents, `ofMain` when its second parent is on main
+ *   in order; for a merge, `clean` when git made its tree with no conflict and no edit (`mergeEdit`), `ofMain` when its second parent is on main
  *   and `read` when it is not clean and a reviewer's reading line names it
  * @param {string} head the full head sha
  * @returns {{level: "ok"|"flag", state: "named"|"change asked"|"none or stale", detail: string, id?: string|number}}
@@ -325,7 +325,7 @@ export function resolveVerdict(comments, commits, head) {
     const bad = after.find((c) => !(c.parents >= 2 && (c.clean === true || c.read === true) && c.ofMain === true));
     if (bad) {
         const why = bad.parents < 2 ? "a commit that is not a merge of main"
-            : bad.clean !== true ? "a merge that carries a conflict edit" : "a merge of a branch other than main";
+            : bad.clean === true || bad.read === true ? "a merge of a branch other than main" : "a merge that carries a conflict edit";
         return { level: "flag", state: none, id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}) is stale: ${bad.sha.slice(0, 8)} after it is ${why}` };
     }
     return { level: "ok", state: "named", id, atHead, detail: `named ${last.sha.slice(0, 8)} (post ${id}); ${after.length} ${after.some((c) => c.read) ? "merge(s) of main since, each clean or its hand edits read" : "clean merge(s) of main since"}` };
@@ -358,25 +358,54 @@ function agentPost(body) {
 }
 
 /**
+ * A post's body without its fenced code blocks and HTML comments, so an example of a line is not taken for the line.
+ * An unclosed fence or comment runs to the end: a line dropped by mistake is only asked for again.
+ */
+function withoutFencesAndComments(body) {
+    const kept = [];
+    let fence = null, inComment = false;
+    for (const line of (body || "").split("\n")) {
+        if (fence) {
+            const close = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(line);
+            if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+            continue;
+        }
+        const open = !inComment && /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+        if (open) { fence = open[1]; continue; }
+        if (!inComment) kept.push(line);
+        // a comment mark inside inline code is text
+        for (const [mark] of (inComment ? line : line.replace(/`+[^`]*`+/g, "")).matchAll(/<!--|-->/g)) inComment = mark === "<!--";
+    }
+    return kept.join("\n");
+}
+
+// A line a reading post may hold beside its reading lines: the agent-post comment, or the visible "Drafted by" line.
+const FOOTER_LINE = /^(?:<!-- agent-post:(?:(?!-->).)*-->|> \*(?:Drafted|Interactively co-authored) by [^*]*\*)\s*$/;
+
+/** Whether a post holds nothing but reading lines and the footer, so there is nothing else in it to read. */
+const onlyReads = (body) => body.replace(READ_LINE, "").split("\n").every((l) => !l.trim() || FOOTER_LINE.test(l));
+
+/**
  * The hand-edited merges of a PR and which post read each. A merge is read only by a `Merge edits read: <sha>` line
  * (8 to 40 hex characters that begin its sha) in a post of a reviewer session other than the one that wrote the PR
- * body, and never in a post whose first line asks for a change. A verdict alone reads nothing.
+ * body, never in a post whose first line asks for a change, and never inside a code fence or an HTML comment. A verdict
+ * alone reads nothing.
  * @param {{sha: string, parents: number, clean?: boolean}[]} commits the PR's commits in order
  * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR, oldest first
  * @param {string} [prBody] the PR body, for the session that wrote it
  * @returns {{merges: {sha: string, by: string|number|null}[], readers: Set<string|number>}} each hand-edited merge with
- *   the first post that read it, and the ids of every post that read one
+ *   the first post that read it, and the ids of the posts that read one and say nothing else
  */
 export function mergeEditReads(commits, comments, prBody = "") {
     const author = agentPost(prBody).session;
     const posts = comments.filter((c) => {
         const p = agentPost(c.body);
         return READER_WORK.test(p.work) && p.session && p.session !== author && !ASKED.test((c.body || "").split("\n")[0].trim());
-    }).map((c) => ({ id: c.id, shas: [...c.body.matchAll(READ_LINE)].map((m) => m[1]) }));
+    }).map((c) => ({ id: c.id, only: onlyReads(c.body), shas: [...withoutFencesAndComments(c.body).matchAll(READ_LINE)].map((m) => m[1]) }));
     const readers = new Set();
     const merges = commits.filter((c) => c.parents >= 2 && c.clean === false).map(({ sha }) => {
         const by = posts.filter((p) => p.shas.some((t) => sha.startsWith(t)));
-        for (const p of by) readers.add(p.id);
+        for (const p of by) if (p.only) readers.add(p.id);
         return { sha, by: by.length ? by[0].id : null };
     });
     return { merges, readers };
@@ -755,7 +784,7 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
         const around = postsAroundNaming(comments, v.id);
-        // a post with a reading line is what clears a hand-edited merge, so it is not one to name again over
+        // a post of reading lines alone is what clears a hand-edited merge, so it is not one to name again over
         const after = around.after.filter((id) => !edits.readers.has(id));
         const read = [...around.read, ...around.after.filter((id) => edits.readers.has(id))];
         checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
@@ -787,22 +816,24 @@ const GH = {
     json: (args) => JSON.parse(run("gh", args).out || "null"),
 };
 
-/** The names a `merge-tree --name-only` output lists after its first line, up to the blank line. */
-function conflictNames(out) {
-    const names = out.split("\n").slice(1);
+/** The names a `merge-tree --name-only` output lists after its first entry, up to the empty one (`sep` is "\0" under `-z`). */
+function conflictNames(out, sep = "\n") {
+    const names = out.split(sep).slice(1);
     const stop = names.indexOf("");
     return names.slice(0, stop < 0 ? undefined : stop);
 }
 
 /**
  * A merge commit against a mechanical re-merge of its first two parents, as `git show --remerge-diff` compares them:
- * `clean` when the trees are equal, else `files`, every path whose content differs, whether or not git saw a conflict there.
+ * `clean` when git saw no conflict and the trees are equal, else `files`: every path that conflicted (also one settled as
+ * the side git left in the tree, where the trees are equal) and every path whose content differs.
  * @returns {{clean: boolean, files: string[]}}
  */
 export function mergeEdit(sha, cwd = ROOT) {
-    const tree = run("git", ["merge-tree", "--write-tree", `${sha}^1`, `${sha}^2`], { okStatus: [0, 1], cwd }).out.split("\n")[0].trim();
-    const files = run("git", ["diff-tree", "-r", "--no-renames", "--name-only", "-z", tree, `${sha}^{tree}`], { cwd }).out.split("\0").filter(Boolean);
-    return { clean: !files.length, files };
+    const mt = run("git", ["merge-tree", "--write-tree", "--name-only", "-z", `${sha}^1`, `${sha}^2`], { okStatus: [0, 1], cwd });
+    const differ = run("git", ["diff-tree", "-r", "--no-renames", "--name-only", "-z", mt.out.split("\0")[0], `${sha}^{tree}`], { cwd }).out.split("\0").filter(Boolean);
+    const files = [...new Set([...(mt.status === 1 ? conflictNames(mt.out, "\0") : []), ...differ])].sort();
+    return { clean: mt.status === 0 && !files.length, files };
 }
 
 /**

@@ -1053,3 +1053,73 @@ test("a merge's edit in a file with no conflict is listed with the conflicted on
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// --- what counts as reading a merge's hand edits, and what a reading post leaves to read ---
+
+test("P1 a reading line inside a code fence reads nothing", () => {
+    for (const f of ["```", "~~~", "````md"]) {
+        const r = mergeReport([verdictAt(EDIT), from("reviews-2", "rev-1", `Write this line:\n\n${f}\nMerge edits read: ${EDIT}\n${f.replace("md", "")}`)]);
+        assert.equal(editsOf(r).level, "flag", f);
+        assert.match(r.armLine, /^not armable: .*merge edits unread/, f);
+    }
+});
+
+test("P2 a conflict settled as the side git left in the tree is a hand edit too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-intake-"));
+    for (const k of Object.keys(process.env)) if (k.startsWith("GIT_")) delete process.env[k];
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
+    const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const write = (t) => { writeFileSync(join(dir, "gone.txt"), t); git("add", "gone.txt"); git("commit", "-qm", "c"); };
+    try {
+        git("init", "-q", "-b", "main");
+        write("base\n");
+        git("checkout", "-qb", "side");
+        write("side\n");
+        git("checkout", "-q", "main");
+        git("rm", "-q", "gone.txt");
+        git("commit", "-qm", "d");
+        git("checkout", "-q", "side");
+        assert.throws(() => git("merge", "main"));
+        git("add", "gone.txt");
+        git("commit", "-qm", "m");
+        assert.deepEqual(m.mergeEdit(git("rev-parse", "HEAD"), dir), { clean: false, files: ["gone.txt"] });
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("P3 a reviewer's post after the naming that says more than the reading line is still one to read", () => {
+    const r = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `1. src/a.ts:4 drops the null check.\n\nMerge edits read: ${EDIT}`)]);
+    assert.equal(editsOf(r).level, "ok");
+    assert.match(r.armLine, /^not armable: posts after the naming$/);
+});
+
+test("P4 a read merge of a branch other than main is named as that", () => {
+    const v = m.resolveVerdict([verdictAt(OLD)], [{ sha: OLD, parents: 1 }, { sha: EDIT, parents: 2, clean: false, ofMain: false, read: true }], EDIT);
+    assert.equal(v.level, "flag");
+    assert.match(v.detail, /a merge of a branch other than main$/);
+});
+
+test("P5 a later reviewer's post with no reading line is still one to read", () => {
+    const r = mergeReport([verdictAt(EDIT), reading(), from("reviews-3", "rev-2", "1. src/a.ts:4 drops the null check.", 3, "2026-01-03")]);
+    assert.equal(editsOf(r).level, "ok");
+    assert.match(r.armLine, /^not armable: posts after the naming$/);
+});
+
+test("P6 a work that only contains reviews-<n>, a line with no session, and a quoted reviewer line above the lane's own read nothing", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    const quoted = `<!-- agent-post: harness=h work=reviews-2 session=rev-1 -->\n${line}`;
+    const posts = [from("old-reviews-2", "other", line), from("reviews-2x", "other", line), from("lane", "lane-1", quoted),
+        { id: 2, created_at: "2026-01-02", body: `${line}\n<!-- agent-post: harness=h work=reviews-2 -->`, kind: "issue" }];
+    for (const p of posts) assert.equal(editsOf(mergeReport([verdictAt(EDIT), p])).level, "flag", p.body);
+});
+
+test("a reading line inside an HTML comment, or in a fence a shorter one does not close, reads nothing; the visible footer line is not more to read", () => {
+    const line = `Merge edits read: ${EDIT}`;
+    for (const body of [`<!--\n${line}\n-->`, `text <!-- a\n${line}\n-->`, `\`\`\`\`md\n\`\`\`\n${line}\n\`\`\`\``])
+        assert.equal(editsOf(mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", body)])).level, "flag", body);
+    const after = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `\`\`\`js\nx\n\`\`\`\nWrite \`<!--\` first.\n${line}`)]);
+    assert.equal(editsOf(after).level, "ok");
+    const footed = mergeReport([verdictAt(EDIT), from("reviews-3", "rev-2", `${line}\n\n> *Drafted by Claude Code · work: reviews-3 · session 206e0d4a · m*`)]);
+    assert.equal(footed.armLine, ARM_PREFIX + "1,2");
+});
