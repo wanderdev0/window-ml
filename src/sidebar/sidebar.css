@@ -1235,7 +1235,9 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    table that failed to load — where the same empty space below an unbordered grid reads as what it is. The
    cap becomes the pane instead of the log's fixed 320px, so a long frame still uses everything you gave it
    and scrolls inside. */
-.bench-outbody > .r-df > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bench-outbody > .r-df > .r-df-body > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body > .r-df-pages { flex: 0 0 auto; }
 .bench-outpane .r-ranfor { flex: 0 0 auto; margin-top: 4px; }
 .sp { flex: 1; }
 .tag { font-size: 0.75em; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 999px; text-transform: uppercase; }
@@ -1697,6 +1699,8 @@ html[data-calm] .appr-btn.yes.remember:hover { background: var(--panel-2); }
 /* agent options: system-prompt reveal */
 .sys-block { margin-top: 4px; }
 .sys-block .raw-btn { margin-bottom: 4px; }
+/* The opened "Offered tools" tree (agent-detail.tsx), set in from the line that opens it. */
+.offered-tree { padding: 0 8px 0 13px; }
 
 /* Jupyter-style In:/Out: blocks (each collapsible). */
 details.io { margin: 2px 0; }
@@ -1780,6 +1784,13 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+/* The page control under a grid longer than one page (PageControl), at its right: which rows are on screen, previous, next. */
+.r-df-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
+.r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
+.r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
+.r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
+/* Which rows of a long table are on screen, "201-400 of 50,000", or what a sort covered. */
+.r-df-range { font-size: 0.8em; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 /* The table view's SUMMARY mode (TableSummary): one row per column. `.r-df-basis` says what it was computed over (all
    rows, or only the preview), because a prefix summary must never pass for the table's. */
 .r-df-basis { padding: 4px 8px; font-size: 0.8em; border-bottom: 1px solid var(--border); position: sticky; left: 0; }
@@ -2126,6 +2137,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 /* Shared tool OUTPUT CELL (python_exec / exec / any future tool): capped height → scrolls, with a drag grip.
    Jupyter's output area — tall output can't bury the transcript, and tail-follow keeps the newest line in view. */
 .r-outcell { position: relative; }
+/* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
+.io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
@@ -2678,10 +2691,10 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
-/* A `window-ml:` link (links.ts) and a `msg:-N` one (msg-links.ts) are buttons that read as the same inline link. */
-.md button.md-addr, button.md-addr, .md button.md-msg { display: inline; padding: 0; border: none; background: none; font: inherit; color: var(--fg);
-    text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.md button.md-addr:hover, button.md-addr:hover, .md button.md-msg:hover { text-decoration-style: solid; }
+/* A `window-ml:` link (links.ts), a `msg:-N` one (msg-links.ts) and a `/files/` one (file-links.ts) are spans with the button role that read as the same
+   inline link. Not buttons: a browser lays a button out as one box, and a label too long for the line would not wrap with its sentence. */
+span.md-link, span.md-link.tt { display: inline; color: var(--fg); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+span.md-link:hover { text-decoration-style: solid; }
 .md code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em var(--mono); }
 
 /* `--code-bg`/`--code-fg` are the CODE THEME's surface colours (prefs.ts applyCodeTheme), set for any theme but
@@ -3394,6 +3407,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 /* A policy row's first line: effect chip, label, tags, Edit, remove. */
 .pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
+.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
 /* The policy's label, the sentence the person reads. */
 .pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3690,7 +3706,7 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 
 /* A caption above a rendered block saying it is not literally what the caller wrote — `exec` uses it for
    expanded pointer macros. Quiet: it explains the render, it is not part of it. */
-.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; }
+.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
 /* A several-rule policy proposal (`rules` on a code descriptor): one section per rule, its effect first, so an allow and a
    deny proposed together are told apart without reading the `// Rule i of n` comment lines. */
 /* One rule of a several-rule proposal: a divider above every section but the first. */
@@ -5238,3 +5254,10 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
+/* What a closed member of the tree is called (a tool's name), before its preview. */
+.jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
+/* A name may wrap: its arrow stays level with the first line. */
+.jt-row:has(> .jt-name) > .tri { align-self: flex-start; display: inline-flex; align-items: center; height: 1.55em; }
+/* Beside a name the preview takes only the room left on the line, so the name is what stays whole. */
+.jt-name ~ .jt-preview { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jt-name ~ .jt-hidden { flex: 0 0 auto; white-space: nowrap; }

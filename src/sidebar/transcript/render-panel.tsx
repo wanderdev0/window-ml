@@ -4,7 +4,7 @@
 // Extracted from app.tsx; leans on the shared primitives in ./ui-kit.
 import type { ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
-import { IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconRows, IconSummary } from "../icons";
+import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { signal } from "@preact/signals";
@@ -20,6 +20,8 @@ import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
 import { summarizeColumns, summarizeRows, type ColumnSummary } from "../../table/table-summary";
+import { MAX_STORED_READ_CELLS } from "../../table/table-data";
+import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
@@ -250,6 +252,22 @@ function ColumnTip({ name, dtype, rows, col, total }: { name: string; dtype?: st
     );
 }
 
+/** Which page of the grid is on screen, and how it is sorted. */
+type GridAt = { sort: { c: number; dir: 1 | -1 } | null; page: number };
+
+/** The page control under a grid longer than one page, at its right: what the rows on screen are, then `<` and `>`. A
+ *  `null` handler draws that button disabled. `tip` may carry an error message or a column name, so it is shown as
+ *  plain text. */
+function PageControl({ text, tip, onPrev, onNext }: { text: string; tip?: string; onPrev: (() => void) | null; onNext: (() => void) | null }) {
+    return (
+        <div class="r-df-pages">
+            <span class="r-df-range" aria-live="polite" {...(tip ? cursorTipPlain(tip) : {})}>{text}</span>
+            <button class="r-df-btn" aria-label="Previous page" {...cursorTipOn("Previous page")} disabled={!onPrev} onClick={() => onPrev?.()}><IconBack /></button>
+            <button class="r-df-btn" aria-label="Next page" {...cursorTipOn("Next page")} disabled={!onNext} onClick={() => onNext?.()}><IconForward /></button>
+        </div>
+    );
+}
+
 /** A stored table read whole, as column arrays. */
 type WholeTable = { rowCount: number; columns: Record<string, (string | number | boolean | null)[]> };
 // Whole tables read this session, by value key, so reopening a step or flipping its view does not decode the table
@@ -333,16 +351,25 @@ function TableSummary({ summary, basis, style }: { summary: ColumnSummary[]; bas
  *  Two modes (docs/spec/TABLE_VIEW.md): ROWS, and a per-column SUMMARY that is the default once the table is larger than
  *  the rows the grid draws, since past that the rows on screen are a prefix nobody chose. `value` is the value-store key
  *  of the whole table when `rows` is its preview: the summary is then computed over every row, and the copy control
- *  copies (or saves) all of them. Without it, both work over the preview and say so. */
-export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimiter, headerless, value }: { columns: string[]; rows: (string | number | boolean | null)[][]; noCollapse?: boolean; rowCount?: number; dtypes?: Record<string, string>; delimiter?: string; headerless?: boolean; value?: string }) {
+ *  copies (or saves) all of them. Without it, both work over the preview and say so. `truncated` without a `rowCount`
+ *  says the source is longer by an unknown amount, so no count is printed.
+ *
+ *  ROWS mode draws one page of {@link PY_DF_ROWS}; a longer table gets a {@link PageControl}. Turning past the rows held,
+ *  or sorting a partial table, reads the whole table from the value store first. Where that cannot be done the control
+ *  says the pages and the sort cover only the rows held. The page and the sort are this component's state alone. */
+export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimiter, headerless, value, truncated }: { columns: string[]; rows: (string | number | boolean | null)[][]; noCollapse?: boolean; rowCount?: number; dtypes?: Record<string, string>; delimiter?: string; headerless?: boolean; value?: string; truncated?: boolean }) {
     const mark = useSurfaceText();
     const cols = columns.length ? columns : (rows[0] || []).map((_, i) => String(i));
     const [collapsed, setCollapsed] = useState(false);
-    const [sort, setSort] = useState<{ c: number; dir: 1 | -1 } | null>(null);
+    // `pending` is a page or sort waiting for the whole table: the rows stay as they are until it is read. Keyed by
+    // `value`, as `whole` is below, so neither a request nor an answer lands on another table.
+    const [view, setView] = useState<GridAt & { key?: string; pending?: GridAt }>({ key: value, sort: null, page: 0 });
+    const at: GridAt & { pending?: GridAt } = view.key === value ? view : { sort: null, page: 0 };
     const [widths, setWidths] = useState<Record<number, number>>({});
     const [copied, setCopied] = useState(false);
     const [mode, setMode] = useState<"rows" | "summary">((rowCount ?? rows.length) > PY_DF_ROWS ? "summary" : "rows");
-    const [whole, setWhole] = useState<{ data?: WholeTable; error?: string; loading?: boolean }>({});
+    const [read, setWhole] = useState<{ key?: string; data?: WholeTable; error?: string; loading?: boolean }>({});
+    const whole: typeof read = read.key === value ? read : {};
     // FIND and HEIGHT, as the output cell has them: Ctrl/Cmd+F in the focused table searches the grid on screen (the rows,
     // or in summary mode the column names and their values), and a grip under it drags the 320px cap taller.
     const body = useRef<HTMLDivElement>(null);
@@ -368,49 +395,52 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
     };
     const scrollStyle = dragH != null ? { maxHeight: `${dragH}px` } : undefined;
 
-    // Sort a [originalIndex, row] view so the gutter keeps the pandas index (like sort_values);
-    // numbers compare numerically, strings by locale, nulls (NaN) always sink to the bottom.
-    let view = rows.map((r, i) => [i, r] as [number, (string | number | null)[]]);
-    if (sort) view = [...view].sort(([, a], [, b]) => {
-        const x = a[sort.c], y = b[sort.c];
-        if (x == null) return y == null ? 0 : 1;
-        if (y == null) return -1;
-        return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
-    });
-    const shown = view.slice(0, PY_DF_ROWS);
-
-    const cycleSort = (c: number) => setSort(s => !s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null);
     // What the panel actually HOLDS. A fetched table ships at most RENDER_TABLE_ROWS rows here, so `rows` is
     // frequently a prefix of a much larger table — and a control that says "copy CSV" while producing a
     // prefix hands the user a file that claims to be the table. It leaves the panel and gets used elsewhere,
     // which makes it the worst place to be quietly approximate.
+    const unknownCount = rowCount == null && !!truncated;
     const total = rowCount ?? rows.length;
-    const partial = total > rows.length;
+    const partial = unknownCount || total > rows.length;
     // Past a few thousand rows the clipboard is the wrong sink — it is slow, it is silently size-limited in
     // some browsers, and what you want with a table that size is a file. Hand over a file instead.
     const CLIPBOARD_MAX_ROWS = 5000;
     // The WHOLE table, when the value store holds it and this host can reach the store. Read on demand (a summary shown,
     // a copy asked for), shared across views of the same value.
-    const reachable = partial && !!value && !!services().storedTable && !whole.error;
+    // The read finds a column by its name, so a table with two of one name would get the first one's cells for both.
+    const twice = cols.find((c, i) => cols.indexOf(c) !== i);
+    const cells = unknownCount ? 0 : total * cols.length;
+    const blocked = !partial ? null
+        : !value ? "the whole table is not stored"
+        : !services().storedTable ? "this view cannot read the value store"
+        : twice !== undefined ? `two columns are named "${mark(twice, true)}", and the read finds a column by its name`
+        : cells > MAX_STORED_READ_CELLS ? `it has ${cells.toLocaleString("en-US")} cells, and one read returns at most ${MAX_STORED_READ_CELLS.toLocaleString("en-US")}`
+        : whole.error ?? null;
+    const reachable = partial && !blocked;
     const loadWhole = (): Promise<WholeTable | null> => {
         const p = reachable ? readWholeTable(value!, { columns: cols, ...(delimiter ? { delimiter } : {}), ...(headerless ? { headerless: true } : {}) }) : null;
         if (!p) return Promise.resolve(whole.data ?? null);
-        if (!whole.data) setWhole({ loading: true });
-        return p.then((data) => { setWhole({ data }); return data; }, (e) => { setWhole({ error: String((e as Error)?.message ?? e) }); return null; });
+        if (!whole.data) setWhole({ key: value, loading: true });
+        const settle = (next: typeof read) => setWhole((cur) => cur.key === value ? next : cur);
+        return p.then((data) => { settle({ key: value, data }); return data; }, (e) => { settle({ key: value, error: String((e as Error)?.message ?? e) }); return null; });
     };
+    const data = whole.data;
     useEffect(() => {
         if (mode === "summary" && !collapsed && reachable && !whole.data && !whole.loading) void loadWhole();
     }, [mode, collapsed, value]);
     const summary = useMemo(() => mode !== "summary" ? null
-        : whole.data ? summarizeColumns(cols, cols.map((c) => whole.data!.columns[c] ?? []), dtypes)
+        : data ? summarizeColumns(cols, cols.map((c) => data.columns[c] ?? []), dtypes)
         : summarizeRows(cols, rows, dtypes), [mode, whole.data, rows, cols.join("\u0000")]);
     const fmtN = (n: number) => n.toLocaleString("en-US");
-    const basis = whole.data ? `Summary of all ${fmtN(whole.data.rowCount)} rows.`
+    // The source's row count, or null where it is not known and so is not printed.
+    const count = data ? data.rowCount : unknownCount ? null : total;
+    const ofCount = count === null ? "" : ` of ${fmtN(count)}`;
+    const basis = data ? `Summary of all ${fmtN(data.rowCount)} rows.`
         : !partial ? `Summary of all ${fmtN(total)} rows.`
-        : whole.loading ? `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows, while the whole table loads…`
-        : whole.error ? `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows only. The whole table could not be read: ${whole.error}`
-        : `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows only: the whole table is not stored.`;
-    const asFile = (reachable ? total : rows.length) > CLIPBOARD_MAX_ROWS;
+        : whole.loading ? `Summary of the first ${fmtN(rows.length)}${ofCount} rows, while the whole table loads…`
+        : whole.error ? `Summary of the first ${fmtN(rows.length)}${ofCount} rows only. The whole table could not be read: ${whole.error}`
+        : `Summary of the first ${fmtN(rows.length)}${ofCount} rows only: ${blocked ?? "the whole table is not stored"}.`;
+    const asFile = (reachable ? count ?? Infinity : rows.length) > CLIPBOARD_MAX_ROWS;
     const csvOf = (n: number, cell: (r: number, j: number) => unknown) =>
         [cols.map(csvField).join(","), ...Array.from({ length: n }, (_, r) => cols.map((_, j) => csvField(cell(r, j))).join(","))].join("\n");
     const deliver = (text: string, n: number) => {
@@ -425,14 +455,60 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
         }
         deliver(csvOf(rows.length, (r, j) => rows[r][j]), rows.length);
     };
-    const copyLabel = copied ? "Copied ✓" : reachable ? `${asFile ? "save" : "copy"} all ${fmtN(total)} rows`
+    const allRows = count === null ? "all rows" : `all ${fmtN(count)} rows`;
+    const copyLabel = copied ? "Copied ✓" : reachable ? `${asFile ? "save" : "copy"} ${allRows}`
         : partial ? `${asFile ? "save" : "copy"} ${fmtN(rows.length)} rows` : asFile ? "save CSV" : "copy CSV";
     const copyTip = reachable
-        ? `Reads the whole table (${fmtN(total)} rows) from the value store and ${asFile ? "saves it as a .csv file" : "copies it as CSV"}.`
+        ? `Reads the whole table${count === null ? "" : ` (${fmtN(count)} rows)`} from the value store and ${asFile ? "saves it as a .csv file" : "copies it as CSV"}.`
         : partial
-        ? `The panel holds the first ${fmtN(rows.length)} of ${fmtN(total)} rows, so this is a PREFIX — not the table.${whole.error ? ` The whole table could not be read: ${whole.error}` : ""} For all of it, pass the source to python_exec.`
+        ? `The panel holds the first ${fmtN(rows.length)}${ofCount} rows, so this is a PREFIX — not the table.${whole.error ? ` The whole table could not be read: ${whole.error}` : ""} For all of it, pass the source to python_exec.`
         : asFile ? "Saves the whole table as a .csv file (too large for the clipboard)." : "Copies the whole table as CSV.";
     const modeTip = mode === "summary" ? "Show the rows." : `Summarise each column: dtype, nulls, distinct values, and a glance at the values${partial ? (value ? ", over the whole table" : ", over the rows the panel holds") : ""}.`;
+    // ONE PAGE. A sort orders an array of row numbers, and only the rows on screen are built from them.
+    const held = data ? data.rowCount : rows.length;
+    const cellAt = (r: number, j: number) => data ? data.columns[cols[j]]?.[r] ?? null : rows[r][j];
+    const order = useMemo(() => {
+        if (!at.sort) return null;
+        const { c, dir } = at.sort;
+        // Numbers compare numerically, strings by locale, nulls (NaN) always sink to the bottom.
+        return Array.from({ length: held }, (_, i) => i).sort((a, b) => {
+            const x = cellAt(a, c), y = cellAt(b, c);
+            if (x == null) return y == null ? 0 : 1;
+            if (y == null) return -1;
+            return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+        });
+    }, [data, rows, at.sort?.c, at.sort?.dir, cols.join("\u0000")]);
+    const page = Math.min(at.page, Math.max(0, Math.ceil(held / PY_DF_ROWS) - 1));
+    const start = page * PY_DF_ROWS;
+    // Each row with its index in the source, which the gutter shows whatever the order (like sort_values).
+    const shown = Array.from({ length: Math.max(0, Math.min(PY_DF_ROWS, held - start)) }, (_, i) => {
+        const r = order ? order[start + i] : start + i;
+        return [r, cols.map((_, j) => cellAt(r, j))] as const;
+    });
+    /** Turn to a page or sort, reading the whole table first when the rows held cannot answer it. */
+    const go = (next: GridAt) => {
+        const needsWhole = reachable && !data && (!!next.sort || (next.page > 0 && (next.page + 1) * PY_DF_ROWS > rows.length));
+        if (!needsWhole) { setView({ key: value, ...next }); return; }
+        setView({ key: value, sort: at.sort, page: at.page, pending: next });
+        // A failed read applies it too, over the rows held, and the control then says so.
+        void loadWhole().then(() => setView((cur) => cur.key === value && cur.pending ? { key: value, ...cur.pending } : cur));
+    };
+    const cycleSort = (c: number) => {
+        const s = at.pending ? at.pending.sort : at.sort;
+        go({ sort: !s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null, page: 0 });
+    };
+    useLayoutEffect(() => { const el = scroller(); if (el) el.scrollTop = 0; }, [page, at.sort?.c, at.sort?.dir]);
+    const long = total > PY_DF_ROWS || (unknownCount && rows.length >= PY_DF_ROWS);
+    const lastRow = data ? data.rowCount : reachable ? count ?? Infinity : rows.length;
+    const heldOnly = partial && !data && !reachable;
+    const onScreen = shown.length ? `${fmtN(start + 1)}-${fmtN(start + shown.length)}` : "0";
+    // Rows held with the rest unreadable: one page of them is said once, more than one says which page as well.
+    const heldRows = `first ${fmtN(rows.length)}`, onePage = rows.length <= PY_DF_ROWS;
+    const heldText = at.sort ? `${onePage ? "" : `${onScreen}, `}sorted within the ${heldRows}${ofCount}`
+        : onePage ? `${heldRows}${ofCount} rows` : `${onScreen} of the ${heldRows}${count === null ? "" : ` (${fmtN(count)} in all)`}`;
+    const range = at.pending ? "reading the whole table…" : heldOnly ? heldText : `${onScreen}${ofCount}`;
+    const rangeTip = heldOnly && !at.pending ? `The whole table cannot be read: ${blocked}. The pages and the sort cover only the rows the panel holds.` : undefined;
+    const more = (count ?? rows.length) - shown.length;
     const startResize = (c: number, e: any) => {
         e.stopPropagation();
         const th = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
@@ -483,7 +559,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                             <th class="r-df-idx"></th>
                             {cols.map((c, j) => (
                                 <th key={j} style={widths[j] ? { width: `${widths[j]}px` } : undefined} onClick={() => cycleSort(j)} {...cursorTipOn(<ColumnTip name={mark(c, true)} dtype={dtypes?.[c]} rows={rows} col={j} total={total} />)}>
-                                    <SurfaceText text={c} line />{sort && sort.c === j ? <span class="r-df-sort">{sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
+                                    <SurfaceText text={c} line />{at.sort && at.sort.c === j ? <span class="r-df-sort">{at.sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
                                     <span class="r-df-resize" aria-label="Drag to resize this column" {...cursorTipOn("Drag to resize this column.")} onPointerDown={(e: any) => startResize(j, e)} onClick={(e: any) => e.stopPropagation()} />
                                 </th>
                             ))}
@@ -515,7 +591,14 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                         ))}</tbody>
                     </table>
                 </div>
-                {(rowCount ?? rows.length) > shown.length ? <div class="dim r-py-more">… {((rowCount ?? rows.length) - shown.length).toLocaleString("en-US")} more rows</div> : null}
+                {long ? <PageControl text={range} tip={rangeTip}
+                    onPrev={!at.pending && page > 0 ? () => go({ sort: at.sort, page: page - 1 }) : null}
+                    onNext={!at.pending && start + PY_DF_ROWS < lastRow ? () => go({ sort: at.sort, page: page + 1 }) : null} />
+                    : <>
+                        {more > 0 ? <div class="dim r-py-more">… {fmtN(more)} more rows</div> : null}
+                        {/* A short table can still be held in part (a page's rows cut to the cell cap). */}
+                        {heldOnly && at.sort ? <div class="dim r-py-more">{heldText}</div> : null}
+                    </>}
                 </>}
             </div>
             {!noCollapse && (overflows || dragH != null) ? <div class="r-outgrip" role="separator" aria-label="Drag to resize this table" {...cursorTipOn("Drag to resize this table")} onPointerDown={onGrab} /> : null}
@@ -800,19 +883,18 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
             {(d.tables || []).map((t, i) => {
                 const src = tableSourceDesc(t.source);
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 // A SECTION, like the Out block's, so focus mode can fold the input data once the step has
                 // settled — what a reader wants from a python step is the code and the answer, and the
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({t.rows.length} × {cols})</span></> : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({previewSize({ ...t, rows: t.rows })})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */
                             : <span class="tt r-py-src"><span class="r-py-srcval"><SurfaceText text={src.short} line /></span><span class="tt-pop left" role="tooltip"><SurfaceText text={src.tip} line /></span></span>}
                 </>}>
-                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} />
+                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} truncated={t.truncated === true} />
                         : <div class="dim r-py-more">loaded via pd.read_html (no clean row preview)</div>}
                 </PyInTable>;
             })}
@@ -2017,7 +2099,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
         // The SAME grid a DataFrame gets (scroll-capped, sticky header, sort, copy-CSV, hide) — answer-render
         // already made this call for a cited df, and a fetched CSV is the same kind of object. The bare
         // alternative had no max-height, so a 200-row fetched table rendered as an unbroken wall in the step.
-        case "table": return <PyDfTable columns={d.columns} rows={d.rows} rowCount={d.rowCount} dtypes={d.dtypes} delimiter={d.delimiter} headerless={d.headerless} value={d.value} />;
+        case "table": return <PyDfTable columns={d.columns} rows={d.rows} rowCount={d.rowCount} dtypes={d.dtypes} delimiter={d.delimiter} headerless={d.headerless} value={d.value} truncated={d.truncated} />;
         case "keyval": return <div class="r-keyval">{d.pairs.map(([k, v], i) => <div class="r-kv" key={i}><span class="r-k"><SurfaceText text={k} line /></span><span class="r-v"><SurfaceText text={v} /></span></div>)}</div>;
         case "elements": return <RenderElements items={d.items} />;
         case "action":

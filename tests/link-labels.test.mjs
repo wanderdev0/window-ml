@@ -1,14 +1,15 @@
-// What a link's LABEL is, for every form markdown() draws as a link: `[…](https://…)`, `[…](msg:-N)`, `[…](window-ml:…)`.
+// What a link's LABEL is, for every form markdown() draws as a link: `[…](https://…)`, `[…](msg:-N)`, `[…](window-ml:…)`, `[…](/files/…)`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 const { markdown } = await import("../src/sidebar/format.ts");
+const { parseFileLink } = await import("../src/sidebar/transcript/file-links.ts");
 
-const OPTS = { math: true, addr: () => "tip", msg: () => true };
+const OPTS = { math: true, addr: () => "tip", msg: () => true, file: parseFileLink };
 /** Every form the renderer draws as a link: its target. A form added to markdown() is added here. */
-const FORMS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings" };
+const FORMS = { web: "https://example.com/a", msg: "msg:-1", address: "window-ml:settings", file: "/files/agent/a.csv" };
 const each = Object.entries(FORMS);
-/** The inner HTML of each link or button drawn. */
-const labels = (html) => [...html.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]);
+/** The inner HTML of each link drawn (a web link is an `<a>`, ours are spans with the button role). */
+const labels = (html) => [...html.matchAll(/<(a|span)\b[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => m[2]);
 const draw = (md, opts = OPTS) => markdown(md, opts);
 
 // --- where a label starts ---
@@ -53,11 +54,11 @@ test("text that looks like a placeholder and names none is drawn as written", ()
     assert.equal(draw("x @@IS9@@ y"), "<p>x @@IS9@@ y</p>");
 });
 
-test("a link or button written inside a label is that label's text, never an element inside the link", () => {
+test("a link written inside a label is that label's text, never an element inside the link", () => {
     for (const [, outer] of each) for (const [, inner] of each) {
         const html = draw(`[see [up](${inner}) now](${outer})`);
         assert.ok(!html.includes("@@IS"), html);
-        for (const l of labels(html)) assert.ok(!/<(a|button)\b/.test(l), html);
+        for (const l of labels(html)) assert.ok(!/<(a|button|span)\b/.test(l), html);
     }
 });
 

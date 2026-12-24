@@ -192,10 +192,10 @@ test("gate 7: moveRun and bringHere onto a covered tab answer { refused: <senten
 
 test("gate 7: navigateFromNoTab under \"all tabs\" returns the fixed text and never opens a tab; \"this tab\" does not stop it", async () => {
     await setSwitch(ALL);
-    assert.deepEqual(await navigateFromNoTab("r1", "https://example.com/"), { result: P.PRIVACY_REFUSAL });
+    assert.deepEqual(await navigateFromNoTab("r1", "https://example.com/", () => false), { result: P.PRIVACY_REFUSAL });
     assert.equal(calls.create.length, 0);
     await setSwitch(on([7]));
-    await navigateFromNoTab("r1", "https://example.com/").catch(() => undefined);
+    await navigateFromNoTab("r1", "https://example.com/", () => false).catch(() => undefined);
     assert.equal(calls.create.length, 1);
 });
 

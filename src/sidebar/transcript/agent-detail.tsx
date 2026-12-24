@@ -114,7 +114,8 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
                                match; when it declares none, this is still the right half of the step. */
-                            : <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div>}
+                            : <>{render?.type === "code" && render.rawNote ? <div class="io-sent">{render.rawNote}</div> : null}
+                                <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div></>}
                     </>
                     /* THE SAME CONTAINER either way. A block with no rendered view to toggle to drew its raw
                        content in a bare div, so the one case where raw is ALL there is — most tools — was the
@@ -821,6 +822,12 @@ export function ToolDefsView({ tools }: { tools: DebugAgentConfig["tools"] }) {
     return <div class="tooldefs">{tools.map((t, i) => <ToolDefCard key={i} t={t} />)}</div>;
 }
 
+/** The name a closed entry of the "Offered tools" list shows: the tool's own, when it is text. */
+const offeredName = (tool: unknown): string | undefined => {
+    const name = (tool as { name?: unknown } | null)?.name;
+    return typeof name === "string" ? name : undefined;
+};
+
 /** WHAT THIS RUN WAS GIVEN — the system prompt, the toolset, maxSteps, vision, systemAppend, streaming, and
  *  every option that shapes behaviour. The first thing to read when a run did something surprising:
  *  usually it was configured to. */
@@ -871,6 +878,14 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
                             <Code text={c.system} lang="markdown" visible="prose" />
                         </Disclosure>
                     </div>
+                    {s.pageTools
+                        // The page's own words: an inert tree, never markdown or HTML.
+                        ? <div class="sys-block offered-tools">
+                            <Disclosure label={`Offered tools: ${s.pageTools.tools.length} from ${s.pageTools.origin}`}>
+                                <div class="offered-tree"><JsonNode v={s.pageTools.tools} inert memberName={offeredName} /></div>
+                            </Disclosure>
+                        </div>
+                        : null}
                     {hasToolDefs
                         ? <div class="sys-block">
                             <Disclosure label="tool definitions" note={`${c.tools.length}`}>

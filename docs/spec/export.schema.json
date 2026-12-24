@@ -144,6 +144,10 @@
             }
           ]
         },
+        "pageTools": {
+          "description": "The tools the run's page offered it (`ml.offerTools`) and the origin that offered them: the page's own words, with registered secrets replaced. Absent when it offered none.",
+          "$ref": "#/$defs/DebugPageTools"
+        },
         "task": {
           "description": "The initial task, exactly as the model got it. Agent runs only.",
           "type": "string"
@@ -488,6 +492,54 @@
         "via",
         "toolId",
         "fn"
+      ],
+      "additionalProperties": true
+    },
+    "DebugPageTools": {
+      "type": "object",
+      "description": "The tools a page offered a run the person started on it, and the origin of the document that offered them. Page text throughout `tools`, with registered secrets replaced: draw it as data, never as markup.",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DebugOfferedTool"
+          }
+        }
+      },
+      "required": [
+        "origin",
+        "tools"
+      ],
+      "additionalProperties": true
+    },
+    "DebugOfferedTool": {
+      "type": "object",
+      "description": "One tool a page offered a run (`ml.offerTools`): the fields the run keeps, the page's own words.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": true
     },
@@ -1407,6 +1459,9 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -2171,6 +2226,9 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "rawNote": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -3715,6 +3773,10 @@
         },
         "rowCount": {
           "type": "number"
+        },
+        "truncated": {
+          "description": "The rows are only the source's first part and its row count is not known.",
+          "type": "boolean"
         }
       },
       "required": [

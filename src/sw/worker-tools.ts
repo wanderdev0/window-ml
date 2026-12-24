@@ -5,6 +5,7 @@
 // slice 2 part 2). These are the same tools, from the same factories, given an `ml` whose members the worker answers
 // itself: the descriptor the model is shown and the run's approval are unchanged, and only where the body runs moves.
 
+import { answerCuts } from "./page-tool-text";
 import { judgeCall, fetchFacts, runPolicies } from "./sw-policies";
 import { checkProposals } from "./policy-proposal";
 import { proposePolicyTool } from "../tools/propose-policy-tool";
@@ -23,7 +24,7 @@ import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
 import { withFetchLease } from "../agent/fetch-lease";
 import { fetchExpectMs, leaseFetch } from "./sw-fetch-task";
-import { turnSignal } from "./sw-call-dispatch";
+import { turnSignal, type StopCheck } from "./sw-call-dispatch";
 import type { TaskOutcome } from "./sw-tasks";
 import type { MintToken } from "../python/python-tool";
 import { spendOf } from "../contract/contract-chat";
@@ -44,6 +45,7 @@ import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { previewRows } from "../table/table-preview";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
@@ -71,19 +73,23 @@ export const WORKER_TOOL_NAMES: ReadonlySet<string> = WORKER_BUILTINS;   // the 
 /** What a run's worker tools ask of the worker's vision (worker-media.ts) and of the run's page (worker-page-read.ts),
  *  handed in by whoever builds the run's tools (sw-local-tools.ts), so this module reaches neither: python_exec's `image`
  *  shot from the worker's own capture with its crop transform, a `cast`'s token minted in the page's registry, a page
- *  table read from the page's DOM, and the page's live document for a `fetch_url` session render of it. */
+ *  table read from the page's DOM, and the page's live document for a `fetch_url` session render of it. Each takes the
+ *  check of the turn its call belongs to, read as the page is asked. */
 export interface WorkerPyMedia {
-    image(image: string, margin: number): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
-    mint: MintToken;
+    image(image: string, margin: number, stopped: StopCheck): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }>;
+    mint(q: Parameters<MintToken>[0], documentId: string | null, stopped: StopCheck): Promise<string>;
     /** a page table (a CSS selector, or `"current"`), as the page reads it, checked */
-    table?(src: string, raw: boolean): Promise<{ label: string; data: PageTableData }>;
+    table?(src: string, raw: boolean, stopped: StopCheck): Promise<{ label: string; data: PageTableData; truncated?: true }>;
     /** the HTML of the document the tab holds now, checked, refused unless the tab is on `url` */
-    document?(url: string): Promise<string>;
+    document?(url: string, stopped: StopCheck): Promise<string>;
 }
 
 /** What one run's worker tools share: the tab they act for, its fetch cache, and the spend of their model calls. */
 interface RunCtx {
-    runId: string; tabId: number; tabUrl: () => string; python: boolean; cache: Map<string, FetchResult>; spent: SubcallUsage;
+    runId: string; tabId: number; tabUrl: () => string; python: boolean;
+    /** The run was started with the shell (its payload's `shell`): propose_policy then accepts an "sh" rule. */
+    shell?: boolean;
+    cache: Map<string, FetchResult>; spent: SubcallUsage;
     /** URLs the person approved this run's fetch_url to read, remembered for the run (a repeat auto-approves). */
     consented: Set<string>;
     /** As-you (credentialed) fetches the person approved, each spent by the one call it was approved for. */
@@ -98,7 +104,9 @@ interface RunCtx {
      *  one call (`grantRunPython`), never on the tab. `inside`: the call is the host's try of the cell INSIDE the dialect,
      *  before its gate, and `refused` is where the fork refused it (`takePyRefusal`). `facts`: what the worker saw of the
      *  cell once it answered, for its recorded facts (`takePyFacts`), read by no decision. */
-    pyCall?: { sheets: Set<string>; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; inside?: boolean; refused?: string; bridges?: boolean; facts?: PyCellFacts;
+    pyCall?: { sheets: Set<string>; code: string | null; step?: { seq: number; local: { step: number; seq: number } };
+        /** The abort of the turn the call belongs to. */
+        turn?: AbortSignal; inside?: boolean; refused?: string; bridges?: boolean; facts?: PyCellFacts;
         /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
         read?: { src: string; answer: TableAnswer }[];
         /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
@@ -268,9 +276,9 @@ export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
  *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; turn?: AbortSignal; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
     const ctx = runs.get(runId);
-    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
 }
 
 // state: cache — "" once this worker's Python sandbox runs cells inside the dialect, else why it cannot; asked once
@@ -397,6 +405,8 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
     return {
         defineTool,
         fetch: async (url: string, opts: { credentials?: boolean; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
+            // Its lease's abort, which a Stop reaches only while the call is attached; else its turn's.
+            const turn = signal ?? turnSignal(ctx.runId, ctx.fetchSeq);
             const credentials = !!opts.credentials, rendered = !!opts.rendered;
             const format = opts.format === "html" ? "html" : "markdown";
             const tabUrl = ctx.tabUrl();
@@ -407,7 +417,7 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
             const target = fetchTarget(String(url), tabUrl);
             if (credentials && rendered && tabUrl && "url" in target && isCurrentPage(target.url, tabUrl)) {
                 if (!ctx.media?.document) throw new Error("the page the run is on cannot be read here.");
-                const text = await ctx.media.document(tabUrl);
+                const text = await ctx.media.document(tabUrl, () => turn?.aborted === true);
                 const live: FetchResult = { url: tabUrl, status: 200, ok: true, type: "html", typeByHeader: null, typeByContent: "html",
                     typeByExtension: typeFromExtension(tabUrl), contentType: "text/html", text, rendered: true, live: true };
                 const md = await htmlToMarkdownOffscreen(text).catch(() => undefined);
@@ -437,9 +447,11 @@ function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
         _keepText: storeText satisfies KeepText,
         pythonExec: (code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> } = {}) => workerPython(ctx, code, opts),
         // A cast's token goes into the page's registry, where a click resolves it (python-tool.ts `MintToken`).
-        _mintToken: ((q, documentId) => {
+        _mintToken: ((q, documentId, ofTask) => {
             if (!ctx.media) return Promise.reject(new Error("no page to mint the token in."));
-            return ctx.media.mint(q, documentId);
+            // A detached cell's late result is formatted after its turn, which a Stop of that turn does not end.
+            const turn = ofTask ? undefined : ctx.pyCall?.turn ?? turnSignal(ctx.runId, ctx.pyCall?.step?.seq);
+            return ctx.media.mint(q, documentId, () => turn?.aborted === true);
         }) satisfies MintToken,
         // With `images` (python_exec's verify, asking a vision reader about a chart) it is the vision chat look uses.
         chat: (prompt: string, opts: { model?: string | null; extend?: "utility" | null; numCtx?: number | null; images?: string[]; maxTokens?: number | null } = {}): Promise<string> => opts.images?.length
@@ -462,6 +474,8 @@ export interface TableReadDeps {
     holds(key: string): Promise<boolean>;
     /** A Sheet this call was not approved for: resolves when the person allows it, throws why when not. */
     sheet(id: string, url: string): Promise<void>;
+    /** The check of the turn the cell belongs to, read as the page is asked for a table: false for a detached task's cell. */
+    stopped: StopCheck;
     /** Whether the run offers `propose_files_rule`, so a hidden file's sentence may name it. */
     offersFilesRule?: boolean;
 }
@@ -548,23 +562,23 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
         const sheet = tableFromDelimited(csv, { delimiter: opts.delimiter ?? ",", raw, ...(opts.header !== undefined ? { header: opts.header } : {}) });
-        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows } };
+        return { source: sheetPage ? { kind: "sheet-current", label: "current sheet" } : { kind: "sheet-external", label: id || url, name: sheetName }, data: { kind: "rows", columns: sheet.columns, rows: sheet.rows }, ...(sheet.truncated ? { truncated: true as const } : {}) };
     }
     // A page table: read by the page from its own DOM, the one thing about this call it is asked.
     if (!/^https?:\/\//i.test(url)) {
         notDelimited("a page table");
         if (!ctx.media?.table) throw new Error(`ml.table(${JSON.stringify(url)}) is a page table, and this run cannot read the page here.`);
-        const t = await ctx.media.table(url, raw);
-        return { source: { kind: "dom", label: t.label }, data: t.data };
+        const t = await ctx.media.table(url, raw, deps.stopped);
+        return { source: { kind: "dom", label: t.label }, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) };
     }
     const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
             const t = tableFromDelimited(cached.text, { raw, ...delimited });
-            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows } };
+            return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: t.columns, rows: t.rows }, ...(t.truncated ? { truncated: true as const } : {}) };
         }
-        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows } };
+        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: cached.table.columns, rows: cached.table.rows }, ...(cached.table.truncated ? { truncated: true as const } : {}) };
     }
     throw new Error(cached
         ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
@@ -598,11 +612,13 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const busy = pyKernelBusy(ctx.runId);
     if (busy) throw new Error(busy);
     // The image first, as the page's pythonExec shoots it before loading its tables: from the worker's own capture.
+    const turn = ctx.pyCall?.turn ?? turnSignal(ctx.runId, ctx.pyCall?.step?.seq);
+    const stopped: StopCheck = () => turn?.aborted === true;
     let shot: { image: string; imageBox: ShotBox | null; documentId: string } | null = null;
     if (opts.image != null && opts.image !== "") {
         if (typeof opts.image !== "string") throw new Error("python_exec image — pass a CSS selector or an @pt:/@box: token.");
         if (!ctx.media) throw new Error("python_exec image — no screenshot can be taken for this run here.");
-        shot = await ctx.media.image(opts.image, typeof opts.margin === "number" && Number.isFinite(opts.margin) ? opts.margin : 0);
+        shot = await ctx.media.image(opts.image, typeof opts.margin === "number" && Number.isFinite(opts.margin) ? opts.margin : 0, stopped);
     }
     // Filled by the cell's own `ml.table` calls as it runs (`runTable`); a late result reads the same list.
     const loaded: { src: string; answer: TableAnswer }[] = ctx.pyCall ? (ctx.pyCall.read = []) : [];
@@ -619,6 +635,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
     const pyCall = ctx.pyCall;
+    const cuts = answerCuts();
     const call = runPython({
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
@@ -626,22 +643,26 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         // A run with no tab is on no page: the site it was on lends the cell no trust.
         untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
         pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
-        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
+        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}), ...(turn ? { wireTurn: turn } : {}),
+        cuts,
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
-        stopped: () => !!turnSignal(ctx.runId, pyCall?.step?.seq)?.aborted,
+        stopped,
         ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
-    const shape = (r: Awaited<typeof call>) => pythonShape(r, pyCall, shot, loaded);
+    const shape = (r: Awaited<typeof call>) => {
+        const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
+        return cutsLine ? { ...res, cutsLine } : res;
+    };
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
     const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
-        late: async (x) => { let res: Record<string, unknown>; try { res = shape(x); } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
+        late: async (x) => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
 
@@ -667,7 +688,7 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
-        ...(l.data.kind === "rows" ? { columns: l.data.columns, rows: l.data.rows } : l.data.kind === "value" ? { columns: l.data.columns, rows: l.preview ?? [], ...(l.rowCount != null ? { rowCount: l.rowCount } : {}) } : l.data.kind === "file" ? { path: l.data.path } : { html: true }),
+        ...previewRows(l),
     }));
     return { ...res, ...extra };
 }
@@ -679,14 +700,16 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
  * @param tabUrl the tab's URL now (read at each call: the run navigates)
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
  * @param media python_exec's image and cast in the worker (none: an `image` is refused)
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools to register as the run's local tools
  */
-export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia): MlTool[] {
+export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => string, names: readonly string[], media?: WorkerPyMedia, shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
     const ctx: RunCtx = runs.get(runId) ?? newRunCtx(runId, tabId, tabUrl, false);
     // State made earlier (by ensureRunState, for a verify) learns the run's tools here.
     ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes("python_exec");
+    ctx.shell = shell;
     if (media) ctx.media = media;
     runs.set(runId, ctx);
     return makeWorkerTools(runId, ctx, wanted);
@@ -698,12 +721,15 @@ export function buildWorkerTools(runId: string, tabId: number, tabUrl: () => str
  * tools only for their texts: no run state is made or changed.
  * @param runId the run
  * @param names the run's tool names; only those in {@link WORKER_TOOL_NAMES} are built
+ * @param shell the run was started with the shell (its payload's `shell`)
  * @returns the tools, as built, to read their texts from
  */
-export function workerToolTexts(runId: string, names: readonly string[]): MlTool[] {
+export function workerToolTexts(runId: string, names: readonly string[], shell = false): MlTool[] {
     const wanted = names.filter((n) => WORKER_TOOL_NAMES.has(n));
     if (!wanted.length) return [];
-    return makeWorkerTools(runId, newRunCtx(runId, -1, () => "", names.includes("python_exec")), wanted);
+    const ctx = newRunCtx(runId, -1, () => "", names.includes("python_exec"));
+    ctx.shell = shell;
+    return makeWorkerTools(runId, ctx, wanted);
 }
 
 /**
@@ -747,7 +773,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
     return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
-        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: checkProposals, added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label })
+        : n === "propose_policy" ? proposePolicyTool(defineTool, { check: (a) => checkProposals(a, { shell: ctx.shell === true }), added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label }, { shell: ctx.shell === true })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })
         : n === "propose_files_rule" ? proposeFilesRuleTool(defineTool, { outcome: (a) => filesRuleOutcome(runId, a) })

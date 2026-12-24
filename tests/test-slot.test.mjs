@@ -2100,12 +2100,14 @@ test("cancel ends a detached job's whole group, including a child the runner spa
 });
 
 test("cancel: a dead leader with a child still in its group keeps the ticket running until the child is gone", { timeout: 15_000 }, async () => {
-    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
-    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready"), childReady = path.join(dir, "child-ready");
+    const childCode = `process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(${JSON.stringify(childReady)},'');setInterval(()=>{},1000)`;
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e",${JSON.stringify(childCode)}],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
     let pgid = null, child = null;
     try {
         const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
         await until(() => fs.existsSync(ready), 5000, "the job's child");
+        await until(() => fs.existsSync(childReady), 5000, "the child to install its SIGTERM handler");
         const job = look(ticket, { dir }).job;
         pgid = job.pgid; child = Number(fs.readFileSync(childFile, "utf8"));
         process.kill(job.pid, "SIGKILL");

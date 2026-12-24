@@ -147,6 +147,62 @@ test("a Cmd or Ctrl-click on a changed file in the sidebar opens the chat page w
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
 
+test("the files panel renames and deletes a run's files in the extension's own store", async () => {
+    test.skip(!fs.existsSync(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)), "needs the Pyodide core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(120000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await startPageServer({});
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay" });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "for n in ('one', 'two'):\n    with open(f'/files/agent/{n}.txt', 'w') as f:\n        f.write(n + ' here\\n')" } },
+            { content: "done" },
+        ]);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "write two files", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
+        await expect.poll(async () => {
+            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
+            return fake.calls().length;
+        }, { timeout: 60000 }).toBe(2);
+
+        const frame = await openRunInSidebar(page, { task: "write two files" });
+        const edits = frame.locator(".stedits");
+        if (!await edits.count()) await frame.locator(".astep.tool").first().click();
+        await edits.getByText(/2 files/).click();
+        const base = `chrome-extension://${ext.extensionId}/chat.html`;
+        await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
+        const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
+        await expect.poll(() => chats().length).toBe(1);
+        const chat = chats()[0];
+        await chat.bringToFront();
+        const row = (key) => chat.locator(`[data-sel="${key}"]`);
+        await expect(row("agent/one.txt")).toBeVisible({ timeout: 20000 });
+
+        // The link opened the file's preview over the panel.
+        await expect(chat.locator(".chat-lightbox")).toBeVisible();
+        await chat.keyboard.press("Escape");
+        await expect(chat.locator(".chat-lightbox")).toHaveCount(0);
+
+        // The panel changes its list only when the runtime lists again, so each row below is what the store holds.
+        await row("agent/one.txt").click();
+        await chat.keyboard.press("F2");
+        await chat.locator(".fdlg-rename-input").fill("three.txt");
+        await chat.keyboard.press("Enter");
+        await expect(row("agent/three.txt")).toBeVisible();
+        await expect(row("agent/one.txt")).toHaveCount(0);
+
+        await row("agent/two.txt").click();
+        await chat.keyboard.press("Delete");
+        await chat.locator(".chat-dialog").getByRole("button", { name: "Delete", exact: true }).click();
+        await expect(row("agent/two.txt")).toHaveCount(0);
+        await expect(chat.locator(".chat-dialog")).toHaveCount(0);
+    } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
+});
+
 test("a link from the HUD card (OPEN_CHAT_PAGE) sends the open chat page to the view, and the browser's Back returns it to the route it was on", async () => {
     const ext = await launchExtension();
     try {
@@ -1578,7 +1634,7 @@ test("a window-ml: link in a reply on the chat page opens that settings section"
             return c.hash;
         });
         await chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`).click();
-        const link = chat.locator(".chat-main button.md-addr", { hasText: "Programs" });
+        const link = chat.locator(".chat-main span.md-addr", { hasText: "Programs" });
         // The link is in the REPLY, so this waits on the worker's first delivery of the session to the page, not on the link: a
         // loaded runner has taken over 5 s for it (main, 12-05 to 12-09, passed on retry each time). On a timeout it says how far
         // the session got.
