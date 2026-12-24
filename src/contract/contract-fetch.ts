@@ -243,4 +243,13 @@ export type TableValue = Pick<TableLike, "columns" | "rows"> & Partial<Pick<Tabl
 
 /** One loaded DataFrame for the `python-in` render: its variable name, its source, and either a
  *  rows preview (`columns`+`rows`) or `html: true` (loaded via `pd.read_html`, no clean preview). */
-export interface TablePreview { name: string; source: TableSource; columns?: string[]; rows?: (string | number | boolean | null)[][]; html?: boolean; rowCount?: number; }
+export interface TablePreview {
+    name: string;
+    source: TableSource;
+    columns?: string[];
+    rows?: (string | number | boolean | null)[][];
+    html?: boolean;
+    rowCount?: number;
+    /** The rows are only the source's first part and its row count is not known. */
+    truncated?: boolean;
+}

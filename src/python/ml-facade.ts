@@ -242,6 +242,8 @@ def _ml_make(_send, _codec):
         def __getitem__(self, name):
             if type(name) is not str: raise TypeError("a bundle id is a string")
             return _DynBundle(name)
+        def __call__(self, bundle, name=None):
+            return _call("dynamicTools", (bundle, name) if bundle == "@page" and name is not None else (str(bundle),), {}, _site())
         def __repr__(self): return "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>"
 
     _DYN = _Dyn()

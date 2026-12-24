@@ -10,9 +10,16 @@ import { topFrame } from "./top-frame";
 import { pageApproved } from "./sw-isolated-exec";
 import { tabCovered, urlCovered } from "./sw-privacy";
 import { recordRunLog } from "./sw-run-log";
+import { forStored } from "./sw-scrub";
+import type { DebugPageTools } from "../contract";
 
 /** The tools a page offered a run, and the origin of the document that offered them. */
-export interface PageTools { origin: string; tools: Record<string, unknown>[] }
+export interface PageTools {
+    origin: string;
+    tools: Record<string, unknown>[];
+    /** The id the content script minted for the offer it accepted (slice D): a call reaches the page only while the content script's own offer still has it. Never sent to the main world, the model or an export. */
+    offerId?: string;
+}
 
 /** The fields of an offered tool a run keeps; `requiresApproval` and anything else the page sent is dropped. */
 const HELD = ["name", "description", "parameters", "summary", "capabilities"] as const;
@@ -33,15 +40,27 @@ export async function readPageTools(runId: string, tabId: number): Promise<PageT
     let origin: string;
     try { origin = new URL(frame.url).origin; } catch { return null; }
     if (!(await pageApproved(frame.url)) || (await covered(tabId, frame.url))) return null;
-    let answer: { tools?: unknown } | undefined;
+    let answer: { tools?: unknown; offerId?: unknown } | undefined;
     try { answer = await chrome.tabs.sendMessage(tabId, { type: "PAGE_TOOLS_READ" }, { documentId: frame.documentId }); } catch { return null; }
     // Covered while the page answered: nothing is taken and nothing recorded.
     if (await covered(tabId, frame.url)) return null;
     const tools = answer?.tools;
     const why = offerToolsError(tools);
     if (why) { recordRunLog(runId, { subsystem: "page-tools", kind: "offer-dropped", reason: "bad-offer", detail: { check: why } }); return null; }
-    const list = tools as Record<string, unknown>[];
+    // A JSON copy of the worker's own: the descriptor a policy pins a tool by (page-descriptor.ts) is given for plain data only.
+    const list = JSON.parse(JSON.stringify(tools)) as Record<string, unknown>[];
     if (!list.length) return null;
     recordRunLog(runId, { subsystem: "page-tools", kind: "offered", detail: { count: list.length, origin } });
-    return { origin, tools: list.map((t) => Object.fromEntries(HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]]))) };
+    return { origin, ...(typeof answer?.offerId === "string" ? { offerId: answer.offerId } : {}), tools: list.map((t) => Object.fromEntries(HELD.filter((k) => t[k] !== undefined).map((k) => [k, t[k]]))) };
+}
+
+/**
+ * The offer as a session stores it and its start event carries it: through the stored scrub, so a registered value is its
+ * marker. Named field by field: the offer's id is not among them.
+ * @param offer what the run was given
+ * @returns the origin and the tools
+ */
+export async function storedPageTools(offer: PageTools): Promise<DebugPageTools> {
+    // Tool by tool, so a parameter schema gets the scrub's whole depth.
+    return { origin: await forStored(offer.origin), tools: await Promise.all(offer.tools.map((t) => forStored(t))) as unknown as DebugPageTools["tools"] };
 }

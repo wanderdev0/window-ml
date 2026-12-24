@@ -11,6 +11,7 @@ import { noteRunMechanic } from "./sw-runs";
 import { coveredBy, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { cdpClickPlan, cdpTypePlan } from "../input-dispatch";
 import { topFrame } from "./top-frame";
+import { refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
 import type { RedactionCut } from "../secret-registry";
 
@@ -47,8 +48,10 @@ export const CDP_EXEC_CAPPED_TEXT = `The exec did not finish within ${CDP_EXEC_C
 const CAPPED = Symbol("cdp exec cap");   // state: fixed
 
 /** Attach the debugger to `tabId` if we don't already hold it (idempotent), reusing a live attachment across
- *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). */
-export async function ensureDebuggerAttached(tabId: number): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+ *  calls. Returns ok, or an actionable error (missing permission / another debugger already attached). `stopped` is the
+ *  check of the turn the attach is for (null: no turn's), read in the synchronous step of the attach: the person sees
+ *  the browser's debugging notice, so none appears for a call whose turn is stopped. */
+export async function ensureDebuggerAttached(tabId: number, stopped: StopCheck | null = null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     // Every outcome here goes in the run's log (sw-run-log.ts). A model that reached for CDP and was refused
     // explains a step that otherwise reads as an inexplicable failure, and "the debugger is not granted" is a
     // thing only the person can fix — so it must be somewhere they can see it, not only in the tool's error.
@@ -61,6 +64,7 @@ export async function ensureDebuggerAttached(tabId: number): Promise<{ ok: true 
         return { error: "The `debugger` permission isn't granted — enable \"Debugger-based actions (CDP)\" in window.ml Settings → Advanced.", needsPermission: true };
     }
     if (attachedDebuggees.has(tabId)) return { ok: true };   // reusing a live attachment: the attach below is what is worth a line
+    if (stopped?.()) return { error: TURN_STOPPED };
     try {
         releaseOnPrivacy();
         await chrome.debugger.attach({ tabId }, "1.3");
@@ -155,21 +159,52 @@ export function holdDebugger(tabId: number): () => void {
 // the user clicked "cancel" on the infobar) → forget the tab so the next CDP use re-attaches cleanly.
 try { chrome.debugger.onDetach.addListener((source) => { if (source.tabId != null) { attachedDebuggees.delete(source.tabId); const t = debuggerIdleTimers.get(source.tabId); if (t) { clearTimeout(t); debuggerIdleTimers.delete(source.tabId); } } }); } catch { /* no debugger API in this context */ }
 
+/** What an input sequence cut short by a Stop answers. */
+const INPUT_CUT = "stopped part way: its turn was stopped";
+
+/**
+ * Dispatch an input plan, ending it at a Stop of its turn. What presses (a mouse press, a key down) or moves is sent only
+ * while the turn runs; the release of what was pressed is always sent, so no key or button is left held on the page.
+ * @param target the tab
+ * @param method the `Input.*` command
+ * @param plan the events, each release after its press
+ * @param stopped the check of the turn the input belongs to; null for one no turn made
+ * @returns undefined when the whole plan was sent, else why it was not
+ */
+async function dispatchInput(target: chrome.debugger.Debuggee, method: string, plan: readonly Record<string, unknown>[], stopped: StopCheck | null): Promise<string | undefined> {
+    const held = new Set<string>();
+    let sent = 0, cut = false;
+    for (const params of plan) {
+        const what = `${params.code ?? ""} ${params.key ?? params.button ?? ""}`;
+        if (params.type === "keyUp" || params.type === "mouseReleased") { if (!held.delete(what)) continue; }
+        else {
+            if (cut ||= stopped?.() === true) continue;
+            if (params.type !== "mouseMoved") held.add(what);
+        }
+        sent++;
+        await chrome.debugger.sendCommand(target, method, params);
+    }
+    return cut ? (sent ? INPUT_CUT : TURN_STOPPED) : undefined;
+}
+
 /** Click at a VIEWPORT coordinate via CDP — the ONLY way to reach a "reserved" surface (a cross-origin
  *  iframe, or a declarative/native closed shadow root): the BROWSER hit-tests the point, so the click
  *  retargets INTO the frame / closed tree and is a TRUSTED, user-activated event (a synthetic dispatch is
  *  neither — it fires on the named element and can't cross those boundaries). Attaches the debugger (its
  *  unsuppressible banner is the honest "input-level control" signal — and it's shown ONLY for these reserved
  *  clicks, so the flash marks the risk), sends the W3C move→press→release sequence ({@link cdpClickPlan}:
- *  `force`/pressure, `pointerType`, `button`/`buttons` per stage), and ALWAYS detaches. See docs/spec/CDP_CLICK.md. */
-export async function cdpClick(tabId: number, x: number, y: number): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
-    const at = await ensureDebuggerAttached(tabId);   // reuses a live attachment; attaches once per run (see the lifecycle above)
+ *  `force`/pressure, `pointerType`, `button`/`buttons` per stage), and ALWAYS detaches. `stopped` is the check of the
+ *  turn the click belongs to (null: no turn made it), see {@link dispatchInput}. See docs/spec/CDP_CLICK.md. */
+export async function cdpClick(tabId: number, x: number, y: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+    if (stopped?.()) return { error: TURN_STOPPED };
+    const at = await ensureDebuggerAttached(tabId, stopped);   // reuses a live attachment; attaches once per run (see the lifecycle above)
     // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
-    if ("error" in at && at.error === PRIVACY_REFUSAL) return { error: at.error };
+    if ("error" in at && (at.error === PRIVACY_REFUSAL || at.error === TURN_STOPPED)) return { error: at.error };
     if ("error" in at) return { error: `Couldn't attach the debugger to click a reserved element (${at.error}). Another debugger (DevTools?) may be attached to this tab.`, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
     // The browser hit-tests the point with our UI on top, so it is hidden first: the act judge resolved the element
     // beneath it (locate.ts `withHiddenSidebar`), and the click has to reach that one, not our host.
+    if (stopped?.()) { touchDebugger(tabId); return { error: TURN_STOPPED }; }
     const id = randomHex(8);
     const hide = await setClickHide(tabId, true, id);
     if (hide === "timeout") {
@@ -180,10 +215,8 @@ export async function cdpClick(tabId: number, x: number, y: number): Promise<{ o
         return { error: `The page did not let the extension hide its own UI within ${CLICK_HIDE_ACK_MS} ms, so the click was not sent: it could have landed on the extension's sidebar instead of the page.` };
     }
     try {
-        for (const params of cdpClickPlan(x, y)) {
-            await chrome.debugger.sendCommand(target, "Input.dispatchMouseEvent", params);
-        }
-        return { ok: true };
+        const cut = await dispatchInput(target, "Input.dispatchMouseEvent", cdpClickPlan(x, y), stopped);
+        return cut ? { error: cut } : { ok: true };
     } catch (e) {
         return { error: `The CDP click failed (${(e as Error)?.message || e}).` };
     } finally {
@@ -254,11 +287,13 @@ export async function mainWorldContext(tabId: number): Promise<number | undefine
  *  main-world context is resolved, the document checked after, and every evaluate names that context, so a navigation
  *  (the page can force this path, then navigate) never runs the approved code on another document. See
  *  docs/spec/EXEC_STRICT_CSP.md. In `text`, the model's copy, the console and the value are each cut to the cap `maxChars`
- *  resolves to; `value` comes back whole, for the caller's render. */
-export async function cdpEval(tabId: number, documentId: string, source: string, onStream?: (text: string, ts?: number) => void, maxChars?: unknown): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string; redactions?: RedactionCut[]; scrubbed?: { counts: Record<string, number>; key: string } } |{ error: string; needsPermission?: true; pageShaped?: true }> {
-    const at = await ensureDebuggerAttached(tabId);   // reuses a live attachment; attach/detach is the dominant per-exec cost on a strict page
+ *  resolves to; `value` comes back whole, for the caller's render. `stopped`, the check of the exec's turn, is read as each
+ *  evaluate is sent. */
+export async function cdpEval(tabId: number, documentId: string, source: string, onStream: ((text: string, ts?: number) => void) | undefined, maxChars: unknown, stopped: StopCheck | null): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string; redactions?: RedactionCut[]; scrubbed?: { counts: Record<string, number>; key: string } } |{ error: string; needsPermission?: true; pageShaped?: true }> {
+    if (stopped?.()) return { error: TURN_STOPPED };
+    const at = await ensureDebuggerAttached(tabId, stopped);   // reuses a live attachment; attach/detach is the dominant per-exec cost on a strict page
     // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
-    if ("error" in at && at.error === PRIVACY_REFUSAL) return { error: at.error };
+    if ("error" in at && (at.error === PRIVACY_REFUSAL || at.error === TURN_STOPPED)) return { error: at.error };
     if ("error" in at) return { error: `Couldn't attach the debugger to run exec (${at.error}). Another debugger (DevTools?) may be attached to this tab.`, ...(at.needsPermission ? { needsPermission: true } : {}) };
     // Held from the attach to the finally, so the idle timer cannot detach under a pending command (the context lookup
     // included); and the whole exec is awaited for at most CDP_EXEC_CAP_MS, which bounds the hold (nothing here can stop
@@ -277,8 +312,11 @@ export async function cdpEval(tabId: number, documentId: string, source: string,
     let capTimer: ReturnType<typeof setTimeout> | undefined;
     const capped = new Promise<never>((_, reject) => { capTimer = setTimeout(() => reject(CAPPED), CDP_EXEC_CAP_MS); });
     capped.catch(() => {});   // a race that settled first leaves this one unobserved
-    const evaluate = (expression: string) => Promise.race([chrome.debugger.sendCommand(target, "Runtime.evaluate",
-        { expression, contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>, capped]);
+    const evaluate = async (expression: string): Promise<EvalResult> => {
+        refuseIfStopped(stopped);   // no await between this and the send
+        return Promise.race([chrome.debugger.sendCommand(target, "Runtime.evaluate",
+            { expression, contextId, awaitPromise: true, returnByValue: true, userGesture: true }) as Promise<EvalResult>, capped]);
+    };
     const syntaxErr = (r: EvalResult) => /SyntaxError/.test(r?.exceptionDetails?.exception?.description || r?.exceptionDetails?.text || "");
     // LIVE output (the generic `ctx.stream` capability, gated by the run's `streaming` flag). Runtime.evaluate returns
     // ONCE, so the lines leave the page through `Runtime.addBinding`, which puts a function on the page's global that
@@ -297,7 +335,7 @@ export async function cdpEval(tabId: number, documentId: string, source: string,
         if (!p || p.name !== BINDING || p.executionContextId !== contextId) return;
         try { const m = JSON.parse(p.payload || "{}") as { text?: string; ts?: number }; if (m.text) onStream!(m.text, m.ts); } catch { /* a malformed payload is not worth failing the exec over */ }
     };
-    if (onStream) {
+    if (onStream && !stopped?.()) {
         try {
             await chrome.debugger.sendCommand(target, "Runtime.addBinding", { name: BINDING });
             chrome.debugger.onEvent.addListener(onEvent);
@@ -381,6 +419,7 @@ ${inner}
         return { ok: true, value, logs, dropped, text: s.text + redactedNote(s.counts), ...(s.cuts.length ? { redactions: s.cuts } : {}), ...(s.changed ? { scrubbed: { counts: s.counts, key: forPerson(combined) } } : {}) };
     } catch (e) {
         if (e === CAPPED) return { error: CDP_EXEC_CAPPED_TEXT };
+        if ((e as Error)?.message === TURN_STOPPED) return { error: TURN_STOPPED };
         return { error: `The CDP exec failed (${(e as Error)?.message || e}).` };
     } finally {
         clearTimeout(capTimer);
@@ -402,11 +441,13 @@ ${inner}
  *  access withholds <all_urls> — so look/locate/screenshot fail on e.g. GitHub. The DEBUGGER is exempt (same
  *  as exec/click), so when CDP is enabled we capture through it instead, no host grant needed. Returns a PNG
  *  data URL matching captureVisibleTab's shape. Reuses the run's live attachment (attach once, see the
- *  lifecycle above). */
-export async function cdpScreenshot(tabId: number): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true }> {
-    const at = await ensureDebuggerAttached(tabId);
+ *  lifecycle above). `stopped` is the check of the turn the shot belongs to (null: no turn of this worker's asked for
+ *  it), read right before the capture. */
+export async function cdpScreenshot(tabId: number, stopped: StopCheck | null): Promise<{ ok: true; dataUrl: string } | { error: string; needsPermission?: true }> {
+    const at = await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     try {
+        if (stopped?.()) return { error: TURN_STOPPED };
         const r = await chrome.debugger.sendCommand({ tabId }, "Page.captureScreenshot", { format: "png", captureBeyondViewport: false }) as { data?: string };
         if (!r?.data) return { error: "the CDP screenshot returned no data." };
         return { ok: true, dataUrl: `data:image/png;base64,${r.data}` };
@@ -454,13 +495,17 @@ const ownUiHost = (attrs: string[] | undefined): boolean => {
  *  shell's own roots: a page sends this message, and our closed roots are not the page's to read. A root is the shell's
  *  when its host has an own-UI id (`isOwnUiId`) or, since the page can rename the host, when a child of the root has one
  *  (the shell's stylesheet, `SB_STYLE`). The describe function runs in the page's main world, so a match inside our root
- *  would hand the page the node itself through any builtin it patched. */
-export async function cdpShadowResolve(tabId: number, selector: string, cap = 25): Promise<{ ok: true; matches: CdpShadowMatch[] } | { error: string; needsPermission?: true }> {
-    const at = await ensureDebuggerAttached(tabId);
+ *  would hand the page the node itself through any builtin it patched. `stopped` is the check of the turn the resolve
+ *  belongs to (null: no turn asked for it), read as each command is sent. */
+export async function cdpShadowResolve(tabId: number, selector: string, stopped: StopCheck | null, cap = 25): Promise<{ ok: true; matches: CdpShadowMatch[] } | { error: string; needsPermission?: true }> {
+    if (stopped?.()) return { error: TURN_STOPPED };
+    const at = await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
-    const send = <T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> =>
-        chrome.debugger.sendCommand(target, method, params) as Promise<T>;
+    const send = async <T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> => {
+        if (method !== "Runtime.releaseObject") refuseIfStopped(stopped);   // letting go of a node is never held back
+        return chrome.debugger.sendCommand(target, method, params) as Promise<T>;
+    };
     /** Is the shadow root `srId` one of the shell's? A child carries an own-UI id. Unreadable counts as ours: skipped. */
     const ownUiRoot = async (srId: number): Promise<boolean> => {
         try {
@@ -522,6 +567,7 @@ export async function cdpShadowResolve(tabId: number, selector: string, cap = 25
                 if (result?.value && typeof result.value.line === "string") matches.push(result.value);
             } catch { /* one node failed to resolve → skip it */ }
         }
+        if (stopped?.()) return { error: TURN_STOPPED };   // a refused read above was skipped, so the matches may be short
         return { ok: true, matches };
     } catch (e) {
         return { error: `the CDP shadow resolve failed (${(e as Error)?.message || e}).` };
@@ -536,16 +582,15 @@ export async function cdpShadowResolve(tabId: number, selector: string, cap = 25
  *  `text`, so the character is produced) + keyUp, each with `key`/`code`/`keyCode`/`which` cross-mapped from the
  *  keyboard code table and the Shift hold around a shifted character; `submit` presses Enter after. The caller
  *  establishes focus first (a CDP click at an @pt, a resolved sealed field, or the ambient focus). Reuses the
- *  run's live attachment. */
-export async function cdpKeyType(tabId: number, text: string, submit = false): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
-    const at = await ensureDebuggerAttached(tabId);
+ *  run's live attachment. `stopped` is the check of the turn the typing belongs to, see {@link dispatchInput}. */
+export async function cdpKeyType(tabId: number, text: string, submit: boolean, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+    if (stopped?.()) return { error: TURN_STOPPED };
+    const at = await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
     try {
-        for (const params of cdpTypePlan(text, submit)) {
-            await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", params);
-        }
-        return { ok: true };
+        const cut = await dispatchInput(target, "Input.dispatchKeyEvent", cdpTypePlan(text, submit), stopped);
+        return cut ? { error: cut } : { ok: true };
     } catch (e) {
         return { error: `the CDP type failed (${(e as Error)?.message || e}).` };
     } finally {

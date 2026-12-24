@@ -163,6 +163,17 @@ in the comment above it, or `state: <id>` naming a declaration in another file. 
 plain run lists the stores that predate it, and a store whose name was already at module scope at the base is a move,
 not an addition. Why it exists, and the scopes to choose from: `docs/dev/state.md`.
 
+## The ratchets on a merge commit
+
+When `git commit` finishes a conflicted merge, `MERGE_HEAD` exists and `HEAD` is the branch's old tip. Diffing the index
+against the merge base, or against either parent alone, counts everything the other side brought in as new, so every
+`--new --staged` ratchet failed on main's tests and docs that the merge carried over. The hook then passes
+`--new HEAD --also MERGE_HEAD --staged` to `test-index.mjs`, `index.mjs`, `check-jsdoc.mjs`, `check-state.mjs` and
+`check-doc-links.mjs`: a line counts as the commit's addition only when it is added against BOTH parents, so what the
+merged-in side brought is not new, while a conflict edit that itself adds an unsectioned test, an undocumented export or
+a broken path still fails. `tests/merge-ratchet.test.mjs` runs one passing and one failing merge per script, plus the
+hook's own argument wiring.
+
 ## No merge-conflict marker left behind
 
 **`node scripts/check-markers.mjs`** fails on a line that is exactly seven `<`, `=` or `>`, alone or followed by a space,
@@ -501,8 +512,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   rather than a mock, and without one they SKIP — so the suite is green and says nothing about the hub client. **`npm
   run fetch-hub`** downloads the pinned tag's published binaries (`wmlhub` and `wmlbox`), verifies the checksum
   published beside them, runs one to prove it starts here, and puts both where `tests/fixtures/hub-harness.mjs`
-  looks. `WMLHUB_BIN` still wins, for a build of your own while changing the hub itself. CI runs them in the `hub`
-  job, on PRs that touch what they cover, and the e2e shards fetch it too, for the Playwright specs that pair a client
+  looks. `WMLHUB_BIN` still wins, for a build of your own while changing the hub itself. CI runs them in the `hub-host`
+  job's hub half, on PRs that touch what they cover, and the e2e shards fetch it too, for the Playwright specs that pair a client
   through a hub (`chat-pairing`, `remote-stream`), which skipped on every run until they did; before the hub published binaries it could not, which is why a skipped test
   and a passing one looking identical on a green page is worth remembering.
 - **A FIFTH absence: the `wmlhost` binary.** `tests/e2e/ml-sh-host.spec.mjs` runs ml.sh against a REAL process
@@ -510,7 +521,7 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   checks it against the sha256 PINNED THERE (never the release's own sums), and lands it where
   `tests/e2e/native-host.mjs` looks; `E2E_WMLHOST` still wins. `--bump <tag>` moves the pin from a release's
   SHA256SUMS, hashing each archive itself and peeling an annotated tag down to its commit; `--bump --check`
-  compares and writes nothing. CI's `host` job fetches it and runs the spec as a GATE: a visibility step fails on
+  compares and writes nothing. CI's `hub-host` job fetches it (its host half) and runs the spec as a GATE: a visibility step fails on
   a missing binary, so an unreachable release is a red job, never a green run of skipped tests.
 - **Coverage: `npm run coverage`** — Node's built-in coverage (no dependency), writing
   `coverage/lcov.info` (the **Coverage Gutters** VSCode extension reads it with no configuration) plus a
@@ -545,7 +556,8 @@ each other while the machine ran three workers. The queue is FIFO among the admi
 waiting suite only while the suite cannot start), and with nothing running the head always starts. Each footprint
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
 lock (probes, scans, notebook data runs) goes in as `--kind batch --workers N` (rule of 2026-11-09): after every test
-job, one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), chunked to about five minutes, its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is not reached. Every job has a wall-clock cap (rule of
+job until it has waited 30 minutes, then judged in submit order with the tests (an aged batch job that does not fit the
+memory budget is passed over and stays queued for the next pass, so tests behind it still start), one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), capped at 20 minutes and needing chunks of about five minutes (a longer `--max-time` is refused, so long work is split into separate chunk jobs and other batch tickets interleave), its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is not reached. Every job has a wall-clock cap (rule of
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
 recorded group (SIGTERM, then SIGKILL 30 s later for anything left) and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
@@ -643,9 +655,10 @@ lie is the one it never merges and the person reads. `merge-when-green` skill.
 Work goes on a **branch and through a PR**, not straight onto main: several sessions work this repo at
 once (this one on the UI, another on the benchmark/pointers), and the PR is what runs CI — which is what
 catches what one session broke for another. A green local `npm test` is not that check: it does not run
-the e2e suite or the real-CPython tests. Node is pinned to 26 (`.nvmrc`, which every CI job reads, and `engines`
-with `engine-strict`); `npm test` refuses an older one. The 22 and 24 legs were dropped on 2026-10-15 (the reason is
-beside the matrix in `tests.yml`).
+the e2e suite or the real-CPython tests. Node is pinned to the exact patch 26.13.1 in `.nvmrc`, which every CI job
+reads (setup-node installs it); `engines` with `engine-strict` and `npm test` require major 26 or newer. The gate's
+matrix names only that major, because `test (node 26)` is the required ruleset check's name. The 22 and 24 legs were
+dropped on 2026-10-15 (the reason is beside the matrix in `tests.yml`).
 
 `.github/workflows/tests.yml` runs on `pull_request` (and on pushes to main), and **cancels superseded
 runs per branch** so a fix supersedes the run it replaces instead of queueing behind it. Main is exempt, because
@@ -664,11 +677,21 @@ shape means the branch predates the step-gated jobs and needs a rebase. A PR tha
 merge.
 
 **The unit suite runs as three time-balanced shards behind a gate.** `unit (1/3)`, `unit (2/3)`, `unit (3/3)` each
-run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above), and
-`unit (isolated bundle)` runs the one `npm run typecheck` plus the tools' suites against injected-isolated.js. The
-required check `test (node 26)` is the GATE job (`test`, matrix `node: [26]`): it runs on `always()` and passes only
-when every unit job's result is `success` (a failed, cancelled or skipped code run fails it; a prose-only change
-still passes). The workflow keeps its name `tests`, so merge-when-green's green check is unchanged.
+run `npm test -- --shard=k/3` (the partition is `scripts/test-shards.mjs`; weights and refresh above). Shard 1 also
+runs the one `npm run typecheck`, `npm run build` and the tools' suites against injected-isolated.js, which was a
+separate `unit (isolated bundle)` job until 2026-12-23: it already has `npm ci` and the pyodide wheels, and the gate
+already failed when either failed. The required check `test (node 26)` is the GATE job (`test`, matrix
+`node: [26]`): it runs on `always()` and passes only when every unit shard's result is `success` (a failed, cancelled
+or skipped code run fails it; a prose-only change still passes). The workflow keeps its name `tests`, so
+merge-when-green's green check is unchanged.
+
+**The short jobs are folded where they share a runner's setup**, so a run submits fewer jobs against the account-wide
+cap of about 20 concurrent jobs (2026-12-23): `tools` also runs the component gallery's check and
+`tests/gallery.test.mjs` when the change can reach code (gated on `CODE`, replacing the `gallery` job); `hub-host`
+runs the hub suite and the ml.sh host gate as two halves of one job, each gated on its own `changes` output; the
+isolated-bundle suites ride in unit shard 1. An ordinary code change submits 14 jobs instead of 16 (15 instead of 17
+when the hub or host filter matches; 16 instead of 18 on main). The required check names (`changes`,
+`test (node 26)`, `build`, `e2e`, `bench`, `mobile-bundle`) are unchanged.
 
 **The e2e suite runs as four time-balanced shards of SPEC FILES behind one gate.** `e2e (1/4)` … `e2e (4/4)` each
 run `node scripts/e2e-shards.mjs list k/4` and hand those files to Playwright (`--reporter=list,json`, the JSON

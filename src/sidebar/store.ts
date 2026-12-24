@@ -121,6 +121,8 @@ export interface Session {
      *  everything else here, so nothing has to be migrated. */
     capRaises?: { ts: number; maxSteps: number }[];
     agentConfig?: DebugAgentConfig;
+    /** The tools the run's page offered it, from the start event. Absent when it offered none, and on older sessions. */
+    pageTools?: import("../contract/contract-debug").DebugPageTools;
     resumed?: boolean;   // this run was RESURRECTED from storage after an SW eviction/respawn (visible + stoppable)
     // Live model output for the CURRENT step while it streams (opt-in stream:true) — the accumulated
     // reasoning/content so far, shown as a live "thinking" block until the step's real events land (which

@@ -1,9 +1,13 @@
 # Spec: the person's file actions in the files panel
 
-**Status: SELECTION and the click model are built (2026-12-22); the actions are not (proposed 2026-12-20).** Built:
+**Status: being built, on Shane's word (2026-12-22), in slices.** Built: SELECTION and the click model, which are
 selecting rows, a double click to open, the count and clear button in the path bar's row, the right-click menu (Hide
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
-`files-pointer.tsx`). Rename, Move, Download, Delete, their commands, F2, the Delete key and dropping rows are not. This is
+`files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
+panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
+(`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
+(`src/chat/file-download.ts`), which nothing in the panel sends yet. Proposed: the rest, which includes the panel's
+Download, and Delete under `attached/`. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -38,6 +42,10 @@ Under `attached/` only Download and Delete… are offered ("The person's own act
 listing) the menu offers none of them, as it offers no Hide today. The actions start only from the gestures "Selecting, and the click model" lists: a menu item, the selection bar,
 the listed keys with focus in the panel, and a drop of the panel's own rows.
 
+As built (`rowActions`, the one place that decides): a hidden row offers Delete… and neither Rename… nor Move to…, since
+both would be refused; a row whose name a sibling shares offers none, since the commands resolve shown names and that
+one names two files.
+
 ## Selecting, and the click model
 
 The reference is a web file manager such as Google Drive (Shane, 2026-12-20): the panel is a file list on a web page,
@@ -49,27 +57,36 @@ on a phone too.
   selection or takes it out.
 - **Cmd-click (Ctrl-click) adds or removes one row; Shift-click selects the range** from the last row clicked, in the
   order drawn. Selection is within one panel's listing; changing folder in the list or grid clears it.
-- **The selection bar.** While anything is selected, the path bar's row shows `<n> selected`, a clear button (built)
-  and, once the actions are built, the actions that
-  apply to every selected row (Delete…, Move to…, and Download only while one row is selected), and a clear button. An
-  action not offered on one selected row is not offered for the selection. Download of several rows is not in this
-  slice: one save prompt per file is a prompt storm, and an archive of them is its own design. The bar never moves the
-  rows below it.
+- **The selection bar.** While anything is selected, the path bar's row shows `<n> selected`, the actions that apply to
+  every selected row (Move to… and Delete…, built; Download, only while one row is selected, not built) and a clear
+  button. An action not offered on one selected row is not offered for the selection. Download of several rows is not in
+  this slice: one save prompt per file is a prompt storm, and an archive of them is its own design. The bar never moves
+  the rows below it.
 - **Right-click opens the row menu**, the same menu as ⋮, for the selection when the row is in it, else for that row
-  alone after selecting it. For several rows it offers Hide when every one of them offers Hide, one `policy.files` a
-  row; otherwise it says that no option applies to all of them. ⋮ on a row of a selection of several opens this menu too,
-  and on any other row that row's own. A long press does not open it: ⋮ is always drawn on touch.
+  alone after selecting it. For several rows it offers Hide, Move to… and Delete…, each when every one of them offers it
+  (Hide is one `policy.files` a row); with none of the three it says that no option applies to all of them. ⋮ on a row
+  of a selection of several opens this menu too, and on any other row that row's own. A long press does not open it: ⋮
+  is always drawn on touch.
 - **Keys, only while focus is in the panel:** arrows move, Shift+arrow extends, Enter opens, F2 renames, Delete (and
   Backspace on a Mac keyboard) asks to delete. Escape clears the selection, and that press does nothing else. In the
   grid the four arrows go by where the tiles are; in the tree and the list Up and Down step. No one-letter shortcuts:
   the composer is beside the panel.
-- **Dropping selected rows on a folder or on a part of the path bar moves them there**, with the same rules and
-  refusals as Move to…. A move starts only from a drag that began on a row of the same panel; a drop of anything else
-  (a link, text, a file from the desktop, a transcript element, a row from another session's panel) sends no command.
+- **Dropping selected rows on a folder or on a part of the path bar moves them there**, with the same rules and refusals
+  as Move to…. A move starts only from a drag that began on a row of the same panel; a drop of anything else (a link,
+  text, a file from the desktop, a transcript element, a row from another session's panel) sends no command. The panel
+  holds the dragged rows itself from the drag's start and reads no path from the drop. The folder under the drag is
+  outlined only when it would take the rows: not a folder outside `agent/`, one of the rows, a folder inside one of
+  them, or the folder they are all in. Rows are not draggable where the pointer is a finger, which holds a row to select
+  it.
 
 A bulk action is one command per kind of action: `files.delete` and `files.rename` take one path today, so the panel
 sends one per row and reports per row; a run that fails partway leaves the rows already done done and names the rest.
-The delete dialog for several rows reads `Delete <n> items?` with the folder and hidden lines summed.
+A row inside a selected folder is covered by that folder's command. The delete dialog for several rows reads
+`Delete <n> items?` with the folder and hidden lines summed. After a refusal the dialog stays open on the refused rows
+alone, one line each. The list is never changed ahead of the runtime's answer: `files-changed` lists it again.
+
+The delete dialog's counts are taken by listing each selected folder to its end, sub-folders included, with no cap. When a
+listing fails there is no dialog and no command, and the panel says `The session's files could not be changed.`
 
 ## The commands
 
@@ -83,11 +100,23 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   for a handle folder (FILE_ATTACHMENTS.md, panel rule 9), so the person never meets the handle to delete a file.
 - `files.rename { session, from, to }`: rename and move are one command, since a move is a rename to another folder.
   Both paths under `agent/`; `to` must not exist (no overwrite, no merge of folders); the folder `to` lands in must
-  exist. One `rename` op, so no bytes are copied, whatever the file's size.
-- `files.read { session, path, offset, length }`: a range of a file's bytes for Download, at most 512 KiB a call (the
-  shelf's chunk size), base64 in the answer. The page reads the file range by range and writes each to the save target
-  (`showSaveFilePicker`'s stream where the platform has it; else it assembles one Blob, which holds the file once in the
-  page's memory, a stated limit for a file near the quota).
+  exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
+  store's transaction, so a file or folder that appears at `to` a moment before the commit still refuses it. The option is
+  off for every other caller: `ml.fs` and Python replace a file or an empty folder, as before.
+- `files.read { session, path, offset, length, version? }`: a range of a file's bytes for Download, at most 512 KiB a call
+  (the shelf's chunk size), base64 in the answer beside the file's `size` and `version`. The page reads the file range by
+  range, each once and in order, and sends back the `version` the range before answered: a file replaced in between is
+  a `conflict`, so a download is never half the old file and half the new. `version` is a digest of
+  the session, the path and the stored version, keyed with a random value the offscreen document never sends. The stored
+  version itself never leaves: under `attached/` it is the hash of the real bytes, by which a guess at a value the mask
+  hides could be checked. A version is good for its own file only, and one from before the offscreen document restarted
+  is a `conflict` too: the person downloads again.
+- A file attached again gets its own handle, so its own path; the read under way goes on with the file it began. A
+  handle can come to hold other bytes (one given back by a refused message is given to the next file): the next range
+  is then a `conflict`, as under `agent/`.
+- The page keeps each range as a Blob, which the browser holds outside the page's memory, and saves the whole through the
+  platform's `saveFile` with no picker, as plain bytes whatever the file is. The saved name is the shown name, with each
+  character a new name may not hold ("A new name") as `_`.
 
 The names are proposals for the coordinator; `files.preview` stays the ml-fs lane's and is not reused for Download,
 since it answers text up to a cap and Download needs every byte.
@@ -96,7 +125,7 @@ since it answers text up to a cap and Download needs every byte.
 `ml-sessions` port (`from.via === "this browser"`, `src/sw/sw-sessions.ts`, which serves the port only to an
 extension sender). Refused, with no effect:
 
-- from a hub device (`from.via === "hub"`), whatever scopes its certificate carries: `unsupported`, "This runtime
+- from a hub device (`from.via === "hub"`), before the session or the path is looked at, whatever scopes its certificate carries: `unsupported`, "This runtime
   manages files only from this browser." Each gets a scope entry so the table stays total (`drive` for `files.read`,
   `admin` for `files.delete` and `files.rename`), and opening any of them to a hub is a later ruling, not a scope change;
 - from a content script or a page: the port does not attach, and none of the three is in `HANDLE_MAP`, so no
@@ -115,21 +144,43 @@ nothing by itself, except a rename: a hide rule matches stored paths and does no
 hidden file would come out shown. Hence:
 
 - Delete of a hidden file, or of a folder holding one, is allowed. The confirm says how many hidden files it removes.
-  The handler passes the store a predicate that answers "not hidden" for the `unlink` and `rmdir` ops of this one
-  commit only; every other commit keeps the reader's predicate.
+  This one commit carries `removeHidden`, which lets its `unlink` and `rmdir` ops take a hidden node; any other op in it is
+  still asked of the reader's predicate, and no other commit carries the option. The predicate itself stays the reader's,
+  so a hidden file's bytes are not kept as an open cell's "before" copy either.
 - Rename or move of a hidden file, of a folder holding one, or onto a hidden path, is refused at the call and again at
   the commit (EACCES), as `ml.fs.rename` is: "Show this file before you rename it: the rule that hides it would not
   follow the new name."
 - Download of a hidden file is not offered, and `files.read` on one is refused (the browser never reads a hidden
   file's bytes, FILE_ATTACHMENTS.md, "The file browser shows the mounts", item 3).
 - A reserved or ambiguous target name is refused as `ml.fs` refuses it, with the same rules.
+- A new name with a control or direction character is refused ("A new name").
+
+**A new name.** A name set under `/files/agent/` may not hold a control character (C0, DEL, C1), U+2028, U+2029, or a
+direction embedding, override or isolate (U+202A to U+202E, U+2066 to U+2069): a name with one can be drawn as another
+name, or as two lines. The set is one constant, `NEW_NAME_REFUSED` (`src/session/new-name.ts`). The zero-width joiner and
+non-joiner, U+200E, U+200F and the variation selectors are allowed, since scripts and emoji need them; the panel's marking
+shows those.
+
+- It holds for every caller alike, asked in the reader's write path: `files.rename`, and `ml.fs` and Python creating a
+  file or folder, copying onto a new name, or renaming to one. A refusal is EINVAL and changes nothing.
+- Every segment of the path that is not stored yet is a new name. A segment already stored is not: an older folder with
+  such a name still takes a cleanly named file. A path something is stored at sets no name, so an older file is still
+  written, read, listed, deleted, and renamed to a clean name.
+- A move keeps the file's name but sets it at a new path, so an older file with such a name is renamed before it is moved.
+  What is under a renamed folder keeps its names.
+- Names under `attached/` are stored as they came: nothing there is refused or rewritten.
+- The refusal is one fixed sentence with no name in it (`NEW_NAME_SENTENCE`): `a new file or folder name cannot hold a
+  control character, a line separator or a text-direction character`. `ml.fs` throws it as `EINVAL: <sentence>, <syscall>`.
+  In Python it is `OSError` with errno 22 and the interpreter's own text, `Invalid argument`.
 
 **Which bytes a Download carries.** The bytes the panel's content view would show, which are the store's bytes for a
 shown file and the masked copy for a masked file (each registered value replaced by its fake, SECRET_HANDLES.md, ruling
 113, "the same bytes for every reader of the masked copy"). A registered secret value follows the existing copies
 rule: real bytes are restored only into the file they came from, so a Download, which is a copy outside the session,
 never carries a value the masked copy hides. The bytes go from the worker to the extension page that asked and from
-there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page.
+there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page. This holds under
+`attached/` and `agent/` alike: the person gets the masked copy, never the stored bytes where the two differ. No run log,
+housekeeping record, transcript or export takes a `files.read` answer or its bytes.
 
 **A live run.** Each delete, rename or move is told to every live run of the session through its inbox, the same as
 any notice ("The person deletes or moves a file"), with the shown paths. A move is told as a rename. A run that has
@@ -296,21 +347,42 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   a transcript slot, a line before the last `Its place in the conversation will say it was deleted.`; for a folder,
   `This removes the folder and the <n> files in it. It can't be undone.` (`the 1 file`; empty, `This removes the
   folder. It can't be undone.`); with hidden files, a second line
-  `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`.
-- Move dialog: title `Move <name>`; field label `Folder`; buttons `Move` and `Cancel`.
-- Refusals, shown under the row or in the dialog:
-  - `A file named <name> is already in <folder>.`
+  `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`. For
+  one hidden file, that line is `It is hidden from the model.`
+- Delete dialog for several rows: title `Delete <n> items?`; body `This removes them from the session. It can't be
+  undone.`, or, when a selected folder holds files, `This removes them and the <n> files in the folders. It can't be
+  undone.` (`the 1 file`; `in the folder` when only one selected row is a folder with files). This `<n>`, and the hidden
+  count, leave out files that are themselves selected.
+- Move dialog: title `Move <name>`, for several rows `Move <n> items`; field label `Folder`; buttons `Move` and `Cancel`.
+- Under the rename field, only while its text holds a control, direction or invisible character, the name with each such
+  character marked, by the marking the approval surfaces use. A text field cannot draw the marks itself. No words of its own.
+- Refusals, shown under the row or in the dialog, and above the rows for a drop. When several rows were acted on, each
+  line starts with its row's name: `<name>: <sentence>`.
+  - `A file or folder named <name> is already in <folder>.`
   - `There is no folder <folder> in this session's files.`
   - `Show this file before you rename it: the rule that hides it would not follow the new name.`
+  - `A new file or folder name cannot hold a control character, a line separator or a text-direction character.`
   - `That name is reserved.` and `That name could be read as another file's.`
-  - `This file was changed while you were renaming it. Try again.` (a commit that lost a race)
-  - `The session's files could not be changed.` (the store failed)
+  - `This file or folder was changed while you were renaming it. Try again.` (a rename whose commit lost a race); for a
+    move or a delete, `The files changed while this ran. Try again.`
+  - `This file or folder is no longer there.` and `A folder cannot be moved into itself.`
+  - `The session's files could not be changed.` (the store failed, or any answer
+    not listed here); for one row among several, `It could not be changed.`
 - Download: no new string; a failure reads `The file could not be read.`
 
 The model-facing inbox lines, for the coordinator's prompt review:
 
-- `The person deleted <path>.` and, for a folder, `The person deleted the folder <path> and everything in it.`
-- `The person renamed <from> to <to>.`
+- `[files: the person deleted '/files/agent/a.csv'.]` and, for a folder,
+  `[files: the person deleted the folder '/files/agent/out' and everything in it.]`
+- `[files: the person renamed '/files/agent/a.csv' to '/files/agent/b.csv'.]` (a move too)
+- Several changes before the run's next step are one line, in the order they happened:
+  `[files: the person made 3 changes: deleted '/files/agent/a.csv'; deleted the folder '/files/agent/out' and everything in it; renamed '/files/agent/b.csv' to '/files/agent/c.csv'.]`.
+  At most 10 are named (`PERSON_CHANGES_NAMED_MAX`) and the number is the true count: with 14
+  changes the line ends `; and 4 more.]`.
+
+A path is written as `/files/…` by the names the run's own listing shows, a hidden file's included, in single quotes by
+`quotedPath` at 120 characters at most; the whole line is at most 2,700 characters
+(`PERSON_CHANGES_LINE_MAX`). It gives no reason and does not say what was hidden.
 
 ## Red-team properties
 

@@ -49,10 +49,10 @@ export function cutString(s: string, n: number = JT_STR_CUT): string {
  * cut. `allOpen` (the raw In view, which exists so Ctrl+F reaches everything) never cuts. One with something hidden from the row (escapes
  * in it, or the cut itself) opens a HOVER CARD with the whole text as it reads, the escapes applied.
  */
-function StrLeaf({ s, cls, sep, allOpen, inert, visible }: { s: string; cls: string; sep: ComponentChildren; allOpen?: boolean; inert?: boolean; visible?: boolean }) {
+function StrLeaf({ s, cls, sep, allOpen, inert }: { s: string; cls: string; sep: ComponentChildren; allOpen?: boolean; inert?: boolean }) {
     const [full, setFull] = useState(false);
     const long = !allOpen && s.length > JT_STR_CUT;
-    const json = (t: string) => (visible ? <VisibleText text={t} form="json" /> : t);
+    const json = (t: string) => <VisibleText text={t} form="json" />;
     // Inert: a cut ends in the page-ask card's own marker, and no hover card opens (below).
     const text = long && !full ? <>{json(cutString(s))}{inert ? moreCharsMark(s.length - cutEnd(s, JT_STR_CUT)) : "…"}</> : json(JSON.stringify(s));
     const val = <>{text}{sep}</>;
@@ -61,7 +61,7 @@ function StrLeaf({ s, cls, sep, allOpen, inert, visible }: { s: string; cls: str
     const more = long ? <button class="jt-more" aria-expanded={full} onClick={(e) => { e.stopPropagation(); setFull(!full); }}>{full ? "show less" : `show all ${s.length.toLocaleString()} chars`}</button> : null;
     return <>
         {!inert && (hasEscapes(s) || (long && !full))
-            ? <HoverCard class={cls} card={<pre class="hc-text">{visible ? <VisibleText text={cardText} /> : cardText}</pre>}>{val}</HoverCard>
+            ? <HoverCard class={cls} card={<pre class="hc-text"><VisibleText text={cardText} /></pre>}>{val}</HoverCard>
             : <span class={cls}>{val}</span>}
         {more}
     </>;
@@ -103,8 +103,8 @@ export function jtPreview(v: object, unsent = false): string {
 export interface JsonSchemaNode { description?: string; properties?: Record<string, JsonSchemaNode>; items?: JsonSchemaNode; }
 // A JSON key. When the schema gives it a description, it becomes a hoverable tooltip (same .tt/.tt-pop as
 // elsewhere) + a dotted underline under the field name alone (not the quotes or colon) so you can tell which keys carry docs — a debugging affordance over raw args.
-export function JtKey({ name: raw, desc, unknown, visible }: { name: string; desc?: string; unknown?: boolean; visible?: boolean }) {
-    const shown = (t: string) => (visible ? <VisibleText text={t} form="json" /> : t);
+export function JtKey({ name: raw, desc, unknown }: { name: string; desc?: string; unknown?: boolean }) {
+    const shown = (t: string) => <VisibleText text={t} form="json" />;
     const label = keyLabel(raw), name = shown(label);
     if (unknown) return <span class="tt jt-key jt-key-unknown" tabIndex={0}><span class="jt-key-text hljs-attr">{name}</span>:<span class="tt-pop left" role="tooltip">Not in this tool's parameter schema — likely a hallucinated argument, so the tool will ignore it or error.</span></span>;
     // The description comes from the tool's own JSON Schema, which may be a server's or a site's (a server-bundle tool,
@@ -139,7 +139,8 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
     { label: "Copy path", run: () => { void copyText(path).catch(() => {}); } },
 ];
 
-/** A JSON TREE — the raw args, a tool's parameter schema. Collapsible by default; `allOpen` makes it
+/** A JSON TREE — the raw args, a tool's parameter schema. Control, direction and invisible characters in its keys, strings,
+ *  previews and hover card are shown (visible-text.tsx); what a menu copies is the exact value. Collapsible by default; `allOpen` makes it
  *  non-collapsible at EVERY depth, which is what the raw In view passes so nothing can be folded away
  *  from a Ctrl+F. Keys carry their schema `description` as a tooltip, and one not in the schema is
  *  flagged as a likely hallucinated argument.
@@ -149,12 +150,12 @@ const copyMenu = (v: unknown, path: string): CtxItem[] => [
  *  @gallery empty nested {"v": {"items": [], "meta": {}, "nested": {"a": [], "b": {}, "c": 1}, "rows": [[], {}, 2]}, "defaultOpen": true}
  *
  *  @gallery-flow strings cut, expand and read tests/gallery-flows/JsonTreeStrings.mjs {"v": {"title": "Release notes", "note": "short and plain", "multi": "line one\nline two\n\tindented with a tab", "long": "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ", "script": "echo step 1\necho step 2\necho step 3\necho step 4\necho step 5\necho step 6\necho step 7\necho step 8\necho step 9\necho step 10\necho step 11\necho step 12\necho step 13\necho step 14\necho step 15\necho step 16\necho step 17\necho step 18\necho step 19\necho step 20\necho step 21\necho step 22\necho step 23\necho step 24\necho step 25\necho step 26\necho step 27\necho step 28\necho step 29\necho step 30"}, "defaultOpen": true} */
-export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert, visible: visibleIn }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
-    /** For a value from OUTSIDE (a page's arguments): nothing a value says becomes a control. No hover card, its
-     *  characters shown as under `visible`, a long string cut with `… (N more chars)` and its
+export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, allOpen, cut, unsent, dim, path, label, trail, times, menuExtra, comma, inert, memberName, closedName }: { k?: string; v: unknown; depth?: number; defaultOpen?: boolean; schema?: JsonSchemaNode; desc?: string; unknown?: boolean; allOpen?: boolean; cut?: string;
+    /** For a value from OUTSIDE (a page's arguments): nothing a value says becomes a control. No hover card, a long string cut with `… (N more chars)` and its
      *  show-all, and a collapsed node says how many entries it hides (a list in its preview, an object after it). The collapse toggles are the only controls. */ inert?: boolean;
+    /** What to call each DIRECT member of this container while it is closed (a list of tools: each one's name); undefined names nothing. */ memberName?: (v: unknown) => string | undefined;
+    /** This node's name while it is closed, from its container's `memberName`: outside text, drawn as one marked line. */ closedName?: string;
     /** Another member follows this one in its container: the row ends in a `,`, as the JSON would. */ comma?: boolean;
-    /** A call's arguments: control, direction and invisible characters in its keys and strings are shown (visible-text.tsx). `inert` implies it. */ visible?: boolean;
     /** Container → index of its first member the model was NOT sent (see JT_SEEN). */ unsent?: WeakMap<object, number>;
     /** This member was not sent to the model: drawn dimmed. */ dim?: boolean;
     /** This node's JSONPath. Given, every row offers a right-click menu: copy its value, copy its path. */ path?: string;
@@ -164,7 +165,6 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
      *  every member. The value itself is untouched: hover shows it exact, and copying copies the number. */ times?: boolean;
     /** More right-click items for a row, after the copies (the Run state panel's "Watch this"). Only with `path`. */
     menuExtra?: (path: string, v: unknown) => CtxItem[] }) {
-    const visible = visibleIn || inert;
     const branch = !!v && typeof v === "object";
     const menu = path != null && v !== JT_CUT && v !== JT_SEEN ? (e: MouseEvent) => { e.stopPropagation(); openCtxMenu(e, [...copyMenu(v, path), ...(menuExtra?.(path, v) ?? [])], { mark: e.currentTarget as Element }); } : undefined;
     const [open, setOpen] = useState(allOpen || (defaultOpen ?? depth < 1));   // allOpen → expanded at EVERY depth (the raw In view)
@@ -186,11 +186,11 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
         return <div class={`jt-row${dimCls}`} style={pad} onContextMenu={menu}>
             {/* A labelled root with no chevron keeps the chevron's width, so its name lines up with a branch's. */}
             {label != null ? <span class="tri jt-tri-space" aria-hidden="true"><IconChevron /></span> : null}
-            {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} visible={visible} /> : null)}
+            {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
             {times && isTimeField(k, v)
                 ? <span class="jt-val jt-number jt-time" {...cursorTipPlain(`${new Date(v).toISOString()} (${v})`)}>{timeLabel(v)}{sep}</span>
                 : typeof v === "string"
-                    ? <StrLeaf s={v} cls={`jt-val jt-${t} ${HLJS_OF[t] ?? ""}`} sep={sep} allOpen={allOpen} inert={inert} visible={visible} />
+                    ? <StrLeaf s={v} cls={`jt-val jt-${t} ${HLJS_OF[t] ?? ""}`} sep={sep} allOpen={allOpen} inert={inert} />
                     // highlight.js draws `true`, `false` and `null` as a literal WRAPPING a keyword, and a theme colours the inner one
                     // (purple, where the literal's own colour is blue): the same two spans here, or the tree and the text disagree.
                     : empty ? <span class="jt-val jt-brace jt-empty">{Array.isArray(v) ? "[]" : "{}"}{sep}</span>
@@ -217,8 +217,9 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
     return <div class={`jt-node${dimCls}`}>
         <div class={`jt-row jt-branch${collapsible ? " jt-clickable" : ""}`} style={pad} role={collapsible ? "button" : undefined} onClick={collapsible ? () => setOpen(o => !o) : undefined} onContextMenu={menu}>
             {collapsible ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
-            {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} visible={visible} /> : null)}
-            {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview">{visible ? <VisibleText text={jtPreview(v as object, from != null)} form="json" line /> : jtPreview(v as object, from != null)}</span>}
+            {label ?? (k != null ? <JtKey name={k} desc={desc} unknown={unknown} /> : null)}
+            {!open && closedName ? <span class="jt-name"><VisibleText text={closedName} line /></span> : null}
+            {open ? <span class="jt-brace">{arr ? "[" : "{"}</span> : <span class="jt-preview"><VisibleText text={jtPreview(v as object, from != null)} form="json" line /></span>}
             {open ? null : sep}
             {/* A list's preview already says its size. */}
             {!open && inert && !arr ? <span class="jt-hidden">{entriesHidden(entries.length)}</span> : null}
@@ -228,7 +229,7 @@ export function JsonNode({ k, v, depth = 0, defaultOpen, schema, desc, unknown, 
             {/* allOpen (the raw In view) draws every member: it exists so Ctrl+F can reach all of them. */}
             {(allOpen ? entries : entries.slice(0, shown)).map(([ek, ev], i) => {
                 const mark = ev === JT_CUT || ev === JT_SEEN;
-                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} visible={visible}
+                return <JsonNode key={ek} k={arr || mark ? undefined : ek} v={ev} depth={depth + 1} schema={childOf(ek)} desc={arr ? undefined : childOf(ek)?.description} unknown={!!props && !mark && !(ek in props)} allOpen={allOpen} cut={cut} inert={inert} closedName={mark ? undefined : memberName?.(ev)}
                     // Only at the boundary: opacity compounds, so a dimmed container's own members are not dimmed again.
                     unsent={unsent} dim={from != null && i >= from} path={path != null && !mark ? childPath(path, ek, arr) : undefined} times={times} menuExtra={menuExtra} comma={!mark && i < lastReal} />;
             })}

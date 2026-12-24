@@ -1,5 +1,6 @@
 // files-menu.tsx — what a row of the files panel offers: hide it from the model, or show it again, each a `policy.files`
-// command (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands", item 2).
+// command (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands", item 2), and beside
+// those the Rename, Move and Delete the panel passes in (files-actions.tsx).
 //
 // A hiding rule matches STORED paths, so the menu is offered only on a page the runtime listed with `detail` (this
 // browser's own pages), whose entries carry the stored name. A hub client sees shown names only and gets no menu: a
@@ -9,10 +10,11 @@ import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
-import { IconEye, IconEyeOff, IconMore } from "../sidebar/icons";
+import { IconEye, IconEyeOff, IconMore, IconPencil, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
 import { MenuItem } from "./menu";
+import { IconFolderMove } from "./files-rows";
 import type { ChatStore } from "./chat-store";
 
 /** What the menu would send for one row: hide its stored path, show it, or remove the session rule that hides exactly it. */
@@ -84,8 +86,15 @@ function useMenuClose(open: boolean, close: () => void, inside: { current: Eleme
     }, [open]);
 }
 
-/** Where a row menu opens for a pointer at (x, y): there, kept inside the window's right edge. */
-const menuAt = (x: number, y: number) => ({ top: y, left: Math.max(8, Math.min(x, window.innerWidth - 198)) });
+/** Keep a menu opened at `at` inside the window's right and bottom edges, by its own measured size (its width is the font's). */
+function useKeptInside(menu: { current: HTMLDivElement | null }, at: { top: number; left: number } | null): void {
+    useLayoutEffect(() => {
+        const el = menu.current;
+        if (!el || !at) return;
+        el.style.top = `${Math.max(8, Math.min(at.top, window.innerHeight - el.offsetHeight - 8))}px`;
+        el.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - el.offsetWidth - 8))}px`;
+    });
+}
 
 /** A row's `⋮` listens for this to open its menu at a pointer: a right click on its row. */
 export const MENU_EVENT = "onfp-menu";
@@ -93,43 +102,71 @@ export const MENU_EVENT = "onfp-menu";
 export const HIDE_EVENT = "onfp-hide";
 
 /**
- * The menu of a selection of several rows: hiding them all, or, when one of them does not offer a hide, the line that
- * says nothing applies to all. It never acts on only the row under the pointer.
+ * The menu of a selection of several rows: what every one of them offers (hide, move, delete), or, when there is nothing
+ * of that, the line that says nothing applies to all. It never acts on only the row under the pointer.
  *
  * @group chat
  * @gallery none opened by a right click on a selection; drawn in the panel's flow
  */
-export function SelectionMenu({ at, count, onHide, onClose }: { at: { x: number; y: number }; count: number; onHide?: () => void; onClose: () => void }) {
+export function SelectionMenu({ at, count, onHide, onMove, onDelete, onClose }: { at: { x: number; y: number }; count: number; onHide?: () => void; onMove?: () => void; onDelete?: () => void; onClose: () => void }) {
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(true, onClose, [menu]);
-    const pos = menuAt(at.x, at.y);
-    // Its line is longer than a row menu's, so the window's right edge is kept by its own drawn width.
-    useLayoutEffect(() => { const el = menu.current; if (el) el.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8))}px`; });
+    const pos = { top: at.y, left: at.x };
+    useKeptInside(menu, pos);
+    const pick = (run: () => void) => () => { onClose(); run(); };
     return (
         <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${pos.top}px;left:${pos.left}px`}>
-            {onHide ? <MenuItem icon={<IconEyeOff />} label={`Hide ${count} items from the model`} onPick={() => { onClose(); onHide(); }} />
-                : <MenuItem icon={null} label={`No option applies to all ${count} selected`} off onPick={onClose} />}
+            {onHide ? <MenuItem icon={<IconEyeOff />} label={`Hide ${count} items from the model`} onPick={pick(onHide)} /> : null}
+            {onMove ? <MenuItem icon={<IconFolderMove />} label="Move to…" onPick={pick(onMove)} /> : null}
+            {onDelete ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={pick(onDelete)} /> : null}
+            {onHide || onMove || onDelete ? null : <MenuItem icon={null} label={`No option applies to all ${count} selected`} off onPick={onClose} />}
         </div>
     );
 }
 
 /**
- * A row's `⋮` and its one item. Drawn only where `fileAction` names one.
+ * The items of one row's menu: Hide or Show where the row has one, then Rename, Move to and Delete where each is offered.
+ *
+ * @group chat
+ * @gallery every item {"action": "hide", "rename": true, "move": true, "remove": true}
+ * @gallery a hidden row {"action": "show", "remove": true}
+ * @gallery a name no rule can hold {"rename": true, "move": true, "remove": true}
+ */
+export function RowMenuItems({ action, onFile, onRename, onMove, onDelete, rename = !!onRename, move = !!onMove, remove = !!onDelete }: {
+    /** the hide or show the row offers, if any */
+    action?: FileAction["kind"];
+    onFile?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void;
+    /** draw the item with nothing behind it (the gallery's) */
+    rename?: boolean; move?: boolean; remove?: boolean;
+}) {
+    const hide = action === "hide";
+    return <>
+        {action ? <MenuItem icon={hide ? <IconEyeOff /> : <IconEye />} label={hide ? "Hide from the model" : "Show to the model…"} onPick={() => onFile?.()} /> : null}
+        {rename ? <MenuItem icon={<IconPencil />} label="Rename…" onPick={() => onRename?.()} /> : null}
+        {move ? <MenuItem icon={<IconFolderMove />} label="Move to…" onPick={() => onMove?.()} /> : null}
+        {remove ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={() => onDelete?.()} /> : null}
+    </>;
+}
+
+/**
+ * A row's `⋮` and its menu. Drawn only where there is something to offer. `data-action` names the hide or show, which the
+ * menu of a selection reads.
  *
  * @group chat
  * @gallery none opens a menu on a click; drawn in the panel's flow
  */
-export function FileRowMenu({ store, sessionKey, entry, label, action }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction }) {
+export function FileRowMenu({ store, sessionKey, entry, label, action, onRename, onMove, onDelete }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction | null; onRename?: () => void; onMove?: () => void; onDelete?: () => void }) {
     const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useMenuClose(!!open, () => setOpen(null), [menu, btn], () => btn.current?.focus());
-    const hide = action.kind === "hide";
+    useKeptInside(menu, open);
+    const pick = (run?: () => void) => (run ? () => { setOpen(null); run(); } : undefined);
     return (
         <>
-            <button ref={btn} data-action={action.kind} {...{
-                [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen(menuAt(e.detail.x, e.detail.y)),
-                [HIDE_EVENT]: () => { if (action.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
+            <button ref={btn} data-action={action?.kind} {...{
+                [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen({ top: e.detail.y, left: e.detail.x }),
+                [HIDE_EVENT]: () => { if (action?.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
             }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={`Options for ${truncate(label, 60)}`} aria-haspopup="menu" aria-expanded={!!open}
                 onClick={(e) => {
                     e.stopPropagation();
@@ -141,8 +178,8 @@ export function FileRowMenu({ store, sessionKey, entry, label, action }: { store
             </button>
             {open ? (
                 <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${open.top}px;left:${open.left}px`}>
-                    <MenuItem icon={hide ? <IconEyeOff /> : <IconEye />} label={hide ? "Hide from the model" : "Show to the model…"}
-                        onPick={() => { setOpen(null); void runFileAction(store, sessionKey, entry, label, action); }} />
+                    <RowMenuItems action={action?.kind} onFile={pick(action ? () => void runFileAction(store, sessionKey, entry, label, action) : undefined)}
+                        onRename={pick(onRename)} onMove={pick(onMove)} onDelete={pick(onDelete)} />
                 </div>
             ) : null}
         </>

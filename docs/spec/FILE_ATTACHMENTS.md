@@ -599,7 +599,7 @@ The files a session holds, in one place, in the CALM view.
 - The progress figure is a pure function of chunks accepted and chunks expected: a unit test runs it through a chunk
   accepted, a chunk sent again, and an upload refused partway, and gives the finished and the one-command cases their
   own assertions.
-- One e2e test through a real `wmlhub` (the CI `hub` job's binary; `chat-pairing.spec.mjs` and
+- One e2e test through a real `wmlhub` (the CI `hub-host` job's binary; `chat-pairing.spec.mjs` and
   `remote-stream.spec.mjs` already pair the chat page with a runtime through one): the chat page attaches a PDF larger
   than one chunk and sends it. On a local hub the upload ends in a blink, so the test does not wait to SEE the bar: the
   bar records every value it was given, and the test asserts that series rose through each chunk to the whole, that
@@ -1823,6 +1823,8 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 - The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
   memory while it is open and drops it on close.
 - The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
+- An `.xlsx` file drawn as a table of its cell values is proposed in [XLSX_PREVIEW.md](XLSX_PREVIEW.md); until it is
+  built, a workbook is a binary file here.
 
 **The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
 chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw

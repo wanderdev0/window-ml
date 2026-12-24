@@ -3,6 +3,8 @@
 :root {
     color-scheme: dark;   /* themes native UI (scrollbars) to match the panel */
     --fs: 12px;   /* base content font-size; the settings panel overrides it inline for scaling */
+    /* THE code font stack, whole. Chromium does not resolve `ui-monospace`, so a shorter one ends at its own default. */
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
     --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
     --user-bg: #141519;   /* your messages: SUNKEN below --bg so they stand out (Claude-Code inset look) */
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
@@ -38,6 +40,9 @@
     --j-key: #986801; --j-str: #50a14f; --j-lit: #0184bb; --j-base: #383a42;   /* atom-one-light, matches the code block */
 }
 * { box-sizing: border-box; }
+/* The panel's code face for every code element. The browser's own sheet gives code/pre/kbd/samp `monospace`, which
+   is another face and beats what they would inherit. `:where` has no specificity, so any rule naming a font wins. */
+:where(code, pre, kbd, samp) { font-family: var(--mono); }
 html, body { height: 100%; margin: 0; }
 /* Hard backstop: the sidebar page itself can never scroll horizontally, whatever
    a tool result throws at it (a wide child scrolls inside its own box instead). */
@@ -535,7 +540,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-chip-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 /* A note is prose ABOUT the block, not a fact in it — no border, and set apart. */
 .rc-tip-note { color: var(--fg-faint); font-size: 0.92em; }
-.rc-tip-event code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em;
+.rc-tip-event code { font-family: var(--mono); font-size: 0.95em;
                      padding: 0 3px; background: var(--panel-2); border-radius: 3px; }
 /* Phases are separated by their rule; the name/duration pair is the line itself. */
 .rc-tip-event .rc-tip-name { font-weight: 600; }
@@ -846,7 +851,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     background-color: var(--panel); color: var(--fg); font: inherit;
 }
 .set-field textarea, .pol-source-input {
-    width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--code-fs, .92em); line-height: 1.5; resize: vertical;
+    width: 100%; font-family: var(--mono); font-size: var(--code-fs, .92em); line-height: 1.5; resize: vertical;
 }
 .set-field textarea { padding: var(--field-pad-area, 8px 12px); }
 .set-field input:focus, .set-field textarea:focus, .perm-input:focus, .perm-search:focus, .pol-source-input:focus,
@@ -889,7 +894,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
    the two read as one box with a seam. */
 .set-note { margin: 6px 0 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; color: var(--fg-dim); font-size: 0.92em; line-height: 1.4; }
 .set-note b { color: var(--fg); }
-.set-note code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.set-note code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em var(--mono); }
 .set-hint { color: var(--fg-faint); font-size: 0.83em; line-height: 1.35; margin: 4px; }
 .set-err { color: var(--err); font-size: 0.83em; }
 /* Soft (non-blocking) advisory under a field — amber, e.g. "model isn't in the server list" / "no models loaded". */
@@ -915,7 +920,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Python-sandbox environment probe row: a button + the version readout beside it. */
 .py-env { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .py-env .test-btn { align-self: auto; margin: 8px 4px; }
-.py-env-ok { color: var(--fg-dim); font: 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.py-env-ok { color: var(--fg-dim); font: 0.85em var(--mono); }
 .py-env-err { color: var(--err); font-size: 0.85em; }
 .test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; }
 .test-row { display: flex; align-items: center; gap: 7px; font-size: 0.92em; min-width: 0; position: relative; }
@@ -1009,7 +1014,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .el-pill { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; margin-bottom: 6px; padding: 1px 6px 1px 8px;
   line-height: 1.5; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 0.85em; cursor: default; }
 /* The pill's hover tip: the role and selector, then the first lines of what was captured. */
-.el-tip code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.92em; }
+.el-tip code { font-family: var(--mono); font-size: 0.92em; }
 .el-tip-text { margin-top: 4px; color: var(--fg-dim); }
 .el-pill-ic { flex: 0 0 auto; font-size: 0.9em; }
 .el-pill-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
@@ -1036,11 +1041,12 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    to send it as is. The name only, never the value. Quiet until chosen, then the accent says it will go as it is. */
 .tchips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 /* One registered value found in the draft: its name and its "send as is" control, outlined until chosen. */
-.tchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 4px 1px 8px; line-height: 1.5;
+.tchip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 1px 4px 1px 8px; line-height: 1.5;
   border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 0.85em; color: var(--fg-dim); }
 .tchip.on { border-color: var(--accent); }
-/* The value's registry name on its chip, cut with an ellipsis when long; never the value. */
-.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; }
+/* The value's registry name on its chip, cut with an ellipsis when long; never the value. The code face reaches deeper
+   below the baseline than the control beside it: the negative bottom margin keeps the baseline-aligned chip its height. */
+.tchip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 0.95em; margin-bottom: -0.12em; }
 /* The control on a chip, and on a file's chip with a count: text, so it needs no name of its own, and the panel's tip says what it does. */
 .tchip-as { flex: 0 0 auto; padding: 0 6px; border: none; border-radius: 999px; background: transparent; color: var(--fg-faint);
   font: inherit; font-size: 0.95em; cursor: pointer; white-space: nowrap; }
@@ -1145,7 +1151,7 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .ced-cm .cm-editor.cm-focused { outline: none; }
 .ced-ta { display: block; width: 100%; height: 100%; box-sizing: border-box; resize: none;
     background: none; color: var(--fg); border: 0; padding: 8px 9px;
-    font: 0.88em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 4; white-space: pre; overflow: auto; }
+    font: 0.88em/1.5 var(--mono); tab-size: 4; white-space: pre; overflow: auto; }
 .ced-ta:focus { outline: none; }
 .bench-bar { display: flex; align-items: center; gap: 8px; }
 .bench-kbd { font-size: 0.78em; font-variant-numeric: tabular-nums; }
@@ -1229,7 +1235,9 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
    table that failed to load — where the same empty space below an unbordered grid reads as what it is. The
    cap becomes the pane instead of the log's fixed 320px, so a long frame still uses everything you gave it
    and scrolls inside. */
-.bench-outbody > .r-df > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bench-outbody > .r-df > .r-df-body > .r-df-scroll { flex: 0 1 auto; min-height: 0; max-height: none; }
+.bench-outbody > .r-df > .r-df-body > .r-df-pages { flex: 0 0 auto; }
 .bench-outpane .r-ranfor { flex: 0 0 auto; margin-top: 4px; }
 .sp { flex: 1; }
 .tag { font-size: 0.75em; font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 999px; text-transform: uppercase; }
@@ -1314,7 +1322,8 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 .steer-seen.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .steer-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.1s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .steer-dot { animation: none; } }
-.astep .tool-name { font-weight: 700; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; flex: 0 0 auto; }
+/* The tool's name at the head of a step row, in code type. */
+.astep .tool-name { font-weight: 700; color: var(--fg); font-family: var(--mono); flex: 0 0 auto; }
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
@@ -1514,7 +1523,7 @@ html[data-calm] .appr-deny-wrap { border-radius: 999px; color: var(--fg-dim); }
    thicker grey rather than a thin amber one, which reads as an alarm over a reading view's whole column. */
 html[data-calm] .appr-note { border-bottom: 2px solid color-mix(in srgb, var(--fg) 14%, transparent); }
 html[data-calm] .appr-note svg { color: inherit; }
-.appr-note b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.appr-note b { font-family: var(--mono); }
 /* The "Edit policy" button on a broken-policy approval line: opens that policy's editor in Settings. */
 .appr-askwhy-edit { flex: none; margin-left: auto; align-self: center; }
 
@@ -1527,14 +1536,14 @@ html[data-calm] .appr-note svg { color: inherit; }
 .sheet-chip svg { color: var(--ok); flex: none; }
 .sheet-chip-name { font-weight: 500; }
 .astep-approve .appr-ask { color: var(--fg); font-size: 0.9em; }
-.astep-approve .appr-ask b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.astep-approve .appr-ask b { font-family: var(--mono); }
 /* A NESTED ASK's facts (ask-card.tsx): what the call will run, where and under what sandbox, as the worker resolved it.
    One row per fact, the label in a narrow column; a fact worth a second look carries the warning icon. */
 .astep-approve .ask-facts, .astep-ask-done .ask-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 0.82em; }
 .astep-approve .ask-facts > div, .astep-ask-done .ask-facts > div { display: contents; }
 .astep-approve .ask-facts dt, .astep-ask-done .ask-facts dt { color: var(--fg-dim); display: flex; align-items: center; gap: 4px; }
 .astep-approve .ask-facts dt svg, .astep-ask-done .ask-facts dt svg { width: 12px; height: 12px; color: var(--notice); }
-.astep-approve .ask-facts dd, .astep-ask-done .ask-facts dd { margin: 0; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.astep-approve .ask-facts dd, .astep-ask-done .ask-facts dd { margin: 0; color: var(--fg); font-family: var(--mono); overflow-wrap: anywhere; }
 .astep-approve .ask-facts .warn dd, .astep-ask-done .ask-facts .warn dd { color: var(--notice); }
 /* A step's answered ml.sh calls (sh-calls.tsx): a footer that says how many and how they went, opening to a row per call,
    each opening to the command and every fact. Both levels are the panel's one Disclosure. */
@@ -1546,7 +1555,7 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-head { font-weight: 600; color: var(--fg-dim); }
 .stedits-list { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 2px; }
 .stedits-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.stedits-path { font-family: var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.stedits-path { font-family: var(--mono); overflow-wrap: anywhere; }
 .stedits-link { text-decoration: underline; cursor: pointer; color: var(--accent); }
 .stedits-note { color: var(--fg-faint); }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
@@ -1587,9 +1596,9 @@ html[data-calm] .appr-note svg { color: inherit; }
 .shc-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .shc-row .dot { flex: none; }
 /* The program a call ran, in bold mono, on its row. */
-.shc-prog { flex: none; font: 600 1em ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); }
+.shc-prog { flex: none; font: 600 1em var(--mono); color: var(--fg); }
 /* The start of what a call ran (its arguments, or a script's first line), one ellipsized line on its row. */
-.shc-prev { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); font: 0.95em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.shc-prev { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); font: 0.95em var(--mono); }
 /* How a call went, in words ("allowed after 3 s", "ran without asking"), on its row; a denial is red. */
 .shc-said { flex: none; color: var(--fg-dim); }
 .shc-row.denied .shc-said { color: var(--err); }
@@ -1607,7 +1616,7 @@ html[data-calm] .appr-note svg { color: inherit; }
 .shc-facts > div { display: contents; }
 .shc-facts dt { color: var(--fg-dim); display: flex; align-items: center; gap: 4px; }
 .shc-facts dt svg { width: 12px; height: 12px; color: var(--notice); }
-.shc-facts dd { margin: 0; color: var(--fg); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.shc-facts dd { margin: 0; color: var(--fg); font-family: var(--mono); overflow-wrap: anywhere; }
 .shc-facts .warn dd { color: var(--notice); }
 /* A fact that explains itself on hover: the dotted underline says so, and the tip is the panel's own. */
 .ask-facts dd.has-tip { cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
@@ -1618,14 +1627,14 @@ html[data-calm] .appr-note svg { color: inherit; }
 .ask-cmd .shc-via code { font: inherit; color: var(--fg-dim); }
 /* A page-tool ask's card (page-ask-card.tsx): our sentences as prose, the page's words in code, the arguments in a block. */
 .page-ask { display: flex; flex-direction: column; gap: 4px; font-size: 0.82em; margin: 4px 0; }
-.page-ask code.page-ask-page { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); overflow-wrap: anywhere; }
+.page-ask code.page-ask-page { font-family: var(--mono); color: var(--fg); overflow-wrap: anywhere; }
 .page-ask-label { color: var(--fg-dim); }
-.page-ask-json { margin: 2px 0; max-height: 14em; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.page-ask-json { margin: 2px 0; max-height: 14em; overflow: auto; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .page-ask summary { cursor: pointer; color: var(--fg-dim); }
 /* The "raw argv" / "command" toggle at the foot of an opened call: the argv exactly as the host got it. */
 .astep-ask-done { font-size: 0.8em; color: var(--fg-dim); margin: 2px 0 4px; overflow-wrap: anywhere; }
 .astep-ask-done .ask-facts { font-size: 1em; margin: 2px 0 0 12px; }
-.astep-ask-done code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); }
+.astep-ask-done code { font-family: var(--mono); color: var(--fg); }
 .astep-ask-done.no { color: var(--err); }
 .appr-btn { font-size: 0.82em; font-weight: 700; padding: 3px 12px; border-radius: 6px; border: 1px solid; cursor: pointer; background: none; }
 .appr-btn.yes { color: var(--accent-fg); background: var(--ok); border-color: var(--ok); }
@@ -1690,10 +1699,12 @@ html[data-calm] .appr-btn.yes.remember:hover { background: var(--panel-2); }
 /* agent options: system-prompt reveal */
 .sys-block { margin-top: 4px; }
 .sys-block .raw-btn { margin-bottom: 4px; }
+/* The opened "Offered tools" tree (agent-detail.tsx), set in from the line that opens it. */
+.offered-tree { padding: 0 8px 0 13px; }
 
 /* Jupyter-style In:/Out: blocks (each collapsible). */
 details.io { margin: 2px 0; }
-details.io > summary { cursor: pointer; color: var(--fg-faint); font: 0.8em ui-monospace, SFMono-Regular, Menlo, monospace; list-style: none; padding: 1px 0; }
+details.io > summary { cursor: pointer; color: var(--fg-faint); font: 0.8em var(--mono); list-style: none; padding: 1px 0; }
 details.io > summary::-webkit-details-marker { display: none; }
 details.io > summary::before { content: "▸ "; }
 details.io[open] > summary::before { content: "▾ "; }
@@ -1712,7 +1723,7 @@ details.io[open] > summary .io-preview { display: none; }
 .r-look { display: flex; flex-direction: column; gap: 6px; }
 .r-look-out { color: var(--fg-dim); font-size: 0.92em; line-height: 1.5; }
 /* The exact prompt sent to the VLM — a muted, wrapped monospace block (secondary detail). */
-.r-look-prompt { color: var(--fg-faint); font: 0.82em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+.r-look-prompt { color: var(--fg-faint); font: 0.82em/1.5 var(--mono);
     white-space: pre-wrap; word-break: break-word; background: var(--panel); border: 1px solid var(--border);
     border-radius: 5px; padding: 6px 8px; margin-top: 2px; }
 .r-look-out > :first-child { margin-top: 0; } .r-look-out > :last-child { margin-bottom: 0; }
@@ -1753,6 +1764,10 @@ details.io[open] > summary .io-preview { display: none; }
 .r-py-sec:last-child { margin-bottom: 0; }
 .r-py-sec > summary { cursor: pointer; list-style: none; user-select: none; display: flex; align-items: center; gap: 5px; }
 .r-py-sec > summary::-webkit-details-marker { display: none; }
+/* A table's line is one flowing text beside the caret: as separate flex items each part would wrap on its own. */
+.r-py-lbltext { min-width: 0; overflow-wrap: anywhere; }
+/* A table's rows × columns, kept on one line. */
+.r-py-shape { white-space: nowrap; }
 /* A visible disclosure triangle — sized off the ROOT font (not the tiny 0.8em label), so it doesn't
    shrink into uselessness. Darkens on hover. */
 .r-py-sec > summary::before { content: "▶"; color: var(--fg-dim); font-size: 0.62rem; line-height: 1; transition: transform .12s; flex: none; }
@@ -1769,6 +1784,13 @@ details.io[open] > summary .io-preview { display: none; }
   padding: 1px 8px; font-size: 0.78em; cursor: pointer; }
 .r-df-btn:hover { background: var(--panel-2-hover); color: var(--fg); }
 .r-df-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+/* The page control under a grid longer than one page (PageControl), at its right: which rows are on screen, previous, next. */
+.r-df-pages { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 3px; }
+.r-df-pages .r-df-btn { display: inline-flex; padding: 1px 5px; }
+.r-df-pages .r-df-btn svg { width: 12px; height: 12px; }
+.r-df-pages .r-df-btn:disabled { opacity: 0.4; cursor: default; background: var(--panel-2); color: var(--fg-dim); }
+/* Which rows of a long table are on screen, "201-400 of 50,000", or what a sort covered. */
+.r-df-range { font-size: 0.8em; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 /* The table view's SUMMARY mode (TableSummary): one row per column. `.r-df-basis` says what it was computed over (all
    rows, or only the preview), because a prefix summary must never pass for the table's. */
 .r-df-basis { padding: 4px 8px; font-size: 0.8em; border-bottom: 1px solid var(--border); position: sticky; left: 0; }
@@ -1795,11 +1817,11 @@ details.io[open] > summary .io-preview { display: none; }
 .r-df-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 3; }
 .r-df-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .r-df-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.r-df-table .r-td-num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.r-df-table .r-td-num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
 .r-df-table .r-td-nan { color: var(--fg-faint); font-style: italic; }
 /* The index gutter: sticky on the left too, dimmed, monospace — like Jupyter's row numbers. */
 .r-df-table .r-df-idx { position: sticky; left: 0; background: var(--panel); color: var(--fg-faint);
-  text-align: right; font: 0.9em ui-monospace, monospace; border-right: 1px solid var(--border); z-index: 1; }
+  text-align: right; font: 0.9em var(--mono); border-right: 1px solid var(--border); z-index: 1; }
 .r-df-table thead .r-df-idx { z-index: 2; background: var(--panel-2); }
 .r-elements { display: flex; flex-direction: column; gap: 2px; }
 .r-el { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; border-radius: 4px; padding: 1px 4px; margin: 0 -4px; cursor: default; }
@@ -1821,17 +1843,20 @@ details.io[open] > summary .io-preview { display: none; }
    `cursor` was `default`, which said the row was not a control at all. */
 .ctx-item:hover { background: var(--panel-2); color: var(--fg); }
 .ctx-item:focus-visible { background: var(--panel-2); outline: 2px solid var(--accent); outline-offset: -2px; }
-.r-el-idx { color: var(--fg-faint); font: 0.8em ui-monospace, SFMono-Regular, Menlo, monospace; flex: 0 0 auto; }
+.r-el-idx { color: var(--fg-faint); font: 0.8em var(--mono); flex: 0 0 auto; }
 .r-el-text { color: var(--fg); }
-.r-el-path { color: var(--fg-dim); font: 0.82em ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.r-el-path { color: var(--fg-dim); font: 0.82em var(--mono); word-break: break-all; }
 .r-keyval { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 0.92em; }
-.r-k { color: var(--fg-dim); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* One key and value pair of a keyval render: no box of its own, so both are cells of the `.r-keyval` grid. */
+.r-kv { display: contents; }
+/* A key in a rendered key and value grid (`.r-keyval`). */
+.r-k { color: var(--fg-dim); font-family: var(--mono); }
 .r-v { color: var(--fg); word-break: break-word; }
 /* A navigate/fetch action in the debug In view: verb + its URL, rendered as a readable line (not raw JSON). */
 .r-action { font-size: 0.95em; line-height: 1.55; word-break: break-word; }
 .r-action-verb { font-weight: 700; text-transform: capitalize; }
 .r-action-input { font-weight: 650; color: var(--fg); }
-.r-action-target { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; color: var(--fg); word-break: break-all; cursor: context-menu; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px; }
+.r-action-target { font-family: var(--mono); font-size: 0.9em; color: var(--fg); word-break: break-all; cursor: context-menu; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px; }
 .r-action-target:hover { text-decoration-color: var(--fg); }
 .r-action-note { color: var(--fg-dim); }
 /* fetch `ask` mode: the question on its own line, then a dim "Answered by … · N tokens" meta line. */
@@ -1847,18 +1872,18 @@ details.io[open] > summary .io-preview { display: none; }
    rail (not a border) keeps it aligned with the ASCII form the exports emit, so the two views match. */
 .r-lad { margin-top: 6px; font-size: 0.88em; line-height: 1.55; }
 .r-lad-row { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow-x: auto; }
-.r-lad-rail { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg-faint); user-select: none; }
-.r-lad-glyph { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; width: 1ch; text-align: center; }
+.r-lad-rail { font-family: var(--mono); color: var(--fg-faint); user-select: none; }
+.r-lad-glyph { font-family: var(--mono); width: 1ch; text-align: center; }
 .r-lad-hit { color: var(--ok); }
 .r-lad-not-markdown, .r-lad-error { color: var(--err); }
 .r-lad-skipped { color: var(--fg-faint); }
-.r-lad-label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.r-lad-label { font-family: var(--mono); }
 .r-lad-meta { color: var(--fg-dim); }
 .r-lad-note { color: var(--fg-faint); font-style: italic; }
 .r-lad-unused { opacity: 0.55; }
 .r-lad-by { margin-top: 4px; color: var(--fg-dim); }
 .r-lad-by b { font-weight: 600; color: var(--fg); }
-.r-action-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.r-action-model { font-family: var(--mono); }
 .dim { color: var(--fg-faint); font-style: italic; }
 
 /* The agent's final answer reuses the chat reply bubble (.msg.asst). A step-cap
@@ -1890,7 +1915,7 @@ details.io[open] > summary .io-preview { display: none; }
 .continue-run .continue-steps { font-weight: 400; color: var(--fg-dim); }
 .continue-run svg { width: 13px; height: 13px; margin-left: -2px; fill: currentColor; }
 /* Per-reply model chip: outlined, click-to-copy (see CopyModel). */
-.model-name { background: transparent; border: 1px solid var(--border); color: var(--fg-dim); border-radius: 4px; padding: 0 6px; font: 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+.model-name { background: transparent; border: 1px solid var(--border); color: var(--fg-dim); border-radius: 4px; padding: 0 6px; font: 0.85em var(--mono); cursor: pointer; }
 .model-name:hover { color: var(--fg); border-color: var(--fg-dim); }
 .profile-inline { color: var(--fg-faint); font-size: 0.82em; }
 /* Header model reads as "responds next" — hover for the definition. A <span>
@@ -1899,7 +1924,7 @@ details.io[open] > summary .io-preview { display: none; }
 .head-model { cursor: help; font-weight: 700; font-size: 1.08em; }
 .time { color: var(--fg-faint); font-size: 0.83em; }
 .hash {
-    color: var(--fg-dim); font: 0.83em ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--fg-dim); font: 0.83em var(--mono);
     background: transparent; border: 1px solid var(--border); padding: 0 7px; border-radius: 999px;
 }
 .hash.copyable { cursor: pointer; }
@@ -2112,6 +2137,8 @@ html[data-focus] .r-py-sec.focus-fold:not(.touched):not([open]) > summary::after
 /* Shared tool OUTPUT CELL (python_exec / exec / any future tool): capped height → scrolls, with a drag grip.
    Jupyter's output area — tall output can't bury the transcript, and tail-follow keeps the newest line in view. */
 .r-outcell { position: relative; }
+/* The line over the raw view of a proposed rule: what the model sent is not the rule put to the person. */
+.io-sent { font-size: .85em; color: var(--fg); margin: 0 0 4px; }
 /* ONE SURFACE FOR A RAW PAYLOAD, whichever slot it is in and whatever shape it takes. The Out's raw view is a
    `Code` block, which paints its own box; the In's raw view is a tree of arguments, which painted none — so the
    two halves of the same step, both showing exactly what the model sent or received, sat on different surfaces and
@@ -2352,7 +2379,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .tri.open { transform: rotate(90deg); }
 .raw-btn { background: var(--panel-2); color: var(--fg); border: none; border-radius: 4px; padding: 1px 7px; font-size: 0.83em; cursor: pointer; }
 .raw-btn:hover { background: var(--panel-2-hover); }
-.opts { margin: 0; padding: 7px 9px; white-space: pre-wrap; word-break: break-word; color: var(--fg-dim); font: 0.92em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* A call's options printed as a preformatted, wrapping block. */
+.opts { margin: 0; padding: 7px 9px; white-space: pre-wrap; word-break: break-word; color: var(--fg-dim); font: 0.92em/1.5 var(--mono); }
 
 /* Agent tool definitions — a card per tool, its parameter schema shown as a JSON tree. */
 .tooldefs { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
@@ -2363,7 +2391,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .tooldef-head .tri { margin-left: -2px; }
 .tooldef-head.clickable:hover .tri { color: var(--fg); }
 .tooldef-head + * { margin-top: 6px; }
-.tooldef-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; color: var(--fg); }
+/* A tool definition's name in the list of tools a run was given. */
+.tooldef-name { font-family: var(--mono); font-size: 0.9em; color: var(--fg); }
 .tooldef-warn { display: inline-flex; color: var(--warn); cursor: help; }
 .tooldef-warn svg { width: 12px; height: 12px; }
 .tooldef-badge { font-size: 0.72em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
@@ -2405,7 +2434,7 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .jt-more:hover { text-decoration: underline; }
 /* The "show all" of a cut string stays on ONE line at the end of its row, however the string beside it wraps. */
 .jt-row > .jt-more { flex: none; white-space: nowrap; align-self: flex-start; }
-.jt-row { display: flex; align-items: baseline; gap: 4px; font: 0.86em/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.jt-row { display: flex; align-items: baseline; gap: 4px; font: 0.86em/1.55 var(--mono); }
 .jt-row.jt-clickable { cursor: pointer; }
 .jt-row.jt-clickable:hover { background: var(--panel-2); border-radius: 3px; }
 /* The element a right-click menu is about, while that menu is open (openCtxMenu's `mark`): a step darker than a hover,
@@ -2488,7 +2517,7 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
    so a stripped secret is seen at a glance; a button where this surface can open Secrets. */
 .utext-mark { padding: 0 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--fg);
-  font-family: var(--mono, ui-monospace, monospace); font-size: 0.85em; line-height: inherit; cursor: default; }
+  font-family: var(--mono); font-size: 0.85em; line-height: inherit; cursor: default; }
 .utext-mark-open { cursor: pointer; margin: 0; vertical-align: baseline; }
 .utext-mark-open:hover, .utext-mark-open:focus-visible { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }
 /* The line under a step's Out naming the secrets the scrub took out of what its script read (`StrippedInside`). */
@@ -2662,11 +2691,11 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
-/* A `window-ml:` link (links.ts) and a `msg:-N` one (msg-links.ts) are buttons that read as the same inline link. */
-.md button.md-addr, button.md-addr, .md button.md-msg { display: inline; padding: 0; border: none; background: none; font: inherit; color: var(--fg);
-    text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-.md button.md-addr:hover, button.md-addr:hover, .md button.md-msg:hover { text-decoration-style: solid; }
-.md code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* A `window-ml:` link (links.ts), a `msg:-N` one (msg-links.ts) and a `/files/` one (file-links.ts) are spans with the button role that read as the same
+   inline link. Not buttons: a browser lays a button out as one box, and a label too long for the line would not wrap with its sentence. */
+span.md-link, span.md-link.tt { display: inline; color: var(--fg); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+span.md-link:hover { text-decoration-style: solid; }
+.md code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em var(--mono); }
 
 /* `--code-bg`/`--code-fg` are the CODE THEME's surface colours (prefs.ts applyCodeTheme), set for any theme but
    the default. A dark theme in a light panel then puts its light tokens on its own dark background rather than on
@@ -2674,7 +2703,7 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .code, .md pre.code {
     margin: 0; white-space: pre-wrap; word-break: break-word;
     background: var(--code-bg, var(--bg)); border: 1px solid var(--border); border-radius: 5px;
-    color: var(--code-fg, var(--fg)); font: 0.92em/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--code-fg, var(--fg)); font: 0.92em/1.45 var(--mono);
     /* A wide line (e.g. a giant one-line selector in scroll mode) scrolls inside
        its own box — never widening the panel. */
     max-width: 100%; overflow-x: auto;
@@ -2970,7 +2999,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 .backend-offline .bo-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .backend-offline .bo-title { color: var(--warn); font-size: 0.9em; }
 .backend-offline .bo-detail { color: var(--fg-dim); font-size: 0.8em; line-height: 1.4; }
-.backend-offline .bo-detail code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.backend-offline .bo-detail code { font-family: var(--mono); word-break: break-all; }
 /* The card's own facts, behind the track name. Rows rather than a paragraph: each line is ONE fact, and the
    two totals in particular have to be told apart at a glance — they differ by a few hundred MiB and a reader
    who cannot separate them learns nothing from seeing both. */
@@ -2980,7 +3009,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 .rc-df { display: flex; flex-direction: column; gap: 5px; min-width: 280px; }
 .rc-df-head { font-size: 1.02em; }
 .rc-df-sub { color: var(--fg-faint); font-size: 0.9em; margin-top: -3px; }
-.rc-df-sub code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95em; }
+.rc-df-sub code { font-family: var(--mono); font-size: 0.95em; }
 .rc-df-grid { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 10px; row-gap: 3px;
   align-items: baseline; }
 .rc-df-k { color: var(--fg-faint); white-space: nowrap; }
@@ -2990,7 +3019,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 .rc-df-miss { color: var(--warn); }
 .rc-df-n { color: var(--fg-faint); font-size: 0.88em; line-height: 1.35; }
 .rc-df-note { color: var(--fg-faint); font-size: 0.88em; line-height: 1.4; }
-.rc-df-note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rc-df-note code { font-family: var(--mono); }
 
 /* A GPU THE SERVER CAN SEE AND CANNOT USE — machine-level, inside the resource panel, because the question
    it answers ("why does this box have fewer GPUs than I expect?") is asked while looking at the chart and
@@ -3008,7 +3037,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 .rc-gpufault-dim { color: var(--fg-faint); }
 /* One block per faulted card, because a two-card fault is two different addresses and two different fixes. */
 .rc-gpufault-one { display: flex; flex-direction: column; gap: 1px; }
-.rc-gpufault-id code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95em; }
+.rc-gpufault-id code { font-family: var(--mono); font-size: 0.95em; }
 /* The DRIVER's own wording, shown verbatim so it can be searched in vendor docs exactly as it appears. */
 .rc-gpufault-detail { color: var(--fg-dim); }
 /* What a person should actually DO — the only line here that is an instruction, so it carries the weight. */
@@ -3334,14 +3363,15 @@ html[data-focus] .action-verb { font-weight: 500; }
     background: color-mix(in srgb, var(--err, #ff6b6b) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--err, #ff6b6b) 45%, transparent); border-radius: 8px; }
 .action-xorigin svg { flex: 0 0 auto; width: 15px; height: 15px; margin-top: 1px; color: var(--err, #ff6b6b); }
-.action-xorigin .xorigin-host { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.action-xorigin .xorigin-host { font-family: var(--mono); word-break: break-all; }
 /* Debug In view of a tool intent (overlay/devtools RenderPanel). */
 .r-action { line-height: 1.5; }
 .r-action-verb { color: var(--fg); font-weight: 600; }
 
-/* Keyboard hint badges on the approve/deny buttons (games-HUD style). */
+/* The approve and deny buttons: the label and its keyboard hint in one row. */
 .appr-btn { display: inline-flex; align-items: center; gap: 7px; }
-.kb { font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 5px; border-radius: 4px;
+/* Keyboard hint badge on the approve and deny buttons (games-HUD style). */
+.kb { font: 600 10px/1 var(--mono); padding: 2px 5px; border-radius: 4px;
     background: rgba(0, 0, 0, .18); border: 1px solid rgba(0, 0, 0, .18); opacity: .85; }
 
 /* Permissions tab: the self-approval domain whitelist + the Sheets grant. */
@@ -3356,7 +3386,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .perm-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2);
     border: 1px solid var(--border); border-radius: 14px; padding: 3px 4px 3px 10px; }
-.perm-host { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* The host name on a granted site permission chip. */
+.perm-host { font: 0.9em var(--mono); }
 .perm-x { background: transparent; border: none; color: var(--fg-faint); cursor: pointer; width: 18px; height: 18px;
     border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; }
 .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }
@@ -3376,6 +3407,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 /* A policy row's first line: effect chip, label, tags, Edit, remove. */
 .pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
+.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
 /* The policy's label, the sentence the person reads. */
 .pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
@@ -3391,7 +3425,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* Why a policy cannot run, under its head line. */
 .pol-broken { margin-top: 4px; }
 /* A policy's source, shown as code. */
-.pol-code { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pol-code { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em var(--mono); }
 .pol-code code { font: inherit; }
 /* The inline editor of a policy, and the form that adds a global one. */
 .pol-edit, .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
@@ -3538,7 +3572,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 .answer-rendered .tok-anno.tt { display: block; }
 /* A hallucinated / unresolvable token — visible, never silent. */
 .tok-unresolved { display: inline-block; padding: 0 5px; border: 1px dashed var(--err);
-    color: var(--err); border-radius: 3px; font-size: 0.85em; font-family: ui-monospace, monospace; cursor: help; }
+    color: var(--err); border-radius: 3px; font-size: 0.85em; font-family: var(--mono); cursor: help; }
 /* A traceback, rendered. The deepest USER frame is where it failed; the ones above are the call path, and
    an `<exec>` frame is the prelude's own call site — dimmed rather than dropped, because the raw view has to
    stay recoverable and quietly deleting a line of what the model received is what the raw-view rule forbids. */
@@ -3672,7 +3706,7 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 
 /* A caption above a rendered block saying it is not literally what the caller wrote — `exec` uses it for
    expanded pointer macros. Quiet: it explains the render, it is not part of it. */
-.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; }
+.rp-note { font-size: .85em; color: var(--fg-dim); margin: 0 0 4px; font-style: italic; white-space: pre-line; overflow-wrap: anywhere; }
 /* A several-rule policy proposal (`rules` on a code descriptor): one section per rule, its effect first, so an allow and a
    deny proposed together are told apart without reading the `// Rule i of n` comment lines. */
 /* One rule of a several-rule proposal: a divider above every section but the first. */
@@ -3722,7 +3756,7 @@ code .expanded:hover { background: color-mix(in srgb, var(--cite) 12%, transpare
    line's normal inline flow and break the code's alignment; this keeps it plain inline text that happens to
    carry a tooltip. */
 .tt.tt-code { display: inline; }
-.tt-layer code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; }
+.tt-layer code { font-family: var(--mono); font-size: 0.95em; }
 
 /* A step outside the lineage hovered in the event lane. The lane dims its own bars the same way, so the two
    surfaces pick out the same work together rather than each highlighting on its own terms. */
@@ -3781,7 +3815,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
     border: 1px solid var(--border); border-radius: 999px; }
 /* No ground of its own: in prose `.md code` paints an inline-code grey and padding, which made the same chip draw
    differently inline than in a step. */
-.tok-chip code { font-family: var(--mono, ui-monospace, monospace); font-size: 1em; color: var(--fg-dim); background: none; padding: 0; }
+.tok-chip code { font-family: var(--mono); font-size: 1em; color: var(--fg-dim); background: none; padding: 0; }
 /* A fixed-size glyph rather than a hover-only word: the chip is right-aligned, so anything that changes its
    width on hover slides the pointer text sideways under the cursor that just arrived at it. The copy and
    check icons share a box, so the confirmation does not move it either. */
@@ -3868,7 +3902,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate-member > .jt-row > :is(.jt-preview, .jt-val, .rstate-none),
 .rstate-member > .jt-node > .jt-row:first-child > :is(.jt-preview, .jt-val) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rstate-member.rstate-empty { opacity: 0.6; }
-.rstate-key { font-family: var(--mono, monospace); font-weight: 600; cursor: help; margin-right: 6px; flex-shrink: 0; }
+.rstate-key { font-family: var(--mono); font-weight: 600; cursor: help; margin-right: 6px; flex-shrink: 0; }
 /* The `inspector.` root of a member the model does not read: dimmed, so the part that is the model's path stands out. */
 .rstate-root { font-weight: 400; color: var(--fg-faint); }
 /* What sits at the end of a member's line: who sees it, whose word it is, and copy. */
@@ -3890,7 +3924,7 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate-tip-sect > .rc-tip-line > :last-child { text-align: right; }
 .rstate-tip-k { color: var(--fg-faint); white-space: nowrap; }
 /* The member's path, as code: monospace on a chip of its own, the way a path reads in prose. */
-.rstate-tip code { font-family: var(--mono, ui-monospace, monospace); font-size: 0.95em; overflow-wrap: anywhere;
+.rstate-tip code { font-family: var(--mono); font-size: 0.95em; overflow-wrap: anywhere;
     padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 10%, transparent); }
 /* A watch's expression: the same weight as a member's name, since it is one. */
 .rstate-watch-key { font-weight: 600; }
@@ -4019,7 +4053,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 
 /* The session a block belongs to, in the all-sessions view. Monospace because it is an id you might match
    against the header's hash, not a word. */
-.rc-chip-hash { font-family: var(--mono, ui-monospace, monospace); letter-spacing: .02em; }
+.rc-chip-hash { font-family: var(--mono); letter-spacing: .02em; }
 
 /* The curation filter. Full width, because what you type into it is a name that may be long. */
 .srv-find { margin: 6px 0 0; }
@@ -4037,7 +4071,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font-size: .92em; }
 .embed-call.err { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
 /* The arguments that left the machine, monospaced — the half a reader checks first. */
-.embed-in { color: var(--fg); font-family: var(--mono, ui-monospace, monospace); }
+.embed-in { color: var(--fg); font-family: var(--mono); }
 /* The direction mark between the call and its result. Faint: it is punctuation, not a reading. */
 .embed-arrow { color: var(--fg-faint); }
 /* What came back. Wraps anywhere, since a remote result has no line structure we control. */
@@ -4122,7 +4156,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    Above the code, not inside it: the diff is about the RELATIONSHIP between two calls, and folding it into
    the block would make the reader parse one thing as two. */
 .r-diff { margin: 0 0 6px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.r-diff-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--panel); flex-wrap: wrap; }
+.r-diff-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 8px; background: var(--panel); flex-wrap: wrap; }
 /* The header's right end: the view switch (code | diff | split) and the maximise button. `auto` margin pushes
    the pair to the edge; when the row wraps in a narrow panel they wrap together. */
 .r-diff-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
@@ -4292,7 +4326,7 @@ pre.code.dlines > code.hljs { display: block; }
 .bench-env-btn.on { color: var(--fg); border-color: var(--fg-dim); }
 /* The sandbox's python version. A CHIP, not prose: it is a fact about the machine you are typing at, read
    at a glance and never scanned as a sentence. */
-.bench-ver { font: 0.72em/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+.bench-ver { font: 0.72em/1 var(--mono);
     color: var(--fg-dim); background: var(--panel-2); border-radius: 999px; padding: 3px 6px; white-space: nowrap; cursor: help; }
 
 .bench-drawer .bench { flex: 1 1 auto; min-height: 0; }
@@ -4300,7 +4334,7 @@ pre.code.dlines > code.hljs { display: block; }
 .bench-full { flex: 1 1 auto; min-height: 0; }
 
 /* An aside's model, in its tooltip header. Quiet: the label is what it DID, this is what ran it. */
-.rc-tip-aside-model { font-size: 0.85em; color: var(--fg-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rc-tip-aside-model { font-size: 0.85em; color: var(--fg-faint); font-family: var(--mono); }
 
 /* THE RAW VIEW IS NOT BOXED. It carried a border, a background and an inset for a while — added alongside
    the bench work, with the reasoning that raw and rendered should read as the same kind of content. In use it
@@ -4352,7 +4386,7 @@ pre.code.dlines > code.hljs { display: block; }
 .bench-env-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 0.88em; }
 .bench-env-pv { color: var(--fg-faint); font-variant-numeric: tabular-nums; margin-left: auto; }
 /** A kept variable's value on the bench's variables tab: one line, plain text, cut with an ellipsis where the row runs out; the type stays at the right edge. */
-.bench-env-val { font-family: var(--mono, monospace); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
+.bench-env-val { font-family: var(--mono); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
 .bench-env-val + .bench-env-pv { flex: none; }
 .bench-env-err { color: var(--err); font-size: 0.88em; }
 /* Said plainly rather than drawn as a control that does nothing — an affordance that silently no-ops is
@@ -4646,7 +4680,7 @@ pre.code.dlines > code.hljs { display: block; }
 /* The quiet half of a row: the kind of change, a date, a size. */
 .bk-dim { color: var(--fg-faint); font-size: .92em; }
 /* Monospace for what is typed back or copied exactly: the recovery key and one of its groups. */
-.bk-mono, .bk-group { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+.bk-mono, .bk-group { font: 13px var(--mono); letter-spacing: .08em; }
 /* A progress line: the page-load sweep (`.pbar`) over its label. */
 .bk-progress { display: flex; flex-direction: column; gap: 4px; align-self: stretch; color: var(--fg-dim); font-size: .9em; }
 /* The recovery key as it is shown: its groups in monospace, wrapping as whole groups; also what a print shows. */
@@ -4670,7 +4704,7 @@ pre.code.dlines > code.hljs { display: block; }
 /* A preview group's heading; the summary line of the collapsed group. */
 .bk-h { color: var(--fg); font-weight: 600; font-size: .92em; }
 /* A policy's predicate or a whole setting value: monospace, wrapping off, scrolling both ways so a long rule is read, not clipped. */
-.bk-src { margin: 4px 0 0; padding: 6px 8px; max-height: 9em; overflow: auto; white-space: pre; background: var(--panel-2); border-radius: 4px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.bk-src { margin: 4px 0 0; padding: 6px 8px; max-height: 9em; overflow: auto; white-space: pre; background: var(--panel-2); border-radius: 4px; font: 12px var(--mono); }
 /* A setting's value now and after, wrapping anywhere so a long address is read in full. */
 .bk-diff { overflow-wrap: anywhere; }
 /* The list of sessions a restore would add: scrolls past a dozen rows. */
@@ -4712,12 +4746,12 @@ pre.code.dlines > code.hljs { display: block; }
 }
 .pair-input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 /* Anything on a pairing screen set in the code face: a typed code or hub, and the hub address shown back. */
-.pair-input.mono, .pair-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pair-input.mono, .pair-mono { font-family: var(--mono); }
 /* THE TWO THINGS A PERSON READS OFF ONE SCREEN AND ONTO ANOTHER: the pairing code (large, to type) and the key
    fingerprint (to compare character by character). Both in groups of four, as `wmlbox pair` prints them, in the code
    face with wide tracking so an 8 and a B, a 0 and a D, are told apart at a glance. */
 .pair-code, .pair-fp {
-    align-self: flex-start; justify-self: start; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em;
+    align-self: flex-start; justify-self: start; font-family: var(--mono); letter-spacing: .12em;
     padding: 8px 14px; border-radius: 10px; background: var(--panel-2); color: var(--fg); user-select: all;
 }
 .pair-code { font-size: 1.9em; font-weight: 650; }
@@ -4991,18 +5025,18 @@ html[data-calm] .task-say > .task-dev, html[data-focus] .task-say > .task-dev { 
 /* A package row's version, size and source: dim, kept on one line each. */
 .pkg-version, .pkg-size, .pkg-source { color: var(--fg-dim); white-space: nowrap; }
 /* A package row's wheel file name, monospaced and wrapped anywhere rather than cut. */
-.pkg-file { font-family: var(--mono, ui-monospace, monospace); font-size: .9em; overflow-wrap: anywhere; }
+.pkg-file { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
 /* The hash, never truncated: wraps rather than ellipsis, so every digit is on screen. */
-.pkg-sha { grid-column: 1 / -1; font-family: var(--mono, ui-monospace, monospace); font-size: .85em; color: var(--fg-dim); overflow-wrap: anywhere; }
+.pkg-sha { grid-column: 1 / -1; font-family: var(--mono); font-size: .85em; color: var(--fg-dim); overflow-wrap: anywhere; }
 /* The characters a field hid (a control, bidi or invisible one), listed beside it as `\u{XXXX}`. */
-.pkg-escaped { margin-left: 4px; padding: 0 3px; border-radius: 3px; font-family: var(--mono, ui-monospace, monospace); font-size: .85em;
+.pkg-escaped { margin-left: 4px; padding: 0 3px; border-radius: 3px; font-family: var(--mono); font-size: .85em;
     color: var(--warn); outline: 1px solid var(--warn); }
 /* The download total, and the packages the sandbox already has. */
 .pkg-total, .pkg-loaded { color: var(--fg-dim); }
 /* One already-loaded package's name, escaped like every other field of the card. */
 .pkg-loaded-name { color: inherit; }
 /* A refused card: why the package cannot be installed, and the reason's code under it. */
-.pkg-refused .pkg-reason { font-family: var(--mono, ui-monospace, monospace); font-size: .85em; color: var(--fg-dim); }
+.pkg-refused .pkg-reason { font-family: var(--mono); font-size: .85em; color: var(--fg-dim); }
 
 /* `.hc`: a trigger that opens a hover card (hover-card.tsx); `.hc-on` while it is open, which lights a JSON tree string
    in the theme's own colours (a wash of the text colour, so it reads in every theme). `.hc-card` is the card: fixed, so no
@@ -5030,16 +5064,16 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .setcard-val { display: grid; grid-template-columns: 3.5em 1fr; gap: 2px 8px; }
 .setcard-val-label { color: var(--fg-dim); }
 .setcard-val-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.setcard-line { font-family: var(--mono, ui-monospace, monospace); font-size: .9em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.setcard-line { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; white-space: pre-wrap; }
 .setcard-why-text { overflow-wrap: anywhere; }
 
 /* propose_files_rule's card (card/files-rule-card-view.tsx): the rule in full, every path listed, nothing scrolled away. */
 .frcard { display: flex; flex-direction: column; gap: 6px; font-size: .92em; line-height: 1.4; }
 .frcard-head { font-weight: 600; }
 .frcard-reason-text, .frcard-path { overflow-wrap: anywhere; }
-.frcard-rule { margin: 0; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.frcard-rule { margin: 0; font-family: var(--mono); font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .frcard-line { color: var(--fg-dim); }
-.frcard-paths { margin: 0; padding-left: 1.2em; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; }
+.frcard-paths { margin: 0; padding-left: 1.2em; font-family: var(--mono); font-size: .9em; }
 
 /* ----------------------------- the one menu look ------------------------------
    Here rather than in chat.css because the sidebar draws it too: the detail view's per-session menu holds the same
@@ -5095,7 +5129,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-close { flex: none; width: 32px; height: 32px; margin: -6px -8px 0 0; }
 .sum-close svg { width: 20px; height: 20px; }
 /* `.sum-hash`: the session's id under its title on the summary page, dim and monospace, with its copy button beside it. */
-.sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono, ui-monospace, monospace); font-size: .85em; }
+.sum-hash { display: flex; align-items: center; gap: 4px; color: var(--fg-faint); font-family: var(--mono); font-size: .85em; }
 .sum-hash .icon-btn { font-family: inherit; }
 /* `.sum-go`: a summary line's value that is also a way to it (the Tab line, which brings that tab to the front): the
    value's own text, underlined on hover, not a button's look. */
@@ -5159,7 +5193,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .task-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border); min-width: 0; }
 .task-row:last-child { border-bottom: none; }
 /* The tool a background task runs (ml.sh, python_exec, exec, fetch), its lifetime in the tip. */
-.task-tool { flex: 0 0 auto; font-family: var(--mono, ui-monospace, monospace); font-size: .9em; color: var(--fg-dim); }
+.task-tool { flex: 0 0 auto; font-family: var(--mono); font-size: .9em; color: var(--fg-dim); }
 /* A background task's one-line summary, model-written, cut to one line with the whole in its tip. */
 .task-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A background task's status word, start time, elapsed time and owning run. */
@@ -5187,7 +5221,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */
-.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: .85em; white-space: pre; }
+.task-out { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--panel-2); border-radius: 6px; font-family: var(--mono); font-size: .85em; white-space: pre; }
 /* The output box when it holds a sentence (reading, absent, could not read) instead of the task's text: wraps, dimmed. */
 .task-out-note { white-space: normal; font-family: inherit; color: var(--fg-dim); max-height: none; }
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
@@ -5216,7 +5250,14 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-view { position: absolute; top: 0; right: 0; }
 /* The tree in the text view's frame: `.code` and `.hljs` give its border and colours, and this the block's padding. */
 .page-ask-tree { white-space: normal; padding: 1em; }
-/* One type in both views: a `<code>` takes the browser's own monospace over the block's font, and a tree row its own smaller size. */
-.page-ask-json .code code, .page-ask-tree .jt-row { font: inherit; }
+/* One type in both views: a tree row would otherwise take its own smaller size inside the block. */
+.page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
+/* What a closed member of the tree is called (a tool's name), before its preview. */
+.jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
+/* A name may wrap: its arrow stays level with the first line. */
+.jt-row:has(> .jt-name) > .tri { align-self: flex-start; display: inline-flex; align-items: center; height: 1.55em; }
+/* Beside a name the preview takes only the room left on the line, so the name is what stays whole. */
+.jt-name ~ .jt-preview { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jt-name ~ .jt-hidden { flex: 0 0 auto; white-space: nowrap; }

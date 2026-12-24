@@ -6,6 +6,7 @@
 // worker code, not imported into this bundle).
 import { useEffect, useState } from "preact/hooks";
 import { cursorTipOn } from "../ui-kit";
+import { VisibleText } from "../visible-text";
 import { requestAge, type RequestDecision, type WaitingRequest } from "../../site-requests";
 
 /** The storage key the request store lives under, re-read on change. */
@@ -63,7 +64,7 @@ function SelfApprovalConfirm({ r, onDecide }: { r: WaitingRequest; onDecide: (an
         <div class="set-note req-confirm" role="alertdialog" aria-label={`${r.origin} wants to approve its own actions.`}>
             <b>{r.origin} wants to approve its own actions.</b>
             <div>If you allow this, the site can run code, click and type on your behalf, run Python with network access, fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time. Only allow this for a site you control or fully trust.</div>
-            {r.reason ? <div class="req-says">{`The site says: “${r.reason}”`}</div> : null}
+            {r.reason ? <div class="req-says">The site says: “<VisibleText text={r.reason} />”</div> : null}
             <div class="perm-add">
                 <button class="test-btn req-deny" onClick={() => onDecide("deny")}>Deny</button>
                 <button class="test-btn req-allow" disabled={held} onClick={() => onDecide("allow")}>Allow</button>
@@ -93,7 +94,7 @@ export function RequestRow({ r, onDecide }: { r: WaitingRequest; onDecide?: (dec
     return (
         <div class="pol-row req-row" data-origin={r.origin}>
             <div class="set-hint"><code>{r.origin}</code>{r.kind === "selfApprove" ? " asks to approve its own actions." : r.agents ? " asks to use window.ml and to start agents." : " asks to use window.ml."}</div>
-            {r.reason ? <div class="set-hint req-says">{`The site says: “${r.reason}”`}</div> : null}
+            {r.reason ? <div class="set-hint req-says">The site says: “<VisibleText text={r.reason} />”</div> : null}
             {r.kind === "access" && r.agents && !allowed
                 ? <label class="set-hint req-check"><input type="checkbox" checked={agents} onChange={(e: any) => setAgents(e.currentTarget.checked)} /> Let it start agents too. Each start asks you.</label>
                 : null}

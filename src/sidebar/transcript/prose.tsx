@@ -18,9 +18,10 @@
 import type { AgentStep } from "../store";
 import { resolveTokenStep, codeRanges, inCode } from "../../pointers/answer-tokens";
 import { mdInline } from "../format";
+import { useSurfaceHtml } from "../visible-text";
 import { scrollToStepSeq } from "./step-scroll";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
-import { linkTipFor, onAddressClick } from "../links";
+import { linkKeys, linkTipFor, onAddressClick } from "../links";
 
 /** `[label](@tool:<id>)` — the LINK form of a citation. The id charset matches the pointer forms elsewhere
  *  (a hex id, a bare tool name); an unresolvable one is left as text by the renderer below rather than
@@ -53,21 +54,22 @@ export function splitProse(md: string): ({ text: string } | { label: string; id:
  *  Without a run (`steps`) every pointer stays text — which is what the export and any
  *  context-free surface correctly want, rather than a link with nowhere to go. */
 export function Prose({ md, steps, hash }: { md: string; steps?: readonly AgentStep[]; hash?: string }) {
+    const mark = useSurfaceHtml();
     const parts = splitProse(md);
     if (parts.length === 1 && "text" in parts[0])
-        return <span onClick={onAddressClick} dangerouslySetInnerHTML={{ __html: mdInline(md, linkTipFor) }} />;
-    return <span onClick={onAddressClick}>{parts.map((p, i) => {
-        if ("text" in p) return <span key={i} dangerouslySetInnerHTML={{ __html: mdInline(p.text, linkTipFor) }} />;
+        return <span onClick={onAddressClick} {...linkKeys} dangerouslySetInnerHTML={{ __html: mark(mdInline(md, linkTipFor)) }} />;
+    return <span onClick={onAddressClick} {...linkKeys}>{parts.map((p, i) => {
+        if ("text" in p) return <span key={i} dangerouslySetInnerHTML={{ __html: mark(mdInline(p.text, linkTipFor)) }} />;
         const step = steps ? resolveTokenStep(p.id, steps) : null;
         // Unresolved → the label, plainly. The model naming a pointer that is not there is worth showing as
         // what it wrote, not as a dead control or an error chip in the middle of a sentence.
         if (!step?.seq && step?.seq !== 0)
-            return <span key={i} dangerouslySetInnerHTML={{ __html: mdInline(p.label) }} />;
+            return <span key={i} dangerouslySetInnerHTML={{ __html: mark(mdInline(p.label)) }} />;
         return (
             <button key={i} class="tok-link prose-link"
                 onClick={() => scrollToStepSeq(step.seq, hash, p.slot)}
                 {...cursorTipPlain(`Go to step ${step.localStep ?? step.step} · ${step.tool || "tool"} — the call that produced this.`)}
-                dangerouslySetInnerHTML={{ __html: mdInline(p.label) }} />
+                dangerouslySetInnerHTML={{ __html: mark(mdInline(p.label)) }} />
         );
     })}</span>;
 }

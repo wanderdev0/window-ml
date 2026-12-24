@@ -28,6 +28,9 @@ import { topFrame } from "./top-frame";
 /** The session-storage key of the approvals. */
 export const APPROVALS_KEY = "ml_start_approved";
 
+/** The session-storage key of the sites whose runs outlived their approval's tab ({@link runSites}). */
+export const RUN_SITES_KEY = "ml_run_sites";
+
 /** The session-storage key of the denial counts. */
 export const DENIALS_KEY = "ml_start_denials";
 
@@ -54,6 +57,12 @@ const approvals = new Map<string, StartApproval>();   // state: declared below (
 /** Approvals a lost level dropped whose run's tasks are still being cancelled: stored until they have ended, so a worker
  *  that dies first finds the site of the run again and {@link dropRevoked} cancels them at its start. */
 const leaving = new Map<string, StartApproval>();   // state: plumbing — approves nothing: only `save` and the cancel read it
+/** The site that started each run whose approval's tab closed, while the run still has a turn, a task or an unread result:
+ *  what {@link dropRevoked} reads once the approval is gone. It names the site and approves nothing. Whoever hosts the run
+ *  and whatever tab it is on, the entry stays as written. */
+const runSites = new Map<string, string>();   // state: declared below (run.startedBySite)
+/** Entries of {@link runSites} a lost level dropped whose run's tasks are still being cancelled: stored until they have ended, as `leaving` is. */
+const sitesLeaving = new Map<string, { origin: string }>();   // state: plumbing — only `save` reads it
 const denials = new Map<string, { count: number; level: string }>();   // state: declared below (site.startDenials)
 
 /** An ask waiting for the person. */
@@ -91,8 +100,8 @@ const agentOpened = new Map<number, Map<string, string>>();   // state: declared
 export const approvalsReady: Promise<void> = (async () => {
     // A module some unit tests load outside an extension (through sw-fetch.ts): nothing to read there.
     if (typeof chrome === "undefined") return;
-    const got = await (chrome.storage?.session?.get([APPROVALS_KEY, DENIALS_KEY, OPENED_KEY]) ?? Promise.resolve({})).catch(none) as Record<string, unknown>;
-    const a = got[APPROVALS_KEY], d = got[DENIALS_KEY], o = got[OPENED_KEY];
+    const got = await (chrome.storage?.session?.get([APPROVALS_KEY, RUN_SITES_KEY, DENIALS_KEY, OPENED_KEY]) ?? Promise.resolve({})).catch(none) as Record<string, unknown>;
+    const a = got[APPROVALS_KEY], s = got[RUN_SITES_KEY], d = got[DENIALS_KEY], o = got[OPENED_KEY];
     if (o && typeof o === "object") for (const [tab, docs] of Object.entries(o as Record<string, Record<string, unknown>>)) {
         if (!docs || typeof docs !== "object") continue;
         const m = new Map<string, string>();
@@ -102,9 +111,12 @@ export const approvalsReady: Promise<void> = (async () => {
         agentOpened.set(Number(tab), had ? new Map([...m, ...had]) : m);
     }
     if (a && typeof a === "object") for (const [k, v] of Object.entries(a as Record<string, StartApproval>)) if (isApproval(v) && v.runId === k) approvals.set(k, v);
+    if (s && typeof s === "object") for (const [k, v] of Object.entries(s as Record<string, unknown>)) if (typeof v === "string" && v && !approvals.has(k)) runSites.set(k, v);
     if (d && typeof d === "object") for (const [k, v] of Object.entries(d as Record<string, { count: number; level: string }>)) if (v && typeof v.count === "number") denials.set(k, { count: v.count, level: String(v.level) });
     await dropRevoked().catch(() => { /* the next change tries again */ });
 })();
+// A worker started later: an entry whose run ended with the worker before it goes.
+void approvalsReady.then(() => { for (const runId of [...runSites.keys()]) void releaseRunSite(runId); });
 
 /** Whether a stored value is an approval this build wrote. */
 function isApproval(v: unknown): v is StartApproval {
@@ -117,7 +129,7 @@ function isApproval(v: unknown): v is StartApproval {
 /** Store both maps as they are now. */
 function save(): Promise<void> {
     const run = writes.catch(() => undefined).then(() => chrome.storage?.session?.set({
-        [APPROVALS_KEY]: Object.fromEntries([...leaving, ...approvals]), [DENIALS_KEY]: Object.fromEntries(denials),
+        [APPROVALS_KEY]: Object.fromEntries([...leaving, ...approvals]), [RUN_SITES_KEY]: Object.fromEntries([...[...sitesLeaving].map(([k, v]) => [k, v.origin]), ...runSites]), [DENIALS_KEY]: Object.fromEntries(denials),
         [OPENED_KEY]: Object.fromEntries([...agentOpened].map(([tab, docs]) => [String(tab), Object.fromEntries(docs)])),
     }));
     writes = run.catch(() => undefined);
@@ -133,6 +145,7 @@ export function approvalFor(runId: string): StartApproval | undefined {
 
 let cancelRun: (runId: string, o?: { levelLost?: boolean }) => void = () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
 let cancelTasks: (runId: string) => Promise<void> = async () => { /* set by background.ts */ };   // state: plumbing (the router's hook)
+let runOpen: (runId: string) => Promise<boolean> = async () => true;   // state: plumbing (the router's hook)
 
 /** The reason a run was cancelled for, when it was this module that cancelled it (Q9): its result's summary. */
 export const cancelReasons = new Map<string, string>();   // state: plumbing (read once, at the run's end)
@@ -140,11 +153,41 @@ export const cancelReasons = new Map<string, string>();   // state: plumbing (re
 /**
  * Give this module what it needs from the router.
  * @param hooks `cancelRun` aborts a live run and closes its gates; with `{ levelLost: true }` it also settles the waiting asks of its detached tasks (a Stop leaves them).
- *   `cancelTasks` cancels the detached tasks of a run whose site lost the agent level, resolved when each has ended
+ *   `cancelTasks` cancels the detached tasks of a run whose site lost the agent level, resolved when each has ended;
+ *   `runOpen` says whether a run has a turn, a running task or a result no turn has read (true when it cannot tell)
  */
-export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { levelLost?: boolean }) => void; cancelTasks: (runId: string) => Promise<void> }): void {
+export function configureStartApproval(hooks: { cancelRun: (runId: string, o?: { levelLost?: boolean }) => void; cancelTasks: (runId: string) => Promise<void>; runOpen: (runId: string) => Promise<boolean> }): void {
     cancelRun = hooks.cancelRun;
     cancelTasks = hooks.cancelTasks;
+    runOpen = hooks.runOpen;
+}
+
+// --- the site of a run whose approval's tab closed ---
+
+/**
+ * Drop the entry of a run that has nothing left to end for its site: no turn, no running task, no unread result (which
+ * may still start a turn). Called when a turn ends, when a run's task counts change, and at worker start.
+ * @param runId the run
+ */
+export async function releaseRunSite(runId: string): Promise<void> {
+    await approvalsReady;
+    if (!runSites.has(runId) || await runOpen(runId).catch(() => true)) return;
+    if (runSites.delete(runId)) await save();
+}
+
+/** Record a run's approval. It names the run's site itself, so the entry a closed tab left goes. */
+function approve(a: StartApproval): void {
+    approvals.set(a.runId, a);
+    runSites.delete(a.runId);
+}
+
+/** A tab closed: its approvals approve nothing more, and each run's site is kept while the run has work to end. */
+function dropTabApprovals(tabId: number): void {
+    let dropped = agentOpened.delete(tabId);
+    const kept: string[] = [];
+    for (const [k, v] of approvals) if (v.tabId === tabId) { approvals.delete(k); runSites.set(k, v.origin); kept.push(k); dropped = true; }
+    if (dropped) void save();
+    for (const k of kept) void releaseRunSite(k);
 }
 
 // --- the navigation rule (Q17) ---
@@ -193,6 +236,7 @@ function markOpened(tabId: number, doc: string, runId: string): void {
 export function noteRunEnd(runId: string): void {
     const start = startDocs.get(runId);
     startDocs.delete(runId);
+    void releaseRunSite(runId);
     if (!start) return;
     const work = currentDoc(start.tabId).then((doc) => {
         if (doc && doc !== start.documentId && start.documentId) markOpened(start.tabId, doc, runId);
@@ -233,9 +277,8 @@ globalThis.chrome?.tabs?.onCreated?.addListener?.((t: chrome.tabs.Tab) => {
 });
 globalThis.chrome?.tabs?.onRemoved?.addListener?.((tabId: number) => {
     for (const p of [...pending.values()]) if (p.tabId === tabId) p.settle("gone");
-    let dropped = agentOpened.delete(tabId);
-    for (const [k, v] of approvals) if (v.tabId === tabId) { approvals.delete(k); dropped = true; }
-    if (dropped) void save();
+    // After the read-back: the close may be what started this worker, and the stored approvals are not in memory yet.
+    void approvalsReady.then(() => dropTabApprovals(tabId));
 });
 
 /**
@@ -484,7 +527,7 @@ export async function gatePageTurn(t: PageTurn): Promise<TurnVerdict> {
         // An approval the person made on a card covers only what the card showed: a widening that rides on "always"
         // makes it one that rode on "always", so a site turned back to "ask" is asked again for it.
         const scope = rec && rec.scope === "agent" && widening(rec.bound, compared) ? "always" : rec?.scope ?? "always";
-        approvals.set(t.runId, rec
+        approve(rec
             ? { ...rec, scope, bound, budget, pageTurns: { ...rec.pageTurns, used: rec.pageTurns.used + (pageTurn ? 1 : 0) } }
             : { runId: t.runId, tabId: t.tabId, origin: t.origin, scope: "always", budget, pageTurns: { allowed: PAGE_TURN_BUDGET, used: 0 }, bound, ts: Date.now() });
         await save();
@@ -537,7 +580,7 @@ export async function gatePageTurn(t: PageTurn): Promise<TurnVerdict> {
     const turns = kind === "more" && prev ? { allowed: prev.pageTurns.allowed + PAGE_TURN_BUDGET, used: prev.pageTurns.used + 1 }
         : kind === "change" && prev ? { ...prev.pageTurns, used: prev.pageTurns.used + (pageTurn ? 1 : 0) }
         : { allowed: PAGE_TURN_BUDGET, used: 0 };
-    approvals.set(t.runId, { runId: t.runId, tabId: t.tabId, origin: t.origin, scope: "agent", budget, pageTurns: turns, bound, ts: Date.now() });
+    approve({ runId: t.runId, tabId: t.tabId, origin: t.origin, scope: "agent", budget, pageTurns: turns, bound, ts: Date.now() });
     await save();
     return verdict();
 }
@@ -638,32 +681,54 @@ export function onStartsChanged(f: () => void): void {
 
 // --- revokes (3.4, Q9) ---
 
+/** Whether a site may use window.ml now, and whether it may also start agents. */
+async function siteHolds(origin: string): Promise<{ mayUse: boolean; mayStart: boolean }> {
+    const lv = await siteLevels(origin);
+    const mayUse = lv.use === "always" || lv.use === "session";
+    return { mayUse, mayStart: mayUse && (lv.agents === "ask" || lv.agents === "always") };
+}
+
+/** End a run's turn for its site's lost level: a turn running now ends with the no-level text, and the waiting asks of the run's
+ *  tasks settle with or without one. */
+function endForSite(runId: string): void {
+    if (runInboxes.has(runId)) cancelReasons.set(runId, CANCELLED_NO_LEVEL);
+    cancelRun(runId, { levelLost: true });
+}
+
 /**
  * Drop every approval whose site lost the agent level or window.ml. A site that may still use window.ml but no longer
  * start agents (Q9) has its run's turn cancelled when one is running, and its detached tasks cancelled and their waiting
  * asks settled whether or not one is. A site revoked whole is handed to the worker instead (nav-handover.ts), so only its
- * approvals go. Denial counts of a site whose level changed are reset (Q8). Called on every change to the
+ * approvals go. A run whose approval's tab closed is held to the same by its entry in {@link runSites}. Denial counts of a site whose level changed are reset (Q8). Called on every change to the
  * lists and at worker start.
  */
 export async function dropRevoked(): Promise<void> {
     let changed = false;
     for (const [runId, a] of [...approvals]) {
-        const lv = await siteLevels(a.origin);
-        const mayUse = lv.use === "always" || lv.use === "session";
-        if (mayUse && (lv.agents === "ask" || lv.agents === "always")) continue;
+        const { mayUse, mayStart } = await siteHolds(a.origin);
+        if (mayStart) continue;
         // One edit of the lists can call this twice at once: the call that drops the approval is the one that cancels, or the
         // other would let the stored copy go while the cancel is still out.
         if (!approvals.delete(runId)) continue;
         changed = true;
         // Lost whole: handed to the worker (nav-handover.ts), so its tasks and their asks stay, the person's.
         if (!mayUse) continue;
-        // A turn running now ends with the no-level text; with or without one, the run's tasks end and their asks settle.
-        if (runInboxes.has(runId)) cancelReasons.set(runId, CANCELLED_NO_LEVEL);
-        cancelRun(runId, { levelLost: true });
+        endForSite(runId);
         // Kept as one that rode on "always": should the site hold the level again before a new worker reads it, "ask" asks.
         const kept: StartApproval = { ...a, scope: "always" };
         leaving.set(runId, kept);
         void cancelTasks(runId).catch(() => { /* each task's cancel records its own failure */ }).then(() => { if (leaving.get(runId) === kept) { leaving.delete(runId); return save(); } });
+    }
+    // After the approvals: one a closing tab moved here during that walk is met now.
+    for (const [runId, origin] of [...runSites]) {
+        const { mayUse, mayStart } = await siteHolds(origin);
+        if (mayStart || !runSites.delete(runId)) continue;
+        changed = true;
+        if (!mayUse) continue;
+        endForSite(runId);
+        const kept = { origin };
+        sitesLeaving.set(runId, kept);
+        void cancelTasks(runId).catch(() => { /* each task's cancel records its own failure */ }).then(() => { if (sitesLeaving.get(runId) === kept) { sitesLeaving.delete(runId); return save(); } });
     }
     for (const [origin, d] of [...denials]) {
         if (String((await siteLevels(origin)).agents) !== d.level) { denials.delete(origin); changed = true; }
@@ -689,6 +754,12 @@ defineState({
         const a = runId ? approvals.get(runId) : undefined;
         return a && { origin: a.origin, scope: a.scope, budget: a.budget, pageTurns: { ...a.pageTurns }, bound: { ...a.bound, gated: [...a.bound.gated], server: [...a.bound.server] } };
     },
+});
+
+defineState({
+    id: "run.startedBySite", scope: "run", realm: "worker", audience: "human", lostOn: ["browser-restart"],
+    describe: "The site that started this agent, kept after the tab it was allowed on closed: if the site loses the right to start agents, the agent's turn and background tasks end. It allows nothing.",
+    read: ({ runId }) => (runId ? runSites.get(runId) : undefined),
 });
 
 defineState({

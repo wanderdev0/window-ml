@@ -9,7 +9,7 @@
 // or patched module can run while it is open, and it holds no fd when it closes. It takes bytes, never a function, so
 // no caller can put Python inside it.
 
-import { q } from "./pkg-archive";
+import { q } from "../zip-reader";
 import { cutText, shownText } from "./pkg-card";
 
 /** Where the installed packages live once `sharePackages` has run. */

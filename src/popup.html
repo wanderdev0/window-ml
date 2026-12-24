@@ -9,7 +9,7 @@
         --bg: #1e1f24; --panel: #27272a; --panel-2: #3f3f46; --panel-2-hover: #52525b;
         --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
         --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
-        --ok: #4ade80; --err: #f87171;
+        --ok: #4ade80; --err: #f87171; --mark: #eab308;
         /* Frosted "acrylic" panel tokens — the same visual language as the off-mode approval card
            (sidebar shell CARD_CSS): a translucent rounded box with a soft shadow. A browser popup has
            nothing behind it to blur, so this reads as frosted cards over a gentle gradient body. */
@@ -20,7 +20,7 @@
         --bg: #ffffff; --panel: #f4f4f5; --panel-2: #e4e4e7; --panel-2-hover: #d4d4d8;
         --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
         --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
-        --ok: #16a34a; --err: #dc2626;
+        --ok: #16a34a; --err: #dc2626; --mark: #ca8a04;
         --card-bg: rgba(0, 0, 0, .03); --card-border: rgba(0, 0, 0, .09);
     }
     /* HARD-pin the whole document to 340px so Chrome can't grow the popup to fit an overflowing child (a
@@ -126,7 +126,10 @@
     /* The site's reason, quoted: its own words, set apart so they never read as ours. */
     .site-says { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--fg-dim);
         font-style: italic; overflow-wrap: anywhere; }
+    /* A hidden character of the site's words, written out (the panel's .ctl-mark). */
+    .ctl-mark { color: var(--mark); outline: 1px solid currentColor; outline-offset: -1px; border-radius: 3px; padding: 0 2px; unicode-bidi: isolate; }
     .req-check { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-weight: normal; }
+    .req-check input { width: auto; flex: none; margin: 0; }
     .req-buttons { flex-wrap: wrap; margin-top: 6px; }
     .req-age { margin-top: 4px; font-size: 11px; }
     /* The self-approval confirmation (1.6): over the whole popup, so nothing else is clicked while it is open. */
@@ -139,6 +142,7 @@
     .perm-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2);
         border: 1px solid var(--border); border-radius: 14px; padding: 3px 4px 3px 10px; }
     .perm-host { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .perm-x { background: transparent; border: none; color: var(--fg-faint); cursor: pointer; width: 18px; height: 18px;
         border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; padding: 0; }
     .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }

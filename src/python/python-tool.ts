@@ -45,8 +45,8 @@ const asBoxList = (v: unknown): Box[] | null =>
 
 /** How a python_exec run in the worker mints a `cast`'s token: in the PAGE's `@pt`/`@box` registry (worker-media.ts
  *  `workerMint`), pinned to the document its image came from, since a token in the worker's own registry would resolve
- *  nowhere a click looks. The page's `ml` has none, and mints in its own realm (`mintPoint`/`mintBox`). */
-export type MintToken = (q: { pt: { x: number; y: number } } | { box: { left: number; top: number; right: number; bottom: number } }, documentId: string | null) => Promise<string>;
+ *  nowhere a click looks. `ofTask`: for a detached cell's late result, whose turn may be over. The page's `ml` has none, and mints in its own realm (`mintPoint`/`mintBox`). */
+export type MintToken = (q: { pt: { x: number; y: number } } | { box: { left: number; top: number; right: number; bottom: number } }, documentId: string | null, ofTask?: boolean) => Promise<string>;
 
 /** The result for a `cast` over an image whose crop transform is unknown: its coordinates are the image's pixels, and
  *  minting them as viewport coordinates would point somewhere else on the page. */
@@ -257,7 +257,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     if (noTransform) return done(`${pre}${CAST_NO_TRANSFORM}`, valueOut(v));
                     const pt = r.imageBox ? projectShotPoint(raw, r.imageBox) : raw;
                     let t: string;
-                    try { t = mintVia ? await mintVia({ pt: { x: pt.x, y: pt.y } }, (r as { imageDocument?: string }).imageDocument ?? null) : mintPoint(pt.x, pt.y); }
+                    try { t = mintVia ? await mintVia({ pt: { x: pt.x, y: pt.y } }, (r as { imageDocument?: string }).imageDocument ?? null, (r as { ofTask?: boolean }).ofTask) : mintPoint(pt.x, pt.y); }
                     catch (e) { return done(`${pre}cast:'pt' → (${Math.round(pt.x)}, ${Math.round(pt.y)}), but no @pt token was minted: ${(e as Error)?.message || e}`, valueOut(v)); }
                     // Models keep thinking the @pt is "displaced" — they compare it to their IMAGE-space
                     // coords and see a mismatch. Spell out that we already projected image px → viewport.
@@ -274,7 +274,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     if (noTransform) return done(`${pre}${CAST_NO_TRANSFORM}`, valueOut(v));
                     const bx = r.imageBox ? projectShotBox(raw, r.imageBox) : raw;   // image px → viewport
                     let t: string;
-                    try { t = mintVia ? await mintVia({ box: { left: bx.left, top: bx.top, right: bx.right, bottom: bx.bottom } }, (r as { imageDocument?: string }).imageDocument ?? null) : mintBox(bx); }
+                    try { t = mintVia ? await mintVia({ box: { left: bx.left, top: bx.top, right: bx.right, bottom: bx.bottom } }, (r as { imageDocument?: string }).imageDocument ?? null, (r as { ofTask?: boolean }).ofTask) : mintBox(bx); }
                     catch (e) { return done(`${pre}cast:'box' → (${Math.round(bx.left)}, ${Math.round(bx.top)}, ${Math.round(bx.right)}, ${Math.round(bx.bottom)}), but no @box token was minted: ${(e as Error)?.message || e}`, valueOut(v)); }
                     const proj = r.imageBox ? ` (You passed an image and cast to @box, so your IMAGE-pixel coordinates were AUTOMATICALLY projected to VIEWPORT space — this region is already in on-screen coordinates; don't re-adjust for scale/offset.)` : "";
                     return done(`${pre}→ ${t} (a ${Math.round(bx.right - bx.left)}×${Math.round(bx.bottom - bx.top)}px region).${proj} Scope into it: locate({ selector: "${t}", description: "…" }).`, { token: t });
@@ -319,8 +319,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
             const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 const out = await formatBody(r, verify);
-                const line = (r as { filesLine?: unknown }).filesLine;
-                if (typeof line !== "string" || !line) return out;
+                // The worker's own lines about the cell, after every cut of the result: page tool answers it cut, then file edits.
+                const { cutsLine, filesLine } = r as { cutsLine?: unknown; filesLine?: unknown };
+                const line = [cutsLine, filesLine].filter((l) => typeof l === "string" && l).join("\n\n");
+                if (!line) return out;
                 return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };
             // A worker-hosted run's cell may DETACH past its lease (sw-python-task.ts): its result then comes back later,
