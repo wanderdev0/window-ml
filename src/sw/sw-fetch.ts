@@ -481,9 +481,9 @@ async function settleRender(tabId: number, signal?: AbortSignal): Promise<void> 
  *  deferred loads (a background tab reports `document.hidden`, `hasFocus()===false`, and throttles timers;
  *  GitHub's release widgets and many SPAs skip work then) still fire, WITHOUT stealing the user's real focus.
  *  Gated on the `cdp` setting + the debugger permission; best-effort (any failure leaves the render as-is).
- *  Returns whether the debugger was attached, so the caller detaches it. */
-async function emulateForeground(tabId: number): Promise<boolean> {
-    const at = await ensureDebuggerAttached(tabId);
+ *  Returns whether the debugger was attached, so the caller detaches it. `stopped` is whether the fetch was aborted. */
+async function emulateForeground(tabId: number, stopped: () => boolean): Promise<boolean> {
+    const at = await ensureDebuggerAttached(tabId, stopped);
     if (!("ok" in at)) return false;
     try {
         await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true });   // hasFocus()=true, focus events fire
@@ -628,7 +628,7 @@ export async function fetchRenderedContent(url: string, incognito: boolean, cdp:
         guard = await pending?.bind(tabId);
         // Before the deferred/lazy widgets fire, make the (backgrounded/minimized) tab believe it's foregrounded
         // so focus/visibility-gated loads run — only when the user enabled CDP (it attaches the debugger).
-        if (cdp) { try { emulated = await emulateForeground(tabId); } catch { /* best-effort */ } }
+        if (cdp) { try { emulated = await emulateForeground(tabId, () => signal?.aborted === true); } catch { /* best-effort */ } }
         for (let hops = 0; ; hops++) {
             await waitForTabComplete(tabId, RENDER_LOAD_TIMEOUT_MS, signal);
             if (signal?.aborted) throw aborted();

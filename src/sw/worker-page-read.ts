@@ -17,6 +17,7 @@ import { refuseIfCovered } from "./sw-privacy";
 import { topFrame } from "./top-frame";
 import { isNoTab } from "./no-tab";
 import { maskThenCut } from "./sw-secret-registry";
+import { refuseIfStopped, type StopCheck } from "./sw-call-dispatch";
 
 /** How long the page has to answer: a large table is read from the DOM in well under a second. */
 export const PAGE_READ_MS = 15_000;
@@ -50,11 +51,12 @@ export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | n
  * @param tabId its tab
  * @param req the question
  * @param ms the bound on the answer
+ * @param stopped the check of the turn the question belongs to
  * @param expectUrl a URL the tab's top frame must be on, or undefined
  * @returns the page's answer, unchecked
  * @throws a sentence when the page cannot be asked, is too slow, or changed meanwhile
  */
-async function ask(runId: string, tabId: number, req: PageReadRequest, ms: number, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
+async function ask(runId: string, tabId: number, req: PageReadRequest, ms: number, stopped: StopCheck, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
     // Privacy mode (gate 1) before the URL check below, whose refusal would say whether a covered tab is on a URL.
     await refuseIfCovered("delegate", tabId, runId);
     if (isNoTab(tabId)) throw new Error(PAGE_READ_NO_TAB);
@@ -66,7 +68,7 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
     if (expectUrl !== undefined && !(typeof frame?.url === "string" && isCurrentPage(expectUrl, frame.url))) throw new Error(PAGE_READ_ELSEWHERE);
     const SLOW = Symbol("slow");
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const sent = delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, pageRead: req } }, documentId);
+    const sent = delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, pageRead: req } }, documentId, undefined, stopped);
     sent.catch(() => { /* a late failure after the timeout is already refused */ });
     let env: unknown;
     try { env = await Promise.race([sent, new Promise<typeof SLOW>((r) => { timer = setTimeout(() => r(SLOW), ms); })]); }
@@ -74,6 +76,7 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
         // A crashed renderer is said as itself: read as "refused" or "moved", the model was told the page declined or
         // navigated, and kept calling a tab whose tools cannot run until it is reloaded.
         if (e instanceof PageUnreachable && e.state === "crashed") throw e;
+        refuseIfStopped(stopped);
         throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED);
     }
     finally { clearTimeout(timer); }
@@ -120,12 +123,13 @@ export function checkPageTable(got: unknown): { label: string; data: PageTableDa
  * @param tabId its tab
  * @param src a CSS selector, or `"current"` (the page's one table)
  * @param raw keep every cell a string
+ * @param stopped the check of the turn the call belongs to
  * @param ms the bound on the page's answer
  * @returns the table's label and data
  * @throws the page's own sentence (no match, an empty table), or this module's (slow, moved, malformed)
  */
-export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData }> {
-    const r = await ask(runId, tabId, { kind: "table", src, raw }, ms);
+export async function workerPageTable(runId: string, tabId: number, src: string, raw: boolean, stopped: StopCheck, ms = PAGE_READ_MS): Promise<{ label: string; data: PageTableData }> {
+    const r = await ask(runId, tabId, { kind: "table", src, raw }, ms, stopped);
     const err = pageError(r.error);
     if (err !== null) throw new Error(err);
     const t = checkPageTable(r.table);
@@ -139,12 +143,13 @@ export async function workerPageTable(runId: string, tabId: number, src: string,
  * @param runId the run
  * @param tabId its tab
  * @param url the URL the call reads as this page: the tab must be on it
+ * @param stopped the check of the turn the call belongs to
  * @param ms the bound on the page's answer
  * @returns the document's HTML (its doctype first)
  * @throws a sentence when the page could not be read
  */
-export async function workerPageDocument(runId: string, tabId: number, url: string, ms = PAGE_READ_MS): Promise<string> {
-    const r = await ask(runId, tabId, { kind: "document" }, ms, url);
+export async function workerPageDocument(runId: string, tabId: number, url: string, stopped: StopCheck, ms = PAGE_READ_MS): Promise<string> {
+    const r = await ask(runId, tabId, { kind: "document" }, ms, stopped, url);
     const err = pageError(r.error);
     if (err !== null) throw new Error(err);
     if (typeof r.html !== "string" || r.html.length > PAGE_HTML_MAX) throw new Error(PAGE_READ_REFUSED);
