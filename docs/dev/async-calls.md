@@ -317,6 +317,10 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
   starts NO turn: a turn running now reads it at its next step, an await waiting on it is
   answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
   task's own end won the race. A second Stop gets the first one's answer.
+- The worker decides at the click whether the Python confirm is owed, since the list polls and a row shown queued may
+  have started: a client that skipped the confirm for that reason sends `ifQueued: true`, and a running task with no
+  `queuedBehind` is then left untouched and answers `{ confirmed: false, owed: "may-reset-python" }`, for the client to
+  ask and send an ordinary Stop.
 - The stored row gains three optional fields (`summary`, `step`, `title`) and `stopCost`; `v` stays 1. A row stored before
   them lists with an empty summary, a null step and title, and a field this build does not know is ignored.
 

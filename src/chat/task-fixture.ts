@@ -2,7 +2,7 @@
 // (the async lane's step 5): every status, every stop cost, both marks, a gone session with a task that survives it, a
 // summary at the 120-character cap. Stop is a stub that records each call (docs/spec/CHAT_PAGE.md, "Background tasks").
 
-import type { TaskFeed, TaskRow, TaskTailAnswer } from "../contract/contract-debug";
+import type { TaskFeed, TaskRow, TaskTailAnswer, TaskStopAnswer } from "../contract/contract-debug";
 
 /** The longest summary the worker sends: 119 characters and the "…" it cuts with. */
 export const SUMMARY_AT_CAP = `${"python3 -m pytest tests/ -x --maxfail=3 --durations=20 -k 'not slow and not network' --junitxml=out/report.xml --cov".padEnd(119, "x")}…`;
@@ -55,9 +55,9 @@ export function manyTaskRows(now: number, n = 200, sessions = 12): TaskRow[] {
 export interface FixtureTaskService {
     runtime: string;
     list(): Promise<TaskFeed>;
-    cancel(session: string, run: string, id: string): Promise<{ confirmed: boolean }>;
+    cancel(session: string, run: string, id: string, o?: { ifQueued?: boolean }): Promise<TaskStopAnswer>;
     /** every cancel, in order */
-    calls: { session: string; run: string; id: string }[];
+    calls: { session: string; run: string; id: string; ifQueued?: boolean }[];
     /** One task's output, as the worker's TASK_TAIL answers it: the answer in `outputs` for its id, else its row's status with
      *  no output. Rejects while `failTail` is set. */
     tail(session: string, run: string, id: string): Promise<TaskTailAnswer>;
@@ -96,10 +96,11 @@ export function fixtureTaskService(runtime: string, rows: TaskRow[], clock: () =
             if (!r || svc.failTail) throw new Error("UnknownTask");
             return { status: r.status, ...(svc.outputs[id] ?? (r.status === "running" ? { text: null, absent: "This host reports a call's output only when it ends." } : { text: null })) };
         },
-        cancel: async (session, run, id) => {
-            svc.calls.push({ session, run, id });
+        cancel: async (session, run, id, o) => {
+            svc.calls.push({ session, run, id, ...(o?.ifQueued ? { ifQueued: true } : {}) });
             const r = svc.rows.find((x) => x.owner.session === session && x.owner.run === run && x.id === id);
             if (!r || r.status !== "running") return { confirmed: false };
+            if (o?.ifQueued && !r.queuedBehind) return { confirmed: false, owed: "may-reset-python" };
             const confirmed = !svc.unconfirmed.has(id);
             Object.assign(r, { status: confirmed ? "cancelled" : "orphaned" }, confirmed ? { end: { ms: clock(), code: null } } : {});
             return { confirmed };

@@ -150,15 +150,17 @@ export function filterTasks(rows: readonly TaskRow[], f: TaskFilter): TaskRow[] 
 
 /** What "Stop all running" will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
  *  Python. The ids are fixed then, so a task that starts after the count was shown is never stopped by it. */
-export interface StopAllPlan { tasks: { session: string; run: string; id: string }[]; pythonResets: number }
+export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number }
 
 /**
- * The plan for "Stop all running" over the rows on screen.
+ * The plan for "Stop all running" over the rows on screen. A Python task shown queued is not counted as one that may reset
+ * Python, and is marked `ifQueued` so the runtime stops it only while it still is.
  * @param shown the rows the filters let through
  */
 export function stopAllPlan(shown: readonly TaskRow[]): StopAllPlan {
     const running = shown.filter((r) => r.status === "running");
-    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id })), pythonResets: running.filter((r) => r.stopCost === "may-reset-python" && !queuedBehind(r)).length };
+    const python = running.filter((r) => r.stopCost === "may-reset-python");
+    return { tasks: running.map((r) => ({ session: r.owner.session, run: r.owner.run, id: r.id, ...(r.stopCost === "may-reset-python" && queuedBehind(r) ? { ifQueued: true as const } : {}) })), pythonResets: python.filter((r) => !queuedBehind(r)).length };
 }
 
 /**

@@ -482,3 +482,98 @@ test("queued row in the list: its output is not asked for until it starts, and S
         assert.equal(u.fx.calls.length, 1, "stopped at once, though a running Python task would ask first");
     } finally { u.end(); }
 });
+
+// --- a row shown queued that has started since the last poll: the runtime answers `owed`, and the list asks ---
+
+globalThis.ShadowRoot = dom.window.ShadowRoot;   // the dialog asks which tree it was opened in
+const dialog = () => document.querySelector(".chat-dialog");
+const button = (within, text) => [...within.querySelectorAll("button")].find((b) => b.textContent === text);
+/** The rows' cell starts in the runtime, after the list drew them queued. */
+const startUnseen = (fx, ...ids) => { fx.rows = fx.rows.map((r) => (ids.includes(r.id) ? { ...r, queuedBehind: undefined } : r)); };
+
+test("stop all plan: a Python task shown queued is marked ifQueued, and no other", () => {
+    const p = T.stopAllPlan([row(queued()), row({ id: "t2", kind: "python", stopCost: "may-reset-python" }), row({ id: "t1" })]);
+    assert.deepEqual(p.tasks.map((t) => [t.id, t.ifQueued]), [["t4", true], ["t2", undefined], ["t1", undefined]]);
+});
+
+test("single Stop answered owed opens the confirm, and confirming sends a plain Stop", async () => {
+    const t = await openTab([R("t4", queued())]);
+    try {
+        startUnseen(t.fx, "t4");
+        await t.click(t.el.querySelector("button.task-stop"));
+        assert.deepEqual(t.fx.calls.map((c) => c.ifQueued), [true]);
+        assert.equal(t.fx.rows[0].status, "running", "nothing was stopped");
+        assert.equal(dialog().querySelector("h2").textContent, "Stop this Python task?");
+        assert.notEqual(t.el.querySelector(".task-status").textContent, T.NOT_CONFIRMED);
+        await t.click(button(dialog(), "Stop"));
+        assert.equal(t.fx.calls.length, 2);
+        assert.ok(!("ifQueued" in t.fx.calls[1]));
+        assert.equal(t.fx.rows[0].status, "cancelled");
+        assert.equal(dialog(), null);
+    } finally { t.end(); }
+});
+
+/** The tasks page over a fixture feed, timers faked. */
+async function openPage(fixtureRows) {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = fixtureTaskService("laptop", fixtureRows, () => NOW);
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: fx.cancel, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    await act(async () => { render(null, root()); render(h(L.TasksPage, { store: { index: { value: new Map() } } }), root()); });
+    await flush();
+    const end = () => { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); };
+    return { fx, el: root(), end, click: async (b) => { await act(async () => { b.click(); }); await flush(); } };
+}
+
+test("stop all with one owed asks again about that one only, and reports it neither stopped nor unconfirmed", async () => {
+    const t = await openPage([R("t4", queued()), R("t5", queued({ id: "t5" })), R("t1"), R("t9")]);
+    try {
+        t.fx.unconfirmed.add("t9");
+        await t.click(t.el.querySelector("button.task-stop-all"));
+        startUnseen(t.fx, "t4");
+        await t.click(button(dialog(), "Stop"));
+        assert.deepEqual(t.fx.calls.map((c) => [c.id, c.ifQueued]).sort(), [["t1", undefined], ["t4", true], ["t5", true], ["t9", undefined]]);
+        const status = () => Object.fromEntries(t.fx.rows.map((r) => [r.id, r.status]));
+        assert.deepEqual(status(), { t4: "running", t5: "cancelled", t1: "cancelled", t9: "orphaned" });
+        const report = () => t.el.querySelector(".task-report")?.textContent;
+        assert.equal(report(), `1 ${T.NOT_CONFIRMED}`);
+        assert.equal(dialog().querySelector("h2").textContent, "Stop 1 running task?");
+        assert.equal(dialog().querySelector("p").textContent, "It may reset Python: its run's Python names are lost.");
+        await t.click(button(dialog(), "Stop"));
+        assert.deepEqual(t.fx.calls.slice(4), [{ session: KEYS.waiting, run: "r1", id: "t4" }]);
+        assert.equal(status().t4, "cancelled");
+        assert.equal(report(), `1 ${T.NOT_CONFIRMED}`, "the first stop's unconfirmed one is still reported");
+    } finally { t.end(); }
+});
+
+test("closing the follow-up leaves the started tasks running", async () => {
+    const t = await openPage([R("t4", queued()), R("t5", queued({ id: "t5" }))]);
+    try {
+        await t.click(t.el.querySelector("button.task-stop-all"));
+        startUnseen(t.fx, "t4", "t5");
+        await t.click(button(dialog(), "Stop"));
+        assert.equal(dialog().querySelector("h2").textContent, "Stop 2 running tasks?");
+        assert.equal(dialog().querySelector("p").textContent, "2 of them may reset Python: their runs' Python names are lost.");
+        await t.click(button(dialog(), "Cancel"));
+        assert.equal(dialog(), null);
+        assert.deepEqual(t.fx.rows.map((r) => r.status), ["running", "running"]);
+        assert.equal(t.fx.calls.length, 2);
+        assert.equal(t.el.querySelector(".task-report"), null);
+    } finally { t.end(); }
+});
+
+test("the extension's client sends ifQueued only when asked, passes owed through, and reads an older worker's answer as before", async () => {
+    const { cancelTask } = await import("../src/sidebar/task-feed-client.ts");
+    const was = globalThis.chrome.runtime.sendMessage, seen = [];
+    let data;
+    globalThis.chrome.runtime.sendMessage = (m, cb) => { seen.push(m.payload); cb({ data }); };
+    try {
+        data = { confirmed: true };
+        assert.deepEqual(await cancelTask("local:h", "h", "t1"), { confirmed: true });
+        assert.deepEqual(await cancelTask("local:h", "h", "t1", { ifQueued: true }), { confirmed: true }, "no owed from an older worker");
+        data = { confirmed: false, owed: "may-reset-python" };
+        assert.deepEqual(await cancelTask("local:h", "h", "t1", { ifQueued: true }), data);
+        assert.deepEqual(seen.map((p) => p.ifQueued), [undefined, true, true]);
+        assert.ok(!("ifQueued" in seen[0]));
+    } finally { globalThis.chrome.runtime.sendMessage = was; }
+});

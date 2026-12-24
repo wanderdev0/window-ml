@@ -151,23 +151,30 @@ const stopAsk = signal<{ row: TaskRow; go: () => void } | null>(null);   // stat
 
 /**
  * Stop one task: `cancelTask` at once, except for a task whose stop may reset Python, which asks first and names that
- * cost. An unconfirmed answer marks the row until the feed says otherwise.
+ * cost. A queued one has run nothing, so it is sent at once with `ifQueued`; the list polls, so it may have started, and the
+ * runtime then answers `owed`, which opens the same confirm. An unconfirmed answer marks the row until the feed says otherwise.
  */
 function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed: ReadonlySet<string> } {
     const [unconfirmed, setUnconfirmed] = useState<ReadonlySet<string>>(new Set());
-    const send = async (r: TaskRow) => {
+    // An `owed` answer that arrives after the list left the screen opens nothing: the confirm would appear on a later view.
+    const live = useRef(true);
+    useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+    const send = async (r: TaskRow, o?: { ifQueued?: boolean }) => {
         const cancel = services().cancelTask;
         if (!cancel) return;
         const k = rowKey(r);
         try {
-            const { confirmed } = await cancel(r.owner.session, r.owner.run, r.id);
-            if (!confirmed) setUnconfirmed((s) => new Set(s).add(k));
+            const { confirmed, owed } = await cancel(r.owner.session, r.owner.run, r.id, o);
+            // Never over a confirm already open: its title names no task, so a swap would stop one the person did not mean.
+            if (owed) { if (live.current) stopAsk.value ??= { row: r, go: () => void send(r) }; }
+            else if (!confirmed) setUnconfirmed((s) => new Set(s).add(k));
         } catch { setUnconfirmed((s) => new Set(s).add(k)); }
         refresh();
     };
     const stop = (r: TaskRow) => {
-        if (r.stopCost === "may-reset-python" && !queuedBehind(r)) stopAsk.value = { row: r, go: () => void send(r) };
-        else void send(r);
+        if (r.stopCost !== "may-reset-python") void send(r);
+        else if (queuedBehind(r)) void send(r, { ifQueued: true });
+        else stopAsk.value = { row: r, go: () => void send(r) };
     };
     return { stop, unconfirmed };
 }
@@ -369,21 +376,28 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const now = useNow(rows.some(ticks));
     const { stop, unconfirmed } = useStop(refresh);
     const { openKey, toggle: toggleOpen } = useOpenRow();
-    const [plan, setPlan] = useState<StopAllPlan | null>(null);
+    // `earlier`: the answers of the Stop all this one follows up, so its report still counts them.
+    const [plan, setPlan] = useState<(StopAllPlan & { earlier?: boolean[] }) | null>(null);
     const [report, setReport] = useState("");
     const index = store.index.value;
     const runtime = services().tasksRuntime;
     const others = runtime ? otherRuntimeTasks(index, runtime) : false;
     const skew = skewOf(state);
     const toggle = (s: TaskStatusName) => setStatuses((cur) => { const n = new Set(cur); if (n.has(s)) n.delete(s); else n.add(s); return n; });
-    const stopAll = async (p: StopAllPlan) => {
+    const stopAll = async (p: StopAllPlan & { earlier?: boolean[] }) => {
         setPlan(null);
         const cancel = services().cancelTask;
         if (!cancel) return;
         // Only the ids shown when the confirm opened, and of those only the ones the latest feed still has running.
         const go = stillRunning(p, rows);
-        const answers = await Promise.all(go.map((t) => cancel(t.session, t.run, t.id).then((a) => a.confirmed, () => false)));
+        const sent = await Promise.all(go.map(async (t) => ({
+            t, a: await cancel(t.session, t.run, t.id, t.ifQueued ? { ifQueued: true } : undefined).catch(() => ({ confirmed: false, owed: undefined })),
+        })));
+        const answers = [...(p.earlier ?? []), ...sent.filter((x) => !x.a.owed).map((x) => x.a.confirmed)];
         setReport(stopAllReport(answers));
+        // Shown queued and started since: nothing of those was stopped, so ask about exactly them, as a Stop all of their own.
+        const owed = sent.filter((x) => x.a.owed).map(({ t }) => ({ session: t.session, run: t.run, id: t.id }));
+        if (owed.length) setPlan((open) => open ?? { tasks: owed, pythonResets: owed.length, earlier: answers });
         refresh();
     };
     const empty = feedEmpty(state, "No background tasks.");

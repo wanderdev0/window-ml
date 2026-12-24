@@ -16,7 +16,7 @@ import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
-import type { StepAsk } from "../contract";
+import type { StepAsk, TaskStopAnswer } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
@@ -1345,14 +1345,22 @@ export function taskCallEnded(runId: string, id: string): boolean {
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
  * as the answer of an await waiting on it). A second Stop gets the first one's answer. A task that already ended, or whose
  * own end is being written, is left as it is (its status stands) and starts no turn either.
+ * The list polls, so a row it shows as queued may have started. A client that skipped the Python confirm for that reason
+ * says `ifQueued`, and the worker decides here, on the state after the read-back and in the same step as the claim: a task
+ * that started is left entirely alone and answers `owed`, for the client to ask and Stop again without the flag. Without
+ * the flag (an older client, or a Stop the person confirmed) the task is stopped as it stands.
  * @param runId the run, as the task list named it
  * @param id the task
- * @returns whether the stop is confirmed, or null when the run holds no such task
+ * @param o `ifQueued`: stop a running task only while it is still queued
+ * @returns whether the stop is confirmed (and `owed` when nothing was stopped for the confirm's sake), or null when the run
+ *   holds no such task
  */
-export async function stopTaskByPerson(runId: string, id: string): Promise<{ confirmed: boolean } | null> {
+export async function stopTaskByPerson(runId: string, id: string, o?: { ifQueued?: boolean }): Promise<TaskStopAnswer | null> {
     await hydrateTasks(runId);
     const t = tasks.get(runId)?.get(id);
     if (!t) return null;
+    // No await between this read and the claim below: a queued cell cannot start in between.
+    if (o?.ifQueued && t.status === "running" && !t.ending && !t.claimed && !t.stopping && t.queuedBehind === undefined) return { confirmed: false, owed: "may-reset-python" };
     t.personStopped = true;
     if (t.stopping) return t.stopping;
     if (t.status !== "running") return { confirmed: t.status !== "orphaned" };

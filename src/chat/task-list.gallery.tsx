@@ -57,7 +57,7 @@ export const gallery: GalleryEntry[] = [{
             const feed = fixtureTaskService("laptop", rows, () => NOW);
             const cancel = feed.cancel;
             installServices({ ...before, tasks: feed.list, tasksRuntime: "laptop",
-                cancelTask: async (s, run, id) => { api.log(`cancelTask ${s} ${run} ${id}`); return cancel(s, run, id); } });
+                cancelTask: async (s, run, id, o) => { api.log(`cancelTask ${s} ${run} ${id}`); return cancel(s, run, id, o); } });
             render(null, el);
             render(h(TasksPage, { store: { index: signal(indexFor(rows)) } }), el);
         };

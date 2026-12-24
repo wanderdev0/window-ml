@@ -44,9 +44,9 @@ globalThis.chrome = {
 };
 const { pyKernelBusy, pyQueueFull, pyDetachedText, blocksNext, dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonNamespace } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, withTasks, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, taskStarted, withTasks, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
-const { taskRowOf } = await import("../src/sw/sw-task-feed.ts");
+const { taskRowOf, personCancel } = await import("../src/sw/sw-task-feed.ts");
 const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
 const { wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { clientTurnStopped } = await import("../src/sw/sw-call-dispatch.ts");
@@ -494,5 +494,79 @@ test("a running row stored before the queue (no queuedBehind) is attached again 
         await evict(run);
         assert.equal(run.row(id).status, "running");
         assert.match(pyKernelBusy(run.runId), new RegExp(id));
+    } finally { await run.done(); }
+});
+
+// --- the person's Stop from a row shown queued (`ifQueued`): the worker decides whether the Python confirm is owed ---
+
+const OWED = { confirmed: false, owed: "may-reset-python" };
+
+test("ifQueued on a cell still queued stops it unsent, and the running cell is left alone", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        assert.deepEqual(await stopTaskByPerson(run.runId, id, { ifQueued: true }), { confirmed: true });
+        assert.equal(run.row(id).status, "cancelled");
+        assert.deepEqual(run.cancels(), []);
+        run.end("hold()"); await flush();
+        assert.equal(run.sent("b()").length, 0);
+    } finally { await run.done(); }
+});
+
+test("ifQueued on a cell that started touches nothing: it runs on, its result is delivered, and a later Stop still works", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        run.start("b()"); await flush();
+        const stored = () => JSON.stringify(session[`ml_tasks:${run.runId}`].find((r) => r.id === id));
+        const before = stored();
+        assert.deepEqual(await stopTaskByPerson(run.runId, id, { ifQueued: true }), OWED);
+        await flush();
+        assert.equal(run.row(id).status, "running");
+        assert.deepEqual(run.cancels(), [], "no PY_CANCEL");
+        assert.equal(stored(), before, "nothing was written to its row");
+        run.end("b()", { stdout: "made it" });
+        await until(() => run.row(id).status === "done");
+        assert.ok(run.inbox().some((m) => m.startsWith(`[task ${id} `) && m.includes("made it") && !m.includes("person")), run.inbox().join("\n"));
+    } finally { await run.done(); }
+});
+
+test("after an owed answer an ordinary Stop, without the field, stops the running cell", T, async () => {
+    const run = newRun(), id = await hold(run);
+    try {
+        assert.deepEqual(await stopTaskByPerson(run.runId, id, { ifQueued: true }), OWED);
+        assert.deepEqual(await stopTaskByPerson(run.runId, id), { confirmed: true });
+        assert.equal(run.row(id).status, "cancelled");
+        assert.equal(run.cancels().length, 1);
+    } finally { await run.done(); }
+});
+
+test("TASK_CANCEL reads ifQueued only when it is `true`; any other value stops as a Stop without the field does", T, async () => {
+    for (const ifQueued of [undefined, false, 1, "true", {}]) {
+        const run = newRun(), id = await hold(run);
+        try {
+            const said = await personCancel({ session: `local:${run.runId}`, run: run.runId, id, ...(ifQueued === undefined ? {} : { ifQueued }) });
+            assert.deepEqual(said, { confirmed: true }, JSON.stringify(ifQueued));
+            assert.equal(run.cancels().length, 1, JSON.stringify(ifQueued));
+        } finally { await run.done(); }
+    }
+    const run = newRun(), id = await hold(run);
+    try {
+        assert.deepEqual(await personCancel({ session: `local:${run.runId}`, run: run.runId, id, ifQueued: true }), OWED);
+        assert.deepEqual(run.cancels(), []);
+    } finally { await run.done(); }
+});
+
+test("a cell whose start lands while the Stop awaits its read-back is decided on the state after it", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        assert.ok(run.row(id).queuedBehind, "queued as the click arrives");
+        const p = stopTaskByPerson(run.runId, id, { ifQueued: true });
+        taskStarted(run.runId, id);   // in the step after the call, so before its await resumes
+        assert.deepEqual(await p, OWED);
+        assert.equal(run.row(id).status, "running");
     } finally { await run.done(); }
 });

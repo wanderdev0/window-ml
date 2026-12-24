@@ -174,8 +174,10 @@ export interface SidebarServices {
      *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
      *  runtime does not report tasks, and nothing polls. */
     tasks?: (() => Promise<import("../contract/contract-debug").TaskFeed>) | null;
-    /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed. */
-    cancelTask?: ((session: string, run: string, id: string) => Promise<{ confirmed: boolean }>) | null;
+    /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed.
+     *  `ifQueued` says the confirm was skipped because the row showed the task queued; a runtime that finds it started
+     *  stops nothing and answers `owed`, and the list asks (`TaskStopAnswer`). */
+    cancelTask?: ((session: string, run: string, id: string, o?: { ifQueued?: boolean }) => Promise<import("../contract/contract-debug").TaskStopAnswer>) | null;
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
     taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;

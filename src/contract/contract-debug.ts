@@ -660,6 +660,11 @@ export interface TaskRow {
     stopCost: "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
 }
 
+/** What the person's Stop on one task answers (TASK_CANCEL). `owed`: the client sent `ifQueued` (it skipped the confirm
+ *  because its row showed the task queued) and the task had started by the time the worker read it, so nothing was stopped
+ *  and the confirm is still to be asked. An older worker never sends it. */
+export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" }
+
 /** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }

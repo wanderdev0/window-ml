@@ -461,7 +461,9 @@ reports background work the page says "Tasks on other runtimes are not listed he
   `status: "running"`, so an older client still reads it and the "running" filter and counts include it. It is drawn as
   "queued behind t3" with a still ring for its dot and no elapsed time; its detail says when it was queued and what it is
   behind, and asks for no output. Its Stop says nothing is lost and asks no confirm, and "Stop all running" does not count
-  it among those that may reset Python.
+  it among those that may reset Python. The worker decides at the click whether the confirm is owed after all (the cell
+  may have started since the last poll): it then stops nothing, and the list opens the confirm for that row, or after
+  "Stop all running" one more Stop-all confirm for just those tasks.
 - "Stop all running" in the page's head, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
   and "1 of them may reset Python: their runs' Python names are lost." when any may. It stops the ids that were on
   screen when the confirm opened, by `cancelTask` for each, filter or not, so a task that started after the count was
