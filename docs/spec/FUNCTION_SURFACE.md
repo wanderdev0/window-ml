@@ -415,8 +415,8 @@ there was no set a person-started run could read. The new member `ml.offerTools(
   end of its system prompt (`pagePromptLine`): the count, the origin, at most 32 names and how to list the rest. Names
   only, and only those that are plain identifiers of at most 64 characters; the others are counted. It is composed at
   each turn's start and never stored in the run's prompt, so a run that lost its tools starts its next turn without it.
-- **What the person sees.** The run's options show "Offered tools: <count> from <origin>", which opens to the set, and
-  both exports carry the origin and the tools. The offer's id is in none of these.
+- **What the person sees.** The run's options show "Offered tools: <count> from <origin>", which opens to the set
+  (a closed entry shows its tool's name), and both exports carry the origin and the tools. The offer's id is in none of these.
 
 **A call (built by PR D, `src/sw/page-tool-route.ts`).** `ml.dynamicTools["@page"].<name>(args)` from `exec` in the
 isolated world or from `python_exec`. Never from the page's own `window.ml`, a page-started run, or with the switch off.

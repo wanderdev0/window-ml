@@ -121,6 +121,30 @@ test("the panel draws one disclosure naming the count and origin, its body an in
     assert.ok(block.querySelector(".jt-row"), "drawn as the JSON tree");
 });
 
+test("a closed entry of the offered list shows the tool's name as marked plain text, an open one and anything below it does not", async () => {
+    const pageTools = offer();
+    pageTools.tools = [
+        { ...pageTools.tools[0], name: "fares", parameters: { type: "object", properties: { name: { name: "inner" } } } },
+        { ...pageTools.tools[0], name: "a\u202e\nb <b>x</b> **c**" },
+        { ...pageTools.tools[0], name: 7 },
+    ];
+    onDebug(startEvent("p7", { pageTools }));
+    const root = await openOptions("p7");
+    const block = root.querySelector(".offered-tools");
+    block.querySelector(".disc-head").click();
+    await flush();
+    const names = () => [...block.querySelectorAll(".jt-name")].map((n) => n.textContent);
+    assert.deepEqual(names(), ["fares", "a⟨U+202E⟩⟨U+000A⟩b <b>x</b> **c**"], "a name that is not text draws none");
+    assert.equal(block.querySelectorAll(".jt-name .ctl-mark").length, 2);
+    assert.equal(block.querySelector(".jt-name b, .jt-name strong"), null, "no element from the page's text");
+    const entries = [...block.querySelectorAll(".jt-branch")].filter((r) => r.querySelector(".jt-preview"));
+    assert.equal(entries.length, 3);
+    assert.ok(entries.every((r) => r.querySelector(".jt-hidden")), "each closed entry still says what it hides");
+    entries[0].click();
+    await flush();
+    assert.deepEqual(names(), ["a⟨U+202E⟩⟨U+000A⟩b <b>x</b> **c**"], "the opened entry has its name as a member, and nothing nested takes one");
+});
+
 test("the panel draws no offered-tools line for a session with none", async () => {
     onDebug(startEvent("p6"));
     const root = await openOptions("p6");

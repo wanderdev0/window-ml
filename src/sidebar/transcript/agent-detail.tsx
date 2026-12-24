@@ -821,6 +821,12 @@ export function ToolDefsView({ tools }: { tools: DebugAgentConfig["tools"] }) {
     return <div class="tooldefs">{tools.map((t, i) => <ToolDefCard key={i} t={t} />)}</div>;
 }
 
+/** The name a closed entry of the "Offered tools" list shows: the tool's own, when it is text. */
+const offeredName = (tool: unknown): string | undefined => {
+    const name = (tool as { name?: unknown } | null)?.name;
+    return typeof name === "string" ? name : undefined;
+};
+
 /** WHAT THIS RUN WAS GIVEN — the system prompt, the toolset, maxSteps, vision, systemAppend, streaming, and
  *  every option that shapes behaviour. The first thing to read when a run did something surprising:
  *  usually it was configured to. */
@@ -875,7 +881,7 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
                         // The page's own words: an inert tree, never markdown or HTML.
                         ? <div class="sys-block offered-tools">
                             <Disclosure label={`Offered tools: ${s.pageTools.tools.length} from ${s.pageTools.origin}`}>
-                                <JsonNode v={s.pageTools.tools} inert />
+                                <div class="offered-tree"><JsonNode v={s.pageTools.tools} inert memberName={offeredName} /></div>
                             </Disclosure>
                         </div>
                         : null}
