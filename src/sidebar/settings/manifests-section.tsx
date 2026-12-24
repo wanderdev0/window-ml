@@ -8,6 +8,8 @@ import { useEffect, useState } from "preact/hooks";
 import { SCRIPT_RUNS_CODE_WARNING, scriptLacksRunsCode } from "../../shell/program-manifest";
 import type { StoredManifest } from "../../shell/stored-manifests";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { VisibleText } from "../visible-text";
+import { visibleControlsLine } from "../../agent/security";
 
 /** What the worker's `MANIFESTS` answers (`manifestView`, src/sw/sw-manifests.ts), with why B3 forced an add's scope. */
 export interface ManifestView { global: StoredManifest[]; workspace: { root: string; manifests: StoredManifest[] }[]; shipped: string[]; forced?: string }
@@ -52,7 +54,8 @@ const SCRIPT_SANDBOX_ONLY = "A script is described under the sandbox only, whoev
  * sandbox-only whatever its origin or evidence (`entrypointMisses`, sh-call.ts); a proposed program until its evidence passes (B5).
  */
 export function evidenceOf(s: Pick<StoredManifest, "manifest" | "origin" | "evidence" | "evidenceFailure">): { label: string; tone: "allow" | "ask" | "deny"; detail?: string } {
-    const when = (at: number) => new Date(at).toLocaleString();
+    // An Arabic locale writes direction marks into a date: they are ours, so they are left out rather than drawn as markers.
+    const when = (at: number) => new Date(at).toLocaleString().replace(/[\u200e\u200f]/g, "");
     const ev = s.origin === "person" ? undefined
         : s.evidence ? { tone: "allow" as const, line: `Evidence: ${s.evidence.calls} call${s.evidence.calls === 1 ? "" : "s"} re-run under the sandbox with writes refused; none changed a file it names (${when(s.evidence.at)}).` }
         : s.evidenceFailure ? { tone: "deny" as const, line: `Evidence failed on ${s.evidenceFailure.argv.join(" ")}: ${s.evidenceFailure.why} (${when(s.evidenceFailure.at)}).` }
@@ -80,16 +83,16 @@ export function ManifestRow({ entry, onRemove }: { entry: StoredManifest; onRemo
         <div class="pol-row man-row" data-manifest-id={entry.id}>
             <div class="pol-head">
                 <span class={`pol-effect pol-${ev.tone}`}>{ev.label}</span>
-                <span class="pol-label"><code>{name}</code></span>
+                <span class="pol-label"><code><VisibleText text={name} line /></code></span>
                 <span class="pol-tag">{entry.origin === "proposed" ? "proposed by the model" : "yours"}</span>
-                <button class="perm-x" aria-label={`Remove the manifest for ${name}`} {...cursorTipPlain(`Remove the manifest for ${name}`)} onClick={onRemove}>✕</button>
+                <button class="perm-x" aria-label={visibleControlsLine(`Remove the manifest for ${name}`)} {...cursorTipPlain(visibleControlsLine(`Remove the manifest for ${name}`))} onClick={onRemove}>✕</button>
             </div>
-            <div class="set-hint">{pinText(entry)}. A changed program file describes nothing until it is registered again.</div>
-            {ev.detail ? <div class={ev.tone === "deny" ? "set-err pol-broken" : "set-hint"}>{ev.detail}</div> : null}
+            <div class="set-hint"><VisibleText text={pinText(entry)} line />. A changed program file describes nothing until it is registered again.</div>
+            {ev.detail ? <div class={ev.tone === "deny" ? "set-err pol-broken" : "set-hint"}><VisibleText text={ev.detail} line /></div> : null}
             {scriptLacksRunsCode(entry.manifest) ? <div class="set-warn man-runs-code-warn">{SCRIPT_RUNS_CODE_WARNING}</div> : null}
             <details>
                 <summary class="set-hint">The manifest</summary>
-                <pre class="pol-code"><code>{JSON.stringify(entry.manifest, null, 2)}</code></pre>
+                <pre class="pol-code"><code><VisibleText text={JSON.stringify(entry.manifest, null, 2)} form="json" /></code></pre>
             </details>
         </div>
     );
