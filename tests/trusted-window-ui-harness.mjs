@@ -42,7 +42,8 @@ export function assertMade(win, message, by, ev, what = "the message") {
     assert.ok(message.made, `${what} says nothing made it: ${JSON.stringify(message)}`);
     assert.equal(message.made.by, by, what);
     assert.ok(Number.isFinite(message.made.at), `${what}: at is a number`);
-    assert.equal(message.made.at, atOf(win, ev), `${what}: at is the event's time`);
+    // Counted back from two clocks read one after the other (made.ts), so it is the event's time to within that; the worker allows 250 ms.
+    assert.ok(Math.abs(message.made.at - atOf(win, ev)) <= 20, `${what}: at is the event's time, ${message.made.at} for ${atOf(win, ev)}`);
 }
 /** Poll until `pred` holds, letting the world's tasks run; throws when it does not. */
 export async function until(pred, what, tries = 600) {

@@ -950,7 +950,7 @@ const SIDEBAR = path.join(HERE, "..", "src", "sidebar");
 /** The calls the walk looks for. */
 const CALLS = /^chrome\.(storage\.(sync|local)\.set|permissions\.(request|remove)|runtime\.sendMessage)$/;
 /** A call that asks the worker first. */
-const ASKS = /\b(mayDecide|ifMayDecide)\b/;
+const ASKS = /\b(mayDecide|ifMayDecide|whyNotDecide)\b/;
 
 /** Every such call under `src/sidebar`, with whether it says what made it (a message) or asks first (a write). */
 function sidebarHits() {
