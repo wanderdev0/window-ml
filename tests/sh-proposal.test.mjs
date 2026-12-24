@@ -183,7 +183,7 @@ test("with the shell, the consumer enum holds sh, the description its sh clause,
 
 test("the answer to an approved sh rule names ml.sh calls, for each effect", async () => {
     const say = (effect) => proposePolicyTool((d) => d, { check: () => ({ proposals: [{ consumer: "sh", effect, label: "Run git", source: "" }] }), added: (q) => q.label }, { shell: true }).run({});
-    assert.equal(await say("allow"), 'Added for this run: "Run git". Matching ml.sh calls are now run without asking.');
+    assert.equal(await say("allow"), 'Added for this run: "Run git". Matching ml.sh calls are now run without asking, unless a stricter rule applies to the call.');
     assert.equal(await say("deny"), 'Added for this run: "Run git". Matching ml.sh calls are now refused without asking.');
     assert.equal(await say("ask"), 'Added for this run: "Run git". Matching ml.sh calls now always ask the person.');
 });

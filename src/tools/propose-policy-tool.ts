@@ -77,7 +77,7 @@ export function proposePolicyTool(define: typeof defineTool, deps?: ProposePolic
             const q = rows[0];
             const what = q.consumer === "act" ? "click and type calls" : q.consumer === "setting" ? "change_setting calls" : q.consumer === "sh" ? "ml.sh calls" : "fetch_url calls";
             const done = q.consumer === "act" ? "made" : q.consumer === "setting" ? "made for ordinary settings (a guarded one still asks)" : q.consumer === "sh" ? "run" : "fetched";
-            return `Added for this run: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking.`}`;
+            return `Added for this run: "${stored[0]}"${kept[0]}. ${q.effect === "ask" ? `Matching ${what} now always ask the person.` : `Matching ${what} are now ${q.effect === "allow" ? done : "refused"} without asking${q.consumer === "sh" && q.effect === "allow" ? ", unless a stricter rule applies to the call" : ""}.`}`;
         },
     });
 }
