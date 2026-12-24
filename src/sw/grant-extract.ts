@@ -44,13 +44,15 @@ const EXTRACTORS: Record<string, (args: Record<string, unknown>, byWorker: boole
 
 /** Walk exec JS for `ml.fetch("literal")` / `window.ml.fetch(\`literal\`)` calls with a STATIC string
  *  first argument, returning the distinct URLs in source order. Dynamic args (a variable, an interpolated
- *  template) are skipped. Unparseable code → [] (falls through to the one-off grant). It reads the code that runs
- *  (exec-source.ts `execSource`): `byWorker` is whether the worker built the run. */
+ *  template) are skipped. Unparseable code → [] (falls through to the one-off grant). It reads the
+ *  script as written, except that one with an unquoted JSX template is read with the string that runs (exec-source.ts):
+ *  `byWorker` is whether the worker built the run, which alone has such templates. */
 export function fetchUrlLiterals(js: string, byWorker = false): string[] {
     let ast: Node;
+    const src = execSource(js, byWorker);
     // exec bodies run wrapped in an async function, so top-level await / return / super are legal there —
     // allow them here too, or a perfectly normal `await ml.fetch(...)` would fail to parse → miss the grant.
-    try { ast = parse(execSource(js, byWorker).code, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true }) as unknown as Node; }
+    try { ast = parse(src.templates.length ? src.code : js, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowSuperOutsideMethod: true }) as unknown as Node; }
     catch { return []; }
     const out: string[] = [];
     walk(ast, (node) => {

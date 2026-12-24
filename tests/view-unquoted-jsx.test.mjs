@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { runOn } from "./isolated-harness.mjs";
 import { execSource, execIn, TEMPLATE_AS_STRING_NOTE, MAX_UNQUOTED_TEMPLATES } from "../src/sw/exec-source.ts";
@@ -67,6 +68,16 @@ test("code before and after a multi-line template stands on the line and column 
     }
 });
 
+test("a statement that throws after a multi-line template reports the line and column the model wrote", () => {
+    const js = ["ml.view.compile(({ data }) => (", "  <Stack>", "    <Text>a</Text>", "  </Stack>", ")); missing.one;", "missing.two;"].join("\n");
+    const thrownAt = (code) => {
+        try { vm.runInNewContext(code, { ml: { view: { compile() {} } } }, { filename: "script.js" }); } catch (e) { return /script\.js:(\d+):(\d+)/.exec(e.stack).slice(1).map(Number); }
+        return null;
+    };
+    assert.deepEqual(thrownAt(execSource(js, true).code), [5, 5]);
+    assert.deepEqual(thrownAt(execSource(js.replace("missing.one;", ""), true).code), [6, 1]);
+});
+
 test("pointers around a template are still marked where they stand", () => {
     const s = execSource(`const a = @tool:abc1234; await ml.view.compile(${TPL}, "x"); return @tool:def5678;`, true);
     assert.equal(s.templates.length, 1);
@@ -93,6 +104,11 @@ test("the grants and the route of a script beside its template are those of the 
     assert.deepEqual(extractGrants("exec", { js }), [], "a page's run: the script does not parse");
     const minted = (builtByWorker) => tabGrantsForCall({ name: "exec", args: { js }, builtByWorker, pyInWorker: true }).fetchUrls;
     assert.deepEqual([minted(true), minted(false)], [["https://x.test/d.json"], []]);
+});
+
+test("a script with no rewritten template keeps its grants as written: one naming a bare pointer has none, whoever built the run", () => {
+    const js = `const p = @tool:abc1234; await ml.fetch("https://x.test/d.json"); return p;`;
+    for (const byWorker of [true, false]) assert.deepEqual(extractGrants("exec", { js }, byWorker), []);
 });
 
 test("in the worker only exec-source.ts expands a script: every other reader goes through it", () => {
