@@ -582,8 +582,9 @@ A save in which registered values were replaced (`masked` on the download) leave
 file's session. Its state is outside the panel too, by store and session (`maskedSaves`), so a save that ends after the
 panel closed is still told; `ChatStore.onSessionGone` drops it with a session that is removed (deleted or archived), never
 for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
-(`SavedNotes`); it leaves after `SAVED_NOTE_MS` mounted in a
-visible document (held under the pointer or focus), collapsing before it is removed; refusals, `PanelNote`, do not expire.
+(`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
+visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
+refusals, `PanelNote`, do not expire.
 
 ### Attaching files
 

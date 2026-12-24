@@ -5245,6 +5245,37 @@ test("files panel: the saved note's card leaves by collapsing, and the row under
     await page.close();
 });
 
+test("files panel: the saved note waits while the panel is behind another tab of the dock", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+    await page.clock.install();
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: [{ name: "keys.json", size: 10, mtimeMs: 1795100000000, masked: true }] }]]);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    await page.locator(".fp-body [data-sel='agent/keys.json']").click({ button: "right" });
+    await Promise.all([page.waitForEvent("download"), page.locator(".fp-menu .chat-menu-item", { hasText: "Download" }).click()]);
+    await page.mouse.move(2, 2);
+    const card = page.locator(".fp-card-slot");
+    await expect(card).toBeVisible();
+    // What the dock does to a panel whose tab is not the active one. An observer of the test's own on the same card is
+    // told in the same frame as the card's, so once it has reported, so has the card's.
+    const tab = (behind) => page.evaluate((h) => new Promise((done) => {
+        const el = document.querySelector(".fp-act-info");
+        el.closest(".dock-pane").hidden = h;
+        const io = new IntersectionObserver((e) => { if (e.at(-1).isIntersecting === !h) { io.disconnect(); done(); } });
+        io.observe(el);
+    }), behind);
+    await tab(true);
+    await page.clock.fastForward(60_000);
+    await expect(page.locator(".fp-card-slot.leaving")).toHaveCount(0);
+    await expect(card).toHaveCount(1);
+    await tab(false);
+    await expect(card).toBeVisible();
+    await page.clock.fastForward(11_000);
+    await expect(card).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
     await expect(page.locator(".chat-files-btn")).toHaveCount(0);

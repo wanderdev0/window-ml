@@ -1303,6 +1303,32 @@ test("a hidden document holds the note", async (t) => {
     assert.equal(leavingSlots(), 1, "the time goes on from where it stopped");
 });
 
+test("a card that is not drawn holds the note, and the time goes on once it is", async (t) => {
+    const watching = new Set();
+    stub(t, globalThis, "IntersectionObserver", class {
+        constructor(cb) { this.cb = cb; }
+        observe(el) { this.el = el; watching.add(this); }
+        disconnect() { watching.delete(this); }
+    });
+    const drawn = async (isIntersecting) => { for (const w of watching) w.cb([{ target: w.el, isIntersecting }]); await gone(); };
+    await withNote(t);
+    assert.equal(watching.size, 1);
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0, "not said to be drawn yet");
+    await drawn(true);
+    await tick(t, 6_000);
+    await drawn(false);
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0);
+    await drawn(true);
+    await tick(t, 3_900);
+    assert.equal(leavingSlots(), 0);
+    await tick(t, 100);
+    assert.equal(leavingSlots(), 1, "the time goes on from where it stopped");
+    await tick(t, 1_000);
+    assert.equal(watching.size, 0, "nothing is watched after the card has gone");
+});
+
 test("a note raised with the panel closed, and one seen before it closed, have their full time on opening", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
     await panel({ rt: reads(), tree: SECRETS() });

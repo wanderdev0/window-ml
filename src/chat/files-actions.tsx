@@ -240,8 +240,8 @@ export const LIVE_REGION_DELAY_MS = 100;
 const COLLAPSE_SLACK_MS = 60;
 
 /**
- * The panel's card about a finished save: it can be closed, and leaves by itself after `SAVED_NOTE_MS` of being mounted in a
- * visible document, not counting while the pointer is over it or the focus is in it. It collapses, then calls `onDismiss`.
+ * The panel's card about a finished save: it can be closed, and leaves by itself after `SAVED_NOTE_MS` of being drawn in a
+ * visible document, not counting while its panel is behind another tab, the pointer is over it or the focus is in it. It collapses, then calls `onDismiss`.
  *
  * @group chat
  * @gallery saved with secrets replaced {"name": "out.json", "sentence": "Secret values in this file were replaced with placeholders in the saved copy.", "expires": false}
@@ -265,6 +265,8 @@ export function SavedNote({ name, sentence, onDismiss, expires = true }: { name:
         if (!reduced()) slide(true);
         let left = SAVED_NOTE_MS, since: number | null = null, timer: ReturnType<typeof setTimeout> | undefined;
         let over = false, focused = false, going = false, gone = false;
+        // Whether any of the card is drawn: a panel behind another tab of the dock stays mounted, `hidden`.
+        let drawn = typeof IntersectionObserver === "undefined";
         const remove = () => { if (!gone) { gone = true; dismiss.current?.(); } };
         const stop = () => {
             if (since === null) return;
@@ -284,7 +286,7 @@ export function SavedNote({ name, sentence, onDismiss, expires = true }: { name:
         };
         const tick = () => {
             if (going) return;
-            if (!expires || over || focused || document.visibilityState === "hidden") stop();
+            if (!expires || !drawn || over || focused || document.visibilityState === "hidden") stop();
             else if (since === null) { since = Date.now(); timer = setTimeout(leave, left); }
         };
         const hold = (pointer: boolean, focus: boolean) => {
@@ -302,6 +304,8 @@ export function SavedNote({ name, sentence, onDismiss, expires = true }: { name:
         el.addEventListener("focusin", focusIn);
         el.addEventListener("focusout", focusOut);
         document.addEventListener("visibilitychange", tick);
+        const watch = drawn ? null : new IntersectionObserver((seen) => { drawn = seen[seen.length - 1].isIntersecting; tick(); });
+        watch?.observe(el);
         close.current = () => {
             // Focus leaving with the card goes to a row, as after the selection bar's clear button.
             if (el.contains(document.activeElement)) {
@@ -314,6 +318,7 @@ export function SavedNote({ name, sentence, onDismiss, expires = true }: { name:
         tick();
         return () => {
             document.removeEventListener("visibilitychange", tick);
+            watch?.disconnect();
             el.removeEventListener("pointerenter", enter);
             el.removeEventListener("pointerleave", out);
             el.removeEventListener("focusin", focusIn);

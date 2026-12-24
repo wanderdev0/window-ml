@@ -197,10 +197,14 @@ byte of the range it answers.
 - The panel shows a note with the file's name, without a click, in the panel of the session the file is from, also when
   that panel was closed or showed another session when the save was made. The name comes from outside: it is drawn as
   text through the marked-text path, so a control, direction or invisible character shows as a mark.
-- The note is kept in the page's memory, by session, and holds the file's name and nothing of its content. It ends when
-  it is dismissed, at the next Download in that session, when the session is archived or deleted (a session missing from a
-  fresh list of the runtime's sessions counts as removed), and when the page is reloaded or closed (the browser closed
-  included).
+- The note is a card that goes away by itself: 10 seconds on screen, counted only while it is drawn in its session's panel
+  and the page is visible, so not while the panel is behind another tab of the dock. The time is held while the pointer
+  is over the card or focus is in it, and at least 4 seconds are left after that. So a save that ended while the panel
+  was closed is told in full when it opens. A refusal or a failed read does not go away by itself.
+- The note is kept in the page's memory, by session, and holds the file's name and nothing of its content. Beside its time
+  it ends when it is dismissed, at the next Download in that session, when the session is archived or deleted, and when
+  the page is reloaded or closed (the browser closed included). A session missing from a list of sessions is not taken as
+  removed: the first list after a worker restart may be incomplete.
 - Privacy mode does not cover `files.read` (no run and no tab is in it: the person takes their own file), so a Download
   in a session whose page is covered works and shows its note as in any other.
 
