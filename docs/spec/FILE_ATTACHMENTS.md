@@ -1883,6 +1883,10 @@ on a shelf file's row or tile opens it, and so does the edits row's gesture once
 the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
 overlay drops the text and says which.
 
+The name in the bar wraps and is shown whole, with every control character's marker in one piece; one that would fill
+the screen scrolls in the bar. On a phone, when the overlay can step to the previous and next file, the name has its
+own row under the controls. A longer name moves no control.
+
 - "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
   than guessed. It returns when the signal carries the entry's size.
 

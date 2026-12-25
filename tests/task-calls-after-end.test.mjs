@@ -71,6 +71,7 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient, markWireTask } = await import("../src/sw/ml-wire-serve.ts");
 const { hostAsks, hostTaskAsks } = await import("../src/sw/sw-asks.ts");
 const { detachTask, dropAllTaskMemory, hydrateTasks, stopTaskByPerson, taskAction, taskRowsOf, TASK_NOT_RUNNING } = await import("../src/sw/sw-tasks.ts");
+const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { runControllers, sessionTokens, turnByRun, stepsByRun, workerRunsStarting, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { claimValue, storeFetchedBody, valueHolders } = await import("../src/sw/sw-values.ts");
 const { addGlobalPolicy, removePolicy, policiesReady } = await import("../src/sw/sw-policies.ts");
@@ -516,6 +517,61 @@ test("a policy-allowed ml.sh.run from a task that is running reads the version w
         assert.equal(h.count("start"), 2, "the probe and the call both started");
     });
 });
+
+// --- a call waiting on the person's card when the model cancels its task: the card closes at once, a late Approve runs nothing ---
+
+/** One row with no policy, so the call asks: `body(c, h)` as {@link row} gives it. */
+async function askingRow(opts, body) {
+    shared.reset();
+    fetched.length = 0;
+    const c = await cell(opts);
+    try { await body(c, shared); } finally { c.close(); }
+}
+/** The run's cards showing now, by their keys. */
+const cardsOf = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`));
+
+for (const [member, argsOf] of MEMBERS) {
+    test(`control: an approved ${member} from a task that is running is served`, async () => {
+        await askingRow({}, async (c, h) => {
+            const p = c.call(member, argsOf(c));
+            await until(() => cardsOf(c.runId).length === 1);
+            resolveApproval(cardsOf(c.runId)[0], { approved: true, source: "user" });
+            const a = await p;
+            assert.equal(a.error, undefined, JSON.stringify(a));
+            assert.equal(member === "fetch" ? fetched.length : h.count(member === "sh.run" ? "start" : "commit"), 1, "the call had its effect once");
+        });
+    });
+
+    test(`the model cancels a task whose ${member} waits on a card, the executor's cancel still open: the card closes at once`, async () => {
+        const hc = heldCancel();
+        await askingRow({ cancel: hc.cancel }, async (c, h) => {
+            const p = c.call(member, argsOf(c));
+            await until(() => cardsOf(c.runId).length === 1);
+            void taskAction(c.runId, { op: "cancel", id: c.taskId });
+            await tick(50);
+            assert.equal(c.status(), "running", "positive control: the executor's cancel has not answered");
+            assert.deepEqual(cardsOf(c.runId), [], "no card is left");
+            refusedAsEnded(await p, member);
+            assertNoEffect(h, member);
+            hc.answer();
+        });
+    });
+
+    test(`an Approve sent after the model cancelled the task, before the executor's cancel answered, runs nothing: ${member}`, async () => {
+        const hc = heldCancel();
+        await askingRow({ cancel: hc.cancel }, async (c, h) => {
+            const p = c.call(member, argsOf(c));
+            await until(() => cardsOf(c.runId).length === 1);
+            const key = cardsOf(c.runId)[0];
+            void taskAction(c.runId, { op: "cancel", id: c.taskId });
+            await tick(50);
+            resolveApproval(key, { approved: true, source: "user" });
+            refusedAsEnded(await p, member);
+            assertNoEffect(h, member);
+            hc.answer();
+        });
+    });
+}
 
 // --- an isolated exec that detached as a task: its served calls are refused once the task is not running ---
 

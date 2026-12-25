@@ -25,7 +25,7 @@ import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT
 import { AnswerBody, ResultBlock } from "../transcript/answer-render";
 import { useImageAttach, ThumbStrip } from "../transcript/composer";
 import {
-    cardSelectedHash, cardDetail, cardSteerHash, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
+    cardSelectedHash, cardDetail, cardSteerHash, cardFocusFree, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
     composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
     orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle, cardMessageSent,
 } from "./card-state";
@@ -417,7 +417,7 @@ export function CardApp() {
         const canKeep = hasPersistGrants(pendingStep.grants);
         // Not for a run a SITE started (Q15): the page decides when its gates appear, and could raise one as the person
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
-        if (run.person) toHost({ __mlSidebarCardFocus: true });
+        if (run.person) toHost({ __mlSidebarCardFocus: "approval" });
         const decideKey = (ok: boolean, persist = false) => {
             if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
@@ -441,7 +441,8 @@ export function CardApp() {
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [pending, pendingStep?.seq, pendingAsk?.id, saying]);
+        // `cardFocusFree`: the shell put an ask off while the agent typed, and it may be made again.
+    }, [pending, pendingStep?.seq, pendingAsk?.id, saying, cardFocusFree.value]);
 
     if (composing) return <ComposerCard />;   // the blob reshapes into the task input (container morphs shell-side)
     // Backend GONE: a run that's still "starting"/"working" against a dead box would otherwise hang on the
