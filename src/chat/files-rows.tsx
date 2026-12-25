@@ -7,6 +7,7 @@
 import type { FileListEntry } from "../session/session-host";
 import { IconEyeOff, IconEye } from "../sidebar/icons";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
+import { visibleControlsLine } from "../agent/security";
 import type { DirState } from "./files-panel";
 
 /** A path joined to a name in it; `""` is the session's root. */
@@ -57,7 +58,7 @@ const IconLock = () => (
  * @gallery read-only {"entry": {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}}
  */
 export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEntry; parentReadonly?: boolean }) {
-    const sees = entry.realName != null && entry.realName !== "" ? entry.name : null;
+    const sees = entry.realName != null && entry.realName !== "" ? visibleControlsLine(entry.name) : null;
     // `realName` is what the row shows; the masked `name` is what the model sees it as.
     return (
         <span class="fp-notes">
@@ -67,6 +68,9 @@ export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEnt
         </span>
     );
 }
+
+/** The breadcrumb root's label for a mount: the shelf is "Files", a folder on disk is called by its name. */
+export const mountLabel = (mount?: string): string => (mount ? mount : "Files");
 
 /** The name a row shows: the stored name when the entry has one, else the shown name. */
 export const rowLabel = (e: FileListEntry): string => (e.realName != null && e.realName !== "" ? e.realName : e.name);

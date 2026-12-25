@@ -18,7 +18,7 @@ import { useEffect } from "preact/hooks";
  * @param onClose called by Esc and by a click on the backdrop
  * @param notice one line under the bar (a read that stopped short), plain text
  */
-export function OverlayShell({ label, name, steps, controls, onClose, notice, children }: { label: string; name?: string; steps?: ComponentChildren; controls: ComponentChildren; onClose: () => void; notice?: string | null; children: ComponentChildren }) {
+export function OverlayShell({ label, name, steps, controls, onClose, notice, children }: { label: string; name?: ComponentChildren; steps?: ComponentChildren; controls: ComponentChildren; onClose: () => void; notice?: string | null; children: ComponentChildren }) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
         addEventListener("keydown", onKey);

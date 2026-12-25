@@ -287,12 +287,13 @@ export function SentContext({ context, session, turn }: { context?: readonly Pro
 }
 
 /** The RENDERED ⇄ RAW switch: a view drawn for a person, or exactly what the model sent or got. One control for a tool
- *  step's In/Out and a user message whose text had context folded in, so "raw" means the same thing everywhere. */
-export function RawToggle({ raw, onRaw, tips, disabled }: { raw: boolean; onRaw: (raw: boolean) => void; tips: { rendered: string; raw: string }; disabled?: boolean }) {
+ *  step's In/Out and a user message whose text had context folded in, so "raw" means the same thing everywhere. A view
+ *  with two other texts to choose from names its halves with `labels`, and may leave the tips out. */
+export function RawToggle({ raw, onRaw, tips, labels, disabled }: { raw: boolean; onRaw: (raw: boolean) => void; tips?: { rendered: string; raw: string }; labels?: { rendered: string; raw: string }; disabled?: boolean }) {
     return (
         <div class={`rr-toggle${disabled ? " reserved" : ""}`}>
-            <span class="tt"><button class={raw ? "" : "on"} disabled={disabled} onClick={() => onRaw(false)}>rendered</button><span class="tt-pop left" role="tooltip">{tips.rendered}</span></span>
-            <span class="tt"><button class={raw ? "on" : ""} disabled={disabled} onClick={() => onRaw(true)}>raw</button><span class="tt-pop left" role="tooltip">{tips.raw}</span></span>
+            <span class="tt"><button type="button" class={raw ? "" : "on"} aria-pressed={labels && !raw} disabled={disabled} onClick={() => onRaw(false)}>{labels?.rendered ?? "rendered"}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.rendered}</span> : null}</span>
+            <span class="tt"><button type="button" class={raw ? "on" : ""} aria-pressed={labels && raw} disabled={disabled} onClick={() => onRaw(true)}>{labels?.raw ?? "raw"}</button>{tips ? <span class="tt-pop left" role="tooltip">{tips.raw}</span> : null}</span>
         </div>
     );
 }

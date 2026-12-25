@@ -14,6 +14,7 @@
 // person started or one the page built, with the page's reply to that call. Waits are counted ticks, never timeouts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { wireRun } from "./ml-wire-harness.mjs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -33,8 +34,13 @@ const REPLY_JS = "return 'REPLY-JS-MARKER-8b31'";
 const EVAL_RAN = "CDP-EVAL-RAN-7e5a";
 const REFUSED = (tool) => `Error: the page answered "${tool}" with a debugger action that call cannot take; the answer was not used and no debugger action ran.`;
 const FIELDS = ["cdpClick", "cdpShadowClick", "cdpShadowResolve", "cdpType", "cdpExec"];
+/** Where the fake page's canvas probe lands: the call's own target, never a point the reply names. */
+const CANVAS_PT = { x: 111, y: 222 };
+const AIM_WORLD = 77;
+const NO_POINT = (sel) => `No point is held for ${JSON.stringify(sel)} on this page. Use a selector.`;
+const POINT_REFUSED = "This run cannot click or type at a point with the debugger. Use a selector.";
 
-/** A scripted fake CDP over two sealed hosts plus the Runtime.evaluate of a strict-page exec. Records every command. */
+/** A scripted fake CDP over two sealed hosts, the worker's own aim reads (trusted-aim.ts) and the Runtime.evaluate of a strict-page exec. Records every command. */
 function fakeCdp() {
     const seen = { asked: [], clicks: [], keys: [], evals: [], methods: [] };
     const HOSTS = { "x-host": 2, "other-host": 12, "outer-host": 20 };
@@ -46,6 +52,10 @@ function fakeCdp() {
         o24: { line: "button «Nested»", cx: 350, cy: 360, w: 40, h: 20 },
     };
     const cmd = (method, params) => {
+        // The worker's own aim reads: the page's own document holds the focus; the call's selector names a canvas at CANVAS_PT.
+        if (method === "Runtime.evaluate" && params?.contextId === AIM_WORLD) { seen.methods.push(method); return { result: { objectId: "aim:document" } }; }
+        if (method === "Runtime.callFunctionOn" && params?.objectId === "aim:document") { seen.methods.push(method); return { result: { subtype: "null" } }; }
+        if (method === "Runtime.callFunctionOn" && params?.executionContextId === AIM_WORLD) { seen.methods.push(method); return { result: { value: { ...CANVAS_PT, hit: true } } }; }
         seen.methods.push(method);
         if (method === "Runtime.enable") return undefined;   // helpers.js emits the top-frame context on this enable
         if (method === "Input.dispatchMouseEvent") { seen.clicks.push([params.x, params.y]); return {}; }
@@ -58,7 +68,7 @@ function fakeCdp() {
         }
         if (method === "DOM.describeNode") return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : params.nodeId === 12 ? { shadowRoots: [{ nodeId: 13 }] } : params.nodeId === 20 ? { shadowRoots: [{ nodeId: 21 }] } : params.nodeId === 22 ? { shadowRoots: [{ nodeId: 23 }] } : {} };
         if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
-        if (method === "Page.createIsolatedWorld") return { executionContextId: 77 };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: AIM_WORLD };
         if (method === "DOM.resolveNode") return { object: { objectId: `o${params.nodeId}` } };
         if (method === "Runtime.callFunctionOn") return { result: { value: BOX[params.objectId] } };
         return {};
@@ -184,12 +194,13 @@ const env = (extra = {}) => ({ result: MARK, ...extra });
 
 // --- cdpClick: tool "click" and two finite numbers ---
 
-// Allowed: both run kinds, any selector (there is no selector condition on cdpClick yet), including a plain selector,
-// an @pt and a >>> path; negative and zero points are finite.
+// Allowed: both run kinds, any selector; negative and zero points are finite. Where the click lands is the call's own
+// target (a canvas the worker finds, or the point the worker recorded for its @pt), never the reply's point; a page-built
+// run cannot click at an @pt at all, and a run the worker drives with no held point sends nothing.
 addRows("cdpClick allowed", [
-    ...bothKinds((by) => ({ name: `control: cdpClick on click with a plain selector clicks the point (${by})`, call: clickCall({ selector: "button" }), reply: env({ cdpClick: { x: 7, y: 8 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [7, 8]); assert.equal(r.asked.length, 0); } })),
-    ...bothKinds((by) => ({ name: `control: cdpClick on click with an @pt clicks the point (${by})`, call: clickCall({ selector: "@pt:1" }), reply: env({ cdpClick: { x: -5, y: -6 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [-5, -6]); } })),
-    ...bothKinds((by) => ({ name: `control: cdpClick on click with a >>> path clicks the point (${by})`, call: clickCall(), reply: env({ cdpClick: { x: 0, y: 12.5 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [0, 12.5]); } })),
+    ...bothKinds((by) => ({ name: `control: cdpClick on click with a plain selector clicks the call's own canvas target, not the reply's point (${by})`, call: clickCall({ selector: "canvas#board" }), reply: env({ cdpClick: { x: 7, y: 8 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [CANVAS_PT.x, CANVAS_PT.y], `${l}: the click lands on the call's own target: ${JSON.stringify(r.clicks)}`); assert.equal(r.asked.length, 0); } })),
+    ...bothKinds((by) => ({ name: `control: cdpClick on click with an @pt the worker holds no point for sends nothing (${by})`, call: clickCall({ selector: "@pt:1" }), reply: env({ cdpClick: { x: -5, y: -6 } }), check: (r, l) => { assert.deepEqual(r.clicks, [], `${l}: no click at the reply's point: ${JSON.stringify(r.clicks)}`); assert.ok(r.result.includes(by === "page" ? POINT_REFUSED : NO_POINT("@pt:1")), `${l}: the target comes from the worker's own record: ${r.result}`); assert.notEqual(r.result, REFUSED("click"), `${l}: the reply field itself was placed correctly`); } })),
+    ...bothKinds((by) => ({ name: `control: cdpClick on click with a >>> path clicks the call's own canvas target, not the reply's point (${by})`, call: clickCall(), reply: env({ cdpClick: { x: 0, y: 12.5 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [CANVAS_PT.x, CANVAS_PT.y], `${l}: the click lands on the call's own target: ${JSON.stringify(r.clicks)}`); } })),
 ], 3);
 
 // Refused: cdpClick on another tool (any value, including a well-formed point) is a misplaced field.
@@ -379,13 +390,14 @@ addRows("cdpType selector key non-path", [
 const POINT_FOCUS = [["absent", undefined], ["null", null], ["empty", ""], ["spaces", "  "], ["@focus", "@focus"], ["trimmed @focus", "  @focus  "]];
 const NOT_FOCUS = [["plain", "button"], ["@pt", "@pt:1"], ["path", "x-host >>> button"], ["@Focus", "@Focus"], ["@FOCUS", "@FOCUS"], ["text with @focus", "button @focus"]];
 addRows("cdpType point branch", [
-    ...NOT_FOCUS.flatMap(([label, sel]) => bothKinds((by) => ({
-        name: `control: cdpType point with model selector not focus (${label}) clicks and types (${by})`,
+    ...NOT_FOCUS.filter(([label]) => label !== "@pt").flatMap(([label, sel]) => bothKinds((by) => ({
+        name: `control: cdpType point with model selector not focus (${label}) clicks the call's own canvas target and types (${by})`,
         call: typeCall({ selector: sel }), reply: env({ cdpType: { x: 7, y: 8 } }),
-        check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [7, 8]); assert.ok(r.keys.length > 0); assert.equal(r.asked.length, 0); },
+        check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [CANVAS_PT.x, CANVAS_PT.y], `${l}: the click lands on the call's own target: ${JSON.stringify(r.clicks)}`); assert.ok(r.keys.length > 0); assert.equal(r.asked.length, 0); },
     }))),
-    ...bothKinds((by) => ({ name: `control: cdpType point with negative coordinates clicks and types (${by})`, call: typeCall({ selector: "button" }), reply: env({ cdpType: { x: -5, y: -6 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [-5, -6]); assert.ok(r.keys.length > 0); } })),
-    ...bothKinds((by) => ({ name: `control: cdpType point with no selector key but selector undefined clicks and types (${by})`, call: typeCall({ selector: "button" }), reply: env({ cdpType: { selector: undefined, x: 7, y: 8 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [7, 8]); assert.ok(r.keys.length > 0); } })),
+    ...bothKinds((by) => ({ name: `control: cdpType point with model selector @pt the worker holds no point for sends nothing (${by})`, call: typeCall({ selector: "@pt:1" }), reply: env({ cdpType: { x: 7, y: 8 } }), check: (r, l) => { assert.deepEqual(r.clicks, [], `${l}: no click at the reply's point: ${JSON.stringify(r.clicks)}`); assert.deepEqual(r.keys, [], `${l}: no key is sent`); assert.ok(r.result.includes(by === "page" ? POINT_REFUSED : NO_POINT("@pt:1")), `${l}: the target comes from the worker's own record: ${r.result}`); assert.notEqual(r.result, REFUSED("type"), `${l}: the reply field itself was placed correctly`); } })),
+    ...bothKinds((by) => ({ name: `control: cdpType point with negative coordinates clicks the call's own canvas target and types (${by})`, call: typeCall({ selector: "button" }), reply: env({ cdpType: { x: -5, y: -6 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [CANVAS_PT.x, CANVAS_PT.y], `${l}: the click lands on the call's own target: ${JSON.stringify(r.clicks)}`); assert.ok(r.keys.length > 0); } })),
+    ...bothKinds((by) => ({ name: `control: cdpType point with no selector key but selector undefined clicks the call's own canvas target and types (${by})`, call: typeCall({ selector: "button" }), reply: env({ cdpType: { selector: undefined, x: 7, y: 8 } }), check: (r, l) => { expectActed(r, l); assert.deepEqual(r.clicks[0], [CANVAS_PT.x, CANVAS_PT.y], `${l}: the click lands on the call's own target: ${JSON.stringify(r.clicks)}`); assert.ok(r.keys.length > 0); } })),
     ...POINT_FOCUS.flatMap(([label, sel]) => bothKinds((by) => ({
         name: `cdpType point with a focus selector (${label}) is refused (${by})`,
         call: sel === undefined ? { name: "type", args: { text: "hi" } } : typeCall({ selector: sel }),
@@ -555,6 +567,61 @@ addRows("field undefined is absent", [
     ...bothKinds((by) => ({ name: `cdpType undefined on type is absent and the page's result reaches the model (${by})`, call: typeCall(), reply: env({ cdpType: undefined }), check: (r, l) => { assert.equal(r.debuggerCalls.length, 0, `${l}: no debugger`); assert.ok(r.result.includes(MARK), `${l}: the page's result reaches the model: ${r.result}`); assert.notEqual(r.result, REFUSED("type")); } })),
     ...bothKinds((by) => ({ name: `cdpExec undefined on exec is absent and the page's result reaches the model (${by})`, call: execCall(), reply: env({ cdpExec: undefined }), check: (r, l) => { assert.equal(r.debuggerCalls.length, 0, `${l}: no debugger`); assert.ok(r.result.includes(MARK), `${l}: the page's result reaches the model: ${r.result}`); assert.notEqual(r.result, REFUSED("exec")); } })),
 ], 5);
+
+// --- an @pt whose point the worker recorded ---
+
+const PT = "@pt:0000abcd";
+const MINT_CALL = { name: "python_exec", args: { code: "return [310, 220]", cast: "pt" } };
+const RECORDED = { x: 310, y: 220 };
+const REPLY_PT = { x: 9, y: 9 };
+
+/** Fake CDP for a run that mints PT and then clicks or types at it: records the mouse presses and keys. */
+function mintCdp() {
+    const seen = { presses: [], keys: [] };
+    const cmd = (method, params) => {
+        if (method === "Input.dispatchMouseEvent") { if (params.type === "mousePressed") seen.presses.push([params.x, params.y]); return {}; }
+        if (method === "Input.dispatchKeyEvent") { if (params.type === "keyDown") seen.keys.push(params.key); return {}; }
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 77 };
+        if (method === "Runtime.evaluate") return { result: { objectId: "document" } };
+        if (method === "Runtime.callFunctionOn") return { result: { objectId: "el0" } };
+        if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+        if (method === "DOM.querySelectorAll") return { nodeIds: [2] };
+        if (method === "DOM.resolveNode") return { object: { objectId: "el0" } };
+        if (method === "DOM.describeNode") return { node: { nodeName: "CANVAS", backendNodeId: 1 } };
+        return {};
+    };
+    return { seen, cmd };
+}
+
+/** A person's run that records the point RECORDED for the token PT (a python_exec point cast and the page's mint answer), then makes `call`, whose page reply is `reply`. */
+async function withRecordedPoint(call, reply) {
+    const d = mintCdp();
+    const r = await wireRun(async () => {}, {
+        calls: [MINT_CALL, call],
+        configExtra: { autoApproveReadonly: false },
+        onDebuggerCommand: d.cmd,
+        pyAnswer: () => ({ ok: true, value: [RECORDED.x, RECORDED.y], stdout: "" }),
+        pageAnswer: async (msg) => {
+            const p = msg.payload;
+            if (p.geometry) return { result: "", geometry: { seq: p.geometry.seq, reply: p.geometry.op === "mint" ? { token: PT } : null } };
+            if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || p.name !== call.name) return { result: "" };
+            return reply;
+        },
+    });
+    return { ...d.seen, result: r.toolResults.at(-1) ?? "" };
+}
+
+test("control: a person's run clicks and types at the point the worker recorded for the @pt, not the point the reply names", T, async () => {
+    for (const [call, reply] of [
+        [{ name: "click", args: { selector: PT } }, { result: "", cdpClick: REPLY_PT }],
+        [{ name: "type", args: { selector: PT, text: "Abc" } }, { result: "", cdpType: { ...REPLY_PT, text: "Abc" } }],
+    ]) {
+        const r = await withRecordedPoint(call, reply);
+        assert.deepEqual(r.presses, [[RECORDED.x, RECORDED.y]], `${call.name}: the click lands on the recorded point: ${JSON.stringify(r.presses)} (result: ${r.result})`);
+        if (call.name === "type") assert.equal(r.keys.length > 0, true, `control: keys were typed: ${JSON.stringify(r.keys)}`);
+    }
+});
 
 // --- floors and count report ---
 

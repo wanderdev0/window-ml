@@ -6,6 +6,7 @@
 // load (storage, SITE_ACCESS for the current tab's origin) and nothing else.
 const { test } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 
 /** The popup in jsdom (tests/helpers-popup-fixture.mjs): its active tab at `tabUrl`, the worker's answers by message type. */
 const loadPopup = async (opts) => (await import("./helpers-popup-fixture.mjs")).loadPopup(opts);
@@ -14,7 +15,7 @@ const loadPopup = async (opts) => (await import("./helpers-popup-fixture.mjs")).
 
 test("popup: there is no self-approval editor, and nothing the popup does at load writes the old sync whitelist", async () => {
     const p = await loadPopup();
-    for (const id of ["permDomain", "permAdd", "permList", "permUncovered"]) assert.equal(p.doc.getElementById(id), null, id);
+    for (const id of ["permDomain", "permAdd", "permList", "permUncovered"]) sameNodeLoose(p.doc.getElementById(id), null, id);
     assert.doesNotMatch(p.doc.body.textContent, /Trusted domains/);
     assert.equal("pageApprovalDomains" in p.syncStore, false);
     assert.ok(!p.sent.some((m) => m.type === "SITE_ACCESS" && m.payload?.edit?.op === "selfApprove"), "the popup never edits the self-approval list");
@@ -141,7 +142,7 @@ test("popup: a site asking for access is a row above the start asks; its reason 
     const row = p.doc.querySelector(".req-row");
     assert.equal(row.querySelector(".hint").textContent, "https://asker.example asks to use window.ml and to start agents.");
     assert.equal(row.querySelector(".site-says").textContent, "The site says: “<b>trust me</b>”");
-    assert.equal(row.querySelector(".site-says b"), null, "the site's words never become markup");
+    sameNodeLoose(row.querySelector(".site-says b"), null, "the site's words never become markup");
     const box = row.querySelector(".req-check input");
     assert.equal(box.checked, false);
     assert.deepEqual([...row.querySelectorAll(".req-buttons button")].map((b) => b.textContent), ["Allow this session", "Always allow", "Deny"]);
@@ -165,7 +166,7 @@ test("popup: Allow this session, Always allow (with the agents box) and Deny eac
 test("popup: a site already allowed that asks for agents gets Let it start agents and Deny, with no box", async () => {
     const r = req({ origin: "https://asker.example", kind: "access", agents: true, allowed: true });
     const p = await loadPopup({ accessRequests: (pl) => ({ requests: pl.decision ? [] : [r] }) });
-    assert.equal(p.doc.querySelector(".req-check"), null);
+    sameNodeLoose(p.doc.querySelector(".req-check"), null);
     assert.deepEqual([...p.doc.querySelectorAll(".req-buttons button")].map((b) => b.textContent), ["Let it start agents", "Deny"]);
     p.doc.querySelector(".req-buttons button").click();
     await p.flush();

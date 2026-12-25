@@ -11,6 +11,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_STDLIB_REFUSED } from "../src/python/python-dialect-run.ts";
 
@@ -30,7 +31,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py);
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
     ns = py.globals.get("dict")();
     // The decimal context made at the top level, as a worker's first full cell would: the one later cells read.

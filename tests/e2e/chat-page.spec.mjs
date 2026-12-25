@@ -1414,7 +1414,7 @@ test("the attention list proposes the archive: Keep them turns it on from the cl
         await chat.getByRole("tab", { name: "Appearance" }).click();
         const group = chat.getByRole("group", { name: "Archive folder" });
         await expect(group).toBeVisible();
-        await chat.getByRole("checkbox", { name: "Archive sessions instead of deleting them" }).uncheck();
+        await chat.getByRole("switch", { name: "Archive sessions instead of deleting them" }).uncheck();
         await expect(group).toHaveCount(0);
         await expect(chat.getByText("(above)")).toHaveCount(0);
         expect(errors).toEqual([]);
@@ -1699,4 +1699,140 @@ test("the chat page's console has ml with window.ml's chat and model members, an
         expect(fake.calls().length).toBe(2);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
+});
+
+// --- the extension's settings on the chat page, measured: the model fields and the switch rows ---
+
+// The model fields (`.model-pick`): the caret button lies inside the text box, and the box fills its wrapper.
+test("the extension's settings on the chat page: every model field's caret lies inside the field, at its right edge", async () => {
+    const ext = await launchExtension();
+    try {
+        for (const width of [390, 1280]) {
+            const page = await ext.context.newPage();
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/extension`);
+            await page.locator(".settings .set-search").waitFor();
+            if (width > 390) await page.locator(".set-pills [role=tab]", { hasText: "Models" }).click();
+            await page.locator(".model-pick").first().waitFor();
+            await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+            await expect(page.locator(".model-pick:visible")).toHaveCount(5);
+            const fields = await page.locator(".model-pick").evaluateAll((wraps) => wraps.map((w) => {
+                const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+                return { key: w.closest("[data-setting]")?.getAttribute("data-setting"), wrap: box(w), input: box(w.querySelector("input")), caret: box(w.querySelector(".model-pick-caret")) };
+            }));
+            for (const { key, wrap, input, caret } of fields) {
+                const at = `${key} at ${width}: ${JSON.stringify({ wrap, input, caret })}`;
+                expect(Math.abs(input.right - wrap.right), at).toBeLessThanOrEqual(1);
+                expect(caret.left, at).toBeGreaterThanOrEqual(input.left);
+                expect(caret.right, at).toBeLessThanOrEqual(input.right);
+                expect(caret.top, at).toBeGreaterThanOrEqual(input.top);
+                expect(caret.bottom, at).toBeLessThanOrEqual(input.bottom);
+            }
+            await page.close();
+        }
+    } finally { await ext.close(); }
+});
+
+// The switch rows on a touch screen: each row's box is a 44px tap target that no other control's box reaches into, its words stay where a mouse has them, and a mouse keeps the rows as they were.
+test("the extension's settings on the chat page: a switch row is a 44px tap target on touch, and unchanged with a mouse", async () => {
+    // Chrome moves a tap towards the nearest control within its guess of a finger's size, which near the line where two
+    // rows meet picks either. Off here, so a tap lands where it is sent and the rows' own boxes are what is measured.
+    const ext = await launchExtension({ args: ["--blink-settings=touchAdjustmentEnabled=false"] });
+    try {
+        // A utility model, so the two rows gated on one are enabled and can be tapped.
+        await configureExtension(ext.sw, { utilityModel: "fake-model" });
+        const open = async (touch) => {
+            const page = await ext.context.newPage();
+            await page.setViewportSize({ width: 390, height: 844 });
+            const cdp = await ext.context.newCDPSession(page);
+            await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/extension`);
+            await page.locator(".settings .set-search").waitFor();
+            // Touch is turned on AFTER the navigation: an extension page starts in a fresh renderer, which drops it.
+            if (touch) {
+                await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+                await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+            }
+            expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(touch);
+            await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+            await expect(page.locator('[data-setting="utilityForceCpu"] input.switch')).toBeEnabled();
+            // A VS Code code theme draws the one switch row that is not a section's own child, right under a button.
+            await page.locator('select:has(option[value="vscode"])').selectOption("vscode");
+            await expect(page.locator(".set-codetheme-vscode input.switch")).toBeVisible();
+            return { page, cdp };
+        };
+        const rows = (page) => page.locator(".set-check:has(> input.switch):visible");
+
+        const mouse = await open(false);
+        const fine = await rows(mouse.page).evaluateAll((els) => els.map((e) => ({
+            height: e.getBoundingClientRect().height, line: parseFloat(getComputedStyle(e).lineHeight),
+            padding: getComputedStyle(e).padding,
+        })));
+        expect(fine.length).toBeGreaterThan(5);
+        for (const r of fine) {
+            expect(Math.abs(r.height - Math.round(r.height / r.line) * r.line), `a mouse's row is its lines of text: ${JSON.stringify(r)}`).toBeLessThan(0.5);
+            expect(r.padding, "no added padding with a mouse").toBe("0px");
+        }
+        // The space between the WORDS of neighbouring elements, which the added padding must not change.
+        const spacing = () => {
+            const words = (key) => document.querySelector(`[data-setting="${key}"] > span`).getBoundingClientRect();
+            const row = document.querySelector('[data-setting="listPageSessions"]');
+            return {
+                rowToRow: words("autoTitles").top - words("utilityForceCpu").bottom,
+                fieldToRow: words("utilityForceCpu").top - document.querySelector('[data-setting="utilityNumCtx"]').getBoundingClientRect().bottom,
+                rowToHint: row.nextElementSibling.getBoundingClientRect().top - words("listPageSessions").bottom,
+            };
+        };
+        const spaced = await mouse.page.evaluate(spacing);
+        expect(spaced.rowToRow).toBeCloseTo(10, 0);
+        await mouse.page.close();
+
+        const { page, cdp } = await open(true);
+        const tap = async (x, y) => {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        };
+        const touched = await page.evaluate(spacing);
+        expect(touched.fieldToRow).toBeCloseTo(spaced.fieldToRow, 0);
+        expect(touched.rowToHint).toBeCloseTo(spaced.rowToHint, 0);
+        // Two switch rows in a row: 44px from one first line to the next, so the two boxes meet and do not overlap.
+        expect(touched.rowToRow).toBeGreaterThan(spaced.rowToRow);
+        const count = await rows(page).count();
+        expect(count).toBe(fine.length);
+        for (let i = 0; i < count; i++) {
+            const row = rows(page).nth(i);
+            await row.evaluate((e) => e.scrollIntoView({ block: "center" }));
+            const name = await row.getAttribute("data-setting") ?? await row.innerText();
+            const probe = await row.evaluate((e) => {
+                const r = e.getBoundingClientRect();
+                // Any other control whose box the row's box covers would have its taps taken.
+                const covered = [...document.querySelectorAll(".chat-settings-body :is(input, button, select, textarea, a, summary, label)")]
+                    .filter((o) => o !== e && !e.contains(o) && !o.contains(e))
+                    .filter((o) => { const b = o.getBoundingClientRect(); return b.height && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 0.5 && Math.min(b.right, r.right) - Math.max(b.left, r.left) > 0.5; })
+                    .map((o) => o.outerHTML.slice(0, 80));
+                return { height: r.height, x: r.left + r.width / 2, sx: r.right - 8, top: r.top + 2, bottom: r.bottom - 2, covered };
+            });
+            expect(probe.height, `${name}: the row's height on touch`).toBeGreaterThanOrEqual(44);
+            expect(probe.covered, `${name}: other controls under its box`).toEqual([]);
+            const sw = row.locator("input.switch");
+            let was = await sw.isChecked();
+            for (const [x, y] of [[probe.x, probe.top], [probe.sx, probe.bottom]]) {
+                await tap(x, y);
+                await expect(sw, `${name}: a tap at ${x},${y} flips it`).toBeChecked({ checked: !was });
+                was = !was;
+            }
+        }
+        // The "This page" sheet's own switch row, which its two lines of text already make tall enough.
+        await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/page`);
+        const group = page.locator("label.chat-set-row", { hasText: "Group all tool calls" });
+        await group.evaluate((e) => e.scrollIntoView({ block: "center" }));
+        const box = await group.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        const sw = group.locator("input.switch");
+        let was = await sw.isChecked();
+        for (const y of [box.y + 2, box.y + box.height - 2]) {
+            await tap(box.x + box.width / 2, y);
+            await expect(sw).toBeChecked({ checked: !was });
+            was = !was;
+        }
+    } finally { await ext.close(); }
 });

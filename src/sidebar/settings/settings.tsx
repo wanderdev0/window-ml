@@ -5,8 +5,10 @@
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
+import { OnOff } from "../switch";
 import { visibleControlsLine } from "../../agent/security";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
@@ -43,6 +45,9 @@ import { SettingLbl } from "./settings-label";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
+import { made, saysMade } from "../made";
+import { mayDecide, whyNotDecide } from "../send-decision";
+import { type Made } from "../../input-made";
 import { RowHead, WarnCard } from "./settings-row";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
@@ -50,10 +55,16 @@ import { RowHead, WarnCard } from "./settings-row";
 // Update one config field: mirror it into the signal (live UI), optionally
 // persist to chrome.storage.sync (which the popup also reads → they sync).
 // String LISTS are config values too (the server-tool curation) — the signature took scalars only, so a
-// list field could not be written at all without a cast at every call site.
-function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): void {
+// list field could not be written at all without a cast at every call site. Settles once the value is stored, or refused.
+async function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): Promise<void> {
     config.value = { ...config.value, [key]: value };
-    if (persist) chrome.storage.sync.set({ [key]: value });
+    if (key === "theme") applyTheme();
+    // Shown at once, stored once the worker says the change may be the person's; else the control goes back.
+    if (!persist) return;
+    if (await mayDecide()) { await chrome.storage.sync.set({ [key]: value }); return; }
+    // To what is stored, not to what was shown: that may be an earlier change still waiting for its own answer.
+    const stored = await new Promise<Partial<MlConfig>>((done) => chrome.storage.sync.get({ [key]: DEFAULT_CONFIG[key] }, (o) => done(o as Partial<MlConfig>)));
+    if (config.value[key] === value) config.value = { ...config.value, ...stored };
     if (key === "theme") applyTheme();
 }
 
@@ -92,7 +103,7 @@ function TabGroupsPermission() {
     const P = { permissions: ["tabGroups"] as chrome.runtime.ManifestPermission[] };
     useEffect(() => { chrome.permissions?.contains(P).then(setGranted, () => setGranted(false)); }, []);
     if (granted === null || !chrome.permissions) return null;
-    const flip = () => (granted ? chrome.permissions.remove(P) : chrome.permissions.request(P)).then((ok) => setGranted(granted ? !ok : ok), () => {});
+    const flip = () => mayDecide().then((may) => (!may ? undefined : (granted ? chrome.permissions.remove(P) : chrome.permissions.request(P)).then((ok) => setGranted(granted ? !ok : ok)))).catch(() => {});
     return (
         <div class="set-field"><span>Tab group names</span>
             <div>
@@ -260,7 +271,7 @@ const PY_PROBE = "import sys\n_out = {'python': sys.version.split()[0]}\n" +
     "return _out";
 function probePython(): void {
     pyEnv.value = { state: "probing" };
-    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true } }, (resp: any) => {
+    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true }, ...saysMade() }, (resp: any) => {
         if (chrome.runtime.lastError) { pyEnv.value = { state: "err", text: chrome.runtime.lastError.message }; return; }
         if (resp?.error) { pyEnv.value = { state: "err", text: resp.error }; return; }
         const r = resp?.data;
@@ -366,9 +377,9 @@ function groundingTestImage(): { dataUrl: string; fx: number; fy: number } | nul
 let loadedBefore: Set<string> | null = null;
 // Free a model the TEST loaded (not one already resident) so a smoke-test stays
 // VRAM-neutral — the point of keeping the grounding model opt-in.
-function unloadIfFresh(model: string): void {
+function unloadIfFresh(model: string, by: Made | null): void {
     if (!loadedBefore || loadedBefore.has(model)) return;
-    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model } }, () => { /* best-effort */ });
+    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model }, ...saysMade(by) }, () => { /* best-effort */ });
 }
 
 // Test one model. Text models get a trivial ping; OCR transcribes a code image
@@ -376,7 +387,7 @@ function unloadIfFresh(model: string): void {
 // (normalized coords, quadrant-checked); the utility model runs through its own
 // extend:"utility" profile. Records the model + a timestamp so a row invalidates
 // on change and shows the outcome on hover.
-function testOne(key: keyof MlConfig): void {
+function testOne(key: keyof MlConfig, by: Made | null): void {
     const name = roleModel(key);
     if (!name) return;
     setTest(key, { status: "loading", model: name });
@@ -386,7 +397,7 @@ function testOne(key: keyof MlConfig): void {
         // The exception is an embedding model the user has explicitly asked to keep loaded — unloading it
         // here would undo the setting the test was verifying.
         const pinned = key === "embeddingModel" && config.value.embeddingKeepAlive;
-        if (!pinned) unloadIfFresh(name);
+        if (!pinned) unloadIfFresh(name, by);
     };
 
     // Vision-required roles (OCR, grounding): first check the model actually reports
@@ -397,7 +408,7 @@ function testOne(key: keyof MlConfig): void {
     // model is genuinely an embedding model, and WHICH geometry its vectors are in — the last being the fact
     // that matters, since vectors from two models cannot be compared and the failure is silent.
     if (role?.embed) {
-        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name } }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name }, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || resp?.error;
             if (err) return done({ status: "err", error: err });
             const vec = resp?.data?.vectors?.[0];
@@ -426,7 +437,7 @@ function testOne(key: keyof MlConfig): void {
                     ? { messages: [ping], extend: "utility" }
                     : { messages: [ping], model: name };
 
-        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || (resp && resp.error);
             if (err) return done({ status: "err", error: String(err), image: shot });
             if (img) {
@@ -453,11 +464,12 @@ function testOne(key: keyof MlConfig): void {
 // Snapshot the resident models first (so unloadIfFresh only frees what THIS run
 // loads), then test each. A failed/absent OLLAMA_PS → unknown → no auto-unload.
 const testModels = () => {
+    const by = made();   // the tests are sent from the reply below
     chrome.runtime.sendMessage({ type: "OLLAMA_PS", payload: {} }, (resp: any) => {
         loadedBefore = (resp && !resp.error && Array.isArray(resp.data))
             ? new Set(resp.data.map((m: LoadedModel) => m.model))
             : null;
-        for (const { key } of MODEL_ROLES) testOne(key);
+        for (const { key } of MODEL_ROLES) testOne(key, by);
     });
 };
 
@@ -593,7 +605,7 @@ function CodeThemeSetting() {
                     </div>
                     {err ? <div class="set-warn" role="alert">{err}</div> : null}
                     <label class="set-check">
-                        <input type="checkbox" checked={codeThemeUi.value}
+                        <OnOff checked={codeThemeUi.value}
                             onChange={(e: any) => { codeThemeUi.value = e.target.checked; chrome.storage.local.set({ [CODE_THEME_UI_KEY]: codeThemeUi.value }); applyTheme(); }} />
                         <span>Colour the whole panel with this theme, not only the code</span>
                     </label>
@@ -734,8 +746,9 @@ function SheetsGrant() {
         try { chrome.permissions.contains({ origins: SHEETS_ORIGINS }, (g) => setGranted(!!g)); }
         catch { setGranted(false); }
     }, []);
-    const enable = () => {
+    const enable = async () => {
         setErr("");
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: SHEETS_ORIGINS }, (g) => {
                 setGranted(!!g);
@@ -771,7 +784,7 @@ function IncognitoGrant() {
     }, []);
     const openSettings = () => {
         setErr("");
-        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE" }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
+        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE", ...saysMade() }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
         catch { setErr("Couldn't open the extensions page — open it from the browser menu."); }
     };
     if (allowed === null) return null;   // API unavailable → hide the row
@@ -811,7 +824,7 @@ interface SiteAccessView { lists: SiteLists; upgradeNotice: boolean; upgradeDrop
 function askSiteAccess(payload: { edit?: SiteEdit; dismissUpgradeNotice?: boolean }): Promise<SiteAccessView | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
+            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload, ...saysMade() }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
                 void chrome.runtime.lastError;
                 const lists = res?.data?.lists;
                 resolve(lists ? { lists: { ...lists, agents: lists.agents ?? {}, selfApprove: lists.selfApprove ?? [] }, upgradeNotice: res?.data?.upgradeNotice === true, upgradeDropped: Array.isArray(res?.data?.upgradeDropped) ? res.data.upgradeDropped : [] } : null);
@@ -889,7 +902,7 @@ function SiteApprovals() {
         <Section id="siteapprovals" title="Sites that may use window.ml">
             <div class="set-note">A page can use <code>window.ml</code> (and so your models) only once its site is allowed here or from the toolbar button. Every other site is refused, whatever the browser's site-access setting. A run you start yourself still works on any page: it is built by the extension, not by the page. Each scheme and port is its own site: <code>http://</code> and <code>https://</code> are separate decisions. A site that approves its own actions (below) is allowed too. Starting an agent is a separate permission. A site can use window.ml without it. With "Ask each time", every agent the site starts shows a card with its task, tools, model and budget before anything runs.</div>
             <label data-setting="siteRequests" class="set-check">
-                <input type="checkbox" checked={config.value.siteRequests === true}
+                <OnOff checked={config.value.siteRequests === true}
                     onChange={(e: any) => setField("siteRequests", e.target.checked)} />
                 <SettingLbl k="siteRequests" />
             </label>
@@ -979,9 +992,10 @@ function HostAccess() {
     // hostname resolves to a pattern → Add is enabled and grants it. The list gets spammed fast (an agent
     // fetching around a topic adds dozens), so live-filtering the same box beats a second search field.
     const pat = hostPatternFrom(query);
-    const add = () => {
+    const add = async () => {
         if (!pat) return;
         setErr("");
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: [pat] }, (granted: boolean) => {
                 if (granted) { setQuery(""); refresh(); }
@@ -989,7 +1003,7 @@ function HostAccess() {
             });
         } catch (e: any) { setErr(`Couldn't request access: ${e?.message || e}.`); }
     };
-    const revoke = (origin: string) => { try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
+    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
     const all = origins.includes("<all_urls>");
     const hosts = origins.filter(o => o !== "<all_urls>");
     const q = query.trim().toLowerCase();
@@ -1036,7 +1050,7 @@ function CdpToggle() {
     return (
         <>
             <label data-setting="cdp" class="set-check">
-                <input type="checkbox" checked={on} onChange={(e: any) => setField("cdp", e.target.checked)} />
+                <OnOff checked={on} onChange={(e: any) => setField("cdp", e.target.checked)} />
                 <SettingLbl k="cdp" />
             </label>
             {on && granted === false
@@ -1174,7 +1188,7 @@ const POLICY_STORAGE_KEYS = ["ml_policies_global", "ml_policies_run", "ml_polici
 function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyView; error?: string; exposes?: string[] } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "POLICIES", payload, ...saysMade() }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
                 else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });
@@ -1203,6 +1217,7 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
 /**
  * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens an inline editor, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
  * @group settings
+ * @gallery scoped to a repository {"policy": {"id": "p2c3d4e", "scope": "global", "consumer": "sh", "effect": "allow", "source": "(c) => c.credential.provider === \"github\" && c.effects.writes.every((r) => r.kind === \"api\" ? r.family === \"pr.merge\" && r.target === \"me/site\" : r.kind === \"net\")", "label": "merge in me/site", "origin": "person", "created": 1760000000000}}
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
  * @gallery proposed allow {"policy": {"id": "p7a8b9c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && !c.credentials", "label": "Read docs.python.org", "origin": "proposed", "created": 1760000000000}}
  * @gallery proposed sh not derived {"policy": {"id": "p9c1d2e", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv.join(\" \") === \"git status\"", "label": "Run git status", "origin": "proposed", "created": 1760000000000}, "notDerived": true}
@@ -1239,6 +1254,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
                 notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null,
             ]} />
+            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
             {editing
@@ -1665,12 +1681,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="number" min="512" step="512" value={c.utilityNumCtx} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityNumCtx", parseInt(e.target.value, 10) || DEFAULT_CONFIG.utilityNumCtx)} /></label>
                 <label data-setting="utilityForceCpu" class={`set-check${utilOn ? "" : " off"}`}>
-                    <input type="checkbox" checked={c.utilityForceCpu} disabled={!utilOn}
+                    <OnOff checked={c.utilityForceCpu} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityForceCpu", e.target.checked)} />
                     <SettingLbl k="utilityForceCpu" />
                 </label>
                 <label data-setting="autoTitles" class={`set-check${utilOn ? "" : " off"}`}>
-                    <input type="checkbox" checked={c.autoTitles} disabled={!utilOn}
+                    <OnOff checked={c.autoTitles} disabled={!utilOn}
                         onChange={(e: any) => setField("autoTitles", e.target.checked)} />
                     <SettingLbl k="autoTitles" />
                 </label>
@@ -1701,12 +1717,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         ? <div class="set-hint">{embedDims.value[c.embeddingModel.trim()]} dimensions</div> : null}
                 </div>
                 <label data-setting="embeddingKeepAlive" class="set-check">
-                    <input type="checkbox" checked={c.embeddingKeepAlive}
+                    <OnOff checked={c.embeddingKeepAlive}
                         onChange={(e: any) => setField("embeddingKeepAlive", e.target.checked)} />
                     <SettingLbl k="embeddingKeepAlive" />
                 </label>
                 <label data-setting="embeddingForceCpu" class="set-check">
-                    <input type="checkbox" checked={c.embeddingForceCpu}
+                    <OnOff checked={c.embeddingForceCpu}
                         onChange={(e: any) => setField("embeddingForceCpu", e.target.checked)} />
                     <SettingLbl k="embeddingForceCpu" />
                 </label>
@@ -1715,7 +1731,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="grounding" title="Visual grounding">
                 <div class="set-note">Optional coordinate model for the agent's <code>locate</code> tool. <b>Loads an extra model into VRAM</b> — leave off if memory is tight. Off = <code>locate</code> still works via the Set-of-Marks screenshot tool (no extra model). Recommended: <code>qwen2.5vl:7b</code> (or <code>:3b</code>); accuracy is unproven.</div>
                 <label data-setting="groundingEnabled" class="set-check">
-                    <input type="checkbox" checked={c.groundingEnabled}
+                    <OnOff checked={c.groundingEnabled}
                         onChange={(e: any) => setField("groundingEnabled", e.target.checked)} />
                     <SettingLbl k="groundingEnabled" />
                 </label>
@@ -1763,13 +1779,13 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <div class="set-hint">Where this debug log renders. <b>In-page</b> = a slide-out on every page. <b>DevTools</b> = the “window.ml” tab, no on-page overlay. (Same setting as the toolbar popup.)</div>
                 </label>
                 <label data-setting="listPageSessions" class="set-check">
-                    <input type="checkbox" checked={c.listPageSessions}
+                    <OnOff checked={c.listPageSessions}
                         onChange={(e: any) => setField("listPageSessions", e.target.checked)} />
                     <SettingLbl k="listPageSessions" />
                 </label>
                 <div class="set-hint">Agents the extension runs are always listed. With the panel off, a page's own <code>ml.chat</code> and <code>ml.agent</code> calls are not, because reporting them costs every page a little work.</div>
                 <label data-setting="persistUiRuns" class="set-check">
-                    <input type="checkbox" checked={c.persistUiRuns}
+                    <OnOff checked={c.persistUiRuns}
                         onChange={(e: any) => setField("persistUiRuns", e.target.checked)} />
                     <SettingLbl k="persistUiRuns" />
                 </label>
@@ -1819,7 +1835,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => setField("electricityOffPeakHours", e.target.value.trim())} />
                 </label>
                 <label data-setting="electricityOffPeakWeekends" class="set-check">
-                    <input type="checkbox" checked={c.electricityOffPeakWeekends}
+                    <OnOff checked={c.electricityOffPeakWeekends}
                         onChange={(e: any) => setField("electricityOffPeakWeekends", e.target.checked)} />
                     <SettingLbl k="electricityOffPeakWeekends" />
                 </label>
@@ -1848,7 +1864,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="storage" title="Storage">
                 <label data-setting="sessionArchive" class="set-check">
-                    <input type="checkbox" checked={c.sessionArchive}
+                    <OnOff checked={c.sessionArchive}
                         onChange={(e: any) => setField("sessionArchive", e.target.checked)} />
                     <SettingLbl k="sessionArchive" />
                 </label>
@@ -1891,7 +1907,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <div class="set-hint"><b>Progress</b> shows a small pill in the corner while an agent runs (off mode). <b>Quiet</b> hides it — the card still appears for an approval or the final answer.</div>
                 </label>
                 <label data-setting="agentHudInDevtools" class="set-check">
-                    <input type="checkbox" checked={c.agentHudInDevtools}
+                    <OnOff checked={c.agentHudInDevtools}
                         onChange={(e: any) => setField("agentHudInDevtools", e.target.checked)} />
                     <SettingLbl k="agentHudInDevtools" />
                 </label>
@@ -1915,13 +1931,13 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     </select></label>
                 <div class="set-note">How tall ANY tool's output grows before it scrolls (python_exec, exec, a big fetch_url page — every tool's output uses the same cell) — Jupyter-style, so a chatty run can't bury the transcript. Drag the grip under any cell to resize just that one, and Ctrl+F inside one to search it. While you're scrolled to the bottom it follows new streamed output; scroll up and it holds still.</div>
                 <label class="set-check">
-                    <input type="checkbox" checked={showOutTimes.value}
+                    <OnOff checked={showOutTimes.value}
                         onChange={(e: any) => { showOutTimes.value = e.target.checked; chrome.storage.local.set({ [OUTTS_KEY]: showOutTimes.value }); }} />
                     <span>Timestamp streamed output lines</span>
                 </label>
                 <div class="set-note">Shows when each line of a tool's live output was produced, in a gutter beside it (never part of the text — it won't be copied, and the model never sees it). The times come from whatever PRODUCED the output — python_exec stamps inside its worker, so they aren't skewed by the hops back to the UI.</div>
                 <label class="set-check">
-                    <input type="checkbox" checked={codeLineNumbers.value}
+                    <OnOff checked={codeLineNumbers.value}
                         onChange={(e: any) => { codeLineNumbers.value = e.target.checked; applyCodePrefs(); chrome.storage.local.set({ [LINES_KEY]: codeLineNumbers.value }); }} />
                     <span>Show line numbers</span>
                 </label>
@@ -1929,12 +1945,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="runstats" title="Run stats">
                 <label class="set-check">
-                    <input type="checkbox" checked={showStatsTokens.value}
+                    <OnOff checked={showStatsTokens.value}
                         onChange={(e: any) => { showStatsTokens.value = e.target.checked; chrome.storage.local.set({ [STATS_TOKENS_KEY]: showStatsTokens.value }); }} />
                     <span>Show cumulative tokens (in / out)</span>
                 </label>
                 <label class="set-check">
-                    <input type="checkbox" checked={showStatsTps.value}
+                    <OnOff checked={showStatsTps.value}
                         onChange={(e: any) => { showStatsTps.value = e.target.checked; chrome.storage.local.set({ [STATS_TPS_KEY]: showStatsTps.value }); }} />
                     <span>Show generation speed (tokens/sec)</span>
                 </label>
@@ -1943,7 +1959,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="export" title="Export">
                 <label data-setting="exportToolDefs" class="set-check">
-                    <input type="checkbox" checked={c.exportToolDefs}
+                    <OnOff checked={c.exportToolDefs}
                         onChange={(e: any) => setField("exportToolDefs", e.target.checked)} />
                     <SettingLbl k="exportToolDefs" />
                 </label>
@@ -1959,12 +1975,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="javascript" title="JavaScript">
                 <div class="set-note">Auto-approve <b>read-only</b> <code>exec</code> surveys (querySelectorAll → filter → map, no mutation). They run through a mediated interpreter that never touches <code>window</code>/<code>fetch</code> and never <code>eval</code>s a string (so it also works on Trusted-Types pages). Anything mutating or unrecognised still asks for approval.</div>
                 <label data-setting="autoApproveReadonly" class="set-check">
-                    <input type="checkbox" checked={c.autoApproveReadonly}
+                    <OnOff checked={c.autoApproveReadonly}
                         onChange={(e: any) => setField("autoApproveReadonly", e.target.checked)} />
                     <SettingLbl k="autoApproveReadonly" />
                 </label>
                 <label data-setting="functionSurface" class="set-check">
-                    <input type="checkbox" checked={c.functionSurface}
+                    <OnOff checked={c.functionSurface}
                         onChange={(e: any) => setField("functionSurface", e.target.checked)} />
                     <SettingLbl k="functionSurface" />
                 </label>
@@ -2004,7 +2020,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <div class="set-note">Auto-approve <code>python_exec</code> cells that the read-only Python dialect covers. The Python runs in a WASM sandbox with no DOM, no filesystem, no network and no JS/extension scope. A cell outside the dialect always asks; code with hidden/bidi characters always asks.</div>
                 <label data-setting="autoApprovePython" class="set-check">
-                    <input type="checkbox" checked={c.autoApprovePython}
+                    <OnOff checked={c.autoApprovePython}
                         onChange={(e: any) => setField("autoApprovePython", e.target.checked)} />
                     <SettingLbl k="autoApprovePython" />
                 </label>
@@ -2024,7 +2040,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 </label>
                 <div class="set-hint">When the tab a run is on closes, the run keeps its Python names, stored values and background tasks for this many minutes, then they are released. Reopening the session or sending it a message within that time keeps them. 0 releases at once. The session and its transcript are kept either way; a later Continue starts with a fresh namespace. A run with a task still running is released this long after the task ends.</div>
                 <label data-setting="taskNotifyOnly" class="set-check">
-                    <input type="checkbox" checked={c.taskNotifyOnly}
+                    <OnOff checked={c.taskNotifyOnly}
                         onChange={(e: any) => setField("taskNotifyOnly", e.target.checked)} />
                     <SettingLbl k="taskNotifyOnly" />
                 </label>
@@ -2044,7 +2060,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="fetch" title="Fetching (fetch_url / ml.fetch)">
                 <div class="set-note">Let the agent read <b>its own repo source</b> without an approval prompt — an <b>uncredentialed</b> GET of committed files (<code>raw.githubusercontent.com</code>) or structural/code API endpoints (<code>api.github.com/repos/…</code>), locked to this build's repo. <b>Never</b> auto-approves <b>issues, PRs, comments, discussions, or releases</b> (user-generated prose is a prompt-injection surface), a credentialed fetch, or a rendered load — those still ask. Public + read-only, so near-zero risk. <b>On by default.</b></div>
                 <label data-setting="autoApproveSelfSource" class="set-check">
-                    <input type="checkbox" checked={c.autoApproveSelfSource}
+                    <OnOff checked={c.autoApproveSelfSource}
                         onChange={(e: any) => setField("autoApproveSelfSource", e.target.checked)} />
                     <SettingLbl k="autoApproveSelfSource" />
                 </label>
@@ -2053,7 +2069,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="focus" title="Where you are (chat_metadata)">
                 <div class="set-note">When you are <b>not</b> on the agent's tab, <code>chat_metadata</code> tells it so: that you are in the chat page (and whether you are reading this run), on another tab, or away from the browser. For a run started from the extension's own UI (the chat page, the HUD, this panel) it also names that tab's <b>site and title</b>, never the full address and never a private window's. A run a <b>page</b> started only learns "another tab", because the page can read its own run's results. With a <b>cloud</b> model, the site you are on goes to the provider. <b>On by default.</b></div>
                 <label data-setting="agentSeesFocus" class="set-check">
-                    <input type="checkbox" checked={c.agentSeesFocus}
+                    <OnOff checked={c.agentSeesFocus}
                         onChange={(e: any) => setField("agentSeesFocus", e.target.checked)} />
                     <SettingLbl k="agentSeesFocus" />
                 </label>
@@ -2071,7 +2087,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <SecretsSectionBody />
                 <div class="set-note">Take a <b>registered secret's value</b>, and the extension's own saved API key, out of what you send (a typed message, a paste, an attached file's text): the model and the stored session see <code>[REDACTED:NAME]</code> instead. Off, what you send reaches the model as typed. <b>On by default.</b></div>
                 <label data-setting="scrubPersonInput" class="set-check">
-                    <input type="checkbox" checked={c.scrubPersonInput !== false}
+                    <OnOff checked={c.scrubPersonInput !== false}
                         onChange={(e: any) => setField("scrubPersonInput", e.target.checked)} />
                     <SettingLbl k="scrubPersonInput" />
                 </label>
@@ -2084,7 +2100,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="introspection" title="The agent reading its own run (ml.current)">
                 <div class="set-note">Let the agent read <b>its own run as data</b>: <code>ml.current</code> holds the context it is given, what is known about each message (ids, times, tokens, which tool), its execution log, and the watches you share from the Run state panel. Read-only, and only inside a read-only <code>exec</code> the extension runs for itself, never on the page. On, its system prompt also says so, in one line with <code>ml.current</code>'s shape. <b>On by default.</b></div>
                 <label data-setting="selfIntrospection" class="set-check">
-                    <input type="checkbox" checked={c.selfIntrospection}
+                    <OnOff checked={c.selfIntrospection}
                         onChange={(e: any) => setField("selfIntrospection", e.target.checked)} />
                     <SettingLbl k="selfIntrospection" />
                 </label>
@@ -2125,7 +2141,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="shadow" title="Shadow DOM">
                 <div class="set-note">Let the DOM tools reach inside <b>closed</b> shadow roots (normally invisible to selectors). A tiny script captures each closed root as the page builds it, so the tools treat it like an open one (same <code>host &gt;&gt;&gt; inner</code> syntax). Closed shadow DOM is encapsulation, not a security boundary — this crosses no origin. <b>On by default</b>: the capture script wraps <code>attachShadow</code> on every page regardless of this toggle (capture only; page behaviour unchanged), so this just gates whether the tools use it. Declarative/native closed roots still fall back to visual <code>locate</code>/@pt.</div>
                 <label data-setting="pierceClosedShadow" class="set-check">
-                    <input type="checkbox" checked={c.pierceClosedShadow}
+                    <OnOff checked={c.pierceClosedShadow}
                         onChange={(e: any) => setField("pierceClosedShadow", e.target.checked)} />
                     <SettingLbl k="pierceClosedShadow" />
                 </label>

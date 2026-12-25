@@ -9,6 +9,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.ts";
 import { benchVarsScript } from "../src/python/bench-vars.ts";
@@ -87,7 +88,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py);
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
     py.setInterruptBuffer(flag);
     hook = py.globals.get("dict")();
@@ -386,7 +387,7 @@ test("a kernel the dialect was never set up in has no slot: a full cell's contex
     if (skip) return t.skip(skip);
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     const py2 = await loadPyodide({ indexURL: PYODIDE_DIR });
-    await py2.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py2);
     const ns2 = py2.globals.get("dict")();
     py2.runPython(`import decimal\ndecimal.getcontext()`, { globals: ns2 });
     await py2.runPythonAsync(wrapUserSetup(false, "run"), { globals: ns2 });

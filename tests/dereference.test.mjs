@@ -848,9 +848,9 @@ test("a read-only survey in the worker reads an attached file: its pages by pipe
 // --- look at an attached document's pages: the loop draws them and hands the images down (resolveLookDoc) ---
 
 /** A run whose shelf holds a 4-page PDF (`@file:` id returned) and a text file, with `renderPages` recording its asks. */
-function lookShelf({ renderPages, withRender = true } = {}) {
+function lookShelf({ renderPages, withRender = true, nameShown = (n) => n } = {}) {
     const tokenStore = new TokenStore();
-    tokenStore.files.nameShown = (n) => n;   // the secrets are known, and no name holds one
+    tokenStore.files.nameShown = nameShown;
     const pdf = tokenStore.files.note({ id: fileId("abcdef", 0), name: "report.pdf", type: "application/pdf", bytes: 900, pages: 4, read: 4, turn: 1,
         doc: "k-doc", data: "k-data", sha256: "aa", chars: 100, figures: [2], scans: [] });
     const log = tokenStore.files.note({ id: fileId("abcdef", 1), name: "server.log", type: "text/plain", bytes: 60, lines: 4, pages: 0, read: 0, turn: 2,
@@ -882,6 +882,15 @@ test("look at a document: one page reads `page n`; a name in quotes finds the fi
     const r = await lookDoc({ question: "q", doc: '@file:"report.pdf"', pages: "4" });
     assert.equal(r.l.args._imageLabel, `page 4 of @file:${r.pdf.id} "report.pdf", attached by the person`);
     assert.equal(r.l.args._images.length, 1);
+});
+
+test("look at a document: what look is told names the file as the shelf shows it, and by its id alone when it shows no name", async () => {
+    const args = (s) => ({ question: "q", doc: `@file:${s.pdf.id}`, pages: "4" });
+    const masked = await lookDoc(args, { nameShown: (n) => n.replace("report", "[REDACTED:X]") });
+    assert.equal(masked.l.args._imageLabel, `page 4 of @file:${masked.pdf.id} "[REDACTED:X].pdf", attached by the person`);
+    const bare = await lookDoc(args, { nameShown: () => undefined });
+    assert.equal(bare.l.args._imageLabel, `page 4 of @file:${bare.pdf.id}, attached by the person`);
+    for (const r of [masked, bare]) assert.ok(!JSON.stringify(r.l.args).includes("report"), "the stored name is in no argument");
 });
 
 test("look at a document: pages that fail to draw are named in _imagesFailed and the rest still go down", async () => {

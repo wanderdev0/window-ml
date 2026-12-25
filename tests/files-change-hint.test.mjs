@@ -42,6 +42,7 @@ globalThis.chrome = {
 };
 const { shPut, shRun, setOnCallEnd } = await import("../src/sw/sw-shell-call.ts");
 const { panelMounts, hintMountsTouched, MOUNT_HINT_MS } = await import("../src/sw/sw-files-mounts.ts");
+const { PANEL_MOUNTS_MAX } = await import("../src/session/files-mounts.ts");
 const { storeHeld } = await import("../src/sw/sw-values.ts");
 const { addGlobalPolicy, removePolicy } = await import("../src/sw/sw-policies.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -282,15 +283,20 @@ test("the end names the cwd, the repository `git -C` acts in, and the paths give
     ]);
 });
 
-test("touches: a root holds itself and what is under it, never a sibling that shares its prefix, and counts after the mount cap lets its mount go", T, async () => {
+test("touches: a root holds itself and what is under it, never a sibling that shares its prefix, and counts after the mount cap drops its token, until the panel is released", T, async () => {
     const { a } = world();
     await open("under", 0);
     const t = (dirs, writes = []) => panelMounts.touches("under", dirs, writes);
     assert.deepEqual([t([a]), t([`${a}/sub`]), t([], [`${a}/x.txt`])], [true, true, true]);
     assert.deepEqual([t([`${a}-old`]), t([], [`${a}x`]), t(["/w"]), t([])], [false, false, false, false]);
     assert.equal(panelMounts.touches("never-listed", [a], []), false, "a session that listed nothing hears nothing of another's folder");
-    for (const rec of panelMounts.tokens.values()) if (rec.hash === "under") rec.mount = undefined;
+    const [{ token }] = await panelMounts.roots("under");
+    for (let i = 0; i < PANEL_MOUNTS_MAX; i++) await open(`cap-${i}`, 0);
+    assert.equal((await panelMounts.list("under", token, "", {})).fail, "invalid", "the cap dropped the token");
     assert.equal(t([`${a}/sub`]), true);
+    await panelMounts.release("under");
+    assert.equal(t([`${a}/sub`]), false);
+    for (let i = 0; i < PANEL_MOUNTS_MAX; i++) await panelMounts.release(`cap-${i}`);
 });
 
 test("ml.sh.put: a committed put hints for the file it landed; one whose commit is refused reports no end", T, async () => {

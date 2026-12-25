@@ -13,6 +13,7 @@ import { signal, type ReadonlySignal } from "@preact/signals";
 import type { Command, CommandError, CommandResult, FilesListing, SessionAttachments, HostStatus, RuntimeId, RuntimeInfo, SendOptions, SessionHost, SessionId, SessionIndexUpdate, SessionKey, SessionSummary, Unsubscribe } from "../session/session-host";
 import { takeAttachments } from "../sidebar/session-attachments";
 import { parseSessionKey, sessionKey } from "../session/session-host";
+import { FilesRoots } from "./files-roots";
 import { awaitingStart, batchReduce, forgetSessionReduced, onDebug, titleTried } from "../sidebar/debug-reducer";
 import { rev, sessionMap, view } from "../sidebar/store";
 import { SessionFeed } from "./session-feed";
@@ -106,6 +107,9 @@ export class ChatStore {
     private readonly _attachments = signal<ReadonlyMap<string, SessionAttachments>>(new Map());   // state: cache
     /** Sessions whose root count is being asked now, and those that changed again meanwhile (asked once more after). */
     private readonly countAsking = new Map<SessionKey, boolean>();
+    /** The folders on disk each session may show: names out, tokens kept in (files-roots.ts). */
+    private readonly roots = new FilesRoots((key) => this.askRoot(key), (key, name) => { for (const f of [...this.rootListeners]) f(key, name); });   // state: plumbing — its own maps say
+    private readonly rootListeners = new Set<(key: SessionKey, name: string) => void>();   // state: plumbing — the panels open now
     private readonly filesListeners = new Set<(key: SessionKey, change: { dirs?: string[] }) => void>();
     /** notices to show, oldest first */
     readonly notices = signal<Notice[]>([]);
@@ -158,6 +162,8 @@ export class ChatStore {
      * there is a transcript to show. Anything the subscription hears clears it.
      */
     get waiting(): ReadonlySignal<ReadonlyMap<SessionKey, Waiting>> { return this._waiting; }
+    /** The names of the folders on disk each session's files panel may show. */
+    get filesRoots(): ReadonlySignal<ReadonlyMap<SessionKey, readonly string[]>> { return this.roots.names; }
     /** The session's file count, as the runtime last reported it (`files.list`'s root answer). */
     get filesCount(): ReadonlySignal<ReadonlyMap<SessionKey, NonNullable<FilesListing["count"]>>> { return this._filesCount; }
     /** The session's held and deleted attached files, as the runtime last reported them; absent: not known. */
@@ -176,6 +182,7 @@ export class ChatStore {
 
     dispose(): void {
         this.close();
+        this.roots.clear();
         for (const off of this.offs.splice(0)) off();
     }
 
@@ -502,31 +509,36 @@ export class ChatStore {
     /**
      * One page of one directory under a session's `/files/`. A failure is the caller's to show (it is quiet here: a
      * panel says "could not list" where the rows would have been), and the ROOT's answer also keeps the count.
-     * `mount` names another mount than the `/files/` shelf (absent is the shelf); only the shelf's root keeps the count.
+     * `mount` is the NAME of a folder on disk (`filesRoots`; absent is the shelf). The shelf's root also gives the count
+     * and the roots.
      */
     async listFiles(key: SessionKey, path: string, cursor?: string, mount?: string): Promise<CommandResult<"files.list">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}), ...(mount ? { mount } : {}) }, { quiet: true });
-        if (path === "" && !cursor && !mount) this.takeCount(key, r);
+        const list = (token?: string) => this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}), ...(token ? { mount: token } : {}) }, { quiet: true });
+        if (mount) return this.roots.ask(key, mount, list);
+        const r = await list();
+        if (path === "" && !cursor) { this.takeCount(key, r); this.roots.take(key, r); }
         return r;
     }
 
-    /** A small picture of one image file under a session's `/files/` (`files.thumbnail`). Quiet: a tile that gets none keeps
+    /** A small picture of one image file under a session's `/files/`, or in the root named `mount` (`files.thumbnail`). Quiet: a tile that gets none keeps
      *  its icon, so no failure here becomes a notice. */
-    async fileThumbnail(key: SessionKey, path: string): Promise<CommandResult<"files.thumbnail">> {
+    async fileThumbnail(key: SessionKey, path: string, mount?: string): Promise<CommandResult<"files.thumbnail">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        return this.send({ type: "files.thumbnail", session: id, path }, { quiet: true });
+        const ask = (token?: string) => this.send({ type: "files.thumbnail", session: id, path, ...(token ? { mount: token } : {}) }, { quiet: true });
+        return mount ? this.roots.ask(key, mount, ask) : ask();
     }
 
-    /** The start of one text or binary file under a session's `/files/` (`files.preview`), no `max`: the runtime's own bound
+    /** The start of one text or binary file under a session's `/files/`, or in the root named `mount` (`files.preview`), no `max`: the runtime's own bound
      *  applies. Quiet: the overlay says what went wrong in the runtime's fixed sentence. The answer is the caller's to hold
      *  in memory and drop; this store keeps none of it. */
-    async filePreview(key: SessionKey, path: string, sheet?: number): Promise<CommandResult<"files.preview">> {
+    async filePreview(key: SessionKey, path: string, sheet?: number, mount?: string): Promise<CommandResult<"files.preview">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        return this.send({ type: "files.preview", session: id, path, ...(sheet === undefined ? {} : { sheet }) }, { quiet: true });
+        const ask = (token?: string) => this.send({ type: "files.preview", session: id, path, ...(sheet === undefined ? {} : { sheet }), ...(token ? { mount: token } : {}) }, { quiet: true });
+        return mount ? this.roots.ask(key, mount, ask) : ask();
     }
 
     /** One file under a session's `/files/`, read whole for the person's Download (`files.read`, file-download.ts). Quiet:
@@ -544,12 +556,21 @@ export class ChatStore {
         if (this.countAsking.has(key)) { this.countAsking.set(key, true); return; }
         this.countAsking.set(key, false);
         try {
-            this.takeCount(key, await this.send({ type: "files.list", session: id, path: "", limit: 1 }, { quiet: true }));
+            await this.askRoot(key);
         } finally {
             const again = this.countAsking.get(key);
             this.countAsking.delete(key);
             if (again) void this.refreshFilesCount(key);
         }
+    }
+
+    /** The shelf's root with one entry: what it holds and which folders on disk it is listed beside. */
+    private async askRoot(key: SessionKey): Promise<void> {
+        const id = parseSessionKey(key);
+        if (!id) return;
+        const r = await this.send({ type: "files.list", session: id, path: "", limit: 1 }, { quiet: true });
+        this.takeCount(key, r);
+        this.roots.take(key, r);
     }
 
     private takeCount(key: SessionKey, r: CommandResult<"files.list">): void {
@@ -568,6 +589,13 @@ export class ChatStore {
     filesChanged(key: SessionKey, change: { dirs?: string[] } = {}): void {
         void this.refreshFilesCount(key);
         for (const fn of [...this.filesListeners]) fn(key, change);
+    }
+
+    /** Told when a folder on disk is listed again under a new token (the runtime forgot the old one): whoever shows it
+     *  drops what it listed and lists it afresh, so no old row stands beside a new one. */
+    onRootRenewed(fn: (key: SessionKey, name: string) => void): () => void {
+        this.rootListeners.add(fn);
+        return () => { this.rootListeners.delete(fn); };
     }
 
     /** Be told of every {@link filesChanged}. */
@@ -654,6 +682,7 @@ export class ChatStore {
     }
 
     private removeSession(key: SessionKey, announce: boolean): void {
+        this.roots.forget(key);
         const had = this._index.value.has(key) || sessionMap.has(key);
         if (this._index.value.has(key)) {
             const next = new Map(this._index.value);

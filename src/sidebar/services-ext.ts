@@ -4,7 +4,9 @@
 // content-script shell, or panel.ts) over `postMessage`. The parent can prove a message came from this extension
 // iframe, which is what makes an approval posted this way unforgeable by the page.
 import { hintSession } from "../contract/contract-run";
-import { config, sessionMap, surface, view } from "./store";
+import { config, sessionMap, surface, view, notTaken } from "./store";
+import { messageSent } from "./sent-messages";
+import { putBackDraft } from "./drafts";
 import { formatAddress, type PanelRoute } from "../link-address";
 import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResult } from "./services";
 import { residentNow } from "./resource/panel-facts";
@@ -12,6 +14,8 @@ import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-fe
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
+import { made, withMade, saysMade } from "./made";
+import { markedPort, mayDecide } from "./send-decision";
 import { askScan } from "./scan-ask";
 import { SESSIONS_PORT } from "../session/session-server";
 import { attachmentsOverPort } from "./session-attachments";
@@ -35,7 +39,7 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
     return new Promise((resolve) => {
         try {
             chrome.runtime.sendMessage(
-                { type: "FETCH_LLM", payload: {
+                { ...saysMade(), type: "FETCH_LLM", payload: {
                     messages: req.messages, extend: "utility", maxTokens: req.maxTokens, think: false,
                     ...(req.schema ? { schema: req.schema } : {}),
                     hint: { session: hintSession(bareHash(req.session)) },
@@ -58,7 +62,7 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
  *  the crash note's Reload on the panels, and on the extension's own chat page. An `error` is the worker's text. */
 export function askReloadCrashed(hash: string): Promise<{ ok: true } | { error: string }> {
     return new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "RELOAD_CRASHED", payload: { session: hash } }, (resp: { data?: { ok?: boolean }; error?: string } | undefined) => { void chrome.runtime.lastError; resolve(resp?.data?.ok ? { ok: true } : { error: resp?.error || "The page was not reloaded." }); }); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     });
 }
@@ -78,11 +82,13 @@ export const extensionServices: SidebarServices = {
     sideCalls: () => !!config.value.utilityModel.trim(),
     bench: true,
     // The shell forwards it to the background as SET_APPROVAL, having checked it came from this iframe.
-    answerApproval: (hash, seq, decision, persist, feedback, ask, files, rest) => toHost({ __mlSidebarApp: "approval", hash, seq, decision, persist, feedback, ...(ask !== undefined ? { ask } : {}), ...(files !== undefined ? { files } : {}), ...(rest === true ? { rest: true } : {}) }),
+    answerApproval: (hash, seq, decision, persist, feedback, ask, files, rest, by) => toHost(withMade({ __mlSidebarApp: "approval", hash, seq, decision, persist, feedback, ...(ask !== undefined ? { ask } : {}), ...(files !== undefined ? { files } : {}), ...(rest === true ? { rest: true } : {}) }, by)),
     // The shell, or the DevTools panel, forwards it as SET_START_APPROVAL, having checked it came from this frame.
-    answerStart: (requestId, decision) => toHost({ __mlSidebarApp: "startDecision", requestId, decision }),
+    answerStart: (requestId, decision, by) => toHost(withMade({ __mlSidebarApp: "startDecision", requestId, decision }, by)),
     // Written here, by the person's click in this extension frame: never through change_setting or a message a page can send.
+    mayDecide,
     revealsAllow: async (program) => {
+        if (!(await mayDecide())) return;   // the approval sent next is refused too, and says so
         const had = await new Promise<unknown>((r) => chrome.storage.sync.get({ shellRevealsAllow: [] }, (o) => r(o.shellRevealsAllow)));
         const list = Array.isArray(had) ? had.filter((x): x is string => typeof x === "string") : [];
         if (!list.includes(program)) await chrome.storage.sync.set({ shellRevealsAllow: [...list, program] });
@@ -95,11 +101,11 @@ export const extensionServices: SidebarServices = {
     acceptsPdf: (hash) => sessionMap.get(hash)?.kind === "agent",
     // The panel's approval message forwards `rest` (answerApproval above).
     answersRest: () => true,
-    sendToSession: async (hash, text, images, files, _progress, asIs) => { toHost({ __mlSidebarApp: "sessionSend", hash, text, images, ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}) }); return { ok: true }; },
+    sendToSession: async (hash, text, images, files, _progress, asIs) => { notTaken.delete(hash); toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: messageSent(() => putBackDraft(hash, text, images ?? [], files ?? [])), text, images, ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}) })); return { ok: true }; },
     // This frame is an extension page, so the worker answers it (SCAN_TURN is an extension sender's only).
     scanTurn: (texts) => askScan(texts),
-    cancelSession: (hash) => toHost({ __mlSidebarApp: "sessionCancel", hash }),
-    continueSession: (hash, maxSteps) => toHost({ __mlSidebarApp: "continueRun", hash, ...(maxSteps ? { maxSteps } : {}) }),
+    cancelSession: (hash) => { notTaken.delete(hash); toHost(withMade({ __mlSidebarApp: "sessionCancel", hash })); },
+    continueSession: (hash, maxSteps) => { notTaken.delete(hash); toHost(withMade({ __mlSidebarApp: "continueRun", hash, ...(maxSteps ? { maxSteps } : {}) })); },
     // This frame is attached to the tab the run is in: if it were gone, so would this panel be.
     canContinue: () => true,
     // Straight to the worker, which proves the sender is this extension frame and moves to the tab the frame sits in.
@@ -113,12 +119,12 @@ export const extensionServices: SidebarServices = {
         catch { resolve(null); }
     }),
     bringHere: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which answers only an extension frame on the run's own tab.
     detachRun: (hash) => new Promise((resolve) => {
-        try { chrome.runtime.sendMessage({ type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "DETACH_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not detached." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }
     }),
     // Straight to the worker, which reloads the tab the run is crashed on.
@@ -150,7 +156,7 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ type: "PRICE_CALLS", payload: { calls } }, (resp: { data?: import("../spend/price-book").CallCost[] } | undefined) => resolve(Array.isArray(resp?.data) ? resp.data : null)); }
         catch { resolve(null); }
     }),
-    connectSessions: () => chrome.runtime.connect({ name: SESSIONS_PORT }),
+    connectSessions: () => markedPort(chrome.runtime.connect({ name: SESSIONS_PORT })),
     // Loaded on the click, not with this file: Settings is the whole settings view, and what loads the services
     // (the code-block tools under Node, among others) must not pull it in.
     findSetting: (query) => { void import("./settings/settings").then((m) => { m.searchSettings(query); view.value = { name: "settings" }; }); },
@@ -159,12 +165,12 @@ export const extensionServices: SidebarServices = {
     // surface is set by message.
     openAddress: (route: PanelRoute) => {
         if (surface.value !== "card") { void import("./settings/settings").then((m) => m.openPanelRoute(route)); return; }
-        try { chrome.runtime.sendMessage({ type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { address: formatAddress(route) } }); }
         catch { /* no runtime channel: the click does nothing */ }
     },
     // The worker opens the chat page at the session and hands it the path itself: a path is never in a URL.
     openChatAtFile: (hash, path) => {
-        try { chrome.runtime.sendMessage({ type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
+        try { chrome.runtime.sendMessage({ ...saysMade(), type: "OPEN_CHAT_PAGE", payload: { file: { hash: hash.slice(hash.lastIndexOf(":") + 1), path } } }, () => void chrome.runtime.lastError); }
         catch { /* no runtime channel: the click does nothing */ }
     },
     savePref: (key, value) => { try { chrome.storage.local.set({ [key]: value }); } catch { /* no chrome in a bare render */ } },
@@ -174,8 +180,8 @@ export const extensionServices: SidebarServices = {
     // downloads through an `<a download>`). `chrome.runtime.sendMessage` reaches the background from every extension
     // frame, so no surface detection is needed; the background opens print.html in a normal tab that renders, prints
     // and closes itself. The in-frame print stays as the fallback for a degraded context with no runtime channel.
-    printDoc: (html) => {
-        try { chrome.runtime.sendMessage({ type: "PRINT_SESSION", payload: { html } }); }
+    printDoc: (html, by = made()) => {
+        try { chrome.runtime.sendMessage({ ...saysMade(by), type: "PRINT_SESSION", payload: { html } }); }
         catch { printInFrame(html); }
     },
     appVersion: (() => { try { return chrome.runtime.getManifest().version; } catch { return null; } })(),

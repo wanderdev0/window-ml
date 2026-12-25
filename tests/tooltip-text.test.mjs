@@ -9,6 +9,7 @@
 
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +24,7 @@ const NODE_HELPERS = new Set(["paneTip", "memberTip"]);
 
 /** Arguments that are none of the shapes above, each with why it is ours or a node. Keyed `file|argument text`. */
 const NAMED = new Map([
+    ["src/chat/task-list.tsx|selectTip", "one of the three sentences written in selectHint (task-rows.ts): our own words"],
     ["src/chat/page-chip.tsx|tip", "a JSX node (the page's title and URL as children): drawn as text"],
     ["src/sidebar/card/card-start.tsx|list", "a JSX <ul> of startMechanics lines: drawn as text"],
     ["src/sidebar/transcript/approval-row.tsx|list", "a JSX <ul> of approvalMechanics lines: drawn as text"],
@@ -220,7 +222,7 @@ test("a plain tip draws a link, emphasis and an image as their text; a string ti
     const hostile = "[x](https://evil.example) **b** ![i](https://evil.example/p.png) <a href='https://evil.example'>y</a>";
     const plain = await hover(ui.cursorTipPlain(hostile));
     assert.equal(plain.textContent, hostile, "shown as it is");
-    assert.equal(plain.querySelector("a, strong, img, button, .md-link, .md-addr"), null, "no element drawn from the text");
+    sameNode(plain.querySelector("a, strong, img, button, .md-link, .md-addr"), null, "no element drawn from the text");
     const ours = await hover(ui.cursorTipOn("**b**"));
     assert.ok(ours.querySelector("strong"), "our own words keep their markdown");
     await act(() => { ui.cursorTip.value = null; render(null, document.getElementById("root")); });

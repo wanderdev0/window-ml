@@ -9,6 +9,7 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import { startPackages } from "../src/python/python-env.ts";
 // Static (not conditional-require) — python-runtime.ts is chrome-free and side-effect-free,
 // so importing it costs nothing when the wheels are absent; `skip` still gates every test.
 import { wrapUserCode, harden, unharden, takeIpc, stdoutWriter } from "../src/python/python-runtime.ts";
@@ -25,12 +26,7 @@ before(async () => {
     if (!hasPyodide) return;
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
-    // The PRELUDE imports numpy/PIL/pandas; read_html needs bs4 + html5lib. (scipy is load-only in
-    // the real sandbox and unused by the prelude, so it's skipped here.)
-    // pyarrow too, when its wheel was fetched, and PREPARED before any test runs pandas — the worker's own order.
-    const withArrow = fs.readdirSync(PYODIDE_DIR).some((f) => f.startsWith("pyarrow-"));
-    await py.loadPackage(["numpy", "pillow", "pandas", "beautifulsoup4", "html5lib", "sympy", ...(withArrow ? ["pyarrow"] : [])]);
-    if (withArrow) py.runPython((await import("../src/python/python-env.ts")).PY_STARTUP_PREPARE);
+    await startPackages(py);
 }, { timeout: 180000 });
 
 // `ml.table` without the worker: a transport that answers each `table` call from `tables` (source → the answer's value,
@@ -1050,4 +1046,38 @@ test("run dict: bench (persist true) injects no INJECTED_* names and compiles no
     const inj = await benchRun("return [n for n in globals() if n.startswith('INJECTED_')]", ns);
     assert.deepEqual(inj, { value: [] }, "a bench namespace holds no INJECTED_* names");
     assert.deepEqual(await benchRun("return 1", ns), { value: 1 }, "positive control: the bench still runs");
+});
+
+// --- a completion asked of a kept namespace ---
+
+test("a completion over a kept namespace runs what its objects define, and can change them: so it is no read (trusted-window-rules.ts)", { skip }, async () => {
+    const { completeIn, COMPLETE_HELPER } = await import("../src/python/python-runtime.ts");
+    const { PY_LAZY_LOADS } = await import("../src/python/python-env.ts");
+    await py.loadPackage(PY_LAZY_LOADS);
+    py.runPython(COMPLETE_HELPER);
+    const ns = py.runPython(`
+_kept = {}
+exec("""
+log = []
+class A:
+    @property
+    def p(self): log.append("property"); return [1]
+    def __getattr__(self, n): log.append("getattr"); raise AttributeError(n)
+    def __getitem__(self, i): log.append("getitem"); return "s"
+    def __dir__(self): log.append("dir"); return ["p"]
+    def m(self): log.append("call"); return "s"
+a = A()
+""", _kept)
+_kept`);
+    /** What of the kept objects ran while `code` was completed at its end. */
+    const ran = (code) => { const log = ns.get("log"); log.clear(); const found = completeIn(py, code, 1, code.length, ns); const out = new Set(log.toJs()); log.destroy(); return { found, out }; };
+    try {
+        const own = ran("a.");
+        assert.deepEqual(own.found.map((c) => c.name).includes("p"), true, "control: it completes the live object");
+        assert.ok(own.out.has("dir") && own.out.has("getattr"), [...own.out].join());
+        assert.ok(ran("a.p.").out.has("property"));
+        assert.ok(ran("a[0].").out.has("getitem"));
+        assert.equal(ran("a.m().").out.has("call"), false, "a call in the text is not made");
+        assert.deepEqual([...ran("a = 1").out], [], "control: a text that names none of them runs none");
+    } finally { ns.destroy(); }
 });

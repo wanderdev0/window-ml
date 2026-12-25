@@ -97,8 +97,8 @@ if (typeof chrome !== "undefined") chrome.storage?.onChanged?.addListener((chang
 });
 
 /**
- * A stored file name as the model is shown it, for a caller that cannot wait (the file shelf's answer for a deleted
- * file). Fails closed: with the secrets not read yet, or changed since, there is no name, and a read of them starts.
+ * A stored file name as the model is shown it, for a caller that cannot wait (the file shelf). Fails closed: with the
+ * secrets not read yet, or changed since, there is no name, and a read of them starts.
  * @param name the stored name
  * @returns the masked name, or undefined when it cannot be told now
  */

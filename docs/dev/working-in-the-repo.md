@@ -183,6 +183,31 @@ resolution sat in `sidebar.css`, where CSS read it as part of the next rule's se
 `--staged` reads the index (the pre-commit hook); a plain run reads every tracked file (CI's `tools` job). It is complete,
 not a ratchet: the tree was clean when it was added.
 
+## Comparing page elements in a test
+
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
+and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
+same case: it fails exactly when the element is there.
+
+Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
+null`) and the error holds neither element.
+
+| Helper | Same answer as |
+| --- | --- |
+| `sameNode`, `notSameNode` | `assert.equal`, `assert.notEqual` of `node:assert/strict` |
+| `sameNodeLoose`, `notSameNodeLoose` | the same two of plain `node:assert`, where `undefined` equals `null` |
+| `sameNodes` | none: two lists of the same elements in the same order |
+
+**`node scripts/check-node-compare.mjs`** refuses the plain form in every test file, in the pre-commit hook (`--staged`)
+and in the unit suite (`tests/same-node.test.mjs`), so in CI. It reads the syntax tree and follows variables, callbacks and functions, those imported
+from another test file included. It does not read `src/`: a function there that returns an element is named in the
+script's `SRC_CALLS`. A line that may stay is an entry of `scripts/node-compare-exempt.json`, with its exact text and the
+reason; an entry whose line is gone fails the check.
+
+The check's silence is not a pass: a line it cannot follow (an element out of an event's payload) is still under the
+rule, and so is a comparison with `null` whose value it cannot trace, which a run that passes does not show either, since
+no element is there.
+
 ## Builtin tools that say they are builtin
 
 **`node scripts/check-tools.mjs`** holds the tool registry (`src/tools/tool-registry.ts`) and the tool factories
@@ -569,7 +594,7 @@ the state lives and the environment a detached job gets: the `test-slot` skill. 
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. A copy below the queue's `script-version` floor refuses to submit and names
+`pgrep -f 'node --import tsx --test'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and a full queue or a box that does not answer inside the existing request timeout takes the laptop at once (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
 `git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
 raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
 than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their

@@ -4,6 +4,7 @@ import { approvalPayload } from "../approval-key";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles } from "../attached-files";
 import { cleanAsIs } from "./transcript/turn-scan";
+import { sendDecision } from "./send-decision";
 
 // The app posts __mlLightbox on an image click; the overlay's shell shows it full-window.
 // The panel is its own page, so it needs its own viewer — with Escape + backdrop close,
@@ -54,14 +55,14 @@ export function relayAppToWorker(d: any, tabId: number, surface: string, toApp: 
     // extension page. The host (an extension page) can chrome.runtime.sendMessage directly; the
     // page has no such path (it's not an extension context, and SET_APPROVAL isn't a content-relayed type).
     if (d.__mlSidebarApp === "approval" && typeof d.hash === "string" && typeof d.seq === "number") {
-        void chrome.runtime.sendMessage({ type: "SET_APPROVAL", payload: approvalPayload(d) }).catch(() => {});
+        void sendDecision({ type: "SET_APPROVAL", payload: approvalPayload(d) }, d.made ?? null).catch(() => {});
         return true;
     }
     // A start card's answer, from the real panel-app iframe (the e.source check above): forwarded as SET_START_APPROVAL.
     if (d.__mlSidebarApp === "startDecision" && typeof d.requestId === "string" && (d.decision === "allow" || d.decision === "always" || d.decision === "deny")) {
         // An ask the worker no longer holds (it restarted, the ask timed out) is shown expired, not left waiting.
         const id = d.requestId as string;
-        void chrome.runtime.sendMessage({ type: "SET_START_APPROVAL", payload: { requestId: id, decision: d.decision } })
+        void sendDecision({ type: "SET_START_APPROVAL", payload: { requestId: id, decision: d.decision } }, d.made ?? null)
             .then((r: { data?: boolean } | undefined) => { if (r?.data !== true) toApp({ __mlStartExpired: id }); },
                 () => toApp({ __mlStartExpired: id }));
         return true;
@@ -70,12 +71,12 @@ export function relayAppToWorker(d: any, tabId: number, surface: string, toApp: 
     // can't touch the inspected page, so relay to the background → that tab's content-script shell, which
     // draws the box. Origin-checked above (e.source === frame.contentWindow); a web page can't
     // postMessage into a DevTools page regardless.
-    if ("__mlHighlight" in d) { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: d.__mlHighlight }).catch(() => {}); return true; }
+    if ("__mlHighlight" in d) { void sendDecision({ type: "ML_HL_REMOTE", tabId, ref: d.__mlHighlight }, d.made ?? null).catch(() => {}); return true; }
     // Session composer reverse channel: the panel can't touch the inspected page, so relay to the
     // background → that tab's shell → the page's handle registry (same route as hover-highlight).
     if (d.__mlSidebarApp === "sessionSend" && typeof d.hash === "string" && typeof d.text === "string" && (d.text.trim() || cleanImages(d.images) || cleanFiles(d.files))) {
         const files = cleanFiles(d.files), asIs = cleanAsIs(d.asIs);
-        void chrome.runtime.sendMessage({ type: "ML_SESSION_REMOTE", tabId, action: "send", hash: d.hash, text: d.text, images: cleanImages(d.images), ...(files ? { files } : {}), ...(asIs ? { asIs } : {}), surface }).catch(() => {});
+        void sendDecision({ type: "ML_SESSION_REMOTE", tabId, action: "send", hash: d.hash, text: d.text, images: cleanImages(d.images), ...(files ? { files } : {}), ...(asIs ? { asIs } : {}), surface }, d.made ?? null).catch(() => {});
         return true;
     }
     if (d.__mlSidebarApp === "sessionCancel" && typeof d.hash === "string") {
@@ -86,12 +87,12 @@ export function relayAppToWorker(d: any, tabId: number, surface: string, toApp: 
         // controller; cancelling a run is harmless (the security note in background.ts), and it's a no-op if the
         // hash isn't a live run. The round-trip still covers a page-hosted chat/handle session + the page-side
         // "cancelled" UI cleanup when the content script IS present.
-        void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: d.hash } }).catch(() => {});
-        void chrome.runtime.sendMessage({ type: "ML_SESSION_REMOTE", tabId, action: "cancel", hash: d.hash }).catch(() => {});
+        void sendDecision({ type: "CANCEL_RUN", payload: { runId: d.hash } }, d.made ?? null).catch(() => {});
+        void sendDecision({ type: "ML_SESSION_REMOTE", tabId, action: "cancel", hash: d.hash }, d.made ?? null).catch(() => {});
         return true;
     }
     if (d.__mlSidebarApp === "continueRun" && typeof d.hash === "string") {
-        void chrome.runtime.sendMessage({ type: "ML_SESSION_REMOTE", tabId, action: "continue", hash: d.hash, maxSteps: d.maxSteps }).catch(() => {});
+        void sendDecision({ type: "ML_SESSION_REMOTE", tabId, action: "continue", hash: d.hash, maxSteps: d.maxSteps }, d.made ?? null).catch(() => {});
         return true;
     }
     return false;

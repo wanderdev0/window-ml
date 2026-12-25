@@ -2,6 +2,7 @@
 // Spec: docs/spec/FILE_MANAGE.md, "A deleted attachment that history still shows". Which entry a record belongs to is tests/deleted-slot.test.mjs.
 import { test, before, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
@@ -81,7 +82,7 @@ for (const [where, vnode] of Object.entries(CALLERS)) {
         assert.deepEqual(said(), [null, line]);
         const [held, deleted] = chips();
         assert.ok(held.querySelector(".file-pill-info"), "the held one says how it was sent");
-        assert.equal(deleted.querySelector("button, a, [tabindex], .file-pill-info"), null);
+        sameNode(deleted.querySelector("button, a, [tabindex], .file-pill-info"), null);
         assert.ok(deleted.textContent.includes("b000001.csv"), "it still names the file");
     });
 
@@ -96,7 +97,7 @@ for (const [where, vnode] of Object.entries(CALLERS)) {
 test("a file's name is drawn as text", () => {
     know({ s1: lists([gone("b000001")]) });
     draw(CALLERS["a run's message"](display(entry("b000001", { name: "<img src=x>**b**.csv" })), "s1"));
-    assert.equal(chips()[0].querySelector("img, strong"), null);
+    sameNode(chips()[0].querySelector("img, strong"), null);
     assert.ok(chips()[0].textContent.includes("<img src=x>**b**.csv"));
 });
 
