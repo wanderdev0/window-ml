@@ -204,6 +204,10 @@ from another test file included. It does not read `src/`: a function there that 
 script's `SRC_CALLS`. A line that may stay is an entry of `scripts/node-compare-exempt.json`, with its exact text and the
 reason; an entry whose line is gone fails the check.
 
+The check's silence is not a pass: a line it cannot follow (an element out of an event's payload) is still under the
+rule, and so is a comparison with `null` whose value it cannot trace, which a run that passes does not show either, since
+no element is there.
+
 ## Builtin tools that say they are builtin
 
 **`node scripts/check-tools.mjs`** holds the tool registry (`src/tools/tool-registry.ts`) and the tool factories
