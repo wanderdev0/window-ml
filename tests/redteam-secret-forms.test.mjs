@@ -64,9 +64,9 @@ function change(v) {
     store.data = v === undefined ? {} : { [KEY]: structuredClone(v) };
     for (const f of store.listeners) f({ [KEY]: { newValue: structuredClone(v) } }, "local");
 }
-/** Yields until `done()`, at most `cap` macrotasks; throws `what` when it never holds. */
-async function untilTrue(done, what, cap = 500) {
-    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => setImmediate(r)); }
+/** Yields until `done()`, at most `cap` turns: macrotasks first, then 5 ms timers, since real AES runs off the event loop; throws `what` when it never holds. */
+async function untilTrue(done, what, cap = 2500) {
+    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => i < 500 ? setImmediate(r) : setTimeout(r, 5)); }
     throw new Error(`never reached: ${what}`);
 }
 /** A gate: `at` counts who waits, `open()` lets them on. */
@@ -216,20 +216,22 @@ test("RED TEAM secret forms: a storage change event carrying half a pair closes 
 // --- a stored half entry beside readable ones ---
 
 test("RED TEAM secret forms: a stored half entry is unreadable, and every readable entry beside it is still matched by a caller that does not check", async () => {
-    for (const [what, v, present] of [
-        ["half first", [HALF_ENTRY, GOOD[0], LATER], [VALUE, LATER.value]],
-        ["half in the middle", OLD_STORE, [VALUE, LATER.value]],
-        ["half last", [GOOD[0], LATER, HALF_ENTRY], [VALUE, LATER.value]],
-        ["half beside only one readable", [HALF_ENTRY, LATER], [LATER.value]],
+    for (const [what, v, present, expected] of [
+        ["half first", [HALF_ENTRY, GOOD[0], LATER], [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half in the middle", OLD_STORE, [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half last", [GOOD[0], LATER, HALF_ENTRY], [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half beside only one readable", [HALF_ENTRY, LATER], [LATER.value], `a ${VALUE} b [REDACTED:LATER_KEY] c`],
     ]) {
         cold(v);
         await assert.rejects(R.registryReady(), { name: "RegistryUnreadable" }, what);
         assert.equal(R.registryIsReady(), false, what);
         assert.equal(R.registryNeedsRepair(), true, what);
-        // maskThenCut is the caller that does not ask (a page error, a geometry line, a verify line).
+        // maskThenCut is the caller that does not ask (a page error, a geometry line, a verify line). A cold worker
+        // holds only the readable entries of this list, so the one list without ACME_TOKEN leaves its value as it is.
         const masked = R.maskThenCut(`a ${VALUE} b ${LATER.value} c`, ID, 1000);
-        assert.equal(masked, "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c", what);
+        assert.equal(masked, expected, what);
         for (const val of present) assert.ok(R.registrySubsNow().some((s) => s.find === val), `${what}: ${val.slice(0, 4)} not in subs`);
+        if (!present.includes(VALUE)) assert.ok(!R.registrySubsNow().some((s) => s.find === VALUE), `${what}: a value not in the list is not in a cold worker's subs`);
         assert.ok(R.maskThenCut(`x ${HALVES["a high half"]} y`, ID, 1000).length > 0, `${what}: maskThenCut ran`);
     }
 });

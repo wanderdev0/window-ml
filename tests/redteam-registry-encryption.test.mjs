@@ -205,7 +205,7 @@ test("RED TEAM registry encryption: a worker stopped before the commit write lea
     let release;
     store.onSet = () => new Promise((r) => { release = r; /* the worker stops here: the write has not returned */ });
     const pending = R._upgradeForTest();
-    for (let i = 0; i < 50 && !release; i++) await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 2500 && !release; i++) await new Promise((r) => i < 500 ? setImmediate(r) : setTimeout(r, 5));
     assert.ok(release, "the upgrade never reached the commit write");
     R._coldRegistryForTest();
     await R.registryReady();
