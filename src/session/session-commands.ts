@@ -351,7 +351,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { id: c.session };
     };
     /** A session the index does not hold may still be saved when the saved rows could not be read: that is said, never "no such session". */
-    const unread = (): CommandResult<any> | null => (deps.rowsUnread?.() ? fail("unavailable", SESSIONS_UNREAD) : null);
+    const unread = (): CommandResult<any> | null => (deps.rowsUnread?.() === true ? fail("unavailable", SESSIONS_UNREAD) : null);
     /** Is this command addressed to us? By the id we report, or by one we still answer to. */
     const ours = (id: unknown): boolean => (deps.ownsRuntime ? deps.ownsRuntime(id) : id === deps.runtime);
     const ownRuntime = (c: { runtime?: unknown }): CommandResult<any> | null =>
