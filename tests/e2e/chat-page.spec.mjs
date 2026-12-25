@@ -1284,6 +1284,44 @@ test("a run with no tab, its detached cell finished and the worker stopped: a me
     } finally { await ext.context.close(); await fake.stop(); }
 });
 
+test("a message that is the first thing a new worker is sent starts the run's next turn", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "the first answer" }, { content: "the second answer" }]);
+        const { page: chat, errors } = await openChatPage(ext);
+        await chat.getByRole("button", { name: /^Where it runs:/ }).click();
+        await chat.getByRole("option", { name: /^No tab/ }).click();
+        await chat.locator(".chat-start-box textarea").fill("count the widgets");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        await expect(chat.locator(".chat-transcript")).toContainText("the first answer", { timeout: 30_000 });
+        const hash = decodeURIComponent(await chat.evaluate(() => location.hash)).split(":").pop();
+        const cdp = await ext.context.newCDPSession(chat);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        // As the page's own client sends a message to a run the worker let go, on a port of its own: the client's port
+        // takes 250 ms to come back, and the commands here are in the new worker's hands as it starts.
+        const answers = await chat.evaluate((hash) => new Promise((resolve) => {
+            const port = chrome.runtime.connect({ name: "ml-sessions" });
+            const session = { runtime: "local", hash }, got = [];
+            port.onDisconnect.addListener(() => resolve([...got, "the port closed"]));
+            port.onMessage.addListener((m) => {
+                if (m.type !== "result") return;
+                got.push(m.result);
+                if (m.id === 1 && m.result.ok) port.postMessage({ type: "cmd", id: 2, command: { type: "session.send", session, text: "and now the gadgets" } });
+                else resolve(got);
+            });
+            port.postMessage({ type: "cmd", id: 1, command: { type: "session.resume", session, target: { kind: "detached" } } });
+        }), hash);
+        expect(answers.map((r) => r.ok || r), JSON.stringify(answers)).toEqual([true, true]);
+        await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
+        expect(fake.calls().length).toBe(2);
+        expect(JSON.stringify(fake.calls()[1].messages)).toContain("and now the gadgets");
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
 test("the start page holds through a worker restart, and its tab list is fresh and has the sites' icons", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     // Pages with an icon: a tab's icon is what the runtime fetches and hands the picker as a data URL.
