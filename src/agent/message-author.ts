@@ -17,3 +17,19 @@ export function withoutAuthor(m: AuthoredMessage): NeutralMessage {
     const { by: _by, ...rest } = m;
     return rest;
 }
+
+/**
+ * A history a sender supplies, with who wrote each user message decided from the worker's own record: one whose text is a
+ * turn the worker holds as sent is that turn, and any other counts as the worker's, so an unknown message is masked. The
+ * mark a sender supplies decides nothing.
+ * @param supplied the sender's messages
+ * @param held what the worker holds of the run; empty for a run it holds nothing of
+ * @returns the messages, marked
+ */
+export function authoredFrom(supplied: readonly NeutralMessage[], held: readonly AuthoredMessage[]): AuthoredMessage[] {
+    const sent = new Set(held.filter(isSentTurn).map((m) => m.content));
+    return supplied.map((m) => {
+        const own = withoutAuthor(m);
+        return own.role === "user" && !(typeof own.content === "string" && sent.has(own.content)) ? { ...own, by: "worker" } : own;
+    });
+}

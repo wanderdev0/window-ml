@@ -738,9 +738,65 @@ export const STEP_HELD = "The run stopped before its next step: the registered s
 /** A held chat turn, over a stored list only the person can repair. */
 export const TURN_HELD = "This turn stopped: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then send your message again.";
 
+/** What a message says of itself rather than of its text, and pictures, whose bytes are not read. */
+const UNMASKED_FIELDS = new Set(["role", "by", "images"]);
+/** Fields a server checks as an identifier (`[A-Za-z0-9_-]`, where the marker's brackets would have the request refused),
+ *  and the most characters it takes there. */
+const IDENTIFIER_FIELDS = new Map([["id", 40], ["tool_call_id", 40], ["name", 64]]);
+
+/**
+ * A masked identifier: the marker `[REDACTED:<NAME>]` as `REDACTED_<NAME>`, and past the field's limit (or its own length
+ * before, which the server took) cut and ended in a short hash of the MASKED text, so two that differ still do and the
+ * hash says nothing of the value.
+ * @param was the text before
+ * @param masked the text scrubbed
+ * @param limit the field's limit
+ * @returns the identifier
+ */
+function maskedIdentifier(was: string, masked: string, limit: number): string {
+    if (masked === was) return was;
+    const out = masked.replace(/\[REDACTED:([^\]]*)\]/g, "REDACTED_$1"), max = Math.max(limit, was.length);
+    if (out.length <= max) return out;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < out.length; i++) h = Math.imul(h ^ out.charCodeAt(i), 0x01000193) >>> 0;
+    return `${out.slice(0, max - 9)}_${h.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * One message with every registered value masked in every string it holds, at any depth, so a field added later is covered
+ * without an edit here. A call's arguments are matched decoded ({@link scrubArgs}). The same text always
+ * gives the same masked one, so a call still pairs with its result ({@link maskedIdentifier}).
+ * @param m the message
+ * @param scrub the text scrub
+ * @returns the message, the same one when nothing changed
+ */
+function maskMessage(m: NeutralMessage, scrub: (t: string) => string): NeutralMessage {
+    const walk = (v: unknown, field: string): unknown => {
+        if (field === "arguments") return scrubArgs(v, scrub);
+        if (typeof v === "string") { const max = IDENTIFIER_FIELDS.get(field); return max ? maskedIdentifier(v, scrub(v), max) : scrub(v); }
+        if (Array.isArray(v)) { const out = v.map((x) => walk(x, field)); return out.some((x, i) => x !== v[i]) ? out : v; }
+        if (!v || typeof v !== "object") return v;
+        let changed = false;
+        const out: Record<string, unknown> = {};
+        for (const [k, x] of Object.entries(v)) {
+            const key = scrub(k), to = walk(x, k);
+            if (key !== k || to !== x) changed = true;
+            own(out, key, to);   // as scrubDecoded: an own `__proto__` key stays a key
+        }
+        return changed ? out : v;
+    };
+    let next: Record<string, unknown> | null = null;
+    for (const [k, v] of Object.entries(m)) {
+        if (UNMASKED_FIELDS.has(k)) continue;
+        const to = walk(v, k);
+        if (to !== v) (next ??= { ...m })[k] = to;
+    }
+    return (next as unknown as NeutralMessage) ?? m;
+}
+
 /**
  * The {@link SendCheck} of one live history (SECRET_HANDLES.md, "a live run's or worker chat's history"). It masks by
- * registered value the content, the reasoning and the call arguments of every message but a turn a person or a page sent
+ * registered value every string of every message ({@link maskMessage}) but a turn a person or a page sent
  * ({@link isSentTurn}), which stays as its own scrub left it. Changed messages are replaced, never edited, so a copy of
  * the array keeps what it held; images are not read. A registry that changed to one that cannot be read holds the send,
  * and every later one until it can be; the one that was already unreadable when the history was last masked holds nothing.
@@ -763,17 +819,8 @@ export function historyCheck(under: RegistryState | null, on: { masked?: (count:
         for (let i = 0; i < messages.length; i++) {
             const m = messages[i];
             if (isSentTurn(m)) continue;
-            const next: NeutralMessage = { ...m };
-            if (typeof m.content === "string") next.content = scrub(m.content);
-            if (typeof m.reasoning === "string") next.reasoning = scrub(m.reasoning);
-            let calls = false;
-            if (Array.isArray(m.tool_calls)) next.tool_calls = m.tool_calls.map((tc) => {
-                const args = scrubArgs(tc.arguments, scrub) as ToolCall["arguments"];
-                if (args === tc.arguments) return tc;
-                calls = true;
-                return { ...tc, arguments: args };
-            });
-            if (!calls && next.content === m.content && next.reasoning === m.reasoning) continue;
+            const next = maskMessage(m, scrub);
+            if (next === m) continue;
             messages[i] = next;
             count++;
         }

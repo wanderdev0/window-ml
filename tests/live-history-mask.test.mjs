@@ -272,6 +272,55 @@ test("a change that can be read does not end a retry's wait early", T, async () 
     store([]);
 });
 
+test("a call's id and name are masked in characters and lengths a server takes, and a call still pairs with its result", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const long = (tail) => `call-${VALUE}-${"x".repeat(15)}${tail}`;   // within 40 as it is, past it once masked
+    const ids = [`id-${VALUE}`, long("1"), long("2"), `${"y".repeat(60)}${VALUE}`];
+    const names = [`t_${VALUE}`, `${"n".repeat(64 - VALUE.length)}${VALUE}`, "plain", "plain"];
+    assert.ok(ids[1].length <= 40 && names[1].length === 64, "control: both within their limit before");
+    const messages = [
+        { role: "assistant", content: "", tool_calls: ids.map((id, i) => ({ id, name: names[i], arguments: {} })) },
+        ...ids.map((id) => ({ role: "tool", tool_call_id: id, content: "ok" })),
+    ];
+    register([SECRET]);
+    assert.equal(check(messages), true);
+    const calls = messages[0].tool_calls, out = calls.map((c) => c.id);
+    assert.deepEqual(messages.slice(1).map((m) => m.tool_call_id), out, "each call pairs with its result");
+    assert.equal(new Set(out).size, ids.length, "no two became one");
+    assert.equal(out[0], "id-REDACTED_DB_PASSWORD");
+    assert.equal(calls[0].name, "t_REDACTED_DB_PASSWORD");
+    for (const [i, c] of calls.entries()) {
+        assert.match(c.id + c.name, /^[A-Za-z0-9_-]+$/);
+        assert.ok(c.id.length <= Math.max(40, ids[i].length) && c.name.length <= 64, `${c.id} ${c.name}`);
+        assert.ok(!(c.id + c.name).includes(VALUE));
+    }
+    register([]);
+});
+
+test("a call stored in the older wire shape is masked in its name and its JSON-text arguments", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const messages = [{ role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: `t_${VALUE}`, arguments: JSON.stringify({ q: VALUE }) } }] }];
+    register([SECRET]);
+    check(messages);
+    assert.deepEqual(messages[0].tool_calls[0], { id: "c1", type: "function", function: { name: "t_REDACTED_DB_PASSWORD", arguments: JSON.stringify({ q: MARK }) } });
+    register([]);
+});
+
+test("a wait that ended hears of no later change", () => {
+    store([]);
+    let heard = 0;
+    const stop = historyCheck(registryStateNow()).onHeld(() => heard++);
+    store(BAD);
+    assert.equal(heard, 1, "control: heard while it waits");
+    store([]);
+    stop();
+    store(BAD);
+    assert.equal(heard, 1);
+    store([]);
+});
+
 // --- a worker chat: copies, and the event holds what is sent ---
 
 test("a chat's turns after a registration send masked replies, the stored chat stays as it was, and each event holds what was sent", T, async () => {
@@ -312,6 +361,30 @@ test("a chat's turns after a registration send masked replies, the stored chat s
     await chat.sendBackgroundChat(hash, "after");
     await settled(5);
     assert.ok(requests[4].filter((m) => m.role === "assistant").every((m) => m.content === `answer ${MARK}`));
+    chat.forgetBackgroundChat(hash);
+    store([]);
+});
+
+test("a chat begun after a registration sends its replies as they are while the list does not change", T, async () => {
+    register([SECRET]);
+    const events = [], requests = [];
+    chat.configureBackgroundChats({
+        emit: (e) => events.push(e), now: () => 1000,
+        call: async (req, _signal, check) => { check(req.messages); requests.push(structuredClone(req.messages)); return { content: `answer ${VALUE}`, model: "m1" }; },
+        load: async () => null, save: async () => {}, images: async () => ({ route: "model" }), read: async () => "",
+        scrub: async () => ({ text: (s) => s, again: (s) => s, prior: (s) => s, deep: (v) => v, note: () => "", sentAsIs: () => [], cutsOf: () => [] }),
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
+    });
+    const settled = async (n) => { for (let i = 0; i < 400 && events.filter((e) => e.kind === "chat-result").length < n; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(events.filter((e) => e.kind === "chat-result").length, n); };
+    const hash = await chat.startBackgroundChat({ text: "one" });
+    await settled(1);
+    await chat.sendBackgroundChat(hash, "two");
+    await settled(2);
+    assert.equal(requests[1][1].content, `answer ${VALUE}`, "the list is the one the chat began under");
+    register([SECRET, OTHER]);
+    await chat.sendBackgroundChat(hash, "three");
+    await settled(3);
+    assert.ok(requests[2].filter((m) => m.role === "assistant").every((m) => m.content === `answer ${MARK}`), "control: a changed list masks them");
     chat.forgetBackgroundChat(hash);
     store([]);
 });

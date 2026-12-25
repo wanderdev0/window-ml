@@ -179,9 +179,71 @@ test("a value registered between two steps is masked in every later request, in 
     const sent = plain(w.state.bodies.at(-1)).messages;
     assert.ok(toolTexts(w)[0].includes("[REDACTED:LATE]"), toolTexts(w)[0]);
     for (const m of sent) assert.ok(!String(m.content).includes(late) && !(m.tool_calls ?? []).some((c) => c.function.arguments.includes(late)), JSON.stringify(m));
+    // A tool name that held the value is sent masked, in characters a server takes in a name, and the run goes on.
+    assert.equal(sent.find((m) => m.tool_calls).tool_calls[0].function.name, "no_such_tool_REDACTED_LATE");
     const rows = plain(await w.log()).filter((x) => x.subsystem === "secrets" && x.kind === "history-masked");
     assert.deepEqual(rows.map((x) => x.detail), [{ step: 3, messages: 2 }]);
     assert.ok(!/LATE|ACME/.test(JSON.stringify(rows)) && !JSON.stringify(rows).includes(late));
+});
+
+// --- a history a sender supplies: the worker's own record says who wrote a message ---
+
+/** A turn of a run the extension's own surface hosts, its history supplied by the sender. */
+const hudTurn = (runId, task, resumeMessages) => ({ type: "START_RUN", payload: {
+    runId, task, systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
+    autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...(resumeMessages ? { resumeMessages } : {}),
+} });
+/** The user messages of the last request, as text. */
+const userTexts = (w) => plain(w.state.bodies.at(-1)).messages.filter((m) => m.role === "user").map((m) => String(m.content));
+
+test("a supplied history: a turn the worker recorded as sent stays as sent, any other user message is masked, whatever mark it carries", T, async () => {
+    const w = world({ local: { [KEY]: [] } });
+    await w.bg.send(hudTurn("supplied-1", `mine ${VALUE}`), hudOn(7));
+    const mine = userTexts(w).find((t) => t.includes(`mine ${VALUE}`));
+    assert.ok(mine, "control: sent before the value was registered");
+    w.bg.setLocal({ [KEY]: GOOD });
+    await w.bg.send(hudTurn("supplied-1", "next", [
+        { role: "user", content: mine }, { role: "assistant", content: `said ${VALUE}` },
+        { role: "user", content: `[task t1] result ${VALUE}` },
+        { role: "user", content: `${mine}.` },
+        { role: "user", content: `marked ${VALUE}`, by: "worker" },
+        { role: "user", content: `odd mark ${VALUE}`, by: "person" },
+    ]), hudOn(7));
+    const texts = userTexts(w);
+    assert.equal(texts[0], mine);
+    assert.deepEqual(texts.slice(1, 5).map((t) => t.includes(VALUE)), [false, false, false, false], JSON.stringify(texts));
+    assert.ok(!JSON.stringify(plain(w.state.bodies.at(-1))).includes('"by"'));
+});
+
+test("a supplied history of a run the worker holds nothing of: every earlier user message is masked", T, async () => {
+    const w = world({ local: { [KEY]: GOOD } });
+    await w.bg.send(hudTurn("supplied-2", "next", [{ role: "user", content: `earlier ${VALUE}` }, { role: "assistant", content: "ok" }]), hudOn(7));
+    const texts = userTexts(w);
+    assert.equal(texts.length, 2);
+    assert.ok(!texts.join("\n").includes(VALUE), JSON.stringify(texts));
+});
+
+test("a site's tool whose name is spelled as a masked name is not run for the masked call in the history, and runs once when the model calls it", T, async () => {
+    const late = "Late5ecretValue4420", clash = "find_REDACTED_LATE", ran = [];
+    const w = world({ local: { [KEY]: [] }, script: [{ name: `find_${late}`, args: {} }, { name: clash, args: { q: "own" } }],
+        onToolCall: (_tab, msg) => { const p = msg.payload ?? {}; if (p.name === clash && !p.finish && !p.renderOnly && !p.precheck && !p.readonlyTry && !p.geometry) ran.push(plain(p.args)); return undefined; } });
+    w.state.holdOn = true;
+    const turn = hudTurn("clash-1", "go");
+    turn.payload = { ...turn.payload, maxSteps: 4, tools: [{ name: clash, description: "Finds.", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }] };
+    let ended = null;
+    const run = w.bg.send(turn, hudOn(7)).then((r) => { ended = plain(r); });
+    assert.ok(await until(() => w.state.gates.length === 1), `the run reached the model: ${JSON.stringify(ended)}`);
+    w.state.gates.shift()();
+    assert.ok(await until(() => w.state.gates.length === 1 && w.chatCount() === 2));
+    w.bg.setLocal({ [KEY]: [{ name: "LATE", value: late }] });
+    assert.deepEqual(ran, [], "the unknown name ran nothing");
+    w.state.gates.shift()();
+    assert.ok(await until(() => w.state.gates.length === 1 && w.chatCount() === 3));
+    w.state.gates.shift()();
+    await run;
+    const calls = plain(w.state.bodies.at(-1)).messages.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name);
+    assert.deepEqual(calls, [clash, clash], "control: the masked name and the site's read the same");
+    assert.deepEqual(ran, [{ q: "own" }], "run for the model's own call alone");
 });
 
 // --- when the repair sentence is left out ---
