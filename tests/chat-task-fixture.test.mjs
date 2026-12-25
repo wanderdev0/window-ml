@@ -1,4 +1,4 @@
-// task-fixture.test.mjs — the web demo's task feed (src/chat/task-fixture.ts) answers a tail in the worker's words. Apart from
+// chat-task-fixture.test.mjs — the web demo's task feed (src/chat/task-fixture.ts) answers a tail in the worker's words. Apart from
 // task-rows.test.mjs because importing the worker's modules beside its jsdom page leaves a handle that keeps the file from
 // ending. docs/spec/CHAT_PAGE.md, "Background tasks".
 "use strict";

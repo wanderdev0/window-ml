@@ -67,6 +67,23 @@ test("tasks page: filters narrow the rows and never rewrite the address; #/tasks
     await p2.page.close();
 });
 
+test("tasks page: the search finds a session by its heading, and the stop button and its confirm count only those rows", async () => {
+    const { page, errors } = await open("#/tasks");
+    const heads = page.locator(".task-group-head");
+    await page.locator(".task-find").fill("ams → lis");
+    await expect(heads).toHaveCount(1);
+    await expect(heads).toHaveText("Cheapest AMS → LIS fare");
+    await expect(page.locator(".task-row")).toHaveCount(4);
+    await page.getByRole("button", { name: "Stop 2 shown", exact: true }).click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 2 running tasks?");
+    await page.locator(".chat-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.locator(".task-find").fill("preview server");
+    await expect(heads).toHaveText("Local preview server");
+    await expect(page.locator(".task-row")).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the filter chips' dots, the search box's X, and the demo's output ---
 
 test("tasks page: each filter chip draws its rows' dot, still and unnamed; All draws none", async () => {

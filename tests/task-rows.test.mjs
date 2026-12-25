@@ -87,6 +87,42 @@ test("task rows: the filters narrow by status (none on means all) and by literal
     assert.deepEqual(T.filterTasks(all, { statuses: new Set(), text: ".*" }), [], "the text is literal, never a pattern");
 });
 
+// --- the text filter over the session's heading ---
+
+const LIVE = { [KEYS.waiting]: { title: "Cheapest AMS fare", task: "find a fare" }, [KEYS.chat]: { title: "", task: "KV cache size" } };
+const headings = (rs) => T.taskHeadings(rs, (k) => LIVE[k]);
+const found = (text, statuses = []) => { const rs = rows(); return T.filterTasks(rs, { statuses: new Set(statuses), text }, headings(rs)); };
+
+test("task headings: a listed session's title, else its task, else a fixed word; a gone one's last known title, else a fixed sentence", () => {
+    const h = headings(rows());
+    assert.deepEqual([KEYS.waiting, KEYS.chat, KEYS.gone].map(h), ["Cheapest AMS fare", "KV cache size", "Local preview server"]);
+    assert.equal(T.taskHeadings(rows(), () => ({}))(KEYS.chat), "Session");
+    assert.equal(T.taskHeadings([row()], () => undefined)(KEYS.waiting), "A session that is gone");
+});
+
+test("task filters: text in a listed session's heading shows all of that session's rows, any case, as literal text", () => {
+    assert.deepEqual(found("cheapest ams").map((r) => r.id), ["t1", "t2", "t3", "t4"]);
+    assert.deepEqual(found("kv CACHE").map((r) => r.owner.session).filter((k) => k !== KEYS.chat), [], "a heading drawn from the task counts too");
+    assert.equal(found("kv CACHE").length, rows().filter((r) => r.owner.session === KEYS.chat).length);
+    assert.deepEqual(found("cheapest.*"), []);
+    assert.deepEqual(found("find a fare"), [], "a task the heading does not show is not matched");
+});
+
+test("task filters: text in a gone session's heading finds its rows", () => {
+    assert.deepEqual(found("preview server").map((r) => r.id), ["t8"]);
+});
+
+test("task filters: a heading match and a status chip narrow together", () => {
+    assert.deepEqual(found("cheapest", ["running"]).map((r) => r.id), ["t1", "t2"]);
+    assert.deepEqual(found("cheapest", ["cancelled"]), []);
+});
+
+test("stop all: after a heading match the plan is that session's running rows only", () => {
+    const p = T.stopAllPlan(found("cheapest"));
+    assert.deepEqual(p.tasks.map((t) => [t.session, t.id]), [[KEYS.waiting, "t1"], [KEYS.waiting, "t2"]]);
+    assert.equal(T.stopAllLabel(p.tasks.length, true), "Stop 2 shown");
+});
+
 // --- the second line: every kind and status, and the queued row's name ---
 
 test("task line: each kind's word, and a kind outside the four as its own text", () => {

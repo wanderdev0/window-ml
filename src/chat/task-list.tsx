@@ -21,7 +21,7 @@ import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
     chipDot, asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
-    stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs,
+    stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs, taskHeadings,
     taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
 } from "./task-rows";
@@ -387,13 +387,14 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const { stop, unconfirmed } = useStop(refresh);
     // The filters and their counts read the rows as drawn, so an unconfirmed stop is filed as one.
     const seen = rows.map((r) => asSeen(r, unconfirmed.has(rowKey(r))));
-    const shown = filterTasks(seen, { statuses, text });
+    const index = store.index.value;
+    const heading = taskHeadings(rows, (k) => index.get(k as SessionKey));
+    const shown = filterTasks(seen, { statuses, text }, heading);
     const groups = groupTasks(shown);
     const { openKey, toggle: toggleOpen } = useOpenRow();
     // `earlier`: the answers of the Stop all this one follows up, so its report still counts them.
     const [plan, setPlan] = useState<(StopAllPlan & { earlier?: boolean[] }) | null>(null);
     const [report, setReport] = useState("");
-    const index = store.index.value;
     const runtime = services().tasksRuntime;
     const others = runtime ? otherRuntimeTasks(index, runtime) : false;
     const skew = skewOf(state);
@@ -445,7 +446,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                         : rows.length && !shown.length ? <p class="chat-set-lede">No tasks match.</p>
                         : groups.map((g) => {
                             const s = index.get(g.session as SessionKey);
-                            const title = s ? (s.title || s.task || "Session") : g.title ?? "A session that is gone";
+                            const title = heading(g.session);
                             return (
                                 <section class="task-group" key={g.session} aria-label={title}>
                                     <h2 class="task-group-head">

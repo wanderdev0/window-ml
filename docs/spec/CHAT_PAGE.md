@@ -459,7 +459,8 @@ reports background work the page says "Tasks on other runtimes are not listed he
   it is narrow. A chip carries the dot its rows have, still even where a row's pulses; All has none. A queued row is
   counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
   is turned off, so the list never widens under a "Stop all". Beside them a text filter over the kind's word, the tool's
-  name and the summary, matched as literal text. They narrow what is drawn, never what the feed holds.
+  name, the summary and the session's heading, matched as literal text: a heading that matches shows all of that
+  session's rows the chips let through. They narrow what is drawn, never what the feed holds.
 - Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first. In that confirm and in "Stop all"'s
   the button that stops is red, and Cancel has the focus as it opens.
 - A QUEUED row (`queuedBehind`: a `python_exec` cell waiting behind the run's detached cell, nothing of it run) keeps

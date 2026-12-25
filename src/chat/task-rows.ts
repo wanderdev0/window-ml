@@ -190,6 +190,20 @@ export function groupTasks(rows: readonly TaskRow[]): TaskGroup[] {
     return out;
 }
 
+/**
+ * What a session's group is headed by, for the header and for the text filter alike: the listed session's title, else its
+ * task, else the last known title a row carries. Read from every row, so a filter never changes a header's words.
+ * @param rows the feed's rows
+ * @param live the listed session of a key, if the list still holds it
+ */
+export function taskHeadings(rows: readonly TaskRow[], live: (session: string) => { title?: string | null; task?: string | null } | undefined): (session: string) => string {
+    const known = new Map(groupTasks(rows).map((g) => [g.session, g.title]));
+    return (session) => {
+        const s = live(session);
+        return s ? s.title || s.task || "Session" : known.get(session) ?? "A session that is gone";
+    };
+}
+
 /** What a filter chip selects: a status, with the queued rows told apart from the running ones as `waiting`. */
 export type TaskFilterName = TaskStatusName | "waiting";
 
@@ -241,15 +255,16 @@ export function presetChips(status: TaskStatusName | null): ReadonlySet<TaskFilt
 }
 
 /**
- * The rows the filters let through. The text matches the kind's word, the tool's name and the summary, case-insensitively,
- * as plain text (never a pattern).
+ * The rows the filters let through. The text matches the kind's word, the tool's name, the summary and the session's
+ * heading, case-insensitively, as plain text (never a pattern).
  * @param rows the rows as drawn
  * @param f the filters
+ * @param heading a session's heading ({@link taskHeadings}); absent, the headings are not searched
  */
-export function filterTasks(rows: readonly TaskRow[], f: TaskFilter): TaskRow[] {
+export function filterTasks(rows: readonly TaskRow[], f: TaskFilter, heading?: (session: string) => string): TaskRow[] {
     const q = f.text.trim().toLowerCase();
     return rows.filter((r) => (f.statuses.size === 0 || f.statuses.has(filterOf(r)))
-        && (!q || [taskKindWord(r.kind), taskToolName(r.kind), r.summary].some((w) => w.toLowerCase().includes(q))));
+        && (!q || [taskKindWord(r.kind), taskToolName(r.kind), r.summary, ...(heading ? [heading(r.owner.session)] : [])].some((w) => w.toLowerCase().includes(q))));
 }
 
 /** What Stop all will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
