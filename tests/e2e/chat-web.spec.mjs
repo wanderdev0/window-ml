@@ -5269,7 +5269,8 @@ test("attached files: Delete from a row asks, deletes the one file, and its plac
     const { page, errors, file } = await attachedRun(["alpha.txt", "keep.txt"]);
     await file("alpha.txt").click({ button: "right" });
     await expect(page.locator(".fp-menu").getByRole("menuitem", { name: /^(Rename|Move to)…$/ })).toHaveCount(0);
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    // The panel's own menu: the session menu that opened the panel has a Delete… too while it leaves.
+    await page.locator(".fp-menu").getByRole("menuitem", { name: "Delete…" }).click();
     const dialog = page.getByRole("alertdialog", { name: "Delete alpha.txt?" });
     await expect(dialog.locator(".fdlg-body")).toHaveText([
         "This removes it from the session. It can't be undone.",
@@ -5338,8 +5339,8 @@ test("attached files: no Delete on a runtime that manages no files, and none in 
         await page.keyboard.press("Delete");
         await row.click({ button: "right" });
         // The runtime that reads files still has a menu here, so an absent item is not an absent menu.
-        if (where === "no capability") await expect(page.getByRole("menuitem", { name: "Download" })).toBeVisible();
-        await expect(page.getByRole("menuitem", { name: "Delete…" }), where).toHaveCount(0);
+        if (where === "no capability") await expect(page.locator(".fp-menu").getByRole("menuitem", { name: "Download" })).toBeVisible();
+        await expect(page.locator(".fp-menu").getByRole("menuitem", { name: "Delete…" }), where).toHaveCount(0);
         await expect(page.getByRole("alertdialog"), where).toHaveCount(0);
         expect(await managed(page), where).toEqual([]);
         expect(errors).toEqual([]);
