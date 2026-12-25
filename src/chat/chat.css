@@ -1934,6 +1934,11 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .set-hint { margin: 0 2px; font-size: .86em; line-height: 1.45; }
 /* A note is a card like the Search page's foot: no outline, the panel's fill, the page's radius. */
 .chat-settings-body .set-note { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; line-height: 1.5; }
+/* A warning card is the note's shape in its own red or amber: the tint says it, with no outline. */
+.chat-settings-body .warn-card { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; font-size: .92em; line-height: 1.5; }
+.chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
+.chat-settings-body .warn-head { gap: 8px; }
+.chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }
 .chat-settings-body .set-check input:not(.switch) { accent-color: var(--accent); width: 16px; height: 16px; }
 /* A row with a switch: the words on the left, the switch at the row's right end, level with the words' FIRST line. */
@@ -1948,6 +1953,27 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .set-section > .set-check:has(> input.switch) + .set-check:has(> input.switch) { margin-top: var(--tap); }
 }
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
+/* THE REMOVE X, thumb-sized. The button is the ROUND click area (--x-hit) and takes only --x-line of its row's height,
+   reaching the rest into the row's padding; what is seen on hover and focus is the smaller circle inside it (--x-dot),
+   which stays within the row. The gaps under a touch pointer keep two rows' click areas from overlapping. */
+.chat-settings-body .perm-x {
+    --x-hit: 32px; --x-dot: 28px; --x-line: 26px;
+    position: relative; isolation: isolate; flex: none; width: var(--x-hit); height: var(--x-hit);
+    margin: calc((var(--x-line) - var(--x-hit)) / 2) -4px; font-size: 15px;
+}
+.chat-settings-body .perm-x:hover { background: transparent; }
+.chat-settings-body .perm-x::before { content: ""; position: absolute; z-index: -1; inset: calc((var(--x-hit) - var(--x-dot)) / 2); border-radius: 50%; }
+.chat-settings-body .perm-x:hover::before { background: var(--panel-2-hover); }
+.chat-settings-body .perm-x:focus-visible { outline: none; }
+.chat-settings-body .perm-x:focus-visible::before { outline: 2px solid var(--fg-dim); }
+.chat-settings-body .perm-row .perm-x { --x-line: 34px; margin-right: -6px; }
+.chat-settings-body .perm-chip .perm-x { --x-dot: 22px; --x-line: 22px; }
+@media (hover: none), (pointer: coarse) {
+    .chat-settings-body .perm-x { --x-hit: 44px; --x-dot: 32px; }
+    .chat-settings-body .perm-chip .perm-x { --x-dot: 26px; --x-line: 28px; }
+    .chat-settings-body .pol-rows { gap: 6px; }
+    .chat-settings-body .perm-list { gap: 8px; }
+}
 
 /* ===================== THE START PAGE (start-page.tsx) =====================
    What the page is with nothing open: one pill to start the next session in, a little above the middle, and nothing

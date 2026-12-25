@@ -191,15 +191,15 @@ test("1.2 scrubbed copy: a registered secret never enters the record, the compil
     ], {
         fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: body }, types: { [DATA]: "application/json" },
         onStep: capture(hm),
-        onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "pay", value: SECRET }] }),
+        onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "PAY", value: SECRET }] }),
     }));
     const heard = heardOf(hm);
     const fetchEv = heard.find((e) => e.tool === "fetch_url");
     const cvEv = heard.find((e) => e.tool === "compile_view");
     assert.ok(fetchEv && cvEv);
     const token = fetchEv.token;
-    assert.match(String(fetchEv.result), /\[REDACTED:pay\]/);
-    assert.ok(String(fetchEv.result).includes("[1 secret redacted (pay)]"));
+    assert.match(String(fetchEv.result), /\[REDACTED:PAY\]/);
+    assert.ok(String(fetchEv.result).includes("[1 secret redacted (PAY)]"));
     const result = String(r.results[0]);
     assert.ok(result.startsWith("compiled @view:"), result);
     const rec = cvEv.views?.[0];
@@ -221,14 +221,14 @@ test("1.2 scrubbed copy: a registered secret never enters the record, the compil
     const s = String(fetchEv.result);
     const bodyText = s.slice(s.indexOf("{"), s.lastIndexOf("}") + 1);
     const parsed = JSON.parse(bodyText);
-    assert.equal(parsed.hotels[0].name, "[REDACTED:pay]");
+    assert.equal(parsed.hotels[0].name, "[REDACTED:PAY]");
     assert.ok(!bodyText.includes(SECRET));
     const wBody = await sidebarFromSteps(r.hash, "secret-body", heard, answer, cvEv.seq,
         (ev) => ev.tool === "fetch_url" ? bodyText : ev.result);
     const aBody = answerEl(wBody);
     assert.ok(aBody, "answer rendered over the scrubbed body");
     assert.equal(aBody.querySelectorAll(".view-drawn").length, 2, aBody.innerHTML.slice(0, 400));
-    assert.deepEqual(valuesDrawn(aBody), ["[REDACTED:pay]", "[REDACTED:pay]"]);
+    assert.deepEqual(valuesDrawn(aBody), ["[REDACTED:PAY]", "[REDACTED:PAY]"]);
     assert.equal(aBody.querySelectorAll(".view-fallback").length, 0);
     assert.ok(!wBody.shadow.body.innerHTML.includes(SECRET), "drawing the scrubbed copy never shows the secret");
 });
