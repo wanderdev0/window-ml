@@ -584,9 +584,10 @@ export function configureSessionCommands(run: RunDeps): void {
             // keeps its own copy. Hydrating here means the resume path itself needs no second source.
             // From here on the WORKER drives it: its next turn is started from here, never by the page it sits on.
             // On a tab now: a later resume with no tab tells the model again (`offNoTab`).
-            bgRuns.set(hash, { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
+            const filed = { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) };
+            bgRuns.set(hash, filed);
             makeWorkerRun(hash);
-            const rebuild = bgRuns.get(hash)!.p.rebuild;
+            const rebuild = filed.p.rebuild;
             trackRun(tabId, hash, rebuild);
             const arrived = markArriving(tabId, hash);
             // Resumed onto another tab, or deleted, while this one was asked: it lets go and writes nothing of the run.
@@ -596,14 +597,20 @@ export function configureSessionCommands(run: RunDeps): void {
                 if (bgRuns.has(hash)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
                 return true;
             };
+            // This tab did not take it, so no run stays filed on it: the snapshot goes back to `before`, or away. While another
+            // placement is being made only the tab lets go, and the last one to end does the rest (`beginPlacement`).
+            const unfile = (before?: typeof held): void => {
+                if (placing.others()) { placing.unheld(filed, before); if (!placing.shared()) releaseRunTab(tabId, hash); return; }
+                if (before) bgRuns.set(hash, before); else bgRuns.delete(hash);
+                untrackRun(tabId, hash);
+            };
             try {
             // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
             // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
-            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { if (!elsewhereNow()) { bgRuns.delete(hash); untrackRun(tabId, hash); } throw e; }) : { error: "no toolset to rebuild" };
+            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { if (!elsewhereNow()) unfile(); throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : reply.unanswered ? "no-answer" : "none";
             if (elsewhereNow(reply.documentId)) return "none";
-            const unfile = (): void => { if (held) bgRuns.set(hash, held); else bgRuns.delete(hash); untrackRun(tabId, hash); };
-            if (reply.elsewhere) { unfile(); noteOtherSite(hash, undefined, tabId); return "other-site"; }
+            if (reply.elsewhere) { unfile(held); noteOtherSite(hash, undefined, tabId); return "other-site"; }
             // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
             // recorded for it, so a cover on that page does not follow it here.
             if (!reply.error) {
@@ -611,7 +618,7 @@ export function configureSessionCommands(run: RunDeps): void {
                 if (elsewhereNow(reply.documentId)) return "none";
                 if (placed !== "here") {
                     letGo(tabId, hash, reply.documentId);
-                    unfile();
+                    unfile(held);
                     if (placed === "reloaded") return "none";
                     noteOtherSite(hash, undefined, tabId);
                     return "other-site";
@@ -623,8 +630,8 @@ export function configureSessionCommands(run: RunDeps): void {
             }
             // A page that did not take it must not leave a run hydrated against a tab that is not holding it: the
             // next thing to read `bgRuns` would believe that tab owns this session.
-            if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
-            else void refreshTaskRow(hash);
+            if (outcome !== "adopted") unfile();
+            else { placing.took(); void refreshTaskRow(hash); }
             return outcome;
             } finally { arrived(); placing.end(); }
         },

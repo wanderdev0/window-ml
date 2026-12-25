@@ -207,7 +207,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // Privacy mode (gate 7): a run is not moved onto a covered tab, now or at its next step.
     const covered = await placementRefusal(toTabId);
     if (covered) return { refused: covered };
-    if (startingControllers.has(runId)) return { refused: RUNNING };
+    if (opts.over?.() || startingControllers.has(runId)) return { refused: RUNNING };
     if (runControllers.has(runId) || runInboxes.has(runId)) return queueLiveMove(runId, toTabId, opts.site);
     const snap = bgRuns.get(runId);
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };

@@ -1355,6 +1355,224 @@ for (const how of ["held", "saved"]) test(`P: a ${how} session's first placement
     await w.followUp(run, [pageInfo], hudOn(9, SITE));
     assert.equal(w.pageCallsTo(9).length, 1, "its next turn runs on the second tab");
 });
+/**
+ * A saved session resumed onto tab 8 and, while tab 8's page is asked, onto a second tab. The first ends as `how` says,
+ * and only then does the second page answer.
+ * @param {string} how how the first placement ends
+ * @param {{ onto?: number, second?: object }} [o] the second resume's tab, and what its page answers
+ */
+async function savedTwice(how, { onto = 9, second = { pageInfo: "" } } = {}) {
+    const first = await keptRun(), run = first.hash, tabs = SITE_TABS().slice(1);
+    let w, later, go, asks = 0, asked = false;
+    const firstDone = new Promise((r) => { go = r; });
+    const onAdopt = async (t) => {
+        if (t === onto && later) { asked = true; await firstDone; return second; }
+        if (t !== 8 || asks++) return { pageInfo: "" };
+        later = resumeOn(w, run, onto);
+        assert.ok(await until(() => asked), "the second page is asked while the first is");
+        if (how === "its page answers an error") return { error: "could not take it" };
+        if (how === "privacy mode refuses it") { w.bg.setLocal({ privacyMode: pendingOnly(OTHER_DOC) }); await flush(); }
+        if (how === "its tab goes to another site") load8(w, tabs, THIRD);
+        if (how === "its page reloads") replace8(w, tabs, tabs.find((x) => x.id === 8).url);
+        return { pageInfo: "" };
+    };
+    w = await evicted(first, { tabs, onAdopt });
+    const res = await resumeOn(w, run, 8);
+    go();
+    return { w, run, res, later: await later };
+}
+const FIRST_ENDS = ["its page answers an error", "privacy mode refuses it", "its tab goes to another site", "its page reloads"];
+for (const how of FIRST_ENDS) test(`P: a saved session's first placement that ends (${how}) while a second is being made leaves the run to the second`, T, async () => {
+    const { w, run, res, later } = await savedTwice(how);
+    assert.deepEqual([res.ok, later.ok], [false, true], JSON.stringify([res, later]));
+    assert.deepEqual([heldOn(w, run, 8), heldOn(w, run, 9), w.state().bgRuns.includes(run)], [false, true, true]);
+    w.reset();
+    await w.followUp(run, [pageInfo], hudOn(9, SITE));
+    assert.deepEqual([w.pageCallsTo(8).length, w.pageCallsTo(9).length], [0, 1], "its next turn is on the second tab");
+});
+for (const how of FIRST_ENDS) test(`P: a saved session no placement took is held on no tab (the first ends: ${how}; then the second page answers an error)`, T, async () => {
+    const { w, run, res, later } = await savedTwice(how, { second: { error: "could not take it" } });
+    assert.deepEqual([res.ok, later.ok], [false, false], JSON.stringify([res, later]));
+    assert.deepEqual([heldOn(w, run, 8), heldOn(w, run, 9), w.state().bgRuns.includes(run)], [false, false, false]);
+});
+test("P: a saved session resumed twice onto one tab is held there when the second is taken and the first is not, and nowhere when neither is", T, async () => {
+    for (const taken of [true, false]) {
+        const { w, run, res, later } = await savedTwice("its page answers an error", { onto: 8, ...(taken ? {} : { second: { error: "could not take it" } }) });
+        assert.deepEqual([res.ok, later.ok], [false, taken], JSON.stringify([res, later]));
+        assert.deepEqual([heldOn(w, run, 8), w.state().bgRuns.includes(run)], [taken, taken], `taken ${taken}`);
+    }
+});
+test("P: a saved session whose second placement fails while the first is still being made is held by the first, and its next turn runs there", T, async () => {
+    const first = await keptRun(), run = first.hash;
+    let w, later;
+    const onAdopt = async (t) => {
+        if (t === 9) return { error: "could not take it" };
+        if (t === 8 && !later) later = await resumeOn(w, run, 9);
+        return { pageInfo: "" };
+    };
+    w = await evicted(first, { tabs: SITE_TABS().slice(1), onAdopt });
+    const res = await resumeOn(w, run, 8);
+    assert.deepEqual([res.ok, later.ok], [true, false], JSON.stringify([res, later]));
+    assert.deepEqual([heldOn(w, run, 8), heldOn(w, run, 9), w.state().bgRuns.includes(run)], [true, false, true]);
+    w.reset();
+    await w.followUp(run, [pageInfo], shellOn(8, "https://other.example/y"));
+    assert.deepEqual([w.pageCallsTo(8).length, w.pageCallsTo(9).length], [1, 0]);
+});
+/** Whether a page was told to let a run's tools go, and on which documents. */
+const toldToLetGo = (w, tab, run) => w.sentTo(tab, "RUN_TOOL_IN_PAGE").filter(([, m]) => m.payload?.finish && m.payload.runId === run).map(([, , o]) => o?.documentId);
+/** A held session settled on tab 7; `onAdopt` is given the world and the run, and is asked only once both are there. */
+async function heldWith(onAdopt, opts = {}) {
+    let w, run;
+    ({ w, run } = await heldOn7({ ...opts, onAdopt: async (t) => (run ? onAdopt(t, w, run) : { pageInfo: "" }) }).then((r) => { w = r.w; return r; }));
+    return { w, run };
+}
+for (const [order, firstEnds] of [["the first fails while the second is being made", true], ["the first fails after the second took it", false]]) test(`P: a held session resumed twice onto one tab stays on it when one of the two fails (${order})`, T, async () => {
+    let second, asks = 0, go, on8;
+    const gate = new Promise((r) => { go = r; });
+    const { w, run } = await heldWith(async (t, w, run) => {
+        if (t !== 8) return { pageInfo: "" };
+        if (asks++) { if (firstEnds) await gate; return { pageInfo: "" }; }
+        second = resumeOn(w, run, 8);
+        if (firstEnds) assert.ok(await until(() => asks > 1)); else await second;
+        return { error: "could not take it" };
+    });
+    const res = await resumeOn(w, run, 8);
+    on8 = heldOn(w, run, 8);
+    go();
+    const later = await second;
+    assert.deepEqual([res.ok, later.ok], [false, true], JSON.stringify([res, later]));
+    assert.deepEqual([on8, heldOn(w, run, 8), w.state().bgRuns.includes(run)], [true, true, true], "tab 8 tracks it throughout");
+    assert.deepEqual(toldToLetGo(w, 8, run), [], "the page keeps the run's tools");
+});
+test("P: a page that took a held session after a later resume did is told to let it go, on the document that answered", T, async () => {
+    let second;
+    const { w, run } = await heldWith(async (t, w, run) => { if (t === 8) second = await resumeOn(w, run, 9); return { pageInfo: "" }; });
+    const res = await resumeOn(w, run, 8);
+    await flush();
+    assert.deepEqual([second.ok, res.ok], [true, false], JSON.stringify([second, res]));
+    assert.deepEqual([toldToLetGo(w, 8, run), toldToLetGo(w, 9, run)], [["doc-8"], []]);
+});
+for (const how of ["held", "saved"]) test(`P: a ${how} session moved from the HUD onto a third tab while a resume's page is asked stays on the third`, T, async () => {
+    let moved, r;
+    const onAdopt = async (t, w, run) => { if (t === 8) moved = await w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(9, SITE)); return { pageInfo: "" }; };
+    if (how === "held") r = await heldWith(onAdopt);
+    else { const first = await keptRun(), run = first.hash; let w; w = await evicted(first, { onAdopt: (t) => onAdopt(t, w, run) }); r = { w, run }; }
+    const { w, run } = r, res = await resumeOn(w, run, 8);
+    assert.deepEqual([moved, res.ok], [{ data: true }, false], JSON.stringify([moved, res]));
+    assert.deepEqual([heldOn(w, run, 8), w.state().bgRuns.includes(run)], [false, true]);
+    w.reset();
+    await w.followUp(run, [pageInfo], hudOn(9, SITE));
+    assert.deepEqual([w.pageCallsTo(8).length, w.pageCallsTo(9).length], [0, 1], "its next turn is on the third tab");
+});
+test("P: a held session resumed onto a second tab at any read made after the first tab's page took it ends on the second", T, async () => {
+    let crossed = 0;
+    for (let at = 1; at <= 30; at++) {
+        let second, reads = Infinity, w, run;
+        ({ w, run } = await heldOn7({
+            onTabsGet: async (id) => { if (id === 8 && --reads === 0) second = await resumeOn(w, run, 9); },
+            onAdopt: async (t) => { if (t === 8 && run) reads = at; return { pageInfo: "" }; },
+        }).then((r) => { w = r.w; return r; }));
+        await resumeOn(w, run, 8);
+        if (!second) break;
+        crossed++;
+        assert.equal(second.ok, true, `read ${at}`);
+        assert.deepEqual([heldOn(w, run, 8), heldOn(w, run, 9)], [false, true], `read ${at}`);
+        w.reset();
+        await w.followUp(run, [pageInfo], hudOn(9, SITE));
+        assert.deepEqual([w.pageCallsTo(8).length, w.pageCallsTo(9).length], [0, 1], `read ${at}: its next turn is on the second tab`);
+    }
+    assert.ok(crossed > 0);
+});
+for (const [where, tab] of [["its own tab", 7], ["another tab", 8]]) test(`P: a held session whose next turn is starting is not resumed onto ${where}: the answer says it is running`, T, async () => {
+    let open, armed = false, starting;
+    const gate = new Promise((r) => { open = r; });
+    const { w, run } = await heldWith(async (t) => { if (t === 7 && armed) { armed = false; await gate; } return { pageInfo: "" }; });
+    armed = true;
+    w.script.push(pageInfo);
+    const sent = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+    assert.ok(await until(() => !armed), "the turn's start asks its page");
+    starting = [w.state().starting.includes(run), w.state().controllers.includes(run)];
+    const res = await resumeOn(w, run, tab);
+    const on8 = heldOn(w, run, 8);
+    open();
+    await sent;
+    assert.ok(await until(() => w.ended(run)));
+    assert.deepEqual(starting, [true, false], "control: starting, with no controller yet");
+    assert.deepEqual([res.ok, res.error?.code, /is running/.test(res.error?.message), on8], [false, "conflict", true, false], JSON.stringify(res));
+});
+test("P: an overtaken placement that ends while the run's turn is live on the second tab takes nothing of that turn", T, async () => {
+    let second, sent, open;
+    const gate = new Promise((r) => { open = r; });
+    const { w, run } = await heldWith(async (t, w, run) => {
+        if (t !== 8) return { pageInfo: "" };
+        second = await resumeOn(w, run, 9);
+        w.script.push({ ...pageInfo, before: () => gate });
+        const asked = w.modelCalls().length;
+        sent = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(9, SITE));
+        assert.ok(await until(() => w.modelCalls().length > asked), "the turn is live");
+        return { pageInfo: "" };
+    });
+    const res = await resumeOn(w, run, 8);
+    assert.deepEqual([second.ok, res.ok], [true, false], JSON.stringify([second, res]));
+    assert.equal(w.state().rebuilds.includes(run), true, "it can still be taken across a navigation");
+    const list = await w.bg.send({ type: "LIST_BRINGABLE" }, hudOn(8, OTHER_DOC));
+    assert.equal(list.data.some((s) => s.hash === run && s.running), true, "and is still offered on another tab");
+    open();
+    await sent;
+    assert.ok(await until(() => w.ended(run)));
+});
+/**
+ * A saved session resumed in the order of `asks`, each while the ones before it are still being asked; then their pages
+ * answer in the order of `answers`.
+ * @param {number[]} asks the tabs
+ * @param {[number, (w: any, tabs: any[], run: string) => any][]} answers which ask answers, and its page's answer
+ */
+async function savedMany(asks, answers) {
+    const first = await keptRun(), run = first.hash, tabs = SITE_TABS(), gates = [];
+    const w = await evicted(first, { tabs, onAdopt: (t) => (gates.length < asks.length ? new Promise((r) => { gates.push(r); }) : { pageInfo: "" }) });
+    const res = [];
+    for (const [i, tab] of asks.entries()) { res.push(resumeOn(w, run, tab)); assert.ok(await until(() => gates.length > i), `ask ${i}`); }
+    for (const [i, answer] of answers) { gates[i](await answer(w, tabs, run)); await res[i]; }
+    return { w, run, res: await Promise.all(res) };
+}
+const TAKES = () => ({ pageInfo: "" }), FAILS = () => ({ error: "could not take it" });
+test("P: a saved session resumed twice onto one tab is held there when the later one fails first and the earlier one is taken", T, async () => {
+    const { w, run, res } = await savedMany([8, 8], [[1, FAILS], [0, TAKES]]);
+    assert.deepEqual(res.map((r) => r.ok), [true, false], JSON.stringify(res));
+    assert.deepEqual([heldOn(w, run, 8), w.state().bgRuns.includes(run)], [true, true]);
+});
+test("P: a saved session three placements were made of, all failing, is held on no tab", T, async () => {
+    const third = (w, tabs) => { load8(w, tabs, THIRD); return { pageInfo: "" }; };
+    const { w, run, res } = await savedMany([8, 8, 9], [[1, third], [0, FAILS], [2, FAILS]]);
+    assert.deepEqual(res.map((r) => r.ok), [false, false, false], JSON.stringify(res));
+    assert.deepEqual([heldOn(w, run, 8), heldOn(w, run, 9), w.state().bgRuns.includes(run), w.state().rebuilds.includes(run)], [false, false, false, false]);
+});
+test("P: a saved session moved from the HUD between a failed placement and another one that fails too stays where the move put it", T, async () => {
+    const moveTo7 = async (w, tabs, run) => { assert.deepEqual(await w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(7, VAULT)), { data: true }); return FAILS(); };
+    const { w, run, res } = await savedMany([8, 9], [[0, FAILS], [1, moveTo7]]);
+    assert.deepEqual(res.map((r) => r.ok), [false, false], JSON.stringify(res));
+    assert.equal(w.state().bgRuns.includes(run), true);
+    w.reset();
+    await w.followUp(run, [pageInfo], hudOn(7, VAULT));
+    assert.equal(w.pageCallsTo(7).length, 1);
+});
+test("P: a saved session whose turn starts between a failed placement and another one that fails too keeps that turn", T, async () => {
+    let open, sent;
+    const gate = new Promise((r) => { open = r; });
+    const start = async (w, tabs, run) => {
+        const asked = w.modelCalls().length;
+        w.script.push({ ...pageInfo, before: () => gate });
+        sent = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(8, OTHER_DOC));
+        assert.ok(await until(() => w.modelCalls().length > asked), "the turn is live");
+        return FAILS();
+    };
+    const { w, run, res } = await savedMany([8, 9], [[0, FAILS], [1, start]]);
+    assert.deepEqual(res.map((r) => r.ok), [false, false], JSON.stringify(res));
+    assert.deepEqual([heldOn(w, run, 8), w.state().bgRuns.includes(run), w.state().rebuilds.includes(run)], [true, true, true]);
+    open();
+    await sent;
+    assert.ok(await until(() => w.ended(run)));
+});
 test("P: a saved session taken to a second tab during the first placement's last read of its page keeps the second's page and run", T, async () => {
     let crossed = 0;
     for (let at = 1; at <= 30; at++) {

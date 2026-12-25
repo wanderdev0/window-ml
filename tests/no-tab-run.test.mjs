@@ -809,6 +809,14 @@ test("navigate as the turn's last step: the run moves onto the opened tab after 
     assert.match(readText(r.bodies().at(-1)), /its navigate opened the tab at https:\/\/news\.example\/today/);
 });
 
+test("navigate as the turn's last step, to a page that redirects while the move is made: the run still moves, onto the tab the arrival judge passed", T, async () => {
+    const r = await run({ detached: true, first: [nav()], openCreated: true, redirectTo: "https://landed.example/home" });
+    await answerCard(r, "navigate", "approve");
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.equal((await r.bg.context.chrome.webNavigation.getFrame({ tabId: 4243, frameId: 0 }))?.url === "https://landed.example/home", false, "control: the frame's URL and the tab's differ");
+    assert.ok(await until(() => r.rows().get(r.hash)?.background === undefined), "moved after the turn");
+});
+
 // --- navigate from no tab: the page its tab lands on is judged before the move, and granted only what the judge grants ---
 
 const LANDED = "https://landed.example/home";
