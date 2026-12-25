@@ -10,6 +10,7 @@
     --border: #3f3f46; --fg: #e4e4e7; --fg-dim: #a1a1aa; --fg-faint: #71717a;
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #4ade80; --err: #f87171; --warn: #eab308; --err-border: #7f1d1d; --kind: #c7d2fe;
+    --warn-text: var(--warn);   /* the warning colour as running TEXT: `--warn` itself is too pale on white */
     /* HOW HARD A GROUP COLOUR LANDS IN A LOG. The palettes (`VRAM_PALETTES`) are drawn for CHART LINES, which are
        thin and want to carry across a plot; the same hue as a word in a wall of monospace is shouting. So the
        colour is blended toward the ground before it is used — toward the dark background here, toward black on a
@@ -36,6 +37,7 @@
     --border: #d4d4d8; --fg: #18181b; --fg-dim: #52525b; --fg-faint: #a1a1aa;
     --accent: #6366f1; --accent-strong: #4f46e5; --accent-fg: #ffffff;
     --ok: #16a34a; --err: #dc2626; --warn: #ca8a04; --err-border: #fecaca; --kind: #4338ca;
+    --warn-text: #8a5a00;
     --log-g-into: #000; --log-g-strength: 70%;
     --j-key: #986801; --j-str: #50a14f; --j-lit: #0184bb; --j-base: #383a42;   /* atom-one-light, matches the code block */
 }
@@ -3401,19 +3403,51 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-row select { font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* A site row's "Agents:" label with its select, which carries the tooltip explaining the level. */
 .perm-agents { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.9em; }
-/* The policy page's rows: one stored policy each (effect chip, label, tags, Edit, remove, then its source as code), and the add form under the global ones. */
+/* The policy page's rows: one stored policy each (name, chips, then its source as code), and the add form under the global ones. */
 .pol-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 /* One stored policy on the policy page: its head line, then its source as code. */
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
-/* A policy row's first line: effect chip, label, tags, Edit, remove. */
-.pol-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* The buttons on an unreadable secret's rows: a row is --panel-2, a test-btn's own fill, so they take the page's. */
-.secrets-row .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn { background: var(--bg); border: 1px solid var(--border); }
-.secrets-row .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover { background: var(--panel); }
-/* The policy's label, the sentence the person reads. */
-.pol-label { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+/* A stored entry's first line: its name, which wraps, and its buttons, which stay at the top right. */
+.row-head { display: flex; align-items: flex-start; gap: 6px; }
+/* A stored entry's name, the sentence or identifier the person reads. */
+.pol-label { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+/* The name's line box is as tall as the buttons beside it, so one line of name sits level with them. */
+.row-name { padding: 2px 0; line-height: 1.4; font-weight: 600; }
+.row-name code { font-weight: 400; }
+/* A count sentence standing where a name would is not a name. */
+.secrets-unnamed .row-name { font-weight: 400; }
+/* A stored entry's buttons, never shrunk or wrapped by a long name. */
+.row-actions { display: flex; flex: none; align-items: center; gap: 4px; min-height: 24px; }
+.row-actions .test-btn { align-self: center; padding-top: 2px; padding-bottom: 2px; }
+/* A marked character in a name stays in one piece. */
+.row-name .ctl-mark { white-space: nowrap; }
+/* A stored entry's grey facts start where its name does. */
+.pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
+/* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
+.secrets-bad { container-type: inline-size; }
+@container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }
+/* A stored entry's chips, together under its name. */
+.row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+/* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
+.secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
+.secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+/* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
+.warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+    background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }
+/* The red card, for what is wrong now. */
+.warn-card-red { --tone: var(--err); }
+/* A warning card's title line: the triangle and the words. */
+.warn-head { display: flex; align-items: center; gap: 5px; font-weight: 600; color: color-mix(in srgb, var(--tone) 75%, var(--fg)); }
+.warn-head svg { flex: none; }
+/* One block of a warning card's sentences. */
+.warn-body { margin-top: 3px; }
+/* A second, quieter block of a warning card. */
+.warn-note { color: var(--fg-dim); }
+.warn-card .pol-actions { margin-top: 6px; }
+/* The chips of a stored entry's row, one shape: what it does (`.pol-effect`, in its tone) and facts about it (`.pol-tag`). */
+.pol-effect, .pol-tag { font-size: 0.8em; line-height: 1.5; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 /* The chip saying whether a policy allows or refuses ("allows" / "asks" / "refuses"). */
-.pol-effect { font-size: 0.8em; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); }
+.pol-effect { font-weight: 600; border-color: currentColor; }
 /* The effect chip of an allow policy. */
 .pol-allow { color: var(--ok); }
 /* The effect chip of an ask policy. */
@@ -3421,9 +3455,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The effect chip of a deny policy. */
 .pol-deny { color: var(--err); }
 /* A small tag on a policy row: its consumer, or where it came from ("from a card", "proposed by the model"). */
-.pol-tag { font-size: 0.8em; color: var(--fg-dim); border: 1px solid var(--border); border-radius: 9px; padding: 0 6px; }
-/* Why a policy cannot run, under its head line. */
-.pol-broken { margin-top: 4px; }
+.pol-tag { color: var(--fg-dim); }
+/* An amber chip: the entry cannot be read. */
+.row-chip-warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); border-color: currentColor; font-weight: 600; }
 /* A built-in policy's source, shown as code. */
 .pol-code { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em var(--mono); }
 .pol-code code { font: inherit; }
@@ -3734,6 +3768,28 @@ html[data-calm] .task-ask-deck-head { top: calc(1.887em - 14px); right: .7em; }
 .rule-deny { color: var(--err); }
 /* The effect word of an ask rule. */
 .rule-ask { color: var(--warn); }
+/* A several-rule proposal drawn as a deck: the list of its rules, then the shown rule's card. */
+.rule-proposal { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The list above the deck, one line per rule, always in sight. */
+.rule-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+/* One rule's line: number, effect, what it does, and under that its marks. A press shows its card. */
+.rule-line { display: grid; grid-template-columns: 1.2em 4.8em minmax(0, 1fr); column-gap: 8px; align-items: baseline; text-align: start; background: none; border: 0; padding: 6px 9px; color: var(--fg); font: inherit; font-size: .85em; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.rule-line + .rule-line { border-top: 1px solid var(--border); }
+.rule-line:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+.rule-line[aria-current="true"] { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); }
+.rule-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A line's "carries a warning" and whether its card was seen, under what the rule does. */
+.rule-line-marks { grid-column: 3; display: flex; flex-wrap: wrap; column-gap: 10px; font-size: .92em; }
+.rule-line-warn { color: var(--warn-text); font-weight: 600; }
+/* Whether a rule's card was shown yet: quiet once it was. */
+.rule-line-seen { color: var(--fg-faint); }
+.rule-line-seen.unseen { color: var(--fg-dim); font-style: italic; }
+/* The proposal's deck: arrows the size of the task-ask deck's, and the shown card in a frame of its own. */
+.rule-deck { margin: 2px 0 0; }
+.rule-deck > .rulec { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+.rule-deck-prev, .rule-deck-next { min-width: 28px; min-height: 28px; align-items: center; justify-content: center; border-radius: 6px; }
+.rule-deck-prev:hover:not(:disabled), .rule-deck-next:hover:not(:disabled) { background: color-mix(in srgb, currentColor 12%, transparent); }
+.rule-deck-prev svg, .rule-deck-next svg { width: 16px; height: 16px; }
 /* The print boundary's notes, after a part of an exec's output: each names, in JSONPath, what the print showed as a
    view rather than as the value. A cell of their own just under the output, so they read as part of it. */
 /* An exec's print notes, inside its output cell after the output: a code block of their own, spaced off the output. */
@@ -5264,6 +5320,62 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .page-ask-tree .jt-row { font: inherit; }
 /* What a collapsed node of the inert tree hides: the count of its entries, after its preview. */
 .jt-hidden { color: var(--fg-faint); font-size: 0.9em; }
+
+/* A proposed policy rule drawn as fields (rule-card-view.tsx): title, a label/value table, the "also" box, the rule's
+   code and the rule in words. Nothing scrolls sideways: every long value, path and flag breaks. */
+.rulec { display: flex; flex-direction: column; gap: 6px; line-height: 1.45; overflow-wrap: anywhere; min-width: 0; }
+/* The card's title line: what the rule does, and the switch to its code side. */
+.rulec-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+/* The card's first line: what the rule does. */
+.rulec-title { flex: 1 1 auto; min-width: 0; font-weight: 600; font-size: 1.08em; }
+/* The "code" switch: a small pill at the title's end, filled while the code side shows. */
+.rulec-switch { flex: 0 0 auto; background: none; border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; min-height: 24px; color: var(--fg-dim); font-family: var(--mono); font-size: .82em; cursor: pointer; }
+.rulec-switch:hover { color: var(--fg); background: var(--panel-2); }
+.rulec-switch[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--fg-dim); }
+/* On a touch screen each half of the choice between the rule's two texts takes a tap from 12px above and below it. */
+@media (pointer: coarse) { .rulec-which .rr-toggle button::before { content: ""; position: absolute; inset: -12px 0; } }
+/* The model's own text of the rule, in the code block's place: a dashed edge tells it from the code that runs. */
+.rulec-written .code { border-style: dashed; border-color: var(--fg-faint); }
+/* A comment is often the part that differs, so it is drawn at the readable grey, not the code theme's fainter one. */
+.rulec-written .hljs-comment { color: var(--fg-dim); }
+/* A line under the title (how far the rule reaches), and the count of matched calls. */
+.rulec-under, .rulec-matches, .rulec-name { color: var(--fg-dim); }
+/* The model's own name for the rule, told from the words that say it is the model's. */
+.rulec-name q { color: var(--fg); }
+/* The table of what the rule admits, one row per dimension. */
+.rulec-rows { margin: 2px 0 0; border-top: 1px solid var(--border); }
+/* One dimension: a narrow label column beside its value. */
+.rulec-row { display: grid; grid-template-columns: minmax(0, clamp(6.8em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.rulec-row dt { color: var(--fg-dim); overflow-wrap: break-word; }
+.rulec-row dd { margin: 0; }
+/* A value that leaves an allow open. */
+.rulec-warn { color: var(--warn-text); }
+/* What else the rule covers, in its own box; `.warn` (an allow) is amber, an ask or a deny neutral. */
+.rulec-also { display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; }
+.rulec-also.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+/* The box's heading. */
+.rulec-also-title { font-weight: 600; }
+.rulec-also.warn .rulec-also-title { color: var(--warn-text); }
+/* One effect and the options that have it. */
+.rulec-effect { display: grid; grid-template-columns: minmax(0, clamp(6.8em, 28%, 8.5em)) minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.rulec-effect-label { color: var(--fg-dim); }
+/* An effect's option chips, wrapping. */
+.rulec-flags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+/* One option as a chip; a long one breaks inside it. */
+.rulec-flag { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; max-width: 100%; }
+/* The rule's code. */
+.rulec-code { min-width: 0; }
+.rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A strip of its own above the first line for the toolbar: over the line, it covers part of the rule being approved. */
+.rulec-code:has(.code-tools) pre.code { padding-top: 16px; }
+.code-block.finding .rulec-code .code-tools { display: none; }
+/* The rule in words, inside its disclosure. */
+.rulec-sentence { color: var(--fg-dim); padding: 2px 0 2px 18px; }
+/* The quiet line above the answers that says why Accept does nothing yet. */
+.appr-wait { display: block; color: var(--fg-dim); font-size: .84em; line-height: 1.4; }
+/* The corner card's question above its answers, for a tool whose approval has its own words. */
+.card-foot-appr .appr-ask { align-self: flex-start; }
+
 /* What a closed member of the tree is called (a tool's name), before its preview. */
 .jt-name { color: var(--fg); overflow-wrap: anywhere; flex: 0 1 auto; }
 /* A name may wrap: its arrow stays level with the first line. */

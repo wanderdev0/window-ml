@@ -1029,8 +1029,8 @@ test("policy page: one row per global and per run policy, with its effect, tags 
 test("policy page: a broken policy shows its reason and that it decides nothing", async () => {
     const { w } = await settingsWithPolicies(policyView());
     const rows = section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]");
-    assert.equal(rows[0].querySelector(".set-err"), null);
-    assert.match(rows[1].querySelector(".set-err").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
+    assert.equal(rows[0].querySelector(".pol-broken"), null);
+    assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
 test("policy page: Remove sends op remove with the id", async () => {

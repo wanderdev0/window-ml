@@ -340,14 +340,25 @@ test("the eye shares a watch with the model and stops sharing it; the list is ke
         const host = await show({ members: [], entries: [] });
         const eye = () => watchRow(host, "ml.current.run.step").querySelector(".rstate-share");
         assert.equal(eye().getAttribute("aria-pressed"), "false");
-        await act(async () => { eye().click(); });
+        const click = () => act(async () => { eye().click(); await new Promise((r) => setTimeout(r, 0)); });   // it lands once the worker has said it may
+        await click();
         assert.deepEqual(V.shared.value, ["ml.current.run.step"]);
         assert.deepEqual(stored.at(-1), { ml_runstate_shared: ["ml.current.run.step"] });
         assert.equal(eye().getAttribute("aria-pressed"), "true");
         assert.match(eye().className, /\bon\b/);
-        await act(async () => { eye().click(); });
+        await click();
         assert.deepEqual(V.shared.value, []);
     } finally { chrome.storage.local.set = was; }
+});
+
+test("two watches shared before the worker answers the first are both shared", async () => {
+    V.watches.value = ["ml.current.run.step", "ml.current.run.task"];
+    V.shared.value = [];
+    V.toggleShared("ml.current.run.step");
+    V.toggleShared("ml.current.run.task");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(V.shared.value, ["ml.current.run.step", "ml.current.run.task"]);
+    V.shared.value = [];
 });
 
 test("a watch over inspector. cannot be shared, and its eye says why; removing a shared watch stops sharing it", async () => {

@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { wireCall, wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { builtinTools } from "../src/tools/tool-registry.ts";
 
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { aimAnswer, loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));   // out of the vm's realm
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -92,7 +92,7 @@ async function runCall(call, o = {}) {
             note(`${method} ${params?.expression ?? ""}`);
             if (method === "Page.captureScreenshot") shots++;
             await pass("command", method);
-            return o.debug?.(method);
+            return aimAnswer(method, params, { x: 10, y: 20 }) ?? o.debug?.(method);
         },
         pageAnswer: async (msg) => {
             const { geometry, pageRead, answerSelect } = msg.payload ?? {};
@@ -124,9 +124,9 @@ const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["
 const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
 
 const EXEC = { name: "exec", args: { js: SCRIPT } };
-const CLICK = { name: "click", args: { selector: "@pt:10,20" } };
+const CLICK = { name: "click", args: { selector: "#cv" } };
 const TYPE = { name: "type", args: { selector: "@focus", text: "hi" } };
-const TYPE_AT = { name: "type", args: { selector: "@pt:10,20", text: "hi" } };
+const TYPE_AT = { name: "type", args: { selector: "#cv", text: "hi" } };
 
 // --- controls: with no Stop, each route sends ---
 

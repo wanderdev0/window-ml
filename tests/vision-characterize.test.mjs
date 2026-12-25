@@ -26,7 +26,7 @@ import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground, FakeMessageChannel } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground, FakeMessageChannel } = require("./helpers");
 
 const T = { timeout: 20000 };
 const DIST = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "dist");
@@ -270,7 +270,7 @@ async function startVisionRun({ model = "vlm-driver", turns = [], reader = () =>
         siteGate: true, ...(approved ? { local: { ml_site_always: [new URL(SITE.url).origin] } } : {}),
         onCaptureTab: () => capture(),
         // With CDP on, the worker captures through the debugger: the same capture, as Page.captureScreenshot's base64.
-        onDebuggerCommand: (method) => method === "Page.captureScreenshot" ? { data: capture().slice("data:image/png;base64,".length) } : undefined,
+        onDebuggerCommand: (method, params) => method === "Page.captureScreenshot" ? { data: capture().slice("data:image/png;base64,".length) } : aimAnswer(method, params, { x: 300, y: 250 }),   // #game's centre
         onFetch: async (call) => {
             if (call.url.endsWith("/api/show")) {
                 const caps = CAPS[call.body?.model];
@@ -575,8 +575,8 @@ test("a canvas click with CDP on: the worker clicks through the debugger, then t
         assert.ok(!sends.some((p) => "verifyAt" in p), "no verifyAt ring-back to the page");
         assert.deepEqual(sends.map(sendKind).slice(3), ["stream,verifyInWorker", "geometry:mint", "geometry:target", "geometry:view", "geometry:legend"]);
         assert.deepEqual(sends.find((p) => p.geometry?.op === "mint").geometry.pt, { x: 300, y: 250 }, "the verify is at the canvas centre");
-        assert.deepEqual(w.bg.debuggerCalls.map((c) => c[0] === "sendCommand" ? c[2] : c[0]), ["attach", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Page.captureScreenshot", "detach"],
-            "the move+press+release click, then the worker's own capture through the debugger (CDP on)");
+        assert.deepEqual(w.bg.debuggerCalls.map((c) => c[0] === "sendCommand" ? c[2] : c[0]), ["attach", "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.callFunctionOn", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Runtime.callFunctionOn", "Page.captureScreenshot", "detach"],
+            "the canvas found and hit-tested, the move+press+release click, the hit test again, then the worker's own capture through the debugger (CDP on)");
         assert.equal(w.bg.captures.length, 0, "no captureVisibleTab with CDP on");
         assert.deepEqual(pageSent(w.page), [], "the page sends no CAPTURE_TAB and no FETCH_LLM");
         const [call] = w.subs();

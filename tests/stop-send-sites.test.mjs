@@ -114,6 +114,7 @@ const DIRECT = {
     "src/sw/sw-runs.ts": 2,            // whether the browser may discard the tab
     "src/sw/sw-sessions.ts": 6,        // the person's session commands
     "src/sw/sw-side-panel.ts": 1,
+    "src/sw/trusted-window.ts": 2,     // the mark sent to our own documents and shell in the tab, which carries only its number
     "src/sw/worker-vision.ts": 2,      // a shot's watch: its start (checked) and its end
 };
 

@@ -68,7 +68,7 @@ export function ApprovalBody({ st, hash, goal }: { st: AgentStep; hash: string; 
                             deterministic render (e.g. navigate's destination URL); a consent card has to keep
                             showing WHAT it's approving. Summary + render stack, like the code case does. */}
                         {summary ? <div class="action-summary ml-reveal"><VisibleText text={summary} /></div> : null}
-                        {st.renderIn ? <RenderPanel d={st.renderIn} />
+                        {st.renderIn ? <RenderPanel d={st.renderIn} gate={key || undefined} args={st.arguments} />
                             : (summary ? null : <div class="action-body dim">Run <b><VisibleText text={st.tool || ""} line /></b>{st.arguments && Object.keys(st.arguments).length ? <> with <VisibleText text={inlineJson(st.arguments)} form="json" line /></> : null}</div>)}
                       </div>}
             {sheets.length

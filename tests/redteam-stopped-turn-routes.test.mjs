@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { loadBackground, loadPageWorld, jsonResponse } = require("./helpers");
+const { loadBackground, loadPageWorld, jsonResponse, aimAnswer } = require("./helpers");
 const T = { timeout: 60000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } return true; };
@@ -147,14 +147,14 @@ test("Stop before a page-built run's ring verify: no verify is sent to the page"
                     await sleep(STOP_LANDS_MS);
                     resumed = true;
                 }
-                return undefined;
+                return aimAnswer(method, params, { x: 10, y: 20 });
             },
             onFetch: async (call) => {
                 if (call.url.endsWith("/api/show")) { const caps = CAPS[call.body?.model]; return caps ? jsonResponse({ capabilities: caps, model_info: {} }) : jsonResponse({}, 404); }
                 if (!call.url.includes("/chat/completions")) return jsonResponse({});
                 if (!(Array.isArray(call.body?.tools) && call.body.tools.length)) return jsonResponse({ model: "reader-vl", choices: [{ message: { content: "It changed." } }], usage: { prompt_tokens: 50, completion_tokens: 5 } });
                 driverBodies.push(call.body);
-                const calls = [{ name: "click", args: { selector: "@pt:10,20" } }];
+                const calls = [{ name: "click", args: { selector: "canvas#board" } }];
                 const next = calls[driverBodies.length - 1];
                 return next ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${driverBodies.length}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, finish_reason: "tool_calls" }] })
                     : jsonResponse({ choices: [{ message: { content: "done" } }] });
@@ -227,13 +227,14 @@ const mouse = (run) => run.commands.filter((c) => c.method === "Input.dispatchMo
 const keys = (run) => run.commands.filter((c) => /KeyEvent$/.test(c.method)).map((c) => `${c.type} ${c.key}`);
 
 test("a debugger click stopped at its press: the press is released and no later press follows", T, async () => {
-    const click = { name: "click", args: { selector: "@pt:10,20" } };
+    const click = { name: "click", args: { selector: "canvas#board" } };
     const answer = { cdpClick: { x: 10, y: 20 } };
-    const whole = mouse(await workerCall(click, { answer }));
+    const debug = (m, p) => aimAnswer(m, p, { x: 10, y: 20 });
+    const whole = mouse(await workerCall(click, { answer, debug }));
     assert.deepEqual(whole, ["mouseMoved", "mousePressed", "mouseReleased"], "control: with no Stop the click's three events are sent");
     let n = 0;
     const at = (w, d, t) => w === "command" && d === "Input.dispatchMouseEvent" && ++n === 2;
-    const run = await workerCall(click, { answer, at });
+    const run = await workerCall(click, { answer, at, debug });
     assert.ok(run.landed, "control: the Stop landed there");
     assert.deepEqual(mouse(run), ["mouseMoved", "mousePressed", "mouseReleased"], `events: ${JSON.stringify(mouse(run))}`);
     assert.deepEqual(unreleased(mouse(run)), [], "every press has its release");
