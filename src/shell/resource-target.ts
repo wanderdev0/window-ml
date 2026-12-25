@@ -84,6 +84,7 @@ export function resolveTarget(spec: ResourceSpec, argv: NamedByArgv, remotes: re
     }
     if (given.length) return agreed(given);
     // Every remote on a listed host must name the same thing, so which of them the program would pick does not matter.
+    // The host reports no remotes when a remote's `gh-resolved` is not `base`, so agreement is enough.
     return agreed((remotes ?? []).filter((r) => hosts.includes(r.host)).map((r) => canon(r.target)));
 }
 

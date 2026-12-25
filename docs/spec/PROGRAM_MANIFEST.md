@@ -104,9 +104,10 @@ fact, `facts.repo.remotes`.
   takes the last. So is `-R a/b` beside a URL operand naming `c/d`.
 - A value with a host part other than the listed ones gives `null` (`-R ghe.example.com/o/r`). So does one that fails
   `pattern` after canonicalizing.
-- The cwd gives a target only when every remote on a listed host names the same canonical target. gh chooses among
-  `upstream`, `github` and `origin` and honours `remote.<n>.gh-resolved`; requiring every remote to agree makes that
-  choice moot.
+- The cwd gives a target only when every remote on a listed host names the same canonical target, and no remote carries
+  a `gh-resolved` other than exactly `base`. gh chooses among `upstream`, `github` and `origin`, and
+  `remote.<n>.gh-resolved` marks its choice: `base` means that remote's own repository, which the agreement covers; any
+  other value names a repository itself, so the host reports no remotes and the cwd gives `null`.
 - `null` when no source applies at all: `gh pr merge 5` outside a repository.
 
 **One canonical target.** GitHub owner and repository names compare case-insensitively. Every source form reaches one
@@ -131,7 +132,9 @@ The rule is written once here, and both sides run one shared vector file. A poli
   - a URL with any userinfo other than the plain `git` ssh user: a password, a token, or another user;
   - a URL the host cannot parse to that shape;
   - any `url.<base>.insteadOf`, `url.<base>.pushInsteadOf`, `remote.<n>.pushurl`, `include` or `includeIf` in the
-    repository's config. With any of these, "where the program talks to" and "what the URL says" could differ.
+    repository's config. With any of these, "where the program talks to" and "what the URL says" could differ;
+  - a `remote.<n>.gh-resolved` whose value is not exactly `base`, or more than one of them on a remote;
+  - a remote whose name is not plain characters.
 - The reason names the remote and the cause ("remote origin's URL carries credentials"), never the URL or any part of
   it.
 - The raw URL never leaves the host: not in the fact, a card, the run log, an error or a refusal. window-ml-host's
@@ -156,7 +159,8 @@ job. Each is a committed red-team row.
    - In argv: `-R host/o/r` is `null`, and `api --hostname` is `unknown`.
    - In the environment: `GH_HOST` is in `env`, so the call is not described, and the host refuses `GH_*` under the
      credential.
-   - In the cwd: a remote on an unlisted host does not count. `insteadOf` and `include` make `remotes` `null`.
+   - In the cwd: a remote on an unlisted host does not count. `insteadOf`, `include` and a `gh-resolved` other than
+     `base` make `remotes` `null`.
 6. **An operand naming another repository.** `pr merge <url>` and `issue close <url>` are caught by the operand
    source. A URL on another host fails the pattern and is `null`. A bare PR number is a target only through the cwd.
 7. **A flag that changes the family.** `pr merge --admin` bypasses branch protection, and `--auto` arms a later merge.

@@ -1241,7 +1241,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
                 notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null,
             ]} />
-            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div><span class="pol-tag pol-unenforced" {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
+            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
             {editing

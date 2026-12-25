@@ -314,6 +314,13 @@ test("every list fact of an sh call gets a reason for .includes that is true of 
     }
     assert.ok(seen.old && seen.none && seen.argv === 1, `control: each of the three reasons was met: ${JSON.stringify(seen)}`);
 });
+test("a proposal that names the resource kind api is refused with its own reason, in an allow and in a deny", () => {
+    const rule = (kind) => `(c) => c.argv[0] === "jq" && !c.effects.writes.some((r) => r.kind === "${kind}")`;
+    for (const effect of ["allow", "deny"]) {
+        assert.equal(SHP.checkShRule(rule("api"), effect).error, SHP.SH_REFUSAL_LIFT("the resource kind api, which the rule language does not have"));
+        assert.equal(SHP.checkShRule(rule("net"), effect).error, undefined, "control");
+    }
+});
 test("for every reason the lifter returns, refusal 1 carries no identifier, string literal or non-ASCII character of the source", async () => {
     const { readFileSync } = await import("node:fs");
     const lifter = readFileSync(new URL("../src/readonly-exec/policy-lift.ts", import.meta.url), "utf8");
@@ -324,7 +331,7 @@ test("for every reason the lifter returns, refusal 1 carries no identifier, stri
     const REWORDED = { "a call the fragment does not have": "a call the rule language does not have", "has of an operation or kind outside the algebra": "has of an operation or kind the rule language does not know" };
     for (const w of fixed) assert.equal(SHP.liftWhy(w), REWORDED[w] ?? w, `a fixed reason is listed: ${w}`);
     for (const r of SHP.SH_LIFT_REASONS) assert.ok(!/fragment|algebra/.test(r), `listed: ${r}`);
-    assert.equal(SHP.SH_LIFT_REASONS.length, 48);
+    assert.equal(SHP.SH_LIFT_REASONS.length, 49);
     // Every reason it builds from the source is mapped to a listed one whatever it quotes: each site's text with a token.
     const built = [...lifter.matchAll(/\bno\(`((?:[^`\\]|\\.)*)`\)/g)].map((m) => m[1]);
     assert.ok(built.length >= 12, `control: the lifter's built reasons were read (${built.length})`);
@@ -1381,8 +1388,8 @@ test("an sh proposed record, which adds no field, is kept by main's validList an
     assert.deepEqual((await b.view()).runs, [{ hash: WK_RUN, policies: written }]);
 });
 
-test("a stored sh proposed record whose source the current lifter refuses is judged by its source and shown on the policies page as code, marked not derived", WK_T, async () => {
-    const source = '(c) => c.argv.join(" ") === "mytool build"';
+/** A stored proposed allow over `mytool build` alone, which the lifter refuses: judged by its source, and on the policies page as code, marked not derived. */
+async function storedUnderived(source) {
     assert.ok(!LIFT.liftPolicy(source, "sh").tree, "control: the lifter refuses this source");
     const record = wkRec("pol-old-sh", "run", "sh", "allow", source, "Build with mytool", "proposed");
     const w = wkWorker({ fixedRun: true, local: { ml_policies_run: { [WK_RUN]: [structuredClone(record)] } } });
@@ -1404,4 +1411,8 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
         assert.match(row.textContent, /not derived/i, "marked not derived");
         assert.ok(row.textContent.includes(CARD.SH_CARD.describedOnly), "the row says how far the allow reaches");
     } finally { closeSidebarWorlds(); }
-});
+}
+test("a stored sh proposed record whose source the current lifter refuses is judged by its source and shown on the policies page as code, marked not derived", WK_T, () =>
+    storedUnderived('(c) => c.argv.join(" ") === "mytool build"'));
+test("upgrade: a stored sh proposed record that names the resource kind api is judged by its source and marked not derived", WK_T, () =>
+    storedUnderived('(c) => c.argv[0] === "mytool" && (c.argv[1] === "build" || c.effects.writes.some((r) => r.kind === "api"))'));

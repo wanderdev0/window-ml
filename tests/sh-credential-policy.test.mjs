@@ -28,6 +28,7 @@ const M = {
         view: { effects: [api("repo", "pr.view", "read"), NET("read")], paths: "none", flags: { "-R": { value: true } } },
         send: { effects: [NET("both")], paths: "none", flags: {} },
         mixed: { effects: [api("repo", "pr.view", "read"), NET("both")], paths: "none", flags: { "-R": { value: true } } },
+        copy: { effects: [api("repo", "pr.merge", "write"), api("apiRepo", "api", "write"), NET("both")], paths: "none", flags: { "-R": { value: true } } },
         api: { effects: [api("apiRepo", "api", "read"), NET("read")], paths: "none", flags: { "-f": { value: true, effects: [api("apiRepo", "api", "write"), NET("both")] } } },
     } },
 };
@@ -119,6 +120,17 @@ test("a target nobody can tell is answered by no allow, however broad", () => {
     assert.equal(judge(call(["merge", "--nope"]), BROAD).decision, undefined, "an undescribed call");
     assert.equal(judge(call(["merge"], { env: { set: ["X"], secrets: [], free: false } }), BROAD).decision, undefined, "a variable off the free list");
     assert.equal(judge(call(["merge"]), BROAD).decision, "allow", "control");
+});
+
+test("a call with two api resources is answered only when both targets are known, whichever is missing", () => {
+    const targets = (f) => f.effects.filter((e) => e.res.kind === "api").map((e) => e.res.target);
+    const both = call(["copy", "repos/o/s/pulls"]), second = call(["copy"]), first = call(["copy", "repos/o/s/pulls"], { repo: null });
+    assert.deepEqual([both, second, first].map(targets), [["o/r", "o/s"], ["o/r", null], [null, "o/s"]]);
+    assert.equal(judge(both, BROAD).decision, "allow", "control");
+    for (const f of [second, first]) {
+        assert.equal(evalPolicy(BROAD, f).decision, "allow", "the allow holds over it, and must not answer");
+        assert.equal(judge(f, BROAD).decision, undefined);
+    }
 });
 
 test("a network write that names no resource it writes is answered by no allow", () => {
