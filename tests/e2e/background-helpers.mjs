@@ -38,6 +38,9 @@ export async function expectNothingRunning(extPage) {
 
 export const toolText = (body) => (body.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n");
 
+// A limit on a wait that spans Python's first start is 60 s or more: the start took about 14 s on CI, and a cell with no
+// estimate then stays attached for 15 s. The rows' own checks on timing count from the cell's stamp, not from these limits.
+
 /**
  * One worker-built run on a tab of a local site, started with `script` for the fake model, and the real Tasks page open
  * beside it. `end` closes everything.

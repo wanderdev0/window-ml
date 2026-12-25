@@ -60,7 +60,7 @@ test("the composer's Stop on an attached Python cell: it ends at once, is never 
     ]);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 30_000, message: "the first turn ended" }).toBe(2);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the first turn ended" }).toBe(2);
         await run.turnOver();
         const view = await sessionPage(run);
         await view.say("now loop");
@@ -112,7 +112,7 @@ test("the composer's Stop on a cell attached to an ml.sh command: the process is
     const run = await tabRun([python('await ml.sh.run(["bash", "job.sh"])'), { content: "never reached" }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => job.pid() > 0 && alive(job.pid()), { timeout: 40_000, message: "the command is running" }).toBe(true);
+        await expect.poll(() => job.pid() > 0 && alive(job.pid()), { timeout: 60_000, message: "the command is running" }).toBe(true);
         const view = await sessionPage(run);
         await view.stop();
         await expect.poll(() => alive(job.pid()), { timeout: 10_000, message: `process ${job.pid()} is gone from the operating system` }).toBe(false);
@@ -204,7 +204,7 @@ test("the composer's Stop while a detached cell runs ends only the turn; the Tas
     ]);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 30_000, message: "the model is in its turn, after the detach" }).toBe(2);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the model is in its turn, after the detach" }).toBe(2);
         const view = await sessionPage(run);
         await view.stop();
         const row = tasksPage.locator(".task-row");
@@ -272,7 +272,7 @@ test("Stop all with a Python task and a shell task running: both end, the proces
     const run = await tabRun([python(tickLoop(600), 300), { tool: "exec", args: { js } }, { content: "Both are under way." }], job.options);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 40_000, message: "both detached and the turn ended" }).toBe(3);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "both detached and the turn ended" }).toBe(3);
         await run.turnOver();
         await expect(tasksPage.locator(".task-row.st-running")).toHaveCount(2);
         expect(alive(job.pid()), "control: the command is running").toBe(true);
@@ -302,7 +302,7 @@ test("a cell that catches the interrupt and goes on is ended anyway, and the mod
     ]);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 40_000, message: "the loop detached and the turn ended" }).toBe(3);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the loop detached and the turn ended" }).toBe(3);
         await run.turnOver();
         const row = tasksPage.locator(".task-row");
         await row.getByRole("button", { name: "Stop python_exec" }).click();

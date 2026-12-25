@@ -94,7 +94,7 @@ const startStamp = (text) => Number(/CELL-START (\d+)/.exec(text)?.[1] ?? 0);
 test("a run with no tab: a cell the person approved, past the default lease, is listed in the session dialog and on the Tasks page; its result is read at the next message", async () => {
     test.skip(!HAS_PYODIDE, NO_PYODIDE);
     test.setTimeout(150_000);
-    const { fake, ext, errors, chat, tasksPage, dialog, seen } = await noTabCell({ code: stampedCell(25), listedWithin: 30_000 });
+    const { fake, ext, errors, chat, tasksPage, dialog, seen } = await noTabCell({ code: stampedCell(25), listedWithin: 60_000 });
     try {
         await expect.poll(() => fake.calls().length, { timeout: 20_000, message: "the turn ended after the detach" }).toBe(2);
         const started = startStamp(toolText(fake.calls()[1]));
@@ -124,7 +124,7 @@ test("a run with no tab: a cell the person approved, past the default lease, is 
 test("a run with no tab: a cell the model gave an estimate for stays in the turn until the estimate has passed", async () => {
     test.skip(!HAS_PYODIDE, NO_PYODIDE);
     test.setTimeout(150_000);
-    const { fake, ext, errors, tasksPage, dialog, approvedMs, seen } = await noTabCell({ code: stampedCell(40), args: { expect_ms: 25_000 }, listedWithin: 45_000,
+    const { fake, ext, errors, tasksPage, dialog, approvedMs, seen } = await noTabCell({ code: stampedCell(40), args: { expect_ms: 25_000 }, listedWithin: 75_000,
         // 20 s after the cell was let run is past the 15 s default whatever Python's start took.
         unlistedFor: 20_000 });
     try {
@@ -155,7 +155,7 @@ test("a cell past its lease: listed as running with its output, and its end star
     ]);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 30_000, message: "the model ended its turn" }).toBe(2);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the model ended its turn" }).toBe(2);
         await run.turnOver();
         const row = tasksPage.locator(".task-row");
         await expect(row, "listed as running").toHaveClass(/st-running/);
@@ -281,7 +281,7 @@ test("the person stops a cell from the Tasks page: no turn starts, and the next 
     ]);
     const { fake, tasksPage, errors } = run;
     try {
-        await expect.poll(() => fake.calls().length, { timeout: 30_000, message: "the model ended its turn" }).toBe(2);
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the model ended its turn" }).toBe(2);
         await run.turnOver();
         const row = tasksPage.locator(".task-row");
         await expect(row).toHaveClass(/st-running/);
