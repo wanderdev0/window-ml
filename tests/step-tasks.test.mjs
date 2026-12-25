@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
+import { sameNode } from "./same-node.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -192,7 +193,7 @@ test("a session recorded before this, or with no detached call, is never asked a
     assert.equal(at.feed.listed, 0);
     assert.ok(headDot().classList.contains("ok"));
     assert.equal(tipText(), "Completed successfully.");
-    assert.equal(button(), null);
+    sameNode(button(), null);
 });
 
 test("a task whose result was read long ago is still found, by its say or by the model's own task call", async () => {
@@ -207,18 +208,18 @@ test("a step still running, or whose seq no row names, keeps its own dot", async
     const at = show({ rows: [row()], background: { running: 1, waiting: 0 }, st: step({ pending: true, result: undefined }) });
     assert.ok(await waitFor(() => at.feed.listed === 1));
     await settle(30);
-    assert.equal(button(), null);
+    sameNode(button(), null);
     assert.equal(tipText(), "In flight — waiting for the model to respond.");
     const other = show({ rows: [row()], background: { running: 1, waiting: 0 }, st: step({ seq: 9 }) });
     assert.ok(await waitFor(() => other.feed.listed === 1));
     await settle(30);
-    assert.equal(button(), null);
+    sameNode(button(), null);
 });
 
 test("a surface with no task feed (the phone) draws today's dot", async () => {
     show({ rows: [row()], background: { running: 1, waiting: 0 }, tasks: false });
     await settle(50);
-    assert.equal(button(), null);
+    sameNode(button(), null);
     assert.ok(headDot().classList.contains("ok"));
     assert.equal(taskHost.value, null);
 });
@@ -232,13 +233,13 @@ test("a surface with a feed and no information dialog (the HUD card) pulses, and
     render(null, root());
     render(h(ToolStep, { st: step(), hash: KEY }), root());
     assert.ok(await waitFor(() => !!root().querySelector(".astep-head .dot.pending")), root().innerHTML);
-    assert.equal(button(), null);
+    sameNode(button(), null);
     assert.equal(tipText(), "Running in the background as task t1.");
 });
 
 test("a task id is drawn as text", async () => {
     show({ rows: [row({ id: "**t1**<img src=x>" })], background: { running: 1, waiting: 0 } });
     assert.ok(await waitFor(() => !!button()));
-    assert.equal(root().querySelector(".astep img, .astep .dot-tip-line strong"), null);
+    sameNode(root().querySelector(".astep img, .astep .dot-tip-line strong"), null);
     assert.ok(tipText().includes("**t1**<img src=x>"));
 });
