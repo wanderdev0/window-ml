@@ -251,12 +251,18 @@ test("the retired autoApproveSameOriginAuth: a same-origin as-you fetch_url is f
     }
 });
 
-test("selfIntrospection: a page's true does not give its surveys ml.current when the worker's config turns it off", T, async () => {
+test("selfIntrospection: a page's survey naming ml.current is answered in the worker with the sentence, and nothing is sent to the page", T, async () => {
+    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     const survey = { name: "exec", args: { js: "ml.current.task" } };
     const run = (cfgValue) => pageRun({ tools: [...TOOLS, EXEC], autoApproveReadonly: true, selfIntrospection: true }, [survey], { cfg: { autoApproveReadonly: true, selfIntrospection: cfgValue } });
-    const answeredInWorker = (r) => !r.toPage.some((p) => p.name === "exec");
-    assert.equal(answeredInWorker(await run(true)), true, "positive control: config on, the worker answers the survey from ml.current");
-    assert.equal(answeredInWorker(await run(false)), false, "the page's selfIntrospection: true gave its survey ml.current against the config");
+    for (const cfgValue of [true, false]) {
+        const r = await run(cfgValue);
+        const chat = r.bg.calls.filter((c) => c.url.includes("/chat/completions") && Array.isArray(c.body?.tools)).at(-1);
+        const results = chat.body.messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+        assert.deepEqual(results, ["Error: ml.current is not available in this run."], `config selfIntrospection ${cfgValue}`);
+        assert.ok(!r.toPage.some((p) => p.name === "exec"), `config selfIntrospection ${cfgValue}: the survey was sent to the page`);
+        assert.deepEqual(r.gates, [], `config selfIntrospection ${cfgValue}: a card was shown`);
+    }
 });
 
 // --- a page's tool descriptors: requiresApproval cannot take a privileged tool off the gate ---

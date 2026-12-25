@@ -193,16 +193,16 @@ async function envSurvey(start) {
     return String(bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1).body.messages.find((m) => m.role === "tool")?.content);
 }
 
-test("a page-built run's ml.current.env does not tell the page the stored default world, and says where its exec really runs", T, async () => {
+test("a page-built run's ml.current.env reads the sentence and no env fields; a worker-built run's says its exec runs isolated", T, async () => {
     // Positive control: a run the worker built, under the same setting, is told its exec runs isolated.
     const worker = await envSurvey((bg) => bg.context.__mlStartUserRunForTest(7, { task: "env", surface: "hud" }));
     assert.match(worker, /\\?"readsNeither\\?":\\?"isolated/, `positive control: ${worker}`);
     const execDesc = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" } }, required: ["js"] }, requiresApproval: true, capabilities: [], precheck: true };
     const page = await envSurvey((bg) => bg.send({ type: "START_RUN", payload: { runId: "page-env", task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
         { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", documentId: "doc-7", frameId: 0 }));
-    assert.match(page, /readsNeither/, `the survey read env: ${page}`);
-    assert.doesNotMatch(page, /readsNeither\\?":\\?"isolated/, `the page's own run learnt the isolated default: ${page}`);
-    assert.match(page, /readsNeither\\?":\\?"page/, "its exec runs in the page's world, and env says so");
+    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
+    assert.equal(page.split("\n")[0], "Error: ml.current is not available in this run.", `the survey read env: ${page}`);
+    assert.doesNotMatch(page, /readsNeither|isolation|readonlyAutoApprove/, `env fields reached the page's run: ${page}`);
 });
 
 // --- 3. the page cannot force a refusal loop ---
