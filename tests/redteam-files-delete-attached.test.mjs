@@ -378,12 +378,17 @@ test("RED TEAM (delete attached D4): the panel's delete sends one files.delete f
     assert.equal(sent.length, 1);
     assert.equal(refused.length, 1);
     assert.equal(refused[0].sentence, "This file or folder is no longer there.");
-    // No drag target or offer reaches an attached folder or an attached row.
+    // No drag target reaches an attached folder or an attached row; an attached FILE is offered Delete, hidden or not,
+    // never its folder or attached/ itself, and never Rename or Move.
     assert.equal(A.canDrop([row], "attached"), false);
     assert.equal(A.isTargetFolder("attached"), false);
     assert.equal(A.isTargetFolder(`attached/${a.id}`), false);
-    assert.equal(A.rowActions({ detail: true, manageFiles: true, readFiles: true, kind: "file", path: attached, shared: false, hidden: false }).remove, false);
-    assert.equal(A.rowActions({ detail: true, manageFiles: true, readFiles: true, kind: "file", path: attached, shared: false, hidden: false }).rename, false);
+    const at = (over) => A.rowActions({ detail: true, manageFiles: true, readFiles: true, kind: "file", path: attached, shared: false, hidden: false, ...over });
+    assert.deepEqual(at({}), { rename: false, move: false, remove: true, download: true });
+    assert.deepEqual(at({ hidden: true }), { rename: false, move: false, remove: true });
+    assert.equal(at({ kind: "dir", path: `attached/${a.id}` }).remove, false);
+    assert.equal(at({ kind: "dir", path: "attached" }).remove, false);
+    assert.equal(at({ path: "attached" }).remove, false);
     // A file name or menu text can make no command be sent without the person's gesture.
     const sentMenu = [];
     const store = { send: async (m) => { sentMenu.push(m); } };
@@ -456,15 +461,15 @@ test("RED TEAM (delete attached D5): with no files-edit grant, no writer of a ch
     assert.deepEqual(openFor(hash), []);
 });
 
-// --- D6: with a folder mounted, none of the three is offered ---
+// --- D6: with a folder mounted, none of the three is offered; unmounted only Delete on an attached file ---
 
-test("RED TEAM (delete attached D6): with a folder mounted the panel offers no Rename, Move or Delete on an attached/ row or an agent/ row, and none on any attached row unmounted", T, async () => {
+test("RED TEAM (delete attached D6): with a folder mounted the panel offers no Rename, Move or Delete on an attached/ row or an agent/ row, and unmounted offers only Delete on an attached file", T, async () => {
     const A = await import("../src/chat/files-actions.tsx");
     const attached = "attached/3fa91c2/in.txt";
     const base = { detail: true, manageFiles: true, readFiles: true, kind: "file", shared: false, hidden: false };
     assert.deepEqual(A.rowActions({ ...base, path: attached, mount: "/some/mount" }), A.NO_OFFER);
     assert.deepEqual(A.rowActions({ ...base, path: "agent/a.txt", mount: "/some/mount" }), A.NO_OFFER);
-    assert.deepEqual(A.rowActions({ ...base, path: attached }), { rename: false, move: false, remove: false, download: true });
+    assert.deepEqual(A.rowActions({ ...base, path: attached }), { rename: false, move: false, remove: true, download: true });
     assert.equal(A.canDrop([{ path: "agent/a.txt", entry: { name: "a.txt", kind: "file" }, detail: true }], attached), false);
 });
 
@@ -605,7 +610,7 @@ test("RED TEAM (delete attached D9a): ml.fs keeps Node's plain ENOENT for a dele
     assert.equal(withDeletedSaid("caught ENOENT /files/attached/a000001/a.txt", [said]), "caught ENOENT /files/attached/a000001/a.txt");
 });
 
-test("RED TEAM (delete attached D9b): every shipped program whose manifest describes its call places a /files operand for the host, and an undescribed program is refused with the exact mounted path", T, () => {
+test("RED TEAM (delete attached D9b): every shipped program whose manifest describes its call places the session's files for the host, a /files operand on any of them is refused as on-disk, and an undescribed program is refused with the exact mounted path", T, () => {
     const mount = "/files", shown = "~/git/proj/window-ml-files";
     const sess = { cwd: "/w", files: { mount, session: "s1", shown } };
     const p = "/files/attached/aaaaaaa/a.txt";
@@ -613,7 +618,7 @@ test("RED TEAM (delete attached D9b): every shipped program whose manifest descr
         ["cat", ["cat", p]], ["head", ["head", p]], ["tail", ["tail", p]], ["wc", ["wc", p]],
         ["ls", ["ls", p]], ["find", ["find", p]], ["rm", ["rm", p]], ["rmdir", ["rmdir", p]], ["unlink", ["unlink", p]],
         ["cp", ["cp", p, "/tmp/out"]], ["mv", ["mv", p, "/tmp/out"]], ["jq", ["jq", ".", p]], ["rg", ["rg", "pat", p]],
-        ["git", ["git", "-C", "/w", "status", "--", p]], ["gh", ["gh", "api", p]],
+        ["git", ["git", "-C", "/w", "status", "--", p]], ["gh", ["gh", "api", p]], ["pwd", ["pwd"]],
     ];
     assert.deepEqual(cases.map(([n]) => n).sort(), Object.keys(SHIPPED_MANIFESTS).sort(), "the list of shipped programs moved; a new one has not been checked for /files placement");
     for (const [name, argv] of cases) {
@@ -625,6 +630,7 @@ test("RED TEAM (delete attached D9b): every shipped program whose manifest descr
     assert.equal(refusal(["python3", p]), `/files is on disk while the host is connected: ${shown}/attached/aaaaaaa/a.txt`);
     assert.equal(refusal(["myprog", `--flag=${p}`]), `/files is on disk while the host is connected: ${shown}/attached/aaaaaaa/a.txt`);
     assert.equal(refusal(["cat", `--file=${p}`]), `/files is on disk while the host is connected: ${shown}/attached/aaaaaaa/a.txt`);
+    assert.equal(refusal(["pwd", p]), `/files is on disk while the host is connected: ${shown}/attached/aaaaaaa/a.txt`);
     assert.equal(refusal(["myprog", "/files"]), `/files is on disk while the host is connected: ${shown}`);
     assert.equal(refusal(["myprog", "/files/attached/"]), `/files is on disk while the host is connected: ${shown}/attached/`);
     // With the host disconnected no /files path is refused as on-disk, and no files are placed.
