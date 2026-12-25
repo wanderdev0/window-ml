@@ -142,7 +142,7 @@ for (const [path, how] of [["tool", "userScripts"], ["function", "userScripts"],
     test(`${path} on ${how}: a name the scrub would change, written or cleaned, is in no answer, record or export, and its view is unrecorded`, T, async () => {
         const js = (written) => (tpl, id) => `const r = await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}", { name: ${JSON.stringify(written.slice(0, 5))} + ${JSON.stringify(written.slice(5))} }); return JSON.stringify({ named: "name" in r, compiled: !!r.view, all: r });`;
         const { results, steps, hash } = await compiles(path, how, [...HELD.map(([, , written]) => [TPL_A, written, js(written)]), [TPL_A, "plain", js("plain")]], undefined,
-            { onBg: (bg) => bg.setLocal({ ml_secret_registry: HELD.map(([, value], k) => ({ name: `r${k}`, value })) }) });
+            { onBg: (bg) => bg.setLocal({ ml_secret_registry: HELD.map(([, value], k) => ({ name: `R${k}`, value })) }) });
         // The call's own arguments are kept as the model wrote them, for every tool (SECRET_HANDLES.md, the stated limits).
         const s = { ...session(), hash, steps: steps.map(({ arguments: _a, renderIn: _r, ...st }) => ({ ...st, arguments: {} })) };
         const exports = [JSON.stringify(sessionToJson(s)), serializeSession(s).md];

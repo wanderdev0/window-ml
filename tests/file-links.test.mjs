@@ -2,6 +2,7 @@
 // Who may name what, and what a click may do, is tests/redteam-file-links.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // the transcript's renderers import a bundled .css (hljs theme)
@@ -32,7 +33,7 @@ test("a name with quotes, angle brackets or an ampersand reads back whole, from 
     for (const name of [`a"b.txt`, `a'b.txt`, "<b>x</b>", "a&amp;b", "a&b", `x"onmouseover="alert`, "&#64;&quot;", "**x**", "_a_.md", "[x].md", "a/b"]) {
         for (const written of [name.replace(/\//g, "%2F"), encodeURIComponent(name)]) {
             const btn = draw(`see [it](/files/agent/${written}) now`).querySelector("span.md-file");
-            if (name.includes("/")) { assert.equal(btn, null, `${written}: an escaped slash is no name`); continue; }
+            if (name.includes("/")) { sameNode(btn, null, `${written}: an escaped slash is no name`); continue; }
             assert.ok(btn, written);
             assert.equal(btn.getAttribute("data-file"), `agent/${name}`, written);
             assert.equal(btn.getAttribute("data-tip"), `/files/agent/${name}`, written);
@@ -72,7 +73,7 @@ test("a name that spells one of the renderer's placeholders is that name, never 
 test("a target that a code span or math is drawn inside stays text; escaped, it is the name", () => {
     for (const [raw, escaped, name] of [["a`b`c", "a%60b%60c", "a`b`c"], ["$a$.txt", "%24a%24.txt", "$a$.txt"]]) {
         const d = draw(`[it](/files/agent/${raw})`);
-        assert.equal(d.querySelector("[role=button]"), null, raw);
+        sameNode(d.querySelector("[role=button]"), null, raw);
         assert.match(d.textContent, /^\[it\]\(\/files\/agent\//, raw);
         assert.equal(draw(`[it](/files/agent/${escaped})`).querySelector("[role=button]").getAttribute("data-file"), `agent/${name}`);
     }
@@ -138,8 +139,8 @@ test("a reply still streaming draws a finished file link, and an unfinished one 
 
 test("a settled reply and an answer with no citation act on a click and on the keys alike", async () => {
     const run = { hash: "f1", kind: "agent", status: "ok", turns: [], config: {}, createdTs: 1, lastTs: 2, answers: [], steps: [] };
-    await linkIn(h(ReplyBubble, { content: `See ${LINK}.`, status: "ok", model: "m", profile: null, ts: 1, msg: MSG }), (root) => assert.equal(root.querySelector(".md-live"), null));
-    await linkIn(h(AnswerBody, { text: `See ${LINK}.`, run, msg: MSG }), (root) => assert.equal(root.querySelector(".answer-rendered"), null));
+    await linkIn(h(ReplyBubble, { content: `See ${LINK}.`, status: "ok", model: "m", profile: null, ts: 1, msg: MSG }), (root) => sameNode(root.querySelector(".md-live"), null));
+    await linkIn(h(AnswerBody, { text: `See ${LINK}.`, run, msg: MSG }), (root) => sameNode(root.querySelector(".answer-rendered"), null));
 });
 
 test("prose beside a run's steps opens its settings link on a click and on the keys, with a step's link in it and without", async () => {

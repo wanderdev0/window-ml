@@ -2,13 +2,14 @@
 
 import { defineState } from "../state-registry";
 import { recordHousekeeping } from "./sw-housekeeping";
-import { entryRefusal, isStoredEntry, markerCut, readStoredRegistry, registrySubs, scrubRegistry, unreadableName, type RegistryEntry, type RegistrySub, type UnreadableRegistry } from "../secret-registry";
+import { markerCut, registrySubs, scrubRegistry, type RegistryEntry, type RegistrySub, type UnreadableRegistry } from "../secret-registry";
+import { changeRegistry, holdsPlain, isEncrypted, openPlain, openRegistry, readableEntries, unreadOf, upgradeWrite, type OpenedRegistry, type RegistryWrite } from "./registry-store";
 
 /** The `chrome.storage.local` key the entries live under: never sync, never a key of `MlConfig`, never in `GET_CONFIG`
  *  or a backup (MODEL_SETTINGS.md, "Not settings, never writable"). */
 export const SECRET_REGISTRY_KEY = "ml_secret_registry";
 
-/** The entries, as stored. */
+/** The entries, in their stored order. */
 let entries: RegistryEntry[] = [];   // state: declared below as "secrets.registry"
 /** Their substitutions, built once per change: the scrub runs on every delta of a live output. */
 let subs: RegistrySub[] = [];   // state: declared below as "secrets.registry"
@@ -49,25 +50,29 @@ export class RegistryUnreadable extends Error {
 }
 
 /**
- * Takes in what storage holds. A form this code does not know marks the store as not read. The entries that can be read
+ * Takes in what storage holds. An entry that cannot be read marks the store as not read. The entries that can be read
  * are still taken in, beside the last good ones of other names, so a caller that does not ask whether the store is read
  * scrubs with every value known.
+ * @param o the stored thing, opened
  * @param v the stored thing
- * @returns whether it could be read
+ * @returns whether all of it could be read
  */
-function take(v: unknown): boolean {
-    const r = readStoredRegistry(v);
-    if ("entries" in r) { unreadable = null; recorded = null; adopt(r.entries); ready = true; return true; }
-    unreadable = r.unreadable;
+function take(o: OpenedRegistry, v: unknown): boolean {
+    const readable = readableEntries(o);
+    const bad = unreadOf(o);
+    if (!bad) { unreadable = null; recorded = null; adopt(readable); ready = true; return true; }
+    unreadable = bad;
     ready = false;
     loaded = null;
-    const readable = Array.isArray(v) ? v.filter(isStoredEntry) : [];
     if (readable.length) adopt([...readable, ...entries.filter((e) => !readable.some((r) => r.name === e.name))]);
     const seen = JSON.stringify(v);
     // No name and no value: only that it happened, once for this content.
     if (recorded !== seen) { recorded = seen; recordHousekeeping({ level: "warn", subsystem: "secrets", kind: "registry-unreadable" }); }
     return false;
 }
+
+/** What storage holds now. */
+const readStore = async (): Promise<unknown> => (await chrome.storage.local.get({ [SECRET_REGISTRY_KEY]: [] }))[SECRET_REGISTRY_KEY];
 
 const changeListeners: (() => void)[] = [];   // state: plumbing — who re-sends what it scrubbed once the entries change or are first read
 
@@ -95,10 +100,15 @@ export function registryReady(): Promise<void> {
     if (!loaded) {
         const read = (async () => {
             if (typeof chrome === "undefined" || !chrome.storage?.local) { ready = true; return; }
-            const seen = changes;
-            const got = await chrome.storage.local.get({ [SECRET_REGISTRY_KEY]: [] });
-            // A change that arrived while the read was in flight is the later state: the read's list is older than it.
-            if (changes === seen) take(got[SECRET_REGISTRY_KEY]);
+            // A change that arrived while the read was in flight is the later state: what was read is older than it. When
+            // that change was not taken in either, it is read again.
+            for (let done = false; !done;) {
+                const seen = changes;
+                const v = (await chrome.storage.local.get({ [SECRET_REGISTRY_KEY]: [] }))[SECRET_REGISTRY_KEY] as unknown;
+                const o = openPlain(v) ?? await openRegistry(v);
+                if (changes === seen) take(o, v);
+                done = changes === seen || ready || unreadable !== null;
+            }
             if (!ready) throw new RegistryUnreadable();
             changedNow();
         })();
@@ -144,13 +154,32 @@ export function registryNeedsRepair(): boolean {
     return unreadable !== null;
 }
 
+/**
+ * Takes in a change another writer or this worker's own write made. An encrypted list is opened first, from what storage
+ * holds by then, and until it is open the entries in memory stay in force; one overtaken by a later change is dropped.
+ * @param v the stored thing, as the change event gave it
+ */
+async function onStored(v: unknown): Promise<void> {
+    const seen = ++changes;
+    const plain = openPlain(v);
+    if (plain) { if (take(plain, v)) loaded = Promise.resolve(); changedNow(); return; }
+    try {
+        const now = await readStore();
+        const o = await openRegistry(now);
+        if (changes !== seen) return;
+        if (take(o, now)) loaded = Promise.resolve();
+    } catch { if (changes !== seen) return; ready = false; loaded = null; }   // the next crossing reads again
+    changedNow();
+}
+
 // Guarded: a module imported outside the worker (a test, a page bundle) has no `chrome` at import. The first read
-// starts here, so a crossing that cannot wait finds it done in all but the worker's first moments.
+// starts here, so a crossing that cannot wait finds it done in all but the worker's first moments. The upgrade follows
+// it: the older list is in force before any of it is encrypted.
 if (typeof chrome !== "undefined") {
     chrome.storage?.onChanged?.addListener((changed, area) => {
-        if (area === "local" && SECRET_REGISTRY_KEY in changed) { changes++; if (take(changed[SECRET_REGISTRY_KEY].newValue)) loaded = Promise.resolve(); changedNow(); }
+        if (area === "local" && SECRET_REGISTRY_KEY in changed) void onStored(changed[SECRET_REGISTRY_KEY].newValue);
     });
-    void registryReady().catch(() => { /* read again by the first crossing that awaits it */ });
+    if (chrome.storage?.local) registryReady().then(() => queued(upgrade), () => { /* read again by the first crossing that awaits it */ });
 }
 
 /**
@@ -188,45 +217,60 @@ export function registryEntriesNow(): readonly RegistryEntry[] {
     return entries;
 }
 
-/** What an extension page is told about the registry: its names and a count, never a value; and, when the store holds a
- *  form this code does not know, what in it cannot be read. `count` is every stored entry, the unreadable ones included. */
-export interface RegistryView { names: string[]; count: number; unreadable?: UnreadableRegistry }
-
-/**
- * The view of what storage holds.
- * @param v the stored thing
- * @returns names and a count, and what cannot be read
- */
-function viewOf(v: unknown): RegistryView {
-    const r = readStoredRegistry(v);
-    if ("entries" in r) return { names: r.entries.map((e) => e.name), count: r.entries.length };
-    const list = Array.isArray(v) ? v : [];
-    return { names: list.filter(isStoredEntry).map((e) => e.name), count: list.length, unreadable: r.unreadable };
+/** What an extension page is told about the registry: its names and a count, never a value; and, when some of the store
+ *  cannot be read, what and why. `count` is every stored entry, the unreadable ones included. */
+export interface RegistryView {
+    names: string[];
+    count: number;
+    /** the values are stored encrypted, all of them; absent for an empty list and an older one */
+    encrypted?: true;
+    /** beside `unreadable`: some value that can be read is still stored in the clear */
+    plain?: true;
+    unreadable?: UnreadableRegistry;
 }
 
 /**
- * What one change makes of the stored thing. The entries it does not name stay as they are stored, the unreadable ones
- * included, so repairing one keeps the rest.
- * @param stored what storage holds now
- * @param p the change
- * @returns the list to store, or why the change is refused
+ * The view of what storage holds.
+ * @param o the stored thing, opened
+ * @returns names and a count, and what cannot be read
  */
-function changed(stored: unknown, p: { op?: unknown; name?: unknown; value?: unknown }): { next: unknown[] } | { error: string } {
-    const whole = stored !== undefined && !Array.isArray(stored);
-    const list: unknown[] = Array.isArray(stored) ? stored : [];
-    if (p.op === "drop-unreadable") return { next: whole ? [] : list.filter((e) => isStoredEntry(e) || unreadableName(e) !== null) };
-    if (typeof p.name !== "string") return { error: "a secret is named by a string" };
-    const named = (e: unknown): boolean => (isStoredEntry(e) ? e.name : unreadableName(e)) === p.name;
-    if (p.op === "add") {
-        if (typeof p.value !== "string") return { error: "a secret's value is a string" };
-        // Replacing the whole of an unknown list would delete it unasked: that is `drop-unreadable`'s, which the person confirms.
-        if (whole) return { error: "The stored list cannot be read, so nothing can be added to it." };
-        const e = { name: p.name, value: p.value };
-        const why = entryRefusal(list.map((x) => ({ name: isStoredEntry(x) ? x.name : unreadableName(x) ?? "", value: "" })), e);
-        return why ? { error: why } : { next: [...list.filter((x) => !named(x)), e] };
-    }
-    if (p.op === "remove") return list.some(named) ? { next: list.filter((x) => !named(x)) } : { error: "no such secret" };
-    return { error: "unknown op" };
+function viewOf(o: OpenedRegistry): RegistryView {
+    const bad = unreadOf(o);
+    return {
+        names: readableEntries(o).map((e) => e.name), count: o.slots.length, ...(isEncrypted(o) ? { encrypted: true as const } : {}),
+        ...(bad ? { ...(holdsPlain(o) ? { plain: true as const } : {}), unreadable: bad } : {}),
+    };
+}
+
+/** A secret stayed in the clear because the key or the comparison failed: that it happened, with no name and no value. */
+const notEncrypted = (): void => recordHousekeeping({ level: "warn", subsystem: "secrets", kind: "registry-not-encrypted" });
+
+/** The one place that writes the stored list. */
+async function store(w: RegistryWrite): Promise<void> {
+    await chrome.storage.local.set({ [SECRET_REGISTRY_KEY]: w.next });
+    if (w.plainKept) notEncrypted();
+}
+
+/**
+ * Runs one read and write of the store after those before it.
+ * @param one what to run
+ * @returns its result
+ */
+function queued<T>(one: () => Promise<T>): Promise<T> {
+    const done = writes.then(one, one);
+    writes = done.catch(() => { /* its caller hears; the next one still runs */ });
+    return done;
+}
+
+/** Encrypts an older list, in one write. A failure leaves the older list, which is in force; the next change or the
+ *  worker's next start tries again. */
+async function upgrade(): Promise<void> {
+    try {
+        const v = await readStore();
+        const w = await upgradeWrite(await openRegistry(v));
+        // Encrypting takes a while: a list stored meanwhile by another writer is the later one, and is left as it is.
+        if (w && JSON.stringify(await readStore()) === JSON.stringify(v)) await store(w);
+    } catch { notEncrypted(); }
 }
 
 /**
@@ -238,22 +282,27 @@ function changed(stored: unknown, p: { op?: unknown; name?: unknown; value?: unk
  * @returns the view, or why the change was refused
  */
 export function secretRegistryOp(p: { op?: unknown; name?: unknown; value?: unknown }): Promise<{ data: RegistryView } | { error: string }> {
-    const one = async (): Promise<{ data: RegistryView } | { error: string }> => {
-        const stored = (await chrome.storage.local.get({ [SECRET_REGISTRY_KEY]: [] }))[SECRET_REGISTRY_KEY] as unknown;
-        if (p.op === undefined || p.op === "list") return { data: viewOf(stored) };
-        const c = changed(stored, p);
-        if ("error" in c) return c;
-        // The forms before the write: a list whose values cannot all be matched is never stored by a change.
-        try { registrySubs(c.next.filter(isStoredEntry)); } catch { return { error: "The change could not be checked, so nothing was saved." }; }
-        await chrome.storage.local.set({ [SECRET_REGISTRY_KEY]: c.next });
+    return queued(async () => {
+        const o = await openRegistry(await readStore());
+        if (p.op === undefined || p.op === "list") return { data: viewOf(o) };
+        const w = await changeRegistry(o, p);
+        if ("error" in w) return w;
+        await store(w);
         // Taken in here too: a value just added is scrubbed before the change event arrives.
         changes++;
-        if (take(c.next)) loaded = Promise.resolve();
-        return { data: viewOf(c.next) };
-    };
-    const done = writes.then(one, one);
-    writes = done.catch(() => { /* its caller hears; the next one still runs */ });
-    return done;
+        if (take(w.opened, w.next)) loaded = Promise.resolve();
+        return { data: viewOf(w.opened) };
+    });
+}
+
+/**
+ * What an extension page reads when the storage call itself failed: a sentence of ours, never the browser's own message,
+ * which could quote what it was given.
+ * @param op the payload's `op`
+ * @returns the sentence
+ */
+export function registryFailure(op: unknown): string {
+    return op === undefined || op === "list" ? "The stored secrets could not be read. Reload the extension." : "The browser could not save the change. Try again.";
 }
 
 /**
@@ -267,8 +316,14 @@ export function _setRegistryForTest(next: RegistryEntry[]): void {
     adopt(next);
 }
 
-/** For tests: the registry as a cold worker has it, nothing read yet. */
+/** For tests: the upgrade a worker runs after its first read, in its place among the changes. */
+export const _upgradeForTest = (): Promise<void> => queued(upgrade);
+
+/** For tests: the registry as a cold worker has it: nothing read yet, no change waiting, and a read or an opening the worker
+ *  before it left unfinished is not taken in. */
 export function _coldRegistryForTest(): void {
+    writes = Promise.resolve();
+    changes++;
     loaded = null;
     ready = false;
     unreadable = null;

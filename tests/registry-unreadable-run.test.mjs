@@ -230,7 +230,30 @@ test("no page, content script or HUD frame reads or changes the list; an extensi
     await flush(5);
     assert.deepEqual(plain(w.bg.localStore[KEY]), BAD);
     const seen = plain(await w.bg.send({ type: "SECRET_REGISTRY", payload: {} }, EXT_SENDER));
-    assert.deepEqual(seen, { data: { names: ["ACME_TOKEN"], count: 2, unreadable: { names: ["OTHER"], unnamed: 0, whole: false } } }, "control: the same message from an extension page");
+    assert.deepEqual(seen, { data: { names: ["ACME_TOKEN"], count: 2, plain: true, unreadable: { names: ["OTHER"], unnamed: 0, whole: false } } }, "control: the same message from an extension page");
+});
+
+test("a storage call that fails answers an extension page with a fixed sentence, never the browser's message", T, async () => {
+    const typed = "typed-secret-value-1";
+    const w = world({ local: { [KEY]: GOOD } });
+    w.join(7);
+    const op = async (payload) => plain(await w.bg.send({ type: "SECRET_REGISTRY", payload }, EXT_SENDER));
+    assert.deepEqual((await op({ op: "list" })).data.names, ["ACME_TOKEN"], "control: the list is read");
+    assert.ok(await until(() => !Array.isArray(w.bg.localStore[KEY])), "control: the worker's own first write is done");
+    const local = w.bg.context.chrome.storage.local;
+    const { get, set } = local;
+    let failed = 0;
+    const fails = () => { failed++; throw new Error(`cannot store ${typed} beside ${VALUE}`); };
+    local.set = async (o) => (KEY in o ? fails() : set(o));
+    for (const payload of [{ op: "add", name: "NEW", value: typed }, { op: "remove", name: "ACME_TOKEN" }, { op: "drop-unreadable" }])
+        assert.deepEqual(await op(payload), { error: "The browser could not save the change. Try again." }, payload.op);
+    assert.equal(failed, 3, "control: each change reached the write");
+    local.set = set;
+    local.get = async (k) => (JSON.stringify(k ?? null).includes(KEY) ? fails() : get(k));
+    for (const payload of [{}, { op: "list" }]) assert.deepEqual(await op(payload), { error: "The stored secrets could not be read. Reload the extension." });
+    assert.deepEqual(await op({ op: "add", name: "NEW", value: typed }), { error: "The browser could not save the change. Try again." });
+    local.get = get;
+    assert.deepEqual((await op({ op: "add", name: "NEW", value: typed })).data.names, ["ACME_TOKEN", "NEW"], "control: the next change is saved");
 });
 
 test("the list's changes have one way in: the router's extension-only message, which no session command, hub or relay module names", () => {
