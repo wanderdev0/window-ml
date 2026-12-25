@@ -311,7 +311,8 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   run in the worker's `bgRuns` on `NO_TAB` (`sw-sessions.ts`) and opens and adopts no tab. A run already held with no
   tab answers ok; one on an open tab answers `conflict`; a runtime without the dep answers `unsupported`. With
   `maxSteps` it continues, as a tab resume does. The `session-resumed` divider has no `url` (every reader and both
-  exports take it, "resumed with no tab"); `fromUrl` is the page it was on.
+  exports take it, "resumed with no tab"); `fromUrl` is the page it was on. The calm view draws no line for an
+  ordinary resume; the line stays when the run continued on a different page or Python's names were lost.
 - **The model's line**, at the head of its next turn (the moved-note slot, `takeMovedNote`): "[this session was
   resumed with no tab: the tab it ran on (<url>) is not open. The tools that need a page answer that they need one;
   the others work.]", then, for a run with `python_exec` whose Python namespace the offscreen document does not hold

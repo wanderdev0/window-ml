@@ -1024,23 +1024,36 @@ export function CapDivider({ stoppedAt, granted, text }: {
 }
 
 /**
+ * Which of a resume's two lines this view draws. The dev view draws all there is. The calm view draws only what changed
+ * for the person: the divider where the run continued on a DIFFERENT page (both addresses known), and the Python line
+ * where the names were lost, so later cells can fail. An ordinary resume draws neither.
+ */
+export function resumeLinesShown(r: { url?: string; fromUrl?: string; python?: object }, calm: boolean): { divider: boolean; python: boolean } {
+    if (!calm) return { divider: true, python: !!r.python };
+    return { divider: !!r.url && !!r.fromUrl && r.url !== r.fromUrl, python: !!r.python && !("kept" in r.python) };
+}
+
+/**
  * A RESUME divider in the run log: the session was picked up again on a different page, after a gap.
  *
  * Distinct from {@link NavDivider}, which marks the agent walking to a new page inside one run. This is the run
  * having STOPPED and been continued somewhere else, possibly days later, and the difference matters to a reader:
  * everything above it describes a page that is no longer there, and the model was told so too. What did not
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
+ * The calm view draws only what changed for the person (`resumeLinesShown`).
  * @group sidebar/transcript
  * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
  * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
  * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
  */
 export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number] }) {
+    const calm = focusMode.value;
+    const shown = resumeLinesShown(r, calm);
     // What the run's Python kept, under the seam (TABLESS_RUN.md, "As built, part 6"): text nodes only, a name is the cell's own text.
-    const py = r.python ? pythonResumeParts(r.python) : null;
+    const py = shown.python && r.python ? pythonResumeParts(r.python) : null;
     return (
         <>
-        <div class="nav-divider resume-divider">
+        {shown.divider ? <div class="nav-divider resume-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span
                 class="nav-label"
@@ -1054,10 +1067,10 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                 )}
             >
                 <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
-                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"} · after {fmtDur(r.afterMs)}
+                {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"}{calm ? null : <> · after {fmtDur(r.afterMs)}</>}
             </span>
             <span class="nav-rule" aria-hidden="true" />
-        </div>
+        </div> : null}
         {py ? <div class="resume-python">{py.lead}{py.at !== undefined ? <Stamp ts={py.at} /> : null}{py.tail}</div> : null}
         </>
     );

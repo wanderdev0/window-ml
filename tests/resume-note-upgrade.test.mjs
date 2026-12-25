@@ -93,3 +93,55 @@ test("the index admits each well-formed `python` and refuses a malformed one, wh
             assert.equal(fresh().ingest({ ...OLD_RESUME_NOTE, python }, { tabId: 1, trusted }).accepted, false, JSON.stringify(python));
     }
 });
+
+// --- what the calm view draws of a resume, and what it leaves alone ---
+
+const { resumeLinesShown } = await import("../src/sidebar/transcript/agent-detail.tsx");
+const { focusMode } = await import("../src/sidebar/store.ts");
+const { resumedNoTabNote } = await import("../src/sw/no-tab.ts");
+
+const A = "https://a.example/", B = "https://b.example/";
+const KEPT = { kept: { count: 3 } }, RESET = { reset: { at: 1, reason: "tab-closed" } }, GONE = { gone: true };
+
+test("resume lines: the dev view draws all there is, the calm view only a different page and lost Python names", () => {
+    const cases = [
+        ["no tab", { fromUrl: A }, false, false],
+        ["no tab, names kept", { fromUrl: A, python: KEPT }, false, false],
+        ["the same page", { url: A, fromUrl: A, python: KEPT }, false, false],
+        ["a page, the old one unknown", { url: B }, false, false],
+        ["a different page", { url: B, fromUrl: A }, true, false],
+        ["a different page, names kept", { url: B, fromUrl: A, python: KEPT }, true, false],
+        ["names reset", { url: A, fromUrl: A, python: RESET }, false, true],
+        ["names gone, no tab", { fromUrl: A, python: GONE }, false, true],
+        ["names lost, the old page unknown", { url: B, python: GONE }, false, true],
+        ["a different page and names lost", { url: B, fromUrl: A, python: RESET }, true, true],
+    ];
+    for (const [name, r, divider, python] of cases) {
+        assert.deepEqual(resumeLinesShown(r, true), { divider, python }, `calm: ${name}`);
+        assert.deepEqual(resumeLinesShown(r, false), { divider: true, python: !!r.python }, `dev: ${name}`);
+    }
+});
+
+test("the calm view changes neither export nor the model's note, for each kind of resume", () => {
+    const notes = [["ordinary", { python: KEPT }], ["another page", { url: B }], ["names lost", { python: GONE }]];
+    for (const [name, over] of notes) {
+        sessionMap.clear();
+        onDebug({ kind: "agent", session: { hash: "abcd1234" }, ts: 1000, task: "t", model: "m" }, "local");
+        onDebug({ kind: "session-resumed", id: "abcd1234-r1", ts: 2000, save: false, session: { hash: "abcd1234", turn: 0 }, fromUrl: A, afterMs: 60_000, dropped: ["approval grants"], ...over }, "local");
+        const read = () => {
+            const s = sessionMap.get("local:abcd1234");
+            return {
+                md: serializeSession(s).md.split("\n").filter((l) => /resume|Python/.test(l)),
+                json: sessionToJson(s).session.resumes,
+                model: resumedNoTabNote({ fromUrl: A, nsGone: name === "names lost", navigate: false }),
+            };
+        };
+        try {
+            focusMode.value = false;
+            const dev = read();
+            assert.match(dev.md.join("\n"), /resumed (on|with no tab).*after/, name);
+            focusMode.value = true;
+            assert.deepEqual(read(), dev, name);
+        } finally { focusMode.value = false; }
+    }
+});
