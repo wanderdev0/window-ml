@@ -1988,7 +1988,9 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 @media (pointer: coarse) {
     .chat-settings-body .site-add .perm-input, .chat-settings-body .pol-open { min-height: 44px; }
 }
-/* The policy page's button, spaced as the mock-ups have it. */
+/* The policy page's subheading and its buttons, spaced as the mock-ups have them. */
+.chat-settings-body .set-section > .pol-sub { margin: 30px 2px 0; }
+.chat-settings-body .set-section > .pol-sub + .set-hint { margin-top: 6px; }
 .chat-settings-body .set-section > .pol-open { margin-top: 12px; }
 .chat-settings-body .perm-chip .perm-x { --x-dot: 22px; --x-line: 22px; }
 @media (hover: none), (pointer: coarse) {

@@ -1,4 +1,4 @@
-// policy-dialog.tsx — the dialog of Settings → Policies: a policy added or edited.
+// policy-dialog.tsx — the dialogs of Settings → Policies: a policy added or edited, and a hiding rule added.
 
 // What a form holds starts from the values its caller gives and changes only by the person's input; nothing here reads a
 // message. A refusal is shown in the card with what was typed kept.
@@ -11,6 +11,8 @@ import { WarnCard } from "./settings-row";
 
 /** What the policy form holds: what the policy does, what it applies to, its label and its rule. */
 export interface PolicyValues { effect: "allow" | "deny" | "ask"; consumer: string; label: string; source: string }
+/** What the hiding-rule form holds: what the rule does and the path or pattern it names. */
+export interface HideRuleValues { effect: "hide" | "show"; pattern: string }
 
 /** The consumers the add form offers, and what each is called. */
 const CONSUMERS: [string, string][] = [["fetch", "fetches"], ["sh", "shell calls"], ["setting", "setting changes"], ["page", "page tools"]];
@@ -96,9 +98,48 @@ export function PolicyForm({ title, confirm, initial, fixedConsumer, error, erro
 }
 
 /**
+ * The fields of a hiding rule for every session. The pattern wraps, so a long path is read whole; it holds one line.
+ * @group settings
+ * @gallery add {}
+ * @gallery refused {"error": "a hiding rule needs a path or a pattern"}
+ * @param error why the last try was refused
+ */
+export function HideRuleForm({ error, onSubmit, onClose }: { error?: string; onSubmit: (v: HideRuleValues) => void; onClose: () => void }) {
+    const [effect, setEffect] = useState<HideRuleValues["effect"]>("hide");
+    const [pattern, setPattern] = useState("");
+    return (
+        <div class="pol-form">
+            <h2 id="pol-form-title">Add hiding rule for every session</h2>
+            <div class="pol-fields">
+                <Field label="What it does">
+                    <select value={effect} onChange={(e: any) => setEffect(e.target.value === "show" ? "show" : "hide")}>
+                        <option value="hide">hide</option>
+                        <option value="show">show</option>
+                    </select>
+                </Field>
+                <Field label="Path or pattern">
+                    <textarea class="pol-path" rows={1} spellcheck={false} placeholder="/Users/me/proj/secrets/key-* or /files/agent/.env.local" value={pattern}
+                        onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                        onInput={(e: any) => { const one = e.target.value.replace(/[\r\n]+/g, ""); e.target.value = one; setPattern(one); }} />
+                </Field>
+            </div>
+            <FormEnd error={error} errorTitle="Problem: this rule was not added" confirm="Add" onConfirm={() => onSubmit({ effect, pattern })} onClose={onClose} />
+        </div>
+    );
+}
+
+/**
  * {@link PolicyForm} as a modal card. Focus starts on the card, never on a button.
  * @gallery none Draws its card into a host outside its own tile: see `PolicyForm` for the fields.
  */
 export function PolicyDialog(props: Parameters<typeof PolicyForm>[0]) {
     return <Dialog onClose={props.onClose} labelledBy="pol-form-title" wide><PolicyForm {...props} /></Dialog>;
+}
+
+/**
+ * {@link HideRuleForm} as a modal card. Focus starts on the card, never on a button.
+ * @gallery none Draws its card into a host outside its own tile: see `HideRuleForm` for the fields.
+ */
+export function HideRuleDialog(props: Parameters<typeof HideRuleForm>[0]) {
+    return <Dialog onClose={props.onClose} labelledBy="pol-form-title"><HideRuleForm {...props} /></Dialog>;
 }

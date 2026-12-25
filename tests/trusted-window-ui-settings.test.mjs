@@ -89,9 +89,10 @@ pressRows([
     }, control: (u) => u.button("Save"), msg: op("edit") },
     { name: "a hiding rule added (POLICIES addFiles)", world: async () => {
         const u = await policies();
-        await u.type(await u.el("input[aria-label='New hiding rule pattern']"), "/x/*.env");
+        (await u.button("Add hiding rule")).click();
+        await u.type(await u.el(".chat-dialog textarea"), "/x/*.env");
         return u;
-    }, control: (u) => u.button("Add for every session"), msg: op("addFiles") },
+    }, control: (u) => u.button("Add", ".chat-dialog"), msg: op("addFiles") },
     { name: "a hiding rule removed (POLICIES removeFiles)", world: policies, control: (u) => u.el("button[aria-label='Remove hiding rule envfiles']"), msg: op("removeFiles", false) },
     { name: "a hiding rule's removal confirmed", world: async () => {
         const u = await policies({ refuseRemove: true });

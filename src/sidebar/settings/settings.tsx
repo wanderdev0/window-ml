@@ -5,7 +5,7 @@
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type SiteEdit, type SiteLists } from "../../site-access";
 import { SiteRows } from "./site-rows";
-import { PolicyDialog, type PolicyValues } from "./policy-dialog";
+import { HideRuleDialog, PolicyDialog, type HideRuleValues, type PolicyValues } from "./policy-dialog";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
@@ -1279,18 +1279,17 @@ const POLICY_STARTER = '(c) => c.kind === "fetch" && c.host === "example.com"';
 const PLAIN_POLICY: PolicyValues = { effect: "allow", consumer: "fetch", label: "", source: POLICY_STARTER };
 
 /**
- * The policy page (docs/spec/POLICIES.md): the global policies, the built-in default and each run's
- * policies. A policy is added in a dialog. Every edit goes through the worker (`POLICIES`), which stores it and answers with the new view; a source
+ * The policy page (docs/spec/POLICIES.md): the global policies, the built-in default, each run's policies, and then the
+ * hiding rules for every session. A policy or a hiding rule is added in a dialog. Every edit goes through the worker (`POLICIES`), which stores it and answers with the new view; a source
  * that does not run is marked broken the next time a call is judged, and decides nothing until it is fixed.
  */
 function Policies() {
     const [view, setView] = usePolicies();
     const [err, setErr] = useState("");
-    // The open add dialog: what it started with and why the last try was refused. `id` tells a new dialog from the
+    // The open add dialog of each kind: what it started with and why the last try was refused. `id` tells a new dialog from the
     // one a late answer was for.
     const [adding, setAdding] = useState<{ id: number; initial: PolicyValues; error?: string } | null>(null);
-    const [hideEffect, setHideEffect] = useState<HideRuleEffect>("hide");
-    const [pattern, setPattern] = useState("");
+    const [hiding, setHiding] = useState<{ id: number; error?: string } | null>(null);
     const opened = useRef(0);
     const sending = useRef(false);
     const openAdd = (initial: PolicyValues): void => setAdding({ id: ++opened.current, initial });
@@ -1304,11 +1303,12 @@ function Policies() {
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
     if (!view) return null;
-    const send = (payload: Record<string, unknown>): Promise<boolean> => askPolicies(payload).then((r) => {
-        if (r?.view) { setView(r.view); setErr(""); return true; }
-        setErr(r?.error ?? "The extension could not be reached.");
-        return false;
-    });
+    const send = (payload: Record<string, unknown>): void => {
+        void askPolicies(payload).then((r) => {
+            if (r?.view) { setView(r.view); setErr(""); return; }
+            setErr(r?.error ?? "The extension could not be reached.");
+        });
+    };
     const removeFiles = (id: string, confirm: boolean): void => {
         void askPolicies({ op: "removeFiles", id, confirm }).then((r) => {
             if (r?.view) { setView(r.view); setErr(""); setConfirming(null); return; }
@@ -1321,12 +1321,9 @@ function Policies() {
             onRemove={(confirm) => removeFiles(p.id, confirm)} onCancel={() => setConfirming(null)} />
     ) : (
         <PolicyRow key={p.id} policy={p} broken={view.broken[p.id]} notDerived={view.notDerived?.includes(p.id)}
-            onEdit={(patch) => { void send({ op: "edit", id: p.id, ...patch }); }}
-            onRemove={() => { void send({ op: "remove", id: p.id }); }} />
+            onEdit={(patch) => send({ op: "edit", id: p.id, ...patch })}
+            onRemove={() => send({ op: "remove", id: p.id })} />
     ));
-    const addFiles = (): void => {
-        void send({ op: "addFiles", effect: hideEffect, source: pattern.trim() }).then((ok) => { if (ok) setPattern(""); });
-    };
     // One add at a time: a second press while the worker has not answered sends nothing.
     const addBy = <T extends { id: number; error?: string }>(payload: Record<string, unknown>, id: number, set: (f: (was: T | null) => T | null) => void): void => {
         if (sending.current) return;
@@ -1338,22 +1335,16 @@ function Policies() {
         });
     };
     const add = (v: PolicyValues): void => addBy({ op: "add", consumer: v.consumer, effect: v.effect, label: v.label.trim(), source: v.source }, adding!.id, setAdding);
+    const addHide = (v: HideRuleValues): void => addBy({ op: "addFiles", effect: v.effect, source: v.pattern.trim() }, hiding!.id, setHiding);
+    const policies = view.global.filter((p) => p.consumer !== "files");
+    const hideRules = view.global.filter((p) => p.consumer === "files");
     return (
         <Section id="policies" title="Policies">
             <div class="set-note">A policy is a short script over one call that allows it or refuses it without asking you, or makes sure you are asked. A refusal wins over a policy that asks, which wins over an allowance. A broken policy decides nothing. Run policies come from "remember" on an approval card and go when their session is deleted or archived.</div>
             {err ? <div class="set-err">{err}</div> : null}
             <div class="set-hint">Global: apply to every run.</div>
-            {view.global.length ? <div class="pol-rows">{rows(view.global)}</div> : <div class="set-hint">No global policy.</div>}
+            {policies.length ? <div class="pol-rows">{rows(policies)}</div> : <div class="set-hint">No global policy.</div>}
             <button class="test-btn pol-open" onClick={() => openAdd(PLAIN_POLICY)}>Add policy</button>
-            <div class="set-hint">Hiding rules for every session: a hidden file's name stays listed, and no reader gets its content.</div>
-            <div class="pol-add pol-add-files">
-                <select aria-label="New hiding rule effect" value={hideEffect} onChange={(e: any) => setHideEffect(e.target.value === "show" ? "show" : "hide")}>
-                    <option value="hide">hide</option>
-                    <option value="show">show</option>
-                </select>
-                <input class="perm-input" type="text" placeholder="/Users/me/proj/secrets/key-* or /files/agent/.env.local" aria-label="New hiding rule pattern" value={pattern} onInput={(e: any) => setPattern(e.target.value)} />
-                <button class="test-btn" onClick={addFiles}>Add for every session</button>
-            </div>
             <div class="set-hint">Built-in: always in force, and not editable.</div>
             <div class="pol-row pol-builtin">
                 <RowHead name={view.builtin.label} />
@@ -1367,10 +1358,15 @@ function Policies() {
                     </div>
                   ))
                 : <div class="set-hint">No run has remembered a policy.</div>}
+            <h3 class="pol-sub">Hiding rules</h3>
+            <div class="set-hint">Hiding rules for every session: a hidden file's name stays listed, and no reader gets its content.</div>
+            {hideRules.length ? <div class="pol-rows">{rows(hideRules)}</div> : null}
+            <button class="test-btn pol-open" onClick={() => setHiding({ id: ++opened.current })}>Add hiding rule</button>
             {adding
                 ? <PolicyDialog key={adding.id} title="Add policy" confirm="Add" errorTitle="Problem: this policy was not added"
                     initial={adding.initial} error={adding.error} onSubmit={add} onClose={() => setAdding(null)} />
                 : null}
+            {hiding ? <HideRuleDialog key={hiding.id} error={hiding.error} onSubmit={addHide} onClose={() => setHiding(null)} /> : null}
         </Section>
     );
 }

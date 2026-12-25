@@ -3555,6 +3555,8 @@ html[data-focus] .action-verb { font-weight: 500; }
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%238b8d96' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 /* The rule and the path: whole, wrapped anywhere, growing with their text and scrolling past that. */
 .pol-field textarea { font-family: var(--mono); font-size: 13px; line-height: 1.55; resize: vertical; field-sizing: content; min-height: 84px; max-height: 40dvh; overflow-wrap: anywhere; }
+/* The hiding rule's path or pattern: one line that wraps. */
+.pol-field textarea.pol-path { min-height: 40px; resize: none; }
 /* The faint example in an empty box. */
 .pol-field textarea::placeholder { color: var(--fg-faint); }
 /* The dialog's refusal card. */
@@ -3563,15 +3565,12 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-form .chat-dialog-actions .btn { min-width: 84px; }
 /* Under a finger, every control of the dialog is 44px. */
 @media (pointer: coarse) {
-    .pol-field :is(input, select), .pol-form .chat-dialog-actions .btn { min-height: 44px; }
+    .pol-field :is(input, select, textarea.pol-path), .pol-form .chat-dialog-actions .btn { min-height: 44px; }
 }
 /* The policy page's button that opens a dialog. */
 .pol-open { align-self: flex-start; }
-/* The form that adds a hiding rule. */
-.pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-/* The form on the policy page that adds a global policy. */
-.pol-add { margin-bottom: 10px; }
-.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The subheading over the hiding rules. */
+.pol-sub { margin: 12px 2px 0; font-size: 1em; font-weight: 600; color: var(--fg); }
 /* A warning card's buttons. */
 .pol-actions { display: flex; gap: 6px; }
 /* One session's run policies, under its hash. */
