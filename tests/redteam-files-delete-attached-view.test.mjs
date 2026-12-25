@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import { validateSchema } from "./helpers-jsonschema.mjs";
+import { sameNode } from "./same-node.mjs";
 import "./stub-css.mjs";   // the transcript and the export import a bundled .css (hljs theme)
 const require_ = createRequire(import.meta.url);
 
@@ -124,7 +125,7 @@ for (const [where, vnode] of Object.entries(CALLERS)) {
         draw(vnode(display(entry("a000001"), entry("b000001")), "s1"));
         assert.deepEqual(said(), [null, line]);
         const deleted = chips()[1];
-        assert.equal(deleted.querySelector("button, a, [tabindex], .file-pill-info, img, strong"), null);
+        sameNode(deleted.querySelector("button, a, [tabindex], .file-pill-info, img, strong"), null);
         assert.ok(deleted.textContent.includes("b000001.csv"), "the file's name comes from the message, not the record");
         for (const leak of LEAKS) {
             assert.equal(deleted.textContent.includes(leak), false, `text: ${leak}`);
@@ -241,6 +242,36 @@ test("Markdown, HTML and JSON carry a hostile record's six fields only, its name
     for (const leak of EXTRAS) assert.equal(JSON.stringify(out).includes(leak), false, `json: ${leak}`);
     const schema = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
     assert.deepEqual(validateSchema(out, schema), []);
+});
+
+test("JSON export drops every deleted record that does not fit the published type, keeps the ones that do without their extras, and names none when none fits", async () => {
+    const s = run("expdrop");
+    s.agentConfig = undefined;
+    const saved = [];
+    const bad = [
+        { ...gone("d000001"), size: -1 },
+        { ...gone("d000002"), size: 1.5 },
+        { ...gone("d000003"), turn: 0 },
+        { ...gone("d000004"), by: "worker" },
+        { ...gone("d000005"), at: NaN },
+        { ...gone("d000006"), at: 8.64e15 + 1 },
+        { ...gone("d000007"), name: 7 },
+        { ...gone(""), name: "empty.csv" },
+        { name: "no-id.csv", size: 1, turn: 1, at: AT, by: "person" },
+        null,
+    ];
+    services.installServices({ ...ext, sessionAttachments: () => lists(bad), saveFile: (_n, blob) => saved.push(blob) });
+    X.exportSessionJson("expdrop");
+    const out = JSON.parse(await saved.at(-1).text());
+    assert.equal(out.session.deletedFiles, undefined, "no record fits, so the export names none");
+    const one = { ...gone("d000008"), extra: "/etc/passwd" };
+    services.installServices({ ...ext, sessionAttachments: () => lists([...bad, one]), saveFile: (_n, blob) => saved.push(blob) });
+    X.exportSessionJson("expdrop");
+    const kept = JSON.parse(await saved.at(-1).text());
+    assert.deepEqual(kept.session.deletedFiles, [{ id: "d000008", name: "d000008.csv", size: 900, turn: 1, at: AT, by: "person" }]);
+    assert.equal(JSON.stringify(kept).includes("/etc/passwd"), false);
+    const schema = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
+    assert.deepEqual(validateSchema(kept, schema), []);
 });
 
 test("partial lists hide an older entry's status line in Markdown and HTML and keep the id entry's, with a whole list showing both", () => {
