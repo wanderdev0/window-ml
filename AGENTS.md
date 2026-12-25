@@ -199,6 +199,9 @@ an undeclared name is the SITE's own tool. `node scripts/check-tools.mjs`; the `
 **RULE — a test goes under a SECTION (`// --- what this group is about ---`), and `node scripts/test-index.mjs
 '<regex>'` is how you find one.** Before choosing WHICH suite to run: `node scripts/test-cover.mjs <file>`.
 
+**RULE — a test compares page elements with `sameNode` (`tests/same-node.mjs`), never `assert.equal`**, `null` included:
+a failing one writes out the whole page. `node scripts/check-node-compare.mjs`; `docs/dev/working-in-the-repo.md`.
+
 **RULE — a doc points only at files that exist** (`node scripts/check-doc-links.mjs`, every commit and CI). An
 EXAMPLE path uses a `<placeholder>`; move files with `move-files`, which rewrites both.
 
