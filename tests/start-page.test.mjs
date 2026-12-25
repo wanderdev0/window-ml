@@ -400,3 +400,75 @@ test("a doc whose upload has not reported yet has no bar, and the others keep th
     const got = uploadsForDocs([pdfDoc("a.pdf"), pdfDoc("b.pdf"), pdfDoc("c.pdf")], [null, null, null], [at(2)]);
     assert.deepEqual(got.map((p) => p?.index), [undefined, undefined, 2]);
 });
+
+// --- the layout: the switch on top, the model in the box, where it runs in the tray ---
+
+const radio = (host, name) => [...host.querySelectorAll('[role="radiogroup"][aria-label="Kind"] [role="radio"]')].find((b) => b.textContent.trim() === name);
+const tray = (host) => host.querySelector(".chat-start-tray");
+
+test("switching the kind keeps the draft, and each kind has its own placeholder", async () => {
+    const host = await mount("agent");
+    await type(host, "half a thought");
+    assert.equal(box(host).placeholder, "What should the agent do?");
+    radio(host, "Chat").click();
+    await flush();
+    assert.equal(radio(host, "Chat").getAttribute("aria-checked"), "true");
+    assert.equal(box(host).value, "half a thought");
+    assert.equal(box(host).placeholder, "What do you want to ask?");
+    radio(host, "Agent").click();
+    await flush();
+    assert.equal(box(host).value, "half a thought");
+});
+
+test("a chat with one runtime draws no tray; an agent's page picker is in it", async () => {
+    const host = await mount("chat");
+    assert.equal(tray(host), null);
+    radio(host, "Agent").click();
+    await flush();
+    assert.ok(tray(host).querySelector('button[aria-label^="Where it runs"]'), "the page picker is in the tray");
+});
+
+test("where only one kind can be started there is no switch", async () => {
+    const host = await mount("agent", { chat: false });
+    assert.equal(host.querySelector('[role="radiogroup"]'), null);
+});
+
+test("the model button is in the box beside send, and opens the model list from the keyboard", async () => {
+    const host = await mount("agent");
+    const model = host.querySelector('.chat-start-box button[aria-label^="Model:"]');
+    assert.equal(model.getAttribute("aria-haspopup"), "listbox");
+    assert.equal(model.nextElementSibling, send(host));
+    model.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await flush();
+    assert.equal(model.getAttribute("aria-expanded"), "true");
+    assert.ok(doc.querySelector('[role="listbox"][aria-label="Model"] [role="option"]'));
+});
+
+test("the page button opens the page picker; 'No tab' picked there puts no line of text under it", async () => {
+    const host = await mount("agent", { detached: true });
+    tray(host).querySelector('button[aria-label^="Where it runs"]').click();
+    await flush();
+    const list = doc.querySelector('[role="listbox"][aria-label="Where it runs"]');
+    assert.ok(list);
+    [...list.querySelectorAll('[role="option"]')].find((o) => o.querySelector(".tp-title").textContent === "No tab").click();
+    await flush();
+    assert.equal(tray(host).textContent.trim(), "No tab");
+    assert.equal(host.querySelector('[data-field="no-tab"]'), null);
+});
+
+// --- THE UPGRADE: the last-used page choice the old page stored ---
+
+for (const [what, stored] of [["without a time", { tabId: 15, url: "https://shop.example/cart" }], ["with its time", { tabId: 15, url: "https://shop.example/cart", pickedAt: 1795000000000 }]]) {
+    test(`upgrade: a page choice the old page stored ${what} is still the one offered, and the run goes there`, async () => {
+        const { installViewPrefs, TARGET_KEY } = await import("../src/chat/view-mode.tsx");
+        installViewPrefs({ get: (k) => (k === TARGET_KEY ? { laptop: stored } : undefined), set: () => {} });
+        try {
+            const host = await mount("agent");
+            assert.equal(tray(host).querySelector('button[aria-label^="Where it runs"]').getAttribute("aria-label"), "Where it runs: Your cart");
+            await type(host, "check out");
+            send(host).click();
+            await flush();
+            assert.deepEqual(startCommands()[0].target, { kind: "tab", tabId: 15 });
+        } finally { installViewPrefs({ get: () => undefined, set: () => {} }); }
+    });
+}

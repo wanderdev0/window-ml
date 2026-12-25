@@ -68,10 +68,9 @@ const row = (page, key) => page.locator(`.chat-row[data-session="${key}"]`).last
 // Without `files.list`: opening a session asks its runtime for the file count, and the assertions here are about what the
 // person did. The files panel's own tests read every command.
 const commands = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type !== "files.list"));
-/** Choose Agent or Chat on the start page. One pill at every width now — the segmented control is gone. */
+/** Choose Agent or Chat on the start page: the switch at the top of it, at every width. */
 async function pickKind(page, name) {
-    await page.getByRole("button", { name: /^Kind:/ }).click();
-    await page.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: new RegExp(`^${name}`) }).click();
+    await page.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name }).click();
 }
 
 test("it runs with no extension: no chrome global, and the bundle loaded nothing that needs one", async () => {
@@ -330,15 +329,15 @@ test("phone: starting a chat from the list, and the start page asks only what it
     await page.locator(".chat-start").click();
     const box = page.locator(".chat-start-box textarea");
     await expect(box).toBeFocused();
-    // On a phone the kind is a pill like the tab and the model, not two segments: the start row fits on one line.
-    await expect(page.getByRole("radio", { name: "Agent" })).toHaveCount(0);
-    const kind = page.getByRole("button", { name: "Kind: Agent" });
-    await kind.click();
-    const kinds = page.getByRole("listbox", { name: "Kind" });
-    await expect(kinds.getByRole("option")).toHaveCount(2);
-    await expect(kinds.getByRole("option", { name: /^Chat/ })).toHaveText(/^\s*Chat\s*$/);   // the label alone, no hint line under it
-    await kinds.getByRole("option", { name: /^Chat/ }).click();
-    await expect(page.getByRole("button", { name: "Kind: Chat" })).toBeVisible();
+    // The kind is a two-way switch above the box, at a phone's width as on a wide page.
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
+    const kinds = page.getByRole("radiogroup", { name: "Kind" });
+    await expect(kinds.getByRole("radio")).toHaveCount(2);
+    await expect(kinds.getByRole("radio", { name: "Chat" })).toHaveText(/^\s*Chat\s*$/);   // the label alone, no hint line under it
+    await pickKind(page, "Chat");
+    await expect(page.getByRole("radio", { name: "Chat" })).toBeChecked();
+    // A chat on one runtime has nothing to say about where it runs: no tray.
+    await expect(page.locator(".chat-start-tray")).toHaveCount(0);
 
     // One runtime can hold a chat here — the lab box and the desk PC have `agent` and no `chat`, the old Mac is
     // offline — so there is nothing to choose between and the page does not ask; a chat has no "where" either.
@@ -457,9 +456,9 @@ test("the start page picks a device before a model, and starts the run on the on
     // Two machines can run an agent here (the laptop and the desk PC), so there is something to ask.
     const devicePill = page.getByRole("button", { name: /^Device:/ });
     await expect(devicePill).toHaveAccessibleName("Device: Work laptop");
-    // It sits BEFORE the model pill in the row, not after it.
-    const order = await page.locator(".chat-start-row .tp-pill").evaluateAll((els) => els.map((e) => e.className));
-    expect(order.findIndex((c) => c.includes("tp-pill-device"))).toBeLessThan(order.findIndex((c) => c.includes("tp-pill-model")));
+    // The device is in the tray under the box, the model inside the box beside send.
+    await expect(page.locator(".chat-start-tray").getByRole("button", { name: /^Device:/ })).toHaveCount(1);
+    await expect(page.locator(".chat-start-box").getByRole("button", { name: /^Model:/ })).toHaveCount(1);
 
     await devicePill.click();
     const devices = page.getByRole("listbox", { name: "Device" });
@@ -482,12 +481,14 @@ test("No tab is offered where the runtime starts runs with no page, says what su
     await expect(page.locator(".chat-start-box")).toBeVisible();
     const where = page.getByRole("button", { name: /^Where it runs:/ });
     await where.click();
+    // What it cannot do, and that ml.sh asks on every call, is said in the row's tip; nothing is written under the pick.
+    await page.getByRole("option", { name: /^No tab/ }).hover();
+    const tip = page.locator(".cursor-tip");
+    await expect(tip).toContainText("cannot read or act on a page");
+    await expect(tip).toContainText("asks you on every call");
     await page.getByRole("option", { name: /^No tab/ }).click();
     await expect(where).toHaveAccessibleName("Where it runs: no tab");
-    // Said in the form, not only in a tip: what it cannot do, and that ml.sh asks on every call.
-    const note = page.locator('[data-field="no-tab"]');
-    await expect(note).toContainText("cannot read or act on a page");
-    await expect(note).toContainText("asks you on every call");
+    await expect(page.locator('[data-field="no-tab"]')).toHaveCount(0);
     await page.locator(".chat-start-box textarea").fill("sum the logs");
     await page.locator(".chat-start-box textarea").press("Enter");
     await expect.poll(async () => (await commands(page)).at(-1)).toMatchObject({ type: "agent.start", runtime: "laptop", task: "sum the logs", target: { kind: "detached" } });
@@ -534,11 +535,9 @@ test("the device pill is drawn only where there is more than one device to choos
 // a glance. The pair is drawn wherever the kinds appear, and the phone app draws the same two — one design language.
 test("the kind is marked by a glyph, and the pills that come and go arrive the same way", async () => {
     const { page, errors } = await open(DESKTOP);
-    // ONE control at every width now: the segmented pair spent the room of two pills permanently showing the option
-    // you did not pick, which the tab, the device and the model then paid for in truncated names.
-    await expect(page.getByRole("radio", { name: "Agent" })).toHaveCount(0);
-    const kind = page.getByRole("button", { name: /^Kind:/ });
-    await expect(kind.locator("svg")).toHaveCount(2, "the glyph and the caret");
+    // The switch at the top: two radios, each with its glyph.
+    const switcher = page.getByRole("radiogroup", { name: "Kind" });
+    for (const name of ["Agent", "Chat"]) await expect(switcher.getByRole("radio", { name }).locator(".chat-start-kind-icon svg")).toHaveCount(1);
 
     // The device pill ARRIVES rather than appearing: it is drawn only where there is a choice, so switching kind
     // mounts and unmounts it, and popping in beside a tab pill that fades read as the row jolting.
@@ -552,16 +551,9 @@ test("the kind is marked by a glyph, and the pills that come and go arrive the s
     for (const name of [/^Device:/, /^Where it runs/, /^Model:/]) {
         expect(await page.getByRole("button", { name }).evaluate((e) => getComputedStyle(e).animationName), `${name} should arrive`).toBe("chat-pill-in");
     }
-    // …and the KIND pill does not: it is the control you just pressed, and a button that flies away from under the
+    // …and the KIND switch does not: it is the control you just pressed, and a button that flies away from under the
     // pointer that chose it reads as a mis-click.
-    expect(await kind.evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
-
-    // The pair is in the list too, one glyph each.
-    await kind.click();
-    for (const name of [/^Agent/, /^Chat/]) {
-        // The GLYPH's own slot: the chosen row also carries a check, so counting every svg in the row counts that too.
-        await expect(page.getByRole("listbox", { name: "Kind" }).getByRole("option", { name }).locator(".tp-kind-icon svg")).toHaveCount(1);
-    }
+    expect(await switcher.getByRole("radio", { name: "Agent" }).evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -637,7 +629,7 @@ test("a runtime's + starts a session on that runtime, and only the ones that can
     await head("desk-pc").locator(".chat-rt-add").click();
     await expect(page.getByRole("button", { name: /^Device:/ })).toHaveAccessibleName("Device: Desk PC");
     // And on a kind THAT machine can start: the desk PC runs agents and not chats, so it must not open on Chat.
-    await expect(page.getByRole("button", { name: /^Kind:/ })).toHaveAccessibleName("Kind: Agent");
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
 
     await page.locator(".chat-start-box textarea").fill("check the build");
     await page.locator(".chat-start-box textarea").press("Enter");
@@ -673,16 +665,15 @@ test("changing device goes back to a new tab, rather than keeping a tab the new 
 // The start page's top bar IS a session's top bar: same markup, same rule under it, the model as the heading. It had
 // been a lone solid pill on an otherwise empty page, which read as a control someone had left behind rather than as
 // the bar's title (AGENTS.md: the phone app and the calm view are one design language).
-test("the phone start page's bar is the same bar a session has, with the model as its heading @mobile", async () => {
+test("the phone start page's bar is the same bar a session has, with the way back and no model @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
     const bar = page.locator(".chat-start-top");
     await expect(bar).toHaveClass(/(^|\s)head(\s|$)/);
     await expect(bar).toHaveClass(/chat-head/);
-    // The model is the heading, drawn the way a session's header draws it: no pill surface under it.
-    const model = bar.getByRole("button", { name: /^Model:/ });
-    await expect(model).toHaveClass(/chat-head-model/);
-    expect(await model.evaluate((el) => getComputedStyle(el).backgroundImage === "none" && getComputedStyle(el).backgroundColor)).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    // It holds the way back alone: the model is inside the box, on a phone as on a wide page.
+    await expect(bar.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
+    await expect(page.locator(".chat-start-box").getByRole("button", { name: /^Model:/ })).toHaveCount(1);
 
     // And it is the same bar a real session draws: same classes, same back button beside it.
     await expect(bar.locator(".chat-sheet-back")).toHaveCount(1);
@@ -1878,7 +1869,7 @@ test("a chosen tab that closes is never swapped for another: the pill says so an
     await page.close();
 });
 
-test("the start row fits one line at the start box's full width, however long the tab title and the model name", async () => {
+test("the box's bottom row and the tray each fit one line at the start box's full width, however long the tab title and the model name", async () => {
     const { page } = await open({ width: 1280, height: 800 });
     await page.evaluate(() => {
         const f = globalThis.__chatFake;
@@ -1891,8 +1882,10 @@ test("the start row fits one line at the start box's full width, however long th
     await page.getByRole("button", { name: /^Where it runs/ }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Verify TLS");
-    const tops = await page.locator(".chat-start-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
-    expect(Math.max(...tops) - Math.min(...tops), `row items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    for (const row of [".chat-start-foot", ".chat-start-tray-row"]) {
+        const tops = await page.locator(`${row} > *`).evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+        expect(Math.max(...tops) - Math.min(...tops), `${row} items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    }
     await page.close();
 });
 
@@ -2004,9 +1997,9 @@ test("the tab picker's rows stay put when filtering takes its scrollbar away, an
     await page.close();
 });
 
-test("the kind and device pickers' short lists keep the popup's full width", async () => {
+test("the device picker's short list keeps the popup's full width", async () => {
     const { page, errors } = await openWithScrollbars(DESKTOP);
-    for (const [pill, name] of [[/^Kind:/, "Kind"], [/^Device:/, "Device"]]) {
+    for (const [pill, name] of [[/^Device:/, "Device"]]) {
         await page.getByRole("button", { name: pill }).click();
         const pop = page.getByRole("listbox", { name });
         await expect(pop).toBeVisible();
@@ -2027,7 +2020,7 @@ test("the model pill waits as a placeholder of its own size, then arrives like t
     await page.goto(server.url);
     const wait = page.getByRole("status", { name: "Loading models" });
     await expect(wait).toBeVisible();
-    const rowBox = () => page.locator(".chat-start-row").boundingBox();
+    const rowBox = () => page.locator(".chat-start-foot").boundingBox();
     const before = await rowBox();
     const pill = page.getByRole("button", { name: /^Model:/ });
     await expect(pill).toBeVisible();
@@ -2060,7 +2053,7 @@ test("the tab pill waits as the same placeholder as the model pill, rather than 
     // runner) outlasts that: the last of them found the model pill already arrived and failed on "element not
     // found" (run 40643231355, both tries).
     const waiting = () => page.evaluate(() => {
-        const status = (label) => document.querySelector(`.chat-start-row [role="status"][aria-label="${label}"]`);
+        const status = (label) => document.querySelector(`.chat-start-col [role="status"][aria-label="${label}"]`);
         const shimmers = (el) => !!el && el.getClientRects().length > 0 && el.classList.contains("tp-pill-wait");
         return {
             // The shimmer, not the word: nothing to read and nothing to press while there is no list behind it.
@@ -2799,8 +2792,8 @@ test("a session's model is at the top of its page and switches it; a runtime or 
     }
 });
 
-test("the start page's model: in the box's row when the page is wide, at the top of the screen on a phone @mobile", async () => {
-    for (const [vp, where] of [[DESKTOP, ".chat-start-row"], [PHONE, ".chat-start-top"]]) {
+test("the start page's model: inside the box, on a wide page and on a phone @mobile", async () => {
+    for (const [vp, where] of [[DESKTOP, ".chat-start-box"], [PHONE, ".chat-start-box"]]) {
         const { page, errors } = await open(vp);
         if (vp === PHONE) await page.locator(".chat-start").click();
         const pill = page.getByRole("button", { name: /^Model: / });
@@ -3231,22 +3224,22 @@ test("opening a session that is already at its start never shows the fade at all
 
 // The back button used to be positioned absolutely over the corner while this bar carried 60px of padding to dodge
 // it — two mechanisms placing two things that belong together, and it read as exactly that: a chevron adrift above a
-// pill that had drifted the other way. A session's own header already reads `‹ <model>`; a new one should too.
-test("starting a session on a phone leads with one row: the way back, then the model @mobile", async () => {
+// pill that had drifted the other way. The bar now holds the way back alone, and the model is inside the box.
+test("starting a session on a phone leads with the way back; the model is in the box @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.getByRole("button", { name: "New session" }).click();
     const bar = page.locator(".chat-start-top");
     await expect(bar).toBeVisible();
     const back = bar.locator(".chat-sheet-back");
-    const model = bar.locator(".tp-pill-model");
+    const model = page.locator(".chat-start-box .tp-pill-model");
     await expect(back).toBeVisible();
     await expect(model).toBeVisible();
+    await expect(bar.locator(".tp-pill-model")).toHaveCount(0);
 
-    // ONE ROW: same line, back first, and the model does not begin a third of the way across the screen.
-    const [b, m] = [await back.boundingBox(), await model.boundingBox()];
-    expect(Math.abs((b.y + b.height / 2) - (m.y + m.height / 2))).toBeLessThan(4);
-    expect(b.x).toBeLessThan(m.x);
-    expect(m.x - (b.x + b.width)).toBeLessThan(24);
+    // The bar is above the page, the back button at its start.
+    const [b, m, whole] = [await back.boundingBox(), await model.boundingBox(), await bar.boundingBox()];
+    expect(b.x - whole.x).toBeLessThan(24);
+    expect(b.y + b.height).toBeLessThan(m.y);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -3488,8 +3481,7 @@ test("a run streams its thinking, with nothing to ask about it", async () => {
     // A CHAT is not an agent run and never asked: it streams its reply through its own path, so the flag that
     // belongs to a run's thinking must not appear on one.
     await page.locator(".chat-list .chat-start").click();
-    await page.getByRole("button", { name: /^Kind:/ }).click();
-    await page.getByRole("listbox", { name: "Kind" }).getByRole("option").filter({ hasText: "Chat" }).click();
+    await pickKind(page, "Chat");
     await page.locator(".chat-start-box textarea").fill("just a question");
     await page.locator(".chat-start-box textarea").press("Enter");
     const chat = (await commands(page)).at(-1);
@@ -3891,7 +3883,7 @@ test("a returned value drawn as a tree is the size its text is, at the page's co
 
 test("the start page offers 'This model sees images' for a model whose vision is not reported, assumes it does, and remembers what the person says per model", async () => {
     const { page, errors } = await open(DESKTOP);
-    const eye = page.locator(".chat-start-row .cmp-vis");
+    const eye = page.locator(".chat-start-box .cmp-vis");
     const modelPill = page.getByRole("button", { name: /^Model:/ });
     const pickModel = async (name) => {
         await modelPill.click();
@@ -7586,3 +7578,44 @@ test("a detached task's ask that carries a site draws the excerpt with the call 
     expect(errors, "no page errors").toEqual([]);
     await page.close();
 });
+
+// --- the start page's layout with long names: nothing wraps and send stays inside the box ---
+
+for (const [width, vp] of [[390, PHONE], [1100, { width: 1100, height: 800 }]]) {
+    test(`the start page at ${width}px with long device, page and model names: one line each, send inside the box @mobile`, async () => {
+        const { page, errors } = await open(vp);
+        await page.evaluate(() => {
+            const f = globalThis.__chatFake;
+            f.tabs[0].title = "Quarterly invoice reconciliation dashboard - Acme Finance Portal and then some";
+            f.models[0].id = "litellm.example/very-long-model-name-instruct-70b-q4_K_M";
+            f.setRuntime("laptop", { name: "The very long named workstation in the back office" });
+        });
+        // The page asked before the names changed: switch kinds to ask again.
+        if (width === 390) await page.locator(".chat-start").click();
+        await pickKind(page, "Chat");
+        await pickKind(page, "Agent");
+        await page.getByRole("button", { name: /^Where it runs/ }).click();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Quarterly");
+        await expect(page.getByRole("button", { name: /^Model:/ })).toContainText("very-long-model");
+        await expect(page.getByRole("button", { name: /^Device:/ })).toContainText("very long named");
+        const m = await page.evaluate(() => {
+            const r = (s) => document.querySelector(s).getBoundingClientRect();
+            const oneLine = (s) => [...document.querySelectorAll(s)].map((e) => Math.round(e.getBoundingClientRect().height / (1.6 * parseFloat(getComputedStyle(e).fontSize))));
+            const centres = (s) => [...document.querySelectorAll(`${s} > *`)].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => { const b = e.getBoundingClientRect(); return Math.round(b.top + b.height / 2); });
+            const box = r(".chat-start-box"), send = r(".chat-start-send"), tray = r(".chat-start-tray");
+            return {
+                lines: oneLine(".chat-start-col .tp-pill-text"), foot: centres(".chat-start-foot"), trayRow: centres(".chat-start-tray-row"),
+                sendIn: send.left >= box.left && send.right <= box.right && send.top >= box.top && send.bottom <= box.bottom,
+                pillsIn: [...document.querySelectorAll(".chat-start-tray .tp-pill")].every((e) => { const b = e.getBoundingClientRect(); return b.left >= tray.left && b.right <= tray.right; }),
+                narrower: tray.left > box.left && tray.right < box.right, overflow: document.documentElement.scrollWidth - innerWidth,
+            };
+        });
+        expect(m.lines.length).toBe(3);
+        expect(Math.max(...m.lines), `lines of each name: ${m.lines}`).toBeLessThanOrEqual(1);
+        for (const row of [m.foot, m.trayRow]) expect(Math.max(...row) - Math.min(...row), `centres: ${row}`).toBeLessThanOrEqual(4);
+        expect(m).toMatchObject({ sendIn: true, pillsIn: true, narrower: true, overflow: 0 });
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}

@@ -93,8 +93,7 @@ test("starting a chat with a PDF larger than one chunk records a bar that rises 
                 }
             }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-progress"] });
         });
-        await client.getByRole("button", { name: /^Kind:/ }).click();
-        await client.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await client.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await client.locator('.chat-start-box input[type="file"]').setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: bigPdf(3_000_000) });
         await expect(client.locator(".chat-start-box .file-pill")).toContainText("big.pdf");
         await client.locator(".chat-start-box textarea").fill("What does it say?");

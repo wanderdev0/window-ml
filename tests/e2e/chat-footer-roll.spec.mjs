@@ -75,8 +75,7 @@ async function threeUpdates({ reducedMotion = "no-preference", settle = 900 } = 
         await chat.emulateMedia({ reducedMotion });
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
         await chat.locator(".chat").waitFor();
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill(MESSAGES[0]);
         await chat.locator(".chat-start-box textarea").press("Enter");
         const pct = chat.locator(".composer-foot .usage-pct");

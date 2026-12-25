@@ -236,8 +236,7 @@ test("starting a chat from the page: the worker hosts it, with no tab behind it,
         const { page: chat, errors } = await openChatPage(ext);
 
         // With nothing open the page is the start box; this browser can start both kinds, so Chat is one click.
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator(".chat-start-box textarea").fill("what is a service worker?");
         await chat.locator(".chat-start-box textarea").press("Enter");
 
@@ -268,8 +267,7 @@ test("a PDF attached to a chat is read by the runtime: its text in <page> sectio
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", defaultModelVision: "yes" });
         fake.setScript([{ content: "read it" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("text.pdf"), fixture("scan.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(2);
         await chat.locator(".chat-start-box textarea").fill("what do these say?");
@@ -298,8 +296,7 @@ test("a chat's PDF past the text a message takes: the note names read_pages, a c
         await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
         fake.setScript([{ tool: "read_pages", args: { file: "large-text.pdf", pages: "1" } }, { content: "read the held page" }]);
         const { page: chat, errors } = await openChatPage(ext);
-        await chat.getByRole("button", { name: /^Kind:/ }).click();
-        await chat.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: /^Chat/ }).click();
+        await chat.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
         // One page of more than 40,000 characters: past the 32,000 a message takes when the context is not known.
         await chat.locator('.chat-start-box input[type="file"]').setInputFiles([fixture("large-text.pdf")]);
         await expect(chat.locator(".chat-start-box .cfiles .file-pill")).toHaveCount(1);
