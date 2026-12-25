@@ -13,6 +13,9 @@ const OLD_RULES = [
     ["deny", "prefix of the list", '(c) => c.argv.startsWith("g")'],
     ["ask", "element index", '(c) => c.argv.some((x) => x[0] === "g")'],
     ["deny", "a list that is not empty", '(c) => (c.argv[0] === "git" && c.paths.some((x) => true))'],
+    // What an earlier version stored for `/^un/.test(c.argv[1])`: the prefix as a method, which breaks where argv[1] is missing.
+    ["deny", "a regex stored as a method", '(c) => (c.argv[0] === "git" && c.argv[1].startsWith("un"))'],
+    ["allow", "a regex stored as a method, allowed", '(c) => (c.argv[0] === "git" && c.argv[1].startsWith("lo"))'],
     ["allow", "a rule that still lifts", '(c) => (c.argv[0] === "git" && c.argv.length === 2)'],
 ].map(([effect, label, source], i) => ({ id: `old-${i}`, scope: "run", consumer: "sh", effect, label, source, origin: "proposed", created: 1 }));
 /** Every write the store made, so the last row can read what became of the rules above. */
@@ -36,7 +39,7 @@ const { checkShRule, liftWhy } = await import("../src/sw/sh-proposal.ts");
 const { judgeProbes } = await import("../src/sw/sh-probes.ts");
 const { effectSet } = await import("../src/effects.ts");
 const { liftPolicy, CONSUMER_FIELDS, PAIR } = await import("../src/readonly-exec/policy-lift.ts");
-const { evalTree, treeVerdict, renderPredicate, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
+const { evalTree, treeVerdict, renderPredicate, renderSentence, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
 const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
 const { asView } = await import("./fixtures/policy-tree-cells.mjs");
 
@@ -282,6 +285,19 @@ test("a regex prefix of an argument matches a call without it exactly when it is
     }
 });
 
+test("the rule in words says a missing argument matches such a regex, and that any argument does where the prefix is empty", () => {
+    const words = (body) => renderSentence(liftPolicy(`(c) => ${body}`, "sh").tree, "sh"), GIT = 'c.argv[0] === "git" && ';
+    for (const p of PREFIXES) {
+        const says = p === "" ? "argv[1] is anything, or is missing" : `argv[1] starts with "${p}"${"undefined".startsWith(p) ? ", or is missing" : ""}`;
+        assert.equal(words(`/^${p}/.test(c.argv[1])`), says);
+        assert.equal(words(`${GIT}/^${p}/.test(c.argv[1])`), `argv[0] is "git", and ${says.includes(", or") ? `(${says})` : says}`);
+        assert.equal(words(`${GIT}!/^${p}/.test(c.argv[1])`), `argv[0] is "git", and not (${says})`);
+    }
+    assert.equal(words("/^(?:zz|un)/.test(c.argv[2])"), 'argv[2] starts with "zz" or "un", or is missing');
+    assert.equal(words("/^(?:zz|)/.test(c.argv[2])"), "argv[2] is anything, or is missing");
+    assert.equal(words('c.argv[1].startsWith("un")'), 'argv[1] starts with "un"');
+});
+
 test("a prefix test is stored in the form it was written in, on an argument, a path and a URL", () => {
     for (const [name, src, stored = src] of [
         ["sh", '(c) => c.argv[1].startsWith("--x=")'], ["sh", "(c) => /^--x=/.test(c.argv[1])"], ["sh", "(c) => /^un/.test(c.argv[1])"],
@@ -511,7 +527,7 @@ test("rules stored earlier load as they were written, are judged by their source
         const facts = { ...CALL, argv }, said = run(compile(p.source), { ...facts, effects: effectSet(facts.effects) });
         P.addRunPolicy(`${p.id}-${argv}`, { consumer: "sh", effect: p.effect, source: p.source, label: p.label, origin: "proposed" });
         const j = P.judgeCall(`${p.id}-${argv}`, "sh", facts, "host-plain");
-        const breaks = typeof said === "string";
+        const breaks = typeof said !== "boolean";
         assert.equal(j.decision, breaks ? (p.effect === "allow" ? undefined : "ask") : said ? p.effect : undefined, `${p.effect} ${p.source} on ${argv}`);
         assert.equal(j.broken.length, breaks ? 1 : 0);
     }

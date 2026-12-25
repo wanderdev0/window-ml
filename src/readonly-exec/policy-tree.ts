@@ -291,6 +291,12 @@ function valuesWords(vs: readonly TreeScalar[]): string {
 function say(t: PolicyTree, nested: boolean): string {
     switch (t.op) {
         case "all": case "any": {
+            const one = t.op === "any" && t.re ? t.of[1] : undefined;
+            if (one?.op === "startsWith") {
+                // One regex that a missing argument matches too. An empty prefix is every text, so the argument does not matter at all.
+                const s = `${one.values.includes("") ? `${fieldWords(one.field)} is anything` : say(one, false)}, or is missing`;
+                return nested ? `(${s})` : s;
+            }
             if (t.of.length === 0) return t.op === "all" ? "always" : "never";
             if (t.of.length === 1) return say(t.of[0], nested);
             const s = t.of.map((x) => say(x, true)).join(t.op === "all" ? ", and " : ", or ");
