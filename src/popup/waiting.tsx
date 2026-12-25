@@ -34,9 +34,10 @@ async function startAsks(payload: { tabId: number; show?: string }): Promise<{ a
     return { asks: r.data?.asks ?? [], shown: r.data?.shown };
 }
 
-/** Read the sites asking again. */
+/** Read the sites asking again; a read that fails keeps the list shown. */
 export async function reloadRequests(): Promise<void> {
-    requests.value = await accessRequests();
+    const r = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", {});
+    if (r.data?.requests) requests.value = r.data.requests;
 }
 
 /** Read everything that waits. */

@@ -187,6 +187,17 @@ test("popup: an answer that fails, with the list unreadable after it, puts the l
     }
 });
 
+test("popup: a list that cannot be read after a site edit keeps the last one", async () => {
+    const ask = { origin: "https://a.example", domain: "a.example", kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false };
+    for (const failure of [{ error: "nope" }, { lastError: "the worker went away" }]) {
+        let reads = 0;
+        const p = await loadPopup({ accessRequests: () => (reads++ ? failure : { data: { requests: [ask] } }) });
+        await click(p, radio(p, "access", "session"), 5);
+        assert.equal(reads, 2, "the edit reads the list again");
+        assert.deepEqual([...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent), ["https://a.example"], JSON.stringify(failure));
+    }
+});
+
 // --- VRAM: the capacity bar, the spill, one model's unload ---
 
 test("popup: with the box's capacity the use is named against it and a bar is split by model; with none there is no bar", async () => {
