@@ -463,7 +463,7 @@ const FLAVOURED_CALLS = new URL("./fixtures/program-calls-flavoured/", import.me
 /** The described calls again, as the description before resolution plus a fixed fake resolver recorded per row. */
 const RESOLVED = new URL("./fixtures/program-calls-resolved/", import.meta.url);
 
-const VECTOR_PIN = "2a60822621cce2ac6e85b6ad03c353f7b19b312ee979c114bb1a447298fab0ce";
+const VECTOR_PIN = "abb0cf8bb4b576e54826a11273967f278eaf37e3f75d95effdfcbdd1d03555bf";
 
 test("the manifests and call fixtures hash to the pin the host holds", () => {
     const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");

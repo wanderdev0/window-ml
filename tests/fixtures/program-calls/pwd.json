@@ -334,7 +334,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "-PL"
+      ]
     },
     {
       "argv": [
@@ -351,7 +355,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "-x"
+      ]
     },
     {
       "argv": [
@@ -368,7 +376,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "-Lx"
+      ]
     },
     {
       "argv": [
@@ -385,7 +397,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "--log"
+      ]
     },
     {
       "argv": [
@@ -402,7 +418,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "--logical=x"
+      ]
     },
     {
       "argv": [
@@ -420,7 +440,12 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "--logical",
+        "x"
+      ]
     },
     {
       "argv": [
@@ -439,7 +464,13 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        "-L",
+        "--",
+        "x"
+      ]
     },
     {
       "argv": [
@@ -456,7 +487,11 @@
         0
       ],
       "echoes": false,
-      "recursive": false
+      "recursive": false,
+      "hardened": [
+        "pwd",
+        ""
+      ]
     }
   ]
 }
