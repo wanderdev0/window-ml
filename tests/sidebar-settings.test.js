@@ -668,6 +668,17 @@ for (const [key, sel, stored] of SHELL_LISTS) {
         assert.deepEqual([b.writes, b.stored(), b.box().value], [[["typed"]], ["typed"], "typed"]);
     });
 
+    test(`settings, ${key}: text typed before the config arrives and taken back after it writes nothing`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => {
+            await b.type("x");
+            await b.arrive();
+            await b.type("");
+            assert.equal(b.box().value, stored, "the box shows the stored list again");
+        });
+        assert.deepEqual([b.writes, b.stored(), b.box().value], [[], [stored], stored]);
+    });
+
     test(`settings, ${key}: an edit then blur saves once, an emptied box included; text typed and taken back does not`, async () => {
         const b = await shellBox(key, sel, stored);
         await b.visit(async () => { await b.type("x"); await b.type(""); });
@@ -677,7 +688,10 @@ for (const [key, sel, stored] of SHELL_LISTS) {
         assert.deepEqual([b.writes, b.box().value], [[[stored, "second"]], `${stored}\nsecond`]);
         await b.visit();
         assert.equal(b.writes.length, 1, "a later visit with no edit writes nothing");
-        await b.visit(() => b.type(""));
+        await b.visit(async () => {
+            await b.type("");
+            assert.equal(b.box().value, "", "the emptied box stays empty until it is left");
+        });
         assert.deepEqual([b.writes.at(-1), b.stored()], [[], []]);
     });
 }

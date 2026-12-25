@@ -25,12 +25,16 @@ export function linesOf(text: string): string[] {
  */
 function useListDraft(stored: string[] | undefined, save: (list: string[]) => void): { value: string; onInput: (e: any) => void; onBlur: () => void } {
     const text = (stored ?? []).join("\n");
-    const [draft, setDraft] = useState<string | null>(null);
+    const [draft, setDraft] = useState<{ value: string; from: string } | null>(null);
     return {
-        value: draft ?? text,
-        // Typed and taken back is no edit: it must not write an empty list over one that has not loaded yet.
-        onInput: (e) => setDraft(e.target.value === text ? null : e.target.value),
-        onBlur: () => { if (draft === null) return; setDraft(null); save(linesOf(draft)); },
+        value: draft?.value ?? text,
+        // Taken back to the text the edit began from, or to the list as it is now, is no edit: the list can load in between,
+        // and an empty box from before it loaded must not write an empty list over it.
+        onInput: (e) => {
+            const value = e.target.value, from = draft?.from ?? text;
+            setDraft(value === from || value === text ? null : { value, from });
+        },
+        onBlur: () => { if (draft === null) return; setDraft(null); save(linesOf(draft.value)); },
     };
 }
 
