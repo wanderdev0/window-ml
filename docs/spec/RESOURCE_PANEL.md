@@ -240,6 +240,8 @@ is named by MAGNITUDE (`DRIVER_OVERHEAD_FLOOR`, ~1 GiB): below it, "driver overh
 
 ### The residual band is not "other processes"
 
+The label "other" says only that no holder is reported; part of the band is the models' own, the CUDA context.
+
 `size_vram` is llama-server's own buffer accounting, not the driver's. The driver consistently
 reports **0.7-1.8 GiB more per model**, roughly constant regardless of model size: the CUDA context,
 which no buffer line reports. So "model is using X" and "card has Y free" will never reconcile to
