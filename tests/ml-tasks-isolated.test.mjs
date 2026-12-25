@@ -115,10 +115,17 @@ test("with no isolated world a script naming ml.tasks is refused, and names the 
     assert.deepEqual([log.at(-1).kind, log.at(-1).reason], ["exec-refused", "tasks"]);
 });
 
-test("the read-only survey: every ml.tasks call goes to the person, and none is served without a card", HT, async () => {
+test("the read-only survey: wait and cancel go to the person, and neither is served without a card", HT, async () => {
     for (const c of [`ml.tasks.wait("t000000")`, `ml.tasks.cancel("t000000")`]) {
         const cards = [];
         await played("readonly", [`return await ${c};`], { onApproval: (ev) => { cards.push(ev.tool); return false; } });
         assert.deepEqual(cards, ["exec"], c);
     }
+});
+
+test("the read-only survey answers a tail with no card: a task of this run, and an unknown id as an error with its code", HT, async () => {
+    const cards = [], onApproval = (ev) => { cards.push(ev.tool); return false; };
+    const { results } = await played("readonly", [`try { await ml.tasks.tail("t000000"); } catch (e) { return [e.code, e.message]; }`], { onApproval });
+    assert.match(results[0], /UnknownTask/);
+    assert.deepEqual(cards, []);
 });

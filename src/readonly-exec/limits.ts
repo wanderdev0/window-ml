@@ -163,6 +163,10 @@ export const HOST_CHARS_PER_STEP = 64;
  *  step, `normalize` 336, `localeCompare` 442, hashing an 8M-character rope about 500. */
 export const HOST_SCAN_CHARS_PER_STEP = 256;
 
+/** What one `ml.tasks.tail` costs read-only code, whatever it answers: each may ask the process host, which the steps of a
+ *  loop around it would not bound. {@link STEP_BUDGET} pays for a hundred. Its text is bounded, so it needs no charge of its own here. */
+export const TASK_TAIL_STEPS = 30_000;
+
 /** A fixed-slice read (`charAt`, `slice`, `startsWith`) is O(1) on a flat string, so a receiver up to this long is not
  *  charged. A longer one may be a rope that the read flattens, so it pays {@link HOST_SCAN_CHARS_PER_STEP}: an indexed
  *  loop over a longer text costs its length per read, the price of the rope being invisible from the script. */

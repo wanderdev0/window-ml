@@ -57,7 +57,7 @@ test("the route for every world asked, default world, isolation and policy", () 
         if (r.where === "refused") assert.match(r.result, /^Error: /);
         n++;
     }
-    assert.equal(n, 3 * 2 * 3 * 6);
+    assert.equal(n, 3 * 2 * 3 * 7);
 });
 
 test("the default world, given nothing: a plain exec on an approved page runs in the page's world, as before this parameter", () => {

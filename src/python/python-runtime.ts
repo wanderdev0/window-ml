@@ -361,7 +361,7 @@ export const ML_TABLE_BYTES_PER_STEP = 2;
  * - `_ml_table_charge(chars)`: bills the dialect's budget `ceil(chars / ML_TABLE_BYTES_PER_STEP)` steps, before the decode
  *   it pays for; nothing outside a run. None without the fork core.
  * - `_ml_table_asks`: the exception an inside call raises when its source needs the person (`NotInDialect`).
- * - `_ml_table_inside(ml)`: admits `ml.table` inside (`allow_kind` on this cell's facade class, `allow_call` lifted with
+ * - `_ml_table_inside(ml)`: admits `ml.table` and `ml.tasks.tail` inside (`allow_kind` on this cell's facade class, `allow_call` lifted with
  *   a check that charges the source string before the call). The facade is built anew each cell, so this runs each cell.
  */
 const ML_TABLE_FRAME = /* python */ `
@@ -384,8 +384,12 @@ def _ml_table_inside(_ml, _rx=_ml_rx):
     def _check(func, self, args, kwargs, _charge=_ml_table_charge):
         _src = args[0] if args else kwargs.get("src")
         _charge(len(_src) if type(_src) is str else 1)
-    _rx.allow_kind(type(_ml), ["table"])
+    _rx.allow_kind(type(_ml), ["table", "tasks"])
     _rx.allow_call(_leaf, True, _check)
+    # ml.tasks: \`tail\` alone. \`wait\` and \`cancel\` are on no list, so a cell that names either asks.
+    _tasks = type(type(_ml).__dict__["tasks"])
+    _rx.allow_kind(_tasks, ["tail"])
+    _rx.allow_call(_tasks.__dict__["tail"].__func__, True, None)
 
 def _ml_table_frame(_v, _charge=_ml_table_charge, _bio=_ml_bytesio, _sio=_ml_stringio):
     import pandas as _pd

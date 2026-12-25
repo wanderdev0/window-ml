@@ -6,6 +6,7 @@
 
 import { awaitTask, cancelTask, nameTaskResult, tailTask } from "./sw-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
+import { forPage } from "./sw-scrub";
 import { toolToken } from "../util";
 import type { TokenStore } from "../pointers/token-pipe";
 
@@ -65,4 +66,20 @@ export async function tasksCall(ctx: TasksCallCtx, call: TasksCall, args: readon
         if (pointer === `@tool:${token}`) ctx.tokens.note({ id: token, tool: "ml.tasks", kind: r.kind === "json" ? "json" : "text", out: r.text, value: r.value, in: r.id, t: Date.now(), step: ctx.step.step, seq: ctx.step.seq });
     }
     return { id: r.id, status: r.status, text: r.text, ...(pointer ? { value: pointer } : {}) };
+}
+
+/**
+ * `ml.tasks.tail` for the worker's read-only survey, the one call of `ml.tasks` a survey has: bound to its run, its error
+ * scrubbed and carrying the call's code. The caller fakes the answer, as it does every other member's.
+ * @param ctx the survey's step, as the worker knows it; its cell claims nothing, since a tail does not
+ * @returns the member
+ */
+export function surveyTail(ctx: TasksCallCtx): (...a: unknown[]) => Promise<Record<string, unknown>> {
+    return async (...a) => {
+        try { return await tasksCall(ctx, "tail", a); }
+        catch (e) {
+            const error = (await forPage({ error: (e as Error)?.message || String(e) })).error;
+            throw Object.assign(new Error(error), e instanceof TaskCallError ? { code: e.code } : {});
+        }
+    };
 }

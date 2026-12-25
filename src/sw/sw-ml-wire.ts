@@ -18,7 +18,7 @@ import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { pipeStages } from "../pointers/token-pipe";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PipeLimits } from "../pointers/text-pipe";
-import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET } from "../readonly-exec/limits";
+import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET, TASK_TAIL_STEPS } from "../readonly-exec/limits";
 import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
 import { forPage } from "./sw-scrub";
@@ -104,6 +104,8 @@ const TASKS_ASK: Partial<Record<TasksCall, string>> = { wait: "it waits for a ta
 async function tasksMember(client: WireClient, call: TasksCall, args: unknown[]): Promise<unknown> {
     const asks = client.realm === "full" ? undefined : TASKS_ASK[call];
     if (asks) throw new WireError("Asks", asks);
+    // Read-only code's tails are bounded in number, as a survey's are (readonly-exec/policy.ts): each may ask the process host.
+    if (client.realm !== "full") meterOf(client).steps!(TASK_TAIL_STEPS);
     hearTaskEnds();
     try {
         const r = await tasksCall({ cell: client.cell!, step: { ...client.step!.local }, tokens: sessionTokens(client.run!) }, call, args);
