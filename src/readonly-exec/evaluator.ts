@@ -620,6 +620,14 @@ export class Evaluator {
      *  whose condition read one never fires (docs/spec/POLICIES.md, the tree's ruling of 2026-10-21); `evalPolicy` reads
      *  this after the call, and sets it before the call for a list holding a `null` (see `buildFacade`). */
     nullRead: string | undefined;
+    /** The call's ROOT facade (`c`), which `evalPolicy` names before the call, so a read of `c.credential` is told apart from
+     *  a field of the same name deeper in the facts. */
+    factsRoot: object | undefined;
+    /** Whether this evaluation read `credential` by name off the call's root facade: a member read, through an alias or a
+     *  destructuring too. A wholesale read (`JSON.stringify(c)`, `Object.values(c)`, a spread) and `"credential" in c` do
+     *  not count, so a policy that never named the fact has no say over a call that sends one (docs/spec/POLICIES.md, "A
+     *  call that sends the person's credential"). */
+    credentialRead = false;
     /** Strict facades, to whether one holds a `null` field anywhere beneath it (they are frozen, so it is fixed). */
     private nullBeneath = new WeakMap<object, boolean>();
     /** Note a `null` field a builtin or a constructor takes out of the call wholesale (`JSON.stringify(c)`,
@@ -651,6 +659,7 @@ export class Evaluator {
         const own = Object.prototype.hasOwnProperty.call(obj, key);
         if (!own && !(Array.isArray(obj) && /^(0|[1-9]\d*)$/.test(key))) throw new NotInDialect(`the call has no field '${key}'`);
         if (own && (obj as Record<string, unknown>)[key] === null && this.nullRead === undefined) this.nullRead = Array.isArray(obj) ? "a fact that is null" : key;
+        if (own && key === "credential" && obj === this.factsRoot) this.credentialRead = true;
     }
 
     /** Members this run does not have, to why (ml-member-tools.ts): the host leaves them off the facade, and reaching
@@ -1032,7 +1041,9 @@ export class Evaluator {
                             // guard (denied props throw; a function value → the inert sentinel — so a spread can't
                             // launder a live method into a plain object). null/undefined/primitives spread nothing.
                             const src = yield* this.eval(p.spread, scope);
+                            const named = this.credentialRead;
                             if (src != null) for (const k of Object.keys(Object(src))) { this.tick(); o[k] = this.prop(src, k); }
+                            this.credentialRead = named;   // a spread takes every field and names none
                         } else {
                             o[p.key] = yield* this.eval(p.value, scope);
                         }
