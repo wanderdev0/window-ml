@@ -135,6 +135,12 @@ test("a walrus binds, and one behind a short circuit may not have run", () => {
     assert.deepEqual(one("if a:\n    pass\nelif (n := 1):\n    pass\n§n"), only(may("0:3:6")));
 });
 
+test("a walrus run before text written ahead of it is seen there", () => {
+    assert.deepEqual(one("y = 1\nf(§y) if (y := 2) else 0"), only(sure("0:2:9")));
+    assert.deepEqual(one("y = 1\nd[§y] = (y := 2)"), only(sure("0:2:8")));
+    assert.deepEqual(one("y = 1\nf(y) if c else §y\n(y := 2) if c else 0"), only(sure("0:1:0")));
+});
+
 test("a for target is sure in the body and may after the loop", () => {
     assert.deepEqual(one("for i, (j) in k:\n    §j"), only(sure("0:1:8")));
     assert.deepEqual(one("for i in k:\n    pass\n§i"), only(may("0:1:4")));

@@ -113,7 +113,13 @@ interface Analysis {
     lineStarts: number[];
 }
 
-interface Ctx { scope: Scope; regions: readonly Span[]; loops: readonly Span[]; }
+interface Ctx {
+    scope: Scope;
+    regions: readonly Span[];
+    loops: readonly Span[];
+    /** Text written before this part but run after it (`a` in `a if test else b`), which sees what a walrus here binds. */
+    early?: Span;
+}
 
 const norm = (s: string): string => s.normalize("NFKC");
 
@@ -197,9 +203,9 @@ function analyse(source: string): Analysis | null {
         loops: loop ? [...ctx.loops, loop] : ctx.loops,
     });
 
-    const enter = (ctx: Ctx, scope: Scope): Ctx => {
+    const enter = (scope: Scope): Ctx => {
         scopes.push(scope);
-        return { ...ctx, scope, regions: [], loops: [] };
+        return { scope, regions: [], loops: [] };
     };
 
     /** An assignment's, loop's or `del`'s target: names are bound, everything else is read. */
@@ -253,7 +259,7 @@ function analyse(source: string): Analysis | null {
     const comprehension = (ctx: Ctx, node: Node, list: Node[], deferred: boolean): void => {
         const first = list.findIndex((c) => c.name === "for");
         const element = list.slice(0, first).filter((c) => c.name !== "async");
-        const inner = enter(ctx, newScope("comp", ctx.scope, node, deferred));
+        const inner = enter(newScope("comp", ctx.scope, node, deferred));
         inner.loops = [span(node)];
         let outerIterable = true;
         let i = first;
@@ -306,7 +312,8 @@ function analyse(source: string): Analysis | null {
                     return;
                 }
                 const last = ops[ops.length - 1];
-                visitAll(ctx, list.filter((c) => c.from >= last.to));
+                // The value runs before the targets written to its left.
+                visitAll({ ...ctx, early: [node.from, last.from] }, list.filter((c) => c.from >= last.to));
                 for (const t of list.filter((c) => c.to <= last.from && c.name !== "AssignOp" && c.name !== ",")) {
                     if (t.name === "TypeDef") visit(ctx, t);
                     else target(ctx, t, (name) => bind(ctx, name, node.to, { alsoIn: [name.to, last.from] }));
@@ -338,14 +345,14 @@ function analyse(source: string): Analysis | null {
                     loops = [[scope.from, scope.to]];
                     scope = scope.parent;
                 }
-                if (name?.name === "VariableName") bind({ ...ctx, scope, regions, loops }, name, node.to);
+                if (name?.name === "VariableName") bind({ ...ctx, scope, regions, loops }, name, node.to, { alsoIn: ctx.early });
                 return;
             }
             case "TypeDefinition": {
                 const name = list.find((c) => c.name === "VariableName");
                 const after = name ? list.slice(list.indexOf(name) + 1) : [];
                 const outer = generic(ctx, node, list);
-                const inner = enter(outer, newScope("function", outer.scope, node, true));
+                const inner = enter(newScope("function", outer.scope, node, true));
                 for (const c of after) if (c.name !== "TypeParamList" && c.name !== "AssignOp") visit(inner, c);
                 if (name) bind(ctx, name, node.to);
                 return;
@@ -365,7 +372,7 @@ function analyse(source: string): Analysis | null {
             case "FunctionDefinition": {
                 const name = list.find((c) => c.name === "VariableName");
                 const outer = generic(ctx, node, list);
-                const inner = enter(outer, newScope("function", outer.scope, node, true));
+                const inner = enter(newScope("function", outer.scope, node, true));
                 for (const c of list) {
                     if (c === name || c.name === "def" || c.name === "async" || c.name === "TypeParamList") continue;
                     if (c.name === "ParamList") params(outer, inner, c);
@@ -378,7 +385,7 @@ function analyse(source: string): Analysis | null {
             case "ClassDefinition": {
                 const name = list.find((c) => c.name === "VariableName");
                 const outer = generic(ctx, node, list);
-                const inner = enter(outer, newScope("class", outer.scope, node, false));
+                const inner = enter(newScope("class", outer.scope, node, false));
                 for (const c of list) {
                     if (c === name || c.name === "class" || c.name === "TypeParamList") continue;
                     visit(c.name === "Body" ? inner : outer, c);
@@ -387,7 +394,7 @@ function analyse(source: string): Analysis | null {
                 return;
             }
             case "LambdaExpression": {
-                const inner = enter(ctx, newScope("function", ctx.scope, node, true));
+                const inner = enter(newScope("function", ctx.scope, node, true));
                 for (const c of list) {
                     if (c.name === "ParamList") params(ctx, inner, c);
                     else if (c.name !== "lambda" && c.name !== ":") visit(inner, c);
@@ -503,8 +510,8 @@ function analyse(source: string): Analysis | null {
                 visitAll(ctx, list.filter((c, i) => !(i === 0 && c.name === "VariableName")));
                 return;
             case "ConditionalExpression":
-                // `a if test else b`: the test always runs, each arm may not.
-                list.forEach((c, i) => visit(i === 2 ? ctx : under(ctx, c), c));
+                // `a if test else b`: the test always runs, before `a`; each arm may not.
+                list.forEach((c, i) => visit(i === 2 ? { ...ctx, early: span(list[0]) } : under(ctx, c), c));
                 return;
             case "BinaryExpression": {
                 const shortCircuit = list.some((c) => c.name === "and" || c.name === "or" || c.name === "CompareOp");
