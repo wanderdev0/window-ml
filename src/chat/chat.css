@@ -2090,7 +2090,9 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-start-tray { display: flex; flex-direction: column; gap: 4px; margin: -22px 16px 0; padding: 28px 8px 8px; border-radius: 0 0 20px 20px; background: var(--panel-2); }
 /* A row of the tray: it never wraps, and each name in it gives up width and ends in an ellipsis. */
 .chat-start-tray-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.chat-start-tray .tp-pill { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.chat-start-tray .tp-pill { flex: 0 1 auto; min-width: 0; }
+/* Over the two pickers' own caps, which are declared further down: in the tray a name is cut only when the row is full. */
+.chat-start-tray .tp-pill.tp-pill-device, .chat-start-tray .tp-pill.tp-pill-tab { max-width: 100%; }
 .chat-start-tray .tp-pill:not(.tp-pill-wait) { background: transparent; }
 .chat-start-tray .tp-pill:not(.tp-pill-wait):hover, .chat-start-tray .tp-pill[aria-expanded="true"] { background: var(--panel); }
 /* The second row, for a new tab: the page to open, and the permission it may need, which takes a line of its own
