@@ -97,6 +97,7 @@ export function uploadsForDocs(docs: PendingFile[], reasons: (string | undefined
 
 /**
  * The start page: the kind switch, the box to type in with the model beside send, and the tray under it.
+ * @group chat page
  * @gallery none needs a ChatStore over a runtime; drawn over the fake host by start-page.gallery.tsx
  */
 export function StartPage({ store, onStarted, initialKind, initialRuntime, extras, narrow, back }: { store: ChatStore; onStarted: (key: string) => void; initialKind?: StartKind;

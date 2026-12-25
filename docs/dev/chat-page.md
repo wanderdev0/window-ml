@@ -511,16 +511,19 @@ core asks the platform rather than inferring it from the runtime.
 ## Starting a session from the page
 
 The START PAGE (`src/chat/start-page.tsx`) is what the page shows with nothing open, and what the compose button in
-the list header and on the rail opens: one pill to type in, Gemini's empty screen without the greeting, because this
+the list header and on the rail opens: a box to type in, Gemini's empty screen without the greeting, because this
 is a brainstorming tool and the first thing on it should be somewhere to put a thought. It replaced "Pick a
-session." and a separate start form. Agent is the default kind; a Chat/Agent switch appears when some runtime offers
-both. The pill's row holds what a start needs: where an agent runs (`useTargetPick`'s `inline` form: an open tab by
-title, or a new tab with an optional URL) and, with more than one, which runtime. Enter starts; what starts is saved
-(the start commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. The model
+session." and a separate start form. Agent is the default kind; an Agent | Chat switch (`KindSwitch`) is drawn above
+the box when some runtime offers both. The box's bottom row holds `+` at the left, then the model (a quiet button,
+`ModelPicker`) and send. Where the run happens is in a tray under the box: the runtime, with more than one that can
+start this kind, and for an agent the page (`useTargetPick`'s `inline` form: an open tab by title, a new tab with an
+optional URL, or no tab), with the permission a new tab may need. A chat with one runtime draws no tray. The layout is
+the same at phone width, where the top bar holds the way back alone. Enter starts; what starts is saved (the start
+commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. The model
 picker is the chosen runtime's `models.list`, asked once per runtime: its default first and by name ("Default ·
 qwen3:32b"), which sends no `model` so the runtime's own choice stands, and a model whose kinds include `embedding`
 left out (absent kinds mean unknown, never "cannot chat"). Both pickers are one control, `usePickerPop`
-(pop-picker.ts): a pill opening a fixed list that fits the window, a filter, arrows and Enter. The model rows are
+(pop-picker.ts): a button opening a fixed list that fits the window, a filter, arrows and Enter. The model rows are
 the Commander's (A→Z, a `cloud` tag from `where`) without its ★, which writes this browser's config and has no
 meaning for another machine. The tab list is asked again each time the picker opens, and again when the same runtime
 re-announces itself (`useTargetPick` watches the runtime OBJECT, not its id: a worker restart keeps `local` and only
