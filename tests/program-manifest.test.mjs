@@ -106,6 +106,14 @@ test("pwd with an operand or a flag it does not list is unknown, so it asks", as
     }
 });
 
+test("pwd with an environment entry in the call is described as without one: PWD names the same folder or is ignored", () => {
+    for (const envSet of [["PWD"], ["LC_ALL"], ["PWD", "HOME"]]) for (const argv of [["pwd"], ["pwd", "-L"], ["pwd", "-P"]]) {
+        const d = describeCall(argv, manifests.pwd, { envSet });
+        assert.deepEqual([d.described, d.effects], [true, []], `${envSet} ${argv.join(" ")}`);
+    }
+    assert.equal(describeCall(["pwd", "x"], manifests.pwd, { envSet: ["PWD"] }).effects, "unknown");
+});
+
 // --- describeCall's rules, independent of any one program ---
 
 const git = manifests.git;
@@ -455,7 +463,7 @@ const FLAVOURED_CALLS = new URL("./fixtures/program-calls-flavoured/", import.me
 /** The described calls again, as the description before resolution plus a fixed fake resolver recorded per row. */
 const RESOLVED = new URL("./fixtures/program-calls-resolved/", import.meta.url);
 
-const VECTOR_PIN = "dfe5e6886aefc53da65fb6d6f939b2c616045ac05bc9b101f5720850e3694104";
+const VECTOR_PIN = "2a60822621cce2ac6e85b6ad03c353f7b19b312ee979c114bb1a447298fab0ce";
 
 test("the manifests and call fixtures hash to the pin the host holds", () => {
     const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
