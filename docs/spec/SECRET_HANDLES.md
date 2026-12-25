@@ -262,6 +262,10 @@ on real captured output in its PR.
       run log records the change (`secrets`/`history-masked`: the step and how many messages changed, no name, no
       value). *A worker chat* is masked on copies, before the turn's `chat` event, so the event holds what was sent; the
       stored chat is not rewritten.
+    - *A registry that changed and cannot be read* holds the request: nothing is sent, a retry's wait ends, and the turn
+      ends as a failed one, its finished steps kept, so Retry asks the same step again and runs no tool twice. The person
+      reads what to repair; a page's run answers "The request was not sent." The run log records `secrets`/`step-held`.
+      An unreadable registry whose list has not changed holds nothing: that history is masked under every value known.
     - *Limits.* A value registered after a person or a page sent it stays in that turn, with whatever was folded into it
       (a page selection, a file's text): the turn's own scrub ran at its send. What was sent before the registration is
       not taken back. A history stored by a build without the mark keeps its task results and notices as they are. A
