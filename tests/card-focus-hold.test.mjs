@@ -435,6 +435,15 @@ test("a late answer to an earlier approval moves nothing when the next one asked
     s.close();
 });
 
+test("a card a person went to by Steer gives the focus back at once after an answer to an approval that never asked for it", T, async () => {
+    const s = await shell();
+    s.inField("f");
+    await s.ask(true);
+    await s.answer();
+    assert.equal(s.at(), "f");
+    s.close();
+});
+
 test("a page that posts a look-alike of the card's report moves no focus, and makes the shell neither remember nor forget a field", T, async () => {
     for (const own of [true, false]) for (const used of [true, false]) {
         const s = await borrowed();
@@ -650,6 +659,10 @@ test("each ask inside one step is an approval of its own: the card says that the
     keydown(u.win, u.doc.body, "Enter");
     await until(() => approval(u), "the answer");
     assert.deepEqual(u.toHost("approval").map((m) => m.ask), [`a${"2".repeat(24)}`]);
+    await u.w.flush();
+    assert.deepEqual(dones(u).at(-1), { used: true, own: true });
+    // Each names itself as its answer does, by the key the worker resolves.
+    assert.deepEqual(u.posted.filter((m) => m.__mlSidebarCardFocus).map((m) => m.of), [1, 2].map((n) => `n1:1#a${String(n).repeat(24)}`));
     u.win.close();
 });
 
