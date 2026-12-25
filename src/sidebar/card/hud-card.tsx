@@ -4,6 +4,7 @@
 // debug detail. It reuses the exact run-render components (ToolStep / AgentTurn / ReplyBubble). Also hosts
 // the multi-run tab strip, the working orb + drag, and the Commander composer. Extracted from app.tsx —
 // the top of the view tree (imports the run/composer/summary layers; nothing imports it but app).
+import { keyOwner } from "./card-keys";
 import { useState, useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { isBackendUnreachable } from "../../contract/contract-server";
@@ -406,7 +407,7 @@ export function CardApp() {
     // expanded card at the STALE height (the previous run's, or the 200px default) → it opened 2-3× too tall
     // then snapped down — the "elastic jump". Height-then-state removes the overshoot.
     useEffect(() => { toHost({ __mlSidebarCard: state }); }, [state]);
-    // Keyboard: Enter approves, Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
+    // Keyboard: Enter presses the focused button, or approves with none focused; Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
     // page-side global hotkey routed in would reopen the forgery hole, so we deliberately don't do that).
     // We ask the shell to focus the card frame when an approval appears, so the keys work without a click.
     useEffect(() => {
@@ -423,10 +424,15 @@ export function CardApp() {
             decidedSteps.add(stepKey(h, seq)); clearHighlight(); void decideGate(pendingStep, h, seq, ok, persist); rev.value++;
         };
         const onKey = (e: KeyboardEvent) => {
-            // Enter approves; Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
+            // Enter approves (nothing focused); Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
             // Enter-adjacent, so granting a session-long fetch permission can't be a slip of the Approve key.
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); decideKey(true, true); } }
             else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                // The key belongs to what has the focus: a text box takes it, and the browser presses a focused button.
+                const owner = keyOwner(e);
+                if (owner === "text") return;
+                // A held Enter presses a button once: its repeats could page a deck to the end and run on into Accept.
+                if (owner === "control") { if (e.repeat) e.preventDefault(); return; }
                 e.preventDefault();
                 // A held Enter that paged a deck to its last card must not run on into Accept.
                 if (!isRefusedPkgCard(pendingStep.renderIn) && !(e.repeat && deckRules(pendingStep.renderIn))) decideKey(true);

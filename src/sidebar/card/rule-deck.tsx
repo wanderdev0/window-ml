@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RenderDescriptor } from "../../contract/contract-render";
 import { CardDeck, Code } from "../ui-kit";
 import { VisibleText } from "../visible-text";
-import { enterStaysOnButton, RuleCardRender } from "./rule-card-view";
+import { RuleCardRender } from "./rule-card-view";
 import { cardWarns, deckRules, noteRuleShown, ruleShown } from "./rule-seen";
 
 /**
@@ -34,7 +34,7 @@ export function RuleDeck({ d, gate, hash, args }: { d: Extract<RenderDescriptor,
     const rule = rules[index];
     if (!rule) return null;
     return (
-        <div class="rule-proposal" ref={root} onKeyDown={enterStaysOnButton}>
+        <div class="rule-proposal" ref={root}>
             <div class="rule-list">
                 {rules.map((r, i) => {
                     const seen = ruleShown(gate, d, i);
