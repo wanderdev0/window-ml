@@ -4996,6 +4996,51 @@ test("files panel selection, by touch: a long press selects, and a tap opens a f
     await page.close();
 });
 
+test("files panel, by touch: a row of a folder on disk is as tall as a row of the session's files, in the tree and the list", async () => {
+    for (const mode of ["tree", "list"]) {
+        const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode }, true);
+        const rows = page.locator(mode === "tree" ? ".fp-row" : ".fp-lrow");
+        const heights = () => rows.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        await rows.filter({ hasText: "agent" }).first().waitFor();
+        const shelf = await heights();
+        await page.locator(".fp-root").tap();
+        await page.locator(".fp-root-menu").getByText("work", { exact: true }).tap();
+        await rows.filter({ hasText: "README.md" }).waitFor();
+        await expect(page.locator(".fp-more-btn"), "a folder on disk is read-only: no row has a menu").toHaveCount(0);
+        const disk = await heights();
+        expect(Math.min(...disk), `${mode}: ${disk} beside ${shelf}`).toBeGreaterThanOrEqual(40);
+        expect(Math.min(...disk)).toBe(Math.min(...shelf));
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel: a selected row of a folder on disk keeps its highlight under the pointer, in the tree, the list and the grid", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode });
+        await page.locator(".fp-root").click();
+        await page.locator(".fp-root-menu").getByText("work", { exact: true }).click();
+        for (const name of ["README.md", "data"]) {
+            const row = page.locator(".fp-body [data-sel]").filter({ hasText: name });
+            // What is painted behind the name: the nearest box, from the row outward, that has a colour of its own.
+            const painted = () => row.evaluate((el) => {
+                for (let e = el; e && !e.matches(".fp-body"); e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c !== "rgba(0, 0, 0, 0)") return c; }
+                return null;
+            });
+            await row.click();
+            await expect(page.locator('.fp-body [aria-selected="true"]')).toHaveCount(1);
+            expect(await row.evaluate((el) => el.matches(":hover")), "positive control: the pointer is on it").toBe(true);
+            const under = await painted();
+            await page.mouse.move(0, 0);
+            const away = await painted();
+            expect(away, `${mode}, ${name}: selected`).not.toBeNull();
+            expect(under, `${mode}, ${name}: selected, under the pointer`).toBe(away);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- the dock remembers where each panel was put, and its size ---
 
 test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
