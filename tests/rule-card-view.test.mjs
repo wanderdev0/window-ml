@@ -2,6 +2,7 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import helpers from "./helpers.js";
 import sidebar from "./sidebar-helpers.js";
 
@@ -106,6 +107,14 @@ test("a card stored before there was a closed line is drawn open, whole", async 
     assert.ok(flags.length && lines.length && ![...flags, ...lines].some(hidden));
     assert.equal(box.querySelector(".rulec-also-title").textContent, "This also covers");
     assert.equal(box.querySelector(".disc-head"), null);
+});
+
+test("a card stored before an API write had a phrase of its own is drawn with its stored words, and none is added", async () => {
+    const { card: old } = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8")).renderIn;
+    const w = await shown("st2", step("st2", {}, old)), box = w.shadow.querySelector(".rulec-also");
+    assert.equal(box.querySelector(".disc-head").textContent.trim(), old.also.closed);
+    assert.deepEqual([...box.querySelectorAll(".rulec-flag")].map((n) => n.textContent), old.also.effects.flatMap((e) => e.flags));
+    assert.ok(!w.shadow.querySelector(".rulec").textContent.toLowerCase().includes("changes data online"));
 });
 
 test("the card is drawn in the spec's order: what the rule does, its rows, what else it covers, the count, the model's name, the sentence", async () => {
