@@ -3465,6 +3465,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 @media (hover: none), (pointer: coarse) {
     .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
 }
+/* A stored secret's one-line row: the name's first line is as tall as the button box beside it, so the two are level and the
+   name sits in the middle of the row. The `code` is a block, so that its own font sets the line. */
+.secrets-row:not(.secrets-bad), .secrets-unnamed { padding-block: 5px; }
+.secrets-row:not(.secrets-bad) .row-name, .secrets-unnamed .row-name { padding-block: 0; line-height: 24px; }
+.secrets-row:not(.secrets-bad) .row-name code { display: block; }
 /* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
 .warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
     background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }
