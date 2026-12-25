@@ -7,6 +7,9 @@ import { JSDOM } from "jsdom";
 import { Marked } from "marked";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+const { withoutTags } = await import("../src/sidebar/export/export-text.ts");
+const ts = (await import("@ts-morph/common")).ts;
+import { readFileSync, readdirSync } from "node:fs";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 /** One text holding every kind of markup, each piece reading exactly "evil" where a parser took it as markup. */
@@ -77,6 +80,8 @@ const PLACES = {
     "a chat's model": chat({ model: T }),
     "a chat turn's error": chat({ status: "err", error: T }),
     "a chat step's tool name": chat({}, { steps: [{ step: 1, seq: 1, turn: "c-1", tool: T, arguments: {}, result: "r" }] }),
+    "a file attached to a chat turn with nothing typed": chat({ display: { context: [{ kind: "file", file: { name: T, bytes: 1, lines: 1, type: "text/plain" } }] } }),
+    "an attached element's role, with nothing typed": chat({ display: { context: [{ kind: "element", element: { role: T, selector: "#a", text: "x" } }] } }),
     "an attachment on a chat turn": chat({ display: { typed: "x", ...element } }),
 };
 
@@ -98,4 +103,83 @@ for (const [place, s] of Object.entries(PLACES)) {
 test("control: the same text in an answer is Markdown, so the check sees markup where there is some", () => {
     const made = madeBy(parse(serializeSession(run({ summary: T })).md));
     for (const tag of ["a", "strong", "em", "h1"]) assert.ok(made.includes(tag), `${tag} in ${made}`);
+});
+
+// --- a line reads as the text it was given ---
+
+test("a line of an export reads, once parsed, as the text it was given, and a file name is written as it is", () => {
+    for (const said of ["a_b_c.py", "_private_ and __init__", "2 * 3 * 4", "C:\\dir\\*.txt", "a\\", "[x] done ![y]", "AT&T &amp; &lt;b&gt;", "~~gone~~ ~30", "a | b", "use `x`", "C# and F#", "<b>"]) {
+        const { md } = serializeSession(step({ argIssues: [said] }));
+        const note = [...parse(md).querySelectorAll("blockquote")].at(-1);
+        assert.equal(note.textContent.trim(), `⚠ arg issues: ${said}`);
+    }
+    const { md } = serializeSession(step({ feedback: { via: "text", reason: "a_b_c.py" } }));
+    assert.ok(md.includes("(a_b_c.py)"), "no backslash inside a word");
+    assert.equal(parse(serializeSession(step({ argIssues: ["a_b_c.py"] })).md).querySelector("blockquote em"), null);
+});
+
+test("a line break in a line of an export is shown as its code point, and a task of several lines is there whole", () => {
+    const { md } = serializeSession(run({ task: "one\ntwo" }));
+    assert.match(md, /- \*\*Task:\*\* one⟨U\+000A⟩two\n/);
+    assert.match(md, /Task · raw \(as the model got it\)<\/summary>\n\n```\none\ntwo\n```/);
+});
+
+test("a table cell holding a backslash before a pipe stays one cell", () => {
+    const { md } = serializeSession(step({ renderOut: { type: "python-out", df: { columns: ["a", "b"], rows: [["x\\|y", "z"]] } } }));
+    assert.deepEqual([...parse(md).querySelectorAll("td")].map((c) => c.textContent), ["x\\|y", "z"]);
+});
+
+test("a code block's language is one word: nothing in it ends the fence's line", () => {
+    const { md } = serializeSession(step({ renderIn: { type: "code", text: "CODE", lang: "js\n```\n\n# evil\n\n" } }));
+    assert.deepEqual(madeBy(parse(md)), []);
+    assert.match(md, /```js#evil\nCODE\n```/);
+});
+
+// --- what is Markdown: the model's answer, its thought and its reasoning, the person's own words ---
+
+test("an answer's raw view is a code block, byte for byte, whatever fences it holds", () => {
+    const said = "see ![x](@tool:abc1234:out)\n\n`````\na\n`````\n\n~~~~~\nb\n~~~~~\n\n</details> <b data-evil>x</b>";
+    const doc = parse(serializeSession(run({ summary: said, steps: [{ step: 1, seq: 1, tool: "exec", token: "abc1234", arguments: {}, result: "1" }] })).md);
+    assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent === `${said}\n`));
+    assert.equal(doc.querySelector("[data-evil]"), null);
+});
+
+test("an answer keeps its Markdown and its code, and its HTML tags are text; its headings are its own, a stated limit", () => {
+    const said = "## Step 9\n\n**bold** <b data-evil>x</b> and `<i>` <https://a.example/>\n\n```html\n<p data-x>\n```\n\n<!-- c -->";
+    const { md } = serializeSession(run({ summary: said })), doc = parse(md);
+    assert.equal(doc.querySelector("[data-evil]"), null);
+    assert.ok(md.includes("```html\n<p data-x>\n```") && md.includes("`<i>`"), "code is byte for byte");
+    assert.ok([...doc.querySelectorAll("strong")].some((e) => e.textContent === "bold"));
+    assert.equal(doc.querySelector("a").getAttribute("href"), "https://a.example/");
+    assert.ok([...doc.querySelectorAll("h2")].some((h) => h.textContent === "Step 9"), "the limit: an answer's heading is a heading of the file");
+    assert.match(doc.body.textContent, /<!-- c -->/);
+});
+
+test("no arrangement of fences, code spans, lists, quotes and tables lets a tag of the model's words through", () => {
+    const PIECES = ["<b data-evil>", "`", "``", "```", "~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\\", "x", "\r", "\n1. "];
+    let seed = 7;
+    const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const bad = [];
+    for (let i = 0; i < 20000 && bad.length < 5; i++) {
+        const said = Array.from({ length: 4 + next(12) }, () => PIECES[next(PIECES.length)]).join("") + "<b data-evil>";
+        if (/<b data-evil>/.test(new Marked().parse(withoutTags(said)))) bad.push(said);
+    }
+    assert.deepEqual(bad, []);
+});
+
+test("text becomes Markdown in four places only: the answer, the thought, the reasoning and the person's words", () => {
+    const dir = new URL("../src/sidebar/export/", import.meta.url), callers = [];
+    for (const f of readdirSync(dir)) {
+        const src = ts.createSourceFile(f, readFileSync(new URL(f, dir), "utf8"), ts.ScriptTarget.Latest, true);
+        const visit = (n) => {
+            if (ts.isIdentifier(n) && n.text === "asMarkdown" && !ts.isImportSpecifier(n.parent) && !(ts.isVariableDeclaration(n.parent) && n.parent.name === n)) {
+                let p = n; while (p && !(ts.isVariableDeclaration(p) && ts.isVariableStatement(p.parent.parent) && p.parent.parent.parent === src)) p = p.parent;
+                callers.push(p?.name.text ?? `${f}:${n.pos}`);
+            }
+            if (ts.isAsExpression(n) && n.type.getText() === "Markdown" && f !== "export-text.ts") callers.push(`a cast in ${f}`);
+            ts.forEachChild(n, visit);
+        };
+        visit(src);
+    }
+    assert.deepEqual(callers.sort(), ["answerWords", "personWords", "reasoningWords", "thoughtWords"]);
 });

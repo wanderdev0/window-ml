@@ -123,8 +123,9 @@ test("PDF/HTML sink TYPESETS math (prose $…$/$$…$$ + a | latex / auto-latex 
     const html = sessionToHtml(s, "run");
     // KaTeX ran: rendered spans present, and the raw TeX source is NOT sitting as literal text in the body.
     assert.match(html, /class="katex/, "the PDF/HTML sink renders KaTeX for prose math + latex citations");
-    const bodyText = html.slice(html.indexOf('<div class="doc"')).replace(/<[^>]+>/g, "");
-    assert.ok(!bodyText.includes("$$y_h(x)"), "the raw $$…$$ prose is typeset, not shown literally");
+    const [answer, raw] = html.slice(html.indexOf('<div class="doc"')).split("raw (as the model wrote it)").map((h) => h.replace(/<[^>]+>/g, ""));
+    assert.ok(!answer.includes("$$y_h(x)"), "the raw $$…$$ prose is typeset, not shown literally");
+    assert.ok(raw.includes("$$y_h(x) = C_1 x^2$$"), "the raw view beside it shows what the model wrote");
     // The .md sink keeps the math notation literal (a coding assistant reads raw TeX).
     const { md } = serializeSession(s);
     assert.match(md, /\$\$y_h\(x\) = C_1 x\^2\$\$/, ".md keeps the display-math source literal");
@@ -341,7 +342,7 @@ test("an ml.sh call that ran without asking exports a note with the argv the hos
     const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
         steps: [{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user", shCalls }], answers: [] };
     const { md } = serializeSession(s);
-    assert.match(md, /ran without asking \(sh\): \["rg","-n","a b"\]/, "the raw argv, its quoting intact");
+    assert.match(md, /ran without asking \(sh\): `\["rg","-n","a b"\]`/, "the raw argv, its quoting intact");
     assert.match(md, /Allowed by: the policy "search freely"/);
     assert.match(md, /Sandbox applied: write none, exec program-only/);
     assert.match(md, /Protected names: none changed during this call/);

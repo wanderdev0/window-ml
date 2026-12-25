@@ -46,6 +46,19 @@ own way. A third format = a third sink, not a third walker.
   hostile tool result or model reply can never inject markup. Disclosures are
   `<details open>`: a collapsed one prints as just its summary.
 
+**Text from outside.** A string handed to the export sink is text from outside and makes no markup; markup comes only
+from the sink's own verbs and from a value of type `Markdown` (`export-text.ts`). Four things are `Markdown`, each made
+by one function in `export.ts` that calls `asMarkdown`: the model's answer, its thought, its reasoning, and the person's
+own words. Everything else is a `Text` line, a code span inside one, or a code block: a tool's name, an address, an
+error, a note, what a `look` was sent and answered. In the Markdown file a line's markup characters get a backslash, a
+line break shows as its code point, and an underscore inside a word stays, so `a_b_c.py` reads as it is. The model's and
+the person's Markdown keeps its headings, links and code; its HTML tags are written as text. "raw (as the model wrote
+it)" is a code block holding the answer byte for byte. `tests/export-outside.test.mjs` has a row for each place.
+
+Two limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`; the raw block beside
+an answer with citations shows the same text. And a bare address, a `www.` address, an `@name` or a `#number` in a line
+of text is still made a link by a reader that links those, such as GitHub.
+
 **Three surfaces, one exporter (2026-09-24).** The chat page and the phone app export the same sessions with the
 same code, so what used to be `chrome.*` inline in `export.ts` now goes through the services seam
 (`sidebar/services.ts`): `saveFile` (a download in a browser, the share sheet on a phone), `printDoc`, `appVersion`
