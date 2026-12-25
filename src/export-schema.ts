@@ -197,7 +197,8 @@ export interface ExportSession {
      *  to decide, from `expiresAt` and whether the run is live, and an export is read with no live run. */
     taskAsks?: ExportedAsk[];
     /** The attached files the person deleted from the session, at most 200, the newest. A message's file entry with the
-     *  same `id` names one of them. Absent when none was deleted, and when the exporting page did not know. */
+     *  same `id` names one of them. A record that lacks a field below, or holds a value the field cannot have, is left out
+     *  whole. Absent when none was deleted, when none is left, and when the exporting page did not know. */
     deletedFiles?: ExportDeletedFile[];
 }
 

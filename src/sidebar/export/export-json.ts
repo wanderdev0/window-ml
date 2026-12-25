@@ -39,6 +39,7 @@ export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
+import { isTurn } from "../../session/deleted-slot";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -392,6 +393,18 @@ function pageOf(s: Session): ExportPage | undefined {
     return compact<ExportPage>({ url: url || undefined, origin, title: s.pageTitle || undefined });
 }
 
+/** The deleted files' records an export writes: each rebuilt from the published fields, and one that does not fit
+ *  {@link ExportDeletedFile} left out whole, never repaired. Undefined when none is left. */
+function exportedDeletedFiles(deleted: readonly unknown[] | undefined): ExportDeletedFile[] | undefined {
+    const out = (deleted ?? []).flatMap((x): ExportDeletedFile[] => {
+        const d = x as Partial<ExportDeletedFile> | null | undefined;
+        if (!d || typeof d.id !== "string" || !d.id || typeof d.name !== "string" || d.by !== "person") return [];
+        if (!Number.isSafeInteger(d.size) || d.size! < 0 || !isTurn(d.turn) || !Number.isFinite(d.at) || Math.abs(d.at!) > 8.64e15) return [];
+        return [{ id: d.id, name: d.name, size: d.size!, turn: d.turn, at: d.at!, by: "person" }];
+    });
+    return out.length ? out : undefined;
+}
+
 /** A session as the PUBLISHED machine-readable document — the one to DIFF two runs with, and the one a
  *  Python or Go consumer generates models from (docs/spec/export.schema.json is normative). Carries
  *  `session.events`: the resource panel's whole timeline, derived by the same `eventsFrom` the panel
@@ -442,7 +455,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string, dele
             : undefined,
         // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
         taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
-        deletedFiles: deleted?.length ? deleted.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: d.by })) : undefined,
+        deletedFiles: exportedDeletedFiles(deleted),
     });
 
     const build = buildOf(p);

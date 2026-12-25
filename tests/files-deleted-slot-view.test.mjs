@@ -286,5 +286,9 @@ test("the JSON export carries the deleted records in deletedFiles, to its schema
     assert.deepEqual(out.session.deletedFiles, [gone("b000001")]);
     const schema = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
     assert.deepEqual(validateSchema(out, schema), []);
-    for (const none of [undefined, lists([])]) assert.equal("deletedFiles" in (await exported(none)).session, false);
+    // A record that does not fit the published type is left out whole; the good one beside it stays.
+    const misfits = [null, "x", {}, ...Object.entries({ id: ["", 7, undefined], name: [7, undefined], size: ["900", -1, 1.5, NaN, undefined], turn: [0, -1, 1.5, "1", undefined], at: ["now", NaN, Infinity, 8.64e15 + 1, undefined], by: ["model", undefined] })
+        .flatMap(([k, vs]) => vs.map((v) => gone("b000002", { [k]: v })))];
+    for (const m of misfits) assert.deepEqual((await exported(lists([m, gone("b000001")]))).session.deletedFiles, [gone("b000001")], JSON.stringify(m));
+    for (const none of [undefined, lists([]), lists(misfits)]) assert.equal("deletedFiles" in (await exported(none)).session, false);
 });
