@@ -231,11 +231,14 @@ test("RED TEAM: only sw-tasks.ts sets the inbox's task mark, and a page cannot w
     // The push is matched in every spelling today's code reaches — `queue.push(`, `queue!.push(` and the
     // optional-chained `queue?.push(` — behind either an `inbox` variable or a `runInboxes.get(id)` lookup. A line
     // test that knows only `inbox!.queue.push(` would stay green while such a writer escapes the claim this row is.
+    // Generated `*.gen.ts` files are skipped: they are git-ignored output, and `build-diff.gen.ts` holds a copy of
+    // `git diff HEAD`, so an uncommitted change to sw-tasks.ts makes it match and reds the row with no source file
+    // having broken the rule. The generated files the build reads are not hand-written and push to no inbox.
     const root = new URL("../src/", import.meta.url);
     const INBOX = /inbox/i;
     const PUSH = /queue\s*\??\s*(?:!\s*)?\.?\s*push\s*\(/;
     const pushes = [];
-    for (const f of readdirSync(root, { recursive: true }).filter((x) => /\.(ts|tsx|js|mjs)$/.test(String(x)))) {
+    for (const f of readdirSync(root, { recursive: true }).filter((x) => /\.(ts|tsx|js|mjs)$/.test(String(x)) && !/\.gen\.ts$/.test(String(x)))) {
         for (const line of readFileSync(new URL(String(f), root), "utf8").split("\n")) if (INBOX.test(line) && PUSH.test(line)) pushes.push([String(f), line]);
     }
     assert.ok(pushes.length >= 4, `no inbox writer found (${pushes.length}), so this row checks nothing`);
