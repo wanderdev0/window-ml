@@ -625,7 +625,8 @@ test("a failed run the box stopped for memory with structured exit 80 keeps read
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
             else {
-                const reply = detail?.top ? detail.top : { dagRunDetails: { statusLabel: "failed", ...detail } };
+                const { top = {}, ...inner } = detail;
+                const reply = { ...top, dagRunDetails: { statusLabel: "failed", ...inner } };
                 res.end(JSON.stringify(reply));
             }
         });
@@ -682,7 +683,8 @@ test("a failed run the box stopped out of time with structured exit 124 keeps re
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
             else {
-                const reply = detail?.top ? detail.top : { dagRunDetails: { statusLabel: "failed", ...detail } };
+                const { top = {}, ...inner } = detail;
+                const reply = { ...top, dagRunDetails: { statusLabel: "failed", ...inner } };
                 res.end(JSON.stringify(reply));
             }
         });

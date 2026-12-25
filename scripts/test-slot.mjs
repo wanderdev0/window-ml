@@ -333,11 +333,11 @@ export function priceOfSizing(sizing) {
  *  under the machine ceiling (min of 16 GB and two thirds of physical memory, read at start). */
 export const memoryCapFor = (price, workers, ceiling = memoryCeiling()) => Math.min(ceiling, MEMORY_CAP_FACTOR * priceAt(price, Math.max(1, workers)) + MEMORY_CAP_HEADROOM);
 
-/** A job's recorded memory cap, else the cap its grant's sizing and workers give it. */
-export function memoryCapOf(job) {
+/** A job's recorded memory cap, else the cap its grant's sizing and workers give it under the machine ceiling. */
+export function memoryCapOf(job, ceiling = memoryCeiling()) {
     if (Number.isFinite(job?.memoryCap) && job.memoryCap > 0) return job.memoryCap;
     const workers = Number.isInteger(job?.jobs) && job.jobs > 0 ? job.jobs : 1;
-    return memoryCapFor(priceOfSizing(job?.sizing), workers);
+    return memoryCapFor(priceOfSizing(job?.sizing), workers, ceiling);
 }
 
 /** The most workers a price leaves room for: the largest w with `base + slope × w ≤ room`, 0 when not even the base fits. */

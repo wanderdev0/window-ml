@@ -3068,18 +3068,20 @@ test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under min(16 GiB,
     assert.equal(memoryCeiling(24 * GB), 16 * GB, "on 24 GB physical the ceiling is still 16 GB");
     assert.equal(memoryCeiling(12 * GB), 8 * GB, "a smaller machine lowers the ceiling to two thirds of physical memory");
     assert.equal(memoryCeiling(30 * GB), 16 * GB, "the hard ceiling is 16 GB whatever the machine");
+    // A fixed 24 GB machine: the real one's ceiling would decide these on a small CI runner.
+    const top = memoryCeiling(24 * GB);
     const p = (base, slope) => ({ base: base * GB, slope: slope * GB });
-    assert.equal(memoryCapFor(p(1, 0.5), 1), 2 * 1.5 * GB + 4 * GB);
-    assert.equal(memoryCapFor(p(1, 0.5), 8), 2 * 5 * GB + 4 * GB, "8 workers at 1 + 0.5 each: 2 x 5 + 4 GB");
-    assert.equal(memoryCapFor(p(0, 7 * GB / 8), 8), 16 * GB, "a full suite admitted at 7 GB would be 18 GB, under the ceiling");
-    assert.equal(memoryCapFor(p(10, 2), 8), 16 * GB, "the fixed ceiling no job passes");
+    assert.equal(memoryCapFor(p(1, 0.5), 1, top), 2 * 1.5 * GB + 4 * GB);
+    assert.equal(memoryCapFor(p(1, 0.5), 8, top), 2 * 5 * GB + 4 * GB, "8 workers at 1 + 0.5 each: 2 x 5 + 4 GB");
+    assert.equal(memoryCapFor(p(0, 7 / 8), 8, top), 16 * GB, "a full suite admitted at 7 GB would be 18 GB: the ceiling holds it at 16 GB");
+    assert.equal(memoryCapFor(p(10, 2), 8, top), 16 * GB, "the fixed ceiling no job passes");
     assert.equal(memoryCapFor(p(1, 0.5), 8, memoryCeiling(12 * GB)), 8 * GB, "a faked 12 GB machine caps the same 14 GB job at 8 GB");
-    assert.equal(memoryCapFor(p(0, 0), 0), 4 * GB, "workers count at least 1");
+    assert.equal(memoryCapFor(p(0, 0), 0, top), 4 * GB, "workers count at least 1");
     const sizing = { base: 1 * GB, slope: 0.5 * GB };
-    assert.equal(memoryCapOf({ jobs: 2, sizing }), memoryCapFor(p(1, 0.5), 2), "from the recorded sizing and workers");
-    assert.equal(memoryCapOf({ jobs: 2, sizing: { perWorker: GB } }), memoryCapFor({ base: 0, slope: GB }, 2), "an upgrade record with perWorker only");
-    assert.equal(memoryCapOf({}), memoryCapFor({ base: BASE_DEFAULT, slope: SLOPE_DEFAULT }, 1), "no price: the defaults at one worker");
-    assert.equal(memoryCapOf({ memoryCap: 123456, jobs: 8, sizing }), 123456, "a recorded cap wins");
+    assert.equal(memoryCapOf({ jobs: 2, sizing }, top), 8 * GB, "from the recorded sizing and workers");
+    assert.equal(memoryCapOf({ jobs: 2, sizing: { perWorker: GB } }, top), 8 * GB, "an upgrade record with perWorker only");
+    assert.equal(memoryCapOf({}, top), memoryCapFor({ base: BASE_DEFAULT, slope: SLOPE_DEFAULT }, 1, top), "no price: the defaults at one worker");
+    assert.equal(memoryCapOf({ memoryCap: 123456, jobs: 8, sizing }, top), 123456, "a recorded cap wins");
 });
 
 test("memorySampleMs: one interval switches on the half-cap side and on the growth side; samplePeak follows it with a fake clock and records the queue sum at its peak", () => {
