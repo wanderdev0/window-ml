@@ -922,3 +922,19 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
   program is the work that default would stop. It takes the text past 500 characters, so the bound in
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
+
+## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
+
+Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
+in its JSDoc. The texts below are paid once, by the call they answer.
+
+- The detach text's sentence on a further `python_exec` says one more can wait: 20 characters longer.
+- A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
+  the `on_ask` sentence a detached cell's text also has.
+- A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
+only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).

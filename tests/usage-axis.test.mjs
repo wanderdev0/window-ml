@@ -1,6 +1,7 @@
 // usage-axis.test.mjs — the summary's usage chart: the gap-folding time axis, and the zoom and selection that ride on it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 
@@ -170,7 +171,7 @@ test("a selection changes the totals and clearing it restores the whole session;
     await tick();
     const calls = () => host.querySelector('.sum-totals [data-field="calls"] dd')?.textContent;
     assert.equal(calls(), "15");
-    assert.equal(host.querySelector(".sum-scope"), null, "the whole session says nothing about a range");
+    sameNode(host.querySelector(".sum-scope"), null, "the whole session says nothing about a range");
     const plot = host.querySelector(".sum-plot");
     box(plot);
     const mouse = (type, x, buttons) => (type === "pointerdown" ? plot : dom.window).dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: 50, button: 0, buttons }));
@@ -194,7 +195,7 @@ test("a selection changes the totals and clearing it restores the whole session;
     host.querySelector(".vram-zoom").click();
     await tick();
     assert.equal(calls(), "15", "clearing the selection restores the whole session");
-    assert.equal(host.querySelector(".sum-scope"), null);
+    sameNode(host.querySelector(".sum-scope"), null);
     render(null, host);
     sessionMap.delete("local:day");
 });

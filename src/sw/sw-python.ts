@@ -169,6 +169,8 @@ export interface PythonCaller {
     wireRun?: string;
     /** The running step of `wireRun` that started the cell, recorded on its wire client: where an ask it raises is shown. */
     wireStep?: { seq: number; local: { step: number; seq: number } };
+    /** What the call the cell came from was approved for, carried on its wire client: what its `ml.table` is judged on. */
+    wireGrant?: import("./worker-tools").PyGrant;
     /** The abort of the turn that started the cell, recorded on its wire client: its calls are refused once it is stopped. */
     wireTurn?: AbortSignal;
     /** Told the cell's wire client handle once it is open: a leased cell's caller marks it at the detach (`markWireTask`). */
@@ -367,7 +369,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
@@ -776,13 +778,15 @@ export function pythonBundlePresent(): Promise<boolean> {
  * names its last cell reported. With no offscreen document open there is none, and none is opened to ask.
  * @param runId the run
  * @returns `held` true when some worker holds a dict for it, false when none does or the sandbox did not answer;
- *   `count` when held and a cell reported its names
+ *   `count` when held and a cell reported its names; `marked` when a cell outside the dialect ran, or is running, in its
+ *   sandbox, which then runs no cell inside (py-mark.ts)
  */
-export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number }> {
+export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number; marked?: true }> {
     if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false };
-    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown } | undefined;
-    if (res?.held !== true) return { held: false };
-    return { held: true, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
+    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown; marked?: unknown } | undefined;
+    const marked = res?.marked === true ? { marked: true as const } : {};
+    if (res?.held !== true) return { held: false, ...marked };
+    return { held: true, ...marked, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
 }
 
 /** A namespace loss the session's record holds and its run has not been told, as a cell carries it to the offscreen document. */

@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openSettings, hoverTip, openRun, sidebarCss } = require("./sidebar-helpers");
 
@@ -93,7 +94,7 @@ test("live tool output (sidebar): a stream delta fills the running step's Out; t
     // DONE: the real result supersedes the live block.
     await w.dispatch(agentStep("liveout", 1, { seq: 1, tool: "exec", arguments: { js: "loop()" }, result: "console:\ntick 1\ntick 2\n\nvalue: 2" }));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".astep-streaming"), null, "the live block clears once the result lands");
+    sameNodeLoose(w.shadow.querySelector(".astep-streaming"), null, "the live block clears once the result lands");
 });
 
 // A read-only try refused part way through printed lines from a run that did not happen: the loop's discard sends an
@@ -107,7 +108,7 @@ test("live tool output (sidebar): an EMPTY delta (a refused read-only try's disc
     await openRun(w);
     assert.match(w.shadow.querySelector(".astep-preview").textContent, /running/, "back to 'running…'");
     w.shadow.querySelector(".astep-head").click(); await w.tick();
-    assert.equal(w.shadow.querySelector(".astep-streaming"), null, "no live block");
+    sameNodeLoose(w.shadow.querySelector(".astep-streaming"), null, "no live block");
     assert.doesNotMatch(w.shadow.querySelector(".astep.tool").textContent, /refused try/);
 });
 
@@ -220,11 +221,11 @@ test("tool output: the print notes sit inside the console's and the value's own 
     const inConsole = w.shadow.querySelector(".r-py-stdout .r-print-notes");
     assert.ok(inConsole, "the console's notes are inside the console section");
     assert.match(inConsole.textContent, /console\.log printed a VIEW: \$\[0\]\.content/);
-    assert.equal(inConsole.closest(".r-unseen"), null, "not inside the part the model was not sent");
+    sameNodeLoose(inConsole.closest(".r-unseen"), null, "not inside the part the model was not sent");
     const scroller = inConsole.closest(".r-outscroll");
     assert.ok(scroller, "inside the scrolling part of the output's cell");
     assert.equal(w.shadow.querySelectorAll(".r-py-stdout .r-outcell").length, 1, "one cell, not a second one for the notes");
-    assert.equal(scroller.lastElementChild, inConsole, "after the output");
+    sameNodeLoose(scroller.lastElementChild, inConsole, "after the output");
     const inValue = w.shadow.querySelector(".r-py-val .r-print-notes");
     assert.match(inValue.textContent, /the returned value printed a VIEW/);
     assert.ok(inValue.closest(".r-outscroll"), "the value's notes are inside the value's cell too");
@@ -329,9 +330,9 @@ test("non-streaming run: the step waits with 'running…' and then shows the ful
     await openRun(w);
     // Collapsed preview says running…; no live block, and no reserved toggle (nothing is streaming).
     assert.match(w.shadow.querySelector(".astep-preview").textContent, /running…/);
-    assert.equal(w.shadow.querySelector(".astep-streaming"), null, "no live output block without streaming");
+    sameNodeLoose(w.shadow.querySelector(".astep-streaming"), null, "no live output block without streaming");
     w.shadow.querySelector(".astep.tool .astep-head").click(); await w.tick();
-    assert.equal(w.shadow.querySelector(".rr-toggle.reserved"), null, "nothing reserved — no descriptor is pending");
+    sameNodeLoose(w.shadow.querySelector(".rr-toggle.reserved"), null, "nothing reserved — no descriptor is pending");
     const outBlock = () => [...w.shadow.querySelectorAll(".io")].find(io => /^Out/.test(io.querySelector(".io-label").textContent));
     assert.match(outBlock().textContent, /running…/, "the Out waits");
     // The DONE brings everything at once.
@@ -342,7 +343,7 @@ test("non-streaming run: the step waits with 'running…' and then shows the ful
     const out = outBlock();
     assert.match(out.textContent, /all of it/, "the full captured output appears on completion");
     assert.match(out.textContent, /42/, "…and the returned value");
-    assert.equal(w.shadow.querySelector(".r-ts"), null, "no timestamp gutter — nothing streamed, so there are no marks");
+    sameNodeLoose(w.shadow.querySelector(".r-ts"), null, "no timestamp gutter — nothing streamed, so there are no marks");
 });
 
 test("streamed output: a rule separates the timestamp gutter from the text", async () => {
@@ -379,7 +380,7 @@ test("a collapsed running step counts up, and stays quiet for the first half sec
     await w.tick();
     const preview = () => w.shadow.querySelector(".astep-preview").textContent;
     assert.match(preview(), /running…/);
-    assert.equal(w.shadow.querySelector(".astep-elapsed"), null, "silent under half a second");
+    sameNodeLoose(w.shadow.querySelector(".astep-elapsed"), null, "silent under half a second");
 
     // …and one that has been going a while says how long, in the row you are looking at rather than only
     // inside the step you would have to open.
@@ -408,7 +409,7 @@ test("the elapsed timer stops when the step lands, and the settled figure takes 
     // DONE. A finished step has a measured `toolMs`, so the estimate has nothing left to say.
     await w.dispatch(agentStep("tick2", 1, { seq: 1, tool: "exec", result: "2", toolMs: 3100 }));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".astep-elapsed"), null, "the live counter is gone once it landed");
+    sameNodeLoose(w.shadow.querySelector(".astep-elapsed"), null, "the live counter is gone once it landed");
 });
 
 // HOW LONG IT RAN, under the output. A script's elapsed time is the one fact about it the transcript cannot
@@ -450,10 +451,10 @@ test("out footer: with no console it goes after the last section instead", async
 
     const foots = [...w.shadow.querySelectorAll(".r-ranfor")];
     assert.equal(foots.length, 1, "exactly one footer — never both placements");
-    assert.equal(foots[0].closest(".r-py-stdout"), null, "there is no console to sit in");
+    sameNodeLoose(foots[0].closest(".r-py-stdout"), null, "there is no console to sit in");
     assert.match(foots[0].textContent, /ran in 400ms/);
     // And no empty console section was conjured up to hold it.
-    assert.equal(w.shadow.querySelector(".r-py-stdout"), null);
+    sameNodeLoose(w.shadow.querySelector(".r-py-stdout"), null);
 });
 
 test("out footer: while the step is RUNNING it counts up instead", async () => {
@@ -956,7 +957,7 @@ test("python: each traceback jumps into ITS OWN step's code, not the first one o
     // NO tick: the pulse is a class added imperatively, and a Preact re-render rewrites an element's class
     // list from its own vdom — the same hazard `scrollToStepSeq` documents. Asserting after a flush would be
     // testing whether the class survived a render, not whether the jump landed in the right place.
-    assert.equal(steps[0].querySelector(".cline-pulse, .cline-pulse-fail"), null,
+    sameNodeLoose(steps[0].querySelector(".cline-pulse, .cline-pulse-fail"), null,
         "the FIRST step's code was not touched");
     assert.ok(steps[1].querySelector(".cline-pulse, .cline-pulse-fail"),
         "…the second step's was");
@@ -997,14 +998,14 @@ test("python bench: opens from the header, runs a script, and renders the sandbo
     // printing on the way to it. An auto-pick never sticks; only a tab you clicked does.
     assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "value");
     assert.match(out.textContent, /1/, "the returned value is what is on screen");
-    assert.equal(out.querySelector(".r-py-sec"), null, "…and nothing is folded behind a disclosure here");
+    sameNodeLoose(out.querySelector(".r-py-sec"), null, "…and nothing is folded behind a disclosure here");
     // stdout is one click, not two: in the log it is a `details` you open, which in a loop you were paying
     // on every single run.
     [...w.shadow.querySelectorAll(".bench-tab")].find((b) => b.textContent === "stdout").click();
     await w.flush();
     assert.match(w.shadow.querySelector(".bench-outbody").textContent, /hi/, "stdout shown");
     // The info note is a tooltip now, not always-shown prose.
-    assert.equal(w.shadow.querySelector(".bench-note"), null, "no always-shown note");
+    sameNodeLoose(w.shadow.querySelector(".bench-note"), null, "no always-shown note");
     assert.ok(w.shadow.querySelector(".bench-info .tt-pop"), "the note is a hover tooltip");
 });
 
@@ -1037,9 +1038,9 @@ test("python bench: the environment dropdown no longer holds the variables", asy
     assert.match(panel.querySelector(".bench-env-head").textContent, /Python\s+3\.13\.1/, "…and keeps the version line");
     assert.ok(panel.querySelector(".bench-env-q"), "…and the package filter");
     assert.match(panel.textContent, /numpy/, "…and the packages");
-    assert.equal(panel.querySelector(".bench-env-vars"), null, "no variables section in the dropdown");
+    sameNodeLoose(panel.querySelector(".bench-env-vars"), null, "no variables section in the dropdown");
     assert.doesNotMatch(panel.textContent, /kept between runs/);
-    assert.equal(panel.querySelector(".bench-env-reset"), null, "no Reset in the dropdown");
+    sameNodeLoose(panel.querySelector(".bench-env-reset"), null, "no Reset in the dropdown");
 });
 
 test("python bench: a `variables` tab sits beside stdout and value, lists the kept variables and offers Reset", async () => {
@@ -1070,7 +1071,7 @@ test("python bench: Reset in the variables tab acts at once (no confirm) and lea
     await w.flush();
     const resets = w.pyCalls.filter((c) => c.benchReset);
     assert.equal(resets.length, 1, "one benchReset, sent on the first click");
-    assert.equal(w.shadow.querySelector(".bench-env-list"), null, "the list is gone");
+    sameNodeLoose(w.shadow.querySelector(".bench-env-list"), null, "the list is gone");
     assert.match(w.shadow.querySelector(".bench-outbody").textContent, /None yet\. Anything a script defines at its top level is kept for the next run\./);
     assert.ok(w.shadow.querySelector(".bench-env-reset").disabled, "nothing left to reset");
 });
@@ -1093,7 +1094,7 @@ test("python bench: a variable's name is drawn as text, never as markup", async 
     await w.flush();
     const list = w.shadow.querySelector(".bench-outbody .bench-env-list");
     assert.equal(list.querySelector("li code").textContent, name, "the name verbatim, as the person's code spelled it");
-    assert.equal(w.shadow.querySelector(".bench-outbody img"), null, "no element was made from the name");
+    sameNodeLoose(w.shadow.querySelector(".bench-outbody img"), null, "no element was made from the name");
 });
 
 test("python bench: a run that has not answered yet shows the running state, not the kept variables", async () => {
@@ -1131,7 +1132,7 @@ test("python bench: a returned DataFrame renders as a real table (PyDfTable), no
     assert.match(w.shadow.querySelector(".bench-outbody").textContent, /bar/);
     // …and WITHOUT the log's hide/show control: the tab strip already decides what is on screen, so a
     // second control for "do not show me this" only undoes the choice the first one just made.
-    assert.equal(w.shadow.querySelector(".bench-outbody .r-df-bar"), null, "no collapse bar in the bench");
+    sameNodeLoose(w.shadow.querySelector(".bench-outbody .r-df-bar"), null, "no collapse bar in the bench");
 });
 
 // A pandas column can legitimately hold a dict or a list — `dict(per_q)` in a cell is an ordinary thing to
@@ -1245,7 +1246,7 @@ test("python bench: there is no sandbox-mode picker, and a run is hardened", asy
     const w = await loadSidebarWorld();
     w.shadow.querySelector('[aria-label="Python bench"]').click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".bench-mode"), null, "mode was removed: one sandbox");
+    sameNodeLoose(w.shadow.querySelector(".bench-mode"), null, "mode was removed: one sandbox");
     const ta = w.shadow.querySelector(".bench-code textarea");   // jsdom: CodeEditor's textarea fallback
     ta.value = "return 1";
     ta.dispatchEvent(new w.window.Event("input"));
@@ -1280,14 +1281,14 @@ test("python bench: the environment panel closes on an outside click, and on Esc
     // A click anywhere else closes it.
     w.shadow.querySelector(".bench-code").dispatchEvent(new w.window.MouseEvent("pointerdown", { bubbles: true, composed: true }));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".bench-env-body"), null, "clicking off it dismisses it");
+    sameNodeLoose(w.shadow.querySelector(".bench-env-body"), null, "clicking off it dismisses it");
 
     // Escape does too.
     await openIt();
     assert.ok(w.shadow.querySelector(".bench-env-body"), "reopened");
     w.window.document.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".bench-env-body"), null, "Escape dismisses it");
+    sameNodeLoose(w.shadow.querySelector(".bench-env-body"), null, "Escape dismisses it");
 });
 
 test("python bench: the BUTTON still toggles — the outside-click handler must not fight it", async () => {
@@ -1303,7 +1304,7 @@ test("python bench: the BUTTON still toggles — the outside-click handler must 
     assert.ok(w.shadow.querySelector(".bench-env-body"), "first press opens");
     btn().dispatchEvent(new w.window.MouseEvent("pointerdown", { bubbles: true, composed: true }));
     btn().click(); await w.tick();
-    assert.equal(w.shadow.querySelector(".bench-env-body"), null, "second press closes");
+    sameNodeLoose(w.shadow.querySelector(".bench-env-body"), null, "second press closes");
 });
 
 // --- python_exec on a step: its notebook In, its Out and its sources -------------------------------------
@@ -1379,8 +1380,8 @@ test("python_exec render: a Python error surfaces the traceback in the Out block
     toolStep.querySelector(".astep-head").click();
     await w.tick();
 
-    assert.equal(toolStep.querySelector(".r-py-mode"), null, "no cast → no mode line, a stored \"script\" step included");
-    assert.equal(toolStep.querySelector(".r-py-in .r-py-img"), null, "no input image row for an image-less run");
+    sameNodeLoose(toolStep.querySelector(".r-py-mode"), null, "no cast → no mode line, a stored \"script\" step included");
+    sameNodeLoose(toolStep.querySelector(".r-py-in .r-py-img"), null, "no input image row for an image-less run");
     assert.match(toolStep.querySelector(".r-py-err").textContent, /ZeroDivisionError/, "traceback shown");
 });
 
@@ -1396,7 +1397,7 @@ test("table view: a table past the grid's rows opens as a SUMMARY of its preview
     assert.ok(btn(w, /^copy 200 rows$/), "no store: the copy control still names the prefix");
     btn(w, /^rows$/).click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".r-df-sum"), null);
+    sameNodeLoose(w.shadow.querySelector(".r-df-sum"), null);
     assert.equal(w.shadow.querySelectorAll(".r-df-table tbody tr").length, 200);
 });
 
@@ -1426,7 +1427,7 @@ test("table view: Ctrl+F in a focused table finds cells in the grid on screen (n
     const w = await loadSidebarWorld();
     await openTableStep(w, "tv4", { ...bigTable(), rowCount: 20, rows: bigTable().rows.slice(0, 20).map(([i, r]) => [i + 1000, i === 7 ? "needle" : r]) });
     const df = w.shadow.querySelector(".r-df");
-    assert.equal(df.querySelector(".r-df-sum"), null, "20 rows: the rows view");
+    sameNodeLoose(df.querySelector(".r-df-sum"), null, "20 rows: the rows view");
     const search = async (text) => {
         const q = df.querySelector(".r-find-q");
         q.value = text; q.dispatchEvent(new w.window.Event("input", { bubbles: true }));

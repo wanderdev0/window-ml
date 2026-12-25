@@ -26,10 +26,13 @@ import { fileGoTo, takeFileGoTo } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
-import { labelPath, rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, dragProps, GO_TO_SENTENCE, type RowExtra, type RowExtras } from "./files-rows";
+import { labelPath, rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf, canPreview, dragProps, GO_TO_SENTENCE, mountLabel, type RowExtra, type RowExtras } from "./files-rows";
 import { PanelNote, SavedNotes, findRow, inertActs, isTargetFolder, offerAt, useFileActions, type FileActs } from "./files-actions";
 import { FileRenameField } from "./files-dialogs";
-import { VisibleText } from "../sidebar/visible-text";
+import { Name, VisibleText } from "../sidebar/visible-text";
+import { visibleControlsLine } from "../agent/security";
+import { MOUNT_SENTENCE } from "../session/files-mount-say";
+import { RENEWALS_APART_MS, RENEWALS_MAX } from "./files-roots";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
 import { filePreviewOpen, noteListing, openFilePreview, previewSteps, type PreviewStep } from "./file-preview";
@@ -101,10 +104,9 @@ export class FilesTree {
         const id = parseSessionKey(key);
         this.thumbs = new ThumbLoader({
             lane: id?.runtime ?? key,
-            // `files.thumbnail` draws the `/files/` shelf only
-            capable: () => !mount && !!id && store.runtime(id.runtime)?.capabilities.fileThumbnails === true,
+            capable: () => !!id && store.runtime(id.runtime)?.capabilities.fileThumbnails === true,
             listed: (p) => this.entryAt(p),
-            ask: (p) => store.fileThumbnail(key, p),
+            ask: (p) => store.fileThumbnail(key, p, mount),
         });
     }
 
@@ -178,7 +180,7 @@ export class FilesTree {
     /** Open a directory and ask for its first page. Already open: nothing.
      *  @param stored its stored path when the parent's page said it ("" for the root), else null */
     open(path: string, stored: string | null = path === "" ? "" : null): void {
-        if (this.dirs.value.has(path)) return;
+        if (this.dead || this.dirs.value.has(path)) return;
         this.set(path, { entries: [], loading: true, stored });
         void this.read(path, 1);
     }
@@ -221,6 +223,14 @@ export class FilesTree {
 
     /** Let go of every open directory, and of any request still out. */
     clear(): void { this.dirs.value = new Map(); this.thumbs.clear(); }
+
+    private dead = false;   // state: plumbing (set once, by `retire`)
+
+    /** Whether this tree was replaced: what it listed is of a root's old token. */
+    get retired(): boolean { return this.dead; }
+
+    /** Drop everything, and open nothing more: a walk down the folders still under way must not list anything into it. */
+    retire(): void { this.dead = true; this.clear(); }
 
     /** The state of `path` once it is not loading; undefined if it is not open (it was closed meanwhile). */
     private settled(path: string): Promise<DirState | undefined> {
@@ -288,7 +298,7 @@ export class FilesTree {
 
     /** Read `pages` pages from the start (`from` absent), or the one page after `from`'s cursor; a stale answer, from a
      *  request a later one replaced or a directory closed meanwhile, is dropped. */
-    private async read(path: string, pages: number, from?: DirState): Promise<void> {
+    private async read(path: string, pages: number, from?: DirState, again = false): Promise<void> {
         const gen = (this.gens.get(path) ?? 0) + 1;
         this.gens.set(path, gen);
         let entries: FileListEntry[] = from ? [...from.entries] : [];
@@ -298,6 +308,12 @@ export class FilesTree {
             const r = await this.store.listFiles(this.key, path, cursor, this.mount);
             if (this.gens.get(path) !== gen || !this.dirs.value.has(path)) return;
             if (!r.ok) {
+                // A cursor the runtime no longer takes (it restarted): the folder is listed again from its start, once,
+                // with as many pages as the person would have held.
+                if (!again && cursor !== undefined && r.error.code === "invalid" && r.error.message === MOUNT_SENTENCE.cursor) {
+                    const size = this.pageSize.get(path) || from?.entries.length || 1;
+                    return this.read(path, from ? Math.ceil(from.entries.length / size) + 1 : pages, undefined, true);
+                }
                 const was = this.dirs.value.get(path)!;
                 this.set(path, { ...was, entries: from ? was.entries : entries, loading: false, error: r.error.message || "Could not list this folder" });
                 return;
@@ -334,8 +350,8 @@ function BaseRow({ entry, open, shared, onToggle, notes, parentReadonly, menu, h
     const body = <>
         {dir ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : <span class="tri-gap" aria-hidden="true" />}
         <span class="fp-kind" aria-hidden="true">{dir ? <IconFolder /> : <IconFile />}</span>
-        {extra?.field ?? <span class="fp-name" {...cursorTipPlain(label, { delayMs: 500, onlyIf: truncated })}>{label}</span>}
-        {handle != null ? <span class="fp-handle" {...cursorTipPlain(`In attached/${handle}/`)}>{handle}</span> : null}
+        {extra?.field ?? <span class="fp-name" {...cursorTipPlain(visibleControlsLine(label), { delayMs: 500, onlyIf: truncated })}><Name text={label} /></span>}
+        {handle != null ? <span class="fp-handle" {...cursorTipPlain(visibleControlsLine(`In attached/${handle}/`))}><Name text={handle} /></span> : null}
         {notes ? <RowNotes entry={entry} parentReadonly={parentReadonly} /> : null}
         <span class="fp-size">{dir ? "" : formatBytes(entry.size)}</span>
         <span class="fp-time" {...cursorTipPlain(entry.mtimeMs ? fullStamp(entry.mtimeMs) : "No time")}>{entry.mtimeMs ? shortStamp(entry.mtimeMs) : "—"}</span>
@@ -391,7 +407,7 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor,
                 );
             })}
             {d.loading ? <li class="fp-status" role="presentation">Loading…</li> : null}
-            {!d.loading && d.error ? <li class="fp-status fp-error" role="alert">{d.error}</li> : null}
+            {!d.loading && d.error ? <li class="fp-status fp-error" role="alert"><VisibleText text={d.error} line /></li> : null}
             {!d.loading && !d.error && d.entries.length === 0 ? <li class="fp-status" role="presentation">Nothing here yet</li> : null}
             {!d.loading && d.next ? <li role="presentation"><button class="fp-more" onClick={() => onMore(path)}>More…</button></li> : null}
         </ul>
@@ -402,16 +418,16 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor,
 export interface FilesNav { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void }
 
 /** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. It holds which rows are selected. */
-function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts }: {
+function FilesBody({ onSort, dirs, mode, cwd, mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing, thumbs, target, note, onPreview, scope = "", initial, acts }: {
     /** rename, move, delete and the drag of rows; absent, rows have none of them */
     acts?: FileActs;
     /** what the selection belongs to: the session. Another one starts with nothing selected. */
     scope?: string;
     /** rows selected at first, by key (the gallery's) */
     initial?: readonly string[];
-    onPreview?: (path: string, entry: FileListEntry) => void; thumbs?: ThumbSource; target?: string; note?: string | null;
+    onPreview?: (path: string, entry: FileListEntry) => void; thumbs?: ThumbSource; target?: string; note?: ComponentChildren;
     onSort?: (sort: ListSort) => void;
-    dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void; nav?: FilesNav;
+    dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; roots?: readonly string[]; onMount?: (mount: string | undefined) => void; onMode?: (m: FilesMode) => void; nav?: FilesNav;
     onGo?: (path: string, typed?: boolean) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
@@ -468,7 +484,8 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
         onDrop: (e: DragEvent) => acts.drop(dropAt(e), e),
     } : {};
     const bar = sel.selected.size ? actsFor([...sel.selected].sort()) : {};
-    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected, extras };
+    // A folder on disk is read-only as a whole, which the menu that picks it says: its rows carry no padlock each.
+    const view = { d: dirs.get(cwd), path: cwd, readonly: !!mount, onOpen: onOpen ?? (() => undefined), onMore, menuFor, thumbs, target, onPreview, selected: sel.selected, extras };
     const seen = useRef<string | undefined>(undefined);   // state: plumbing (the target already scrolled to and focused)
     // A "go to" row is brought into view and focused once, when it is first drawn, in whichever view shows it.
     useEffect(() => {
@@ -488,7 +505,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
             </div>
             <ModeToggle mode={mode} onMode={onMode} />
         </div></PanelHead>
-        <PathBar cwd={cwd} cwdText={labelPath(dirs, cwd)} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
+        <PathBar cwd={cwd} cwdText={labelPath(dirs, cwd)} mount={mount} roots={roots} onMount={onMount} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} note={note}
             takesDrop={takesDrop} dropOn={acts?.dropOn}
             trailing={sel.selected.size ? <SelectionBar n={sel.selected.size} onClear={sel.clear} onMove={bar.move} onDelete={bar.remove} onDownload={bar.download} /> : null} />
         {acts?.notes.map((n, i) => <PanelNote key={i} {...n} />)}
@@ -497,7 +514,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
             <button class="fp-up" aria-label="Up to the parent folder" {...cursorTipOn("Up to the parent folder")} onClick={onUp}><IconJumpUp /><span>Up</span></button>
         ) : null}
         <div class="fp-body" data-mode={mode} ref={body} {...sel.bodyProps}>
-            {mode === "tree" ? <Level dirs={dirs} path="" onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} target={target} onPreview={onPreview} selected={sel.selected} extras={extras} />
+            {mode === "tree" ? <Level dirs={dirs} path="" readonly={!!mount} onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} target={target} onPreview={onPreview} selected={sel.selected} extras={extras} />
                 : mode === "list" ? <ListView {...view} onSort={onSort} /> : <GridView {...view} />}
         </div>
         {sel.menu}
@@ -528,7 +545,7 @@ function FilesBody({ onSort, dirs, mode, cwd, mount, onMode, nav, onGo, onOpen, 
  * @gallery a drop target {"mode": "list", "cwd": "agent", "manage": true, "dropOn": "agent/plots", "selected": ["agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "detail": true}}}
  * @gallery grid selection {"mode": "grid", "cwd": "agent", "selected": ["agent/plots", "agent/out.json"], "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  */
-export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn, onSort }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, roots, onMount, onMode, nav, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, thumbs, target, note, onPreview, scope, selected, acts, manage, renaming, dropOn, onSort }: {
     /** rename, move, delete and the drag of rows */
     acts?: FileActs;
     /** draw the actions with nothing behind them, with this row renamed or this folder under a drag (the gallery's) */
@@ -541,8 +558,8 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     onPreview?: (path: string, entry: FileListEntry) => void;
     /** the shown path of the row a "go to" asked for: marked, scrolled into view and focused once */
     target?: string;
-    /** a sentence under the path bar (a "go to" that found no one file to mark), drawn as text */
-    note?: string | null;
+    /** a sentence under the path bar (a "go to" that found no one file to mark, a folder on disk that went) */
+    note?: ComponentChildren;
     /** told the list view's order, on mount and on each change */
     onSort?: (sort: ListSort) => void;
     /** where the grid gets its thumbnails; absent, the grid draws icons only */
@@ -556,6 +573,9 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     cwd?: string;
     /** the mount `cwd` is in (absent: the shelf), which names the breadcrumbs' root */
     mount?: string;
+    /** the session's folders on disk, by name: with any, the root segment picks between them and the shelf */
+    roots?: readonly string[];
+    onMount?: (mount: string | undefined) => void;
     onGo?: (path: string, typed?: boolean) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
     complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
     onToggle?: (path: string, stored: string | null) => void; onMore?: (path: string) => void;
@@ -563,16 +583,15 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, n
     menuFor?: RowMenuFor;
 }) {
     const map: ReadonlyMap<string, DirState> = new Map(Object.entries(dirs).map(([k, v]) => [k, { loading: false, ...v } as DirState]));
-    return <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd} scope={scope} initial={selected} onSort={onSort}
+    return <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} roots={roots} onMount={onMount} onMode={onMode} nav={nav} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd} scope={scope} initial={selected} onSort={onSort}
         acts={acts ?? (manage ? inertActs({ renaming: renaming ?? null, dropOn: dropOn ?? null }) : undefined)}
         onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} thumbs={thumbs} target={target} note={note} onPreview={onPreview} />;
 }
 
-/** Where the view is: a mount (absent is the `/files/` shelf; `ml.sh` host roots later) and a shown path inside it. */
+/** Where the view is: a mount (absent is the `/files/` shelf, else a folder on disk by name) and a shown path inside it. */
 export interface FilesLocation { mount?: string; path: string }
 
-/** The breadcrumb root's label for a mount: the shelf is "Files", another mount is called by its name. */
-export const mountLabel = (mount?: string): string => (mount ? mount : "Files");
+export { mountLabel };
 
 /** The parent of a shown path (`""` for a top-level folder and for the root). */
 const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
@@ -597,17 +616,55 @@ async function goToNearest(go: (path: string, live: () => boolean) => Promise<st
  *  tree, the list and the grid read one `FilesTree`; a second, unseen one lists the folders a typed path completes against,
  *  so typing never expands the tree.
  *
+ *  A session with folders on disk (`ChatStore.filesRoots`) can show one of them in place of its files, by name and
+ *  read-only. A root listed again under a new token is another listing: the tree is replaced, and the folders that were
+ *  open are opened in the new one.
+ *
  * @group chat
  * @gallery none needs a ChatStore over a host that lists files; drawn as FilesPanelView */
 export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
-    const [mount] = useState<string | undefined>(undefined);   // state: ui (the mount the views are in; the shelf until another mount can be chosen)
+    const [mount, setMount] = useState<string | undefined>(undefined);   // state: ui (the folder on disk the views are in, by name; absent, the session's files)
+    const [renewal, setRenewal] = useState(0);   // state: ui (how many times the shown root was listed under a new token: each makes new trees)
     const [hist, setHist] = useState(startHistory);   // state: ui (the folders this panel has been in, for Back and Forward; per panel, not kept)
     const loc: FilesLocation = { mount, path: hist.at };
     const cwd = loc.path;
     /** Navigate to a folder: it joins the history. */
-    const setCwd = (path: string) => setHist((h) => visit(h, path));
-    const tree = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
-    const probe = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
+    const setCwd = (path: string) => { setGone(null); setHist((h) => visit(h, path)); };
+    const tree = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount, renewal]);
+    const probe = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount, renewal]);
+    const roots = store.filesRoots.value.get(sessionKey);
+    const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks; none until one is asked for)
+    const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
+    const [gone, setGone] = useState<string | null>(null);   // state: ui (the folder on disk that was shown and is listed no more, said under the path bar)
+    const restore = useRef<{ open: readonly string[] } | null>(null);   // state: plumbing (the folders to open again in the tree that replaces a renewed root's)
+    const renewals = useRef({ n: 0, at: 0 });   // state: plumbing (renewals in a row, and when the last one was)
+    const shown = useRef({ tree, mount });   // state: plumbing (what the renewal listener reads between renders)
+    shown.current = { tree, mount };
+    /** Show the session's files (undefined) or a folder on disk, at its top, with a history of its own. */
+    const chooseMount = (to: string | undefined) => {
+        restore.current = null;
+        renewals.current = { n: 0, at: 0 };
+        setMount(to); setHist(startHistory()); setGone(null); setNote(null); setTarget(undefined);
+    };
+    useLayoutEffect(() => {
+        if (mount === undefined || roots?.includes(mount)) return;
+        chooseMount(undefined);
+        setGone(mount);
+    }, [mount, roots]);
+    // Listed under a new token: nothing of the old listing stays, whatever is still on its way is dropped.
+    useLayoutEffect(() => store.onRootRenewed((key, name) => {
+        const cur = shown.current;
+        if (key !== sessionKey || name !== cur.mount) return;
+        const now = Date.now(), had = now - renewals.current.at < RENEWALS_APART_MS ? renewals.current.n : 0;
+        if (had >= RENEWALS_MAX) return;
+        renewals.current = { n: had + 1, at: now };
+        const open = new Set(restore.current?.open);
+        for (const p of cur.tree.dirs.value.keys()) if (p) open.add(p);
+        restore.current = { open: [...open].sort() };   // a folder sorts before what is in it
+        cur.tree.retire();
+        setTarget(undefined);
+        setRenewal((n) => n + 1);
+    }), [store, sessionKey]);
     const mode = filesMode.value;
     useEffect(() => {
         tree.open("");
@@ -616,14 +673,39 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     }, [tree]);
     // The list and the grid draw one open folder: make sure `cwd` is open (the tree may have closed it), or fall back to the root.
     useEffect(() => {
-        if (mode === "tree" || cwd === "") return;
+        if (mode === "tree" || cwd === "" || restore.current) return;   // a renewed root's folders are opened below
         let live = true;
-        void tree.reveal(cwd).then((r) => { if (live && !r.ok) setHist((h) => replaceAt(h, "")); });
+        void tree.reveal(cwd).then((r) => { if (live && !tree.retired && !r.ok) setHist((h) => replaceAt(h, "")); });
         return () => { live = false; };
     }, [mode, cwd, tree]);
+    // A renewed root: open again what was open and is still there, then stay where the person was, or go to the nearest
+    // folder above it that is left. A folder that is gone is not asked for, so it draws nothing.
+    useEffect(() => {
+        const want = restore.current;
+        if (!want) return;
+        const live = () => restore.current === want && !tree.retired;
+        void (async () => {
+            for (const p of want.open) {
+                await tree.reveal(p, live);
+                if (!live()) return;
+            }
+            let at = cwd;
+            while (at !== "") {
+                const r = await tree.reveal(at, live);
+                if (!live()) return;
+                if (r.ok || tree.dirs.value.has(at)) break;   // open with an error of its own: it is there
+                at = parentOf(at);
+            }
+            restore.current = null;
+            if (at !== cwd) setHist((h) => (h.at === cwd ? replaceAt(h, at) : h));
+            // An open file whose folder did not come back is listed no more.
+            const open = filePreviewOpen.peek();
+            if (open && !tree.dirs.value.has(parentOf(open.path))) noteListing(sessionKey, open.path, undefined, tree.mount);
+        })();
+    }, [tree]);
     const { acts, dialogs } = useFileActions({ store, sessionKey, tree, mount: loc.mount });
     const menuFor: RowMenuFor = (e, stored, detail, key) => {
-        const action = fileAction(e, stored, detail);
+        const action = loc.mount ? null : fileAction(e, stored, detail);   // a hiding rule names a path under /files/
         const offer = offerAt(tree.dirs.value, key, acts, loc.mount, mode === "tree");
         return action || offer.remove || offer.download ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action}
             onRename={offer.rename ? () => acts.startRename(key) : undefined} onMove={offer.move ? () => acts.move([key]) : undefined} onDelete={offer.remove ? () => acts.remove([key]) : undefined}
@@ -632,7 +714,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
     const go = async (path: string, live?: () => boolean, typed = false): Promise<string | null> => {
         const r = await tree.reveal(path, live, typed);
-        if (live && !live()) return null;   // a later "go to" is being answered: this one moves nothing
+        if (tree.retired || (live && !live())) return null;   // a later "go to" is being answered, or the root was renewed: this moves nothing
         if (!r.ok) return r.message;
         const p = r.path;
         setCwd(p);
@@ -647,6 +729,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     /** Back or Forward: move the history; in the tree also open the way to the folder and scroll it into view. */
     const step = (to: string | undefined, move: typeof goBack) => {
         if (to === undefined) return;
+        setGone(null);
         setHist(move);
         if (filesMode.value !== "tree") return;
         void tree.reveal(to).then((r) => {
@@ -654,8 +737,6 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         });
     };
     // An edits row asked for a file (file-goto.ts): one `go` to its folder, then mark the one entry that shows that name.
-    const [target, setTarget] = useState<string | undefined>(undefined);   // state: ui (the shown path a "go to" marks; none until one is asked for)
-    const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
     const hash = parseSessionKey(sessionKey)?.hash ?? sessionKey;
     useEffect(() => {
         let asked = 0;   // the newest request; an answer to an older one, or one after the panel left, is dropped
@@ -663,6 +744,7 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             const mine = ++asked, live = () => mine === asked;
             setTarget(undefined);
             setNote(null);
+            setGone(null);
             const parent = parentOf(path), name = path.slice(parent.length + (parent ? 1 : 0));
             // a folder on the way that failed to list is asked for again, so a second click is a second try
             tree.relist([...tree.dirs.value].filter(([p, d]) => d.error && (p === "" || p === parent || parent.startsWith(`${p}/`))).map(([p]) => p));
@@ -679,7 +761,9 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
             }
             else setNote(same.length ? GO_TO_SENTENCE.shared(name) : d?.error ?? GO_TO_SENTENCE.missing(name));
         };
-        const off = fileGoTo.subscribe(() => {   // runs now (a request made before this panel mounted) and on each request
+        const off = fileGoTo.subscribe((asking) => {   // runs now (a request made before this panel mounted) and on each request
+            // a "go to" is about the session's files: in a folder on disk, show those first and leave the request to them
+            if (tree.mount !== undefined) { if (asking?.hash === hash) chooseMount(undefined); return; }
             const req = takeFileGoTo(hash);
             if (req) void answer(req.path);
         });
@@ -693,25 +777,25 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         const r = await probe.reveal(parent, undefined, true);
         return r.ok ? probe.dirs.value.get(r.path)?.entries ?? null : null;
     };
-    // The file overlay opens from a file row only for the `/files/` shelf and a runtime that lists `filePreview`.
+    // The file overlay opens from a file row only for a runtime that lists `filePreview`.
     const idOf = parseSessionKey(sessionKey);
-    const previewOn = (): boolean => !loc.mount && !!idOf && store.runtime(idOf.runtime)?.capabilities.filePreview === true;
-    const onPreview = previewOn() ? (p: string, e: FileListEntry) => openFilePreview(sessionKey, p, rowLabel(e)) : undefined;
+    const previewOn = (): boolean => !!idOf && store.runtime(idOf.runtime)?.capabilities.filePreview === true;
+    const onPreview = previewOn() ? (p: string, e: FileListEntry) => openFilePreview(sessionKey, p, rowLabel(e), loc.mount) : undefined;
     // While the overlay is open, each settled listing of its folder is what it may still show: a file the listing dropped, or hides, ends its text.
     useEffect(() => tree.dirs.subscribe(() => {
         const cur = filePreviewOpen.value;
-        if (!cur || cur.key !== sessionKey) return;
+        if (!cur || cur.key !== sessionKey || cur.mount !== tree.mount) return;
         const l = tree.listingOf(cur.path);
-        if (l) noteListing(sessionKey, cur.path, l.entry);
+        if (l) noteListing(sessionKey, cur.path, l.entry, tree.mount);
     }), [tree, sessionKey]);
     // What the overlay can step to: again on each settled listing, each file it opens, and a change of view or sort.
     const [listSort, setListSort] = useState<ListSort | undefined>(undefined);   // state: ui (the list view's order, as it last reported it)
     useEffect(() => {
         const supply = () => {
             const cur = filePreviewOpen.value;
-            if (!cur || cur.key !== sessionKey || !previewOn()) return;
+            if (!cur || cur.key !== sessionKey || cur.mount !== tree.mount || !previewOn()) return;
             const steps = tree.stepsFor(cur.path, { cwd: mode === "tree" ? undefined : cwd, sort: mode === "list" ? listSort : undefined });
-            if (steps !== undefined) previewSteps.value = { key: sessionKey, items: steps?.items ?? [], more: steps?.more };
+            if (steps !== undefined) previewSteps.value = { key: sessionKey, ...(tree.mount ? { mount: tree.mount } : {}), items: steps?.items ?? [], more: steps?.more };
         };
         const offs = [tree.dirs.subscribe(supply), filePreviewOpen.subscribe(supply)];
         return () => offs.forEach((off) => off());
@@ -724,9 +808,9 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
         setHist((h) => replaceAt(h, tree.dirs.value.has(p) ? p : parentOf(p)));
     };
     return <>
-        <FilesPanelView scope={sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={(p, typed) => go(p, undefined, typed)} complete={complete} onPathEnd={() => probe.clear()}
+        <FilesPanelView scope={loc.mount ? `${sessionKey}\u0000${loc.mount}\u0000${renewal}` : sessionKey} dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} roots={roots} onMount={chooseMount} onMode={setFilesMode} nav={nav} cwd={cwd} onGo={(p, typed) => go(p, undefined, typed)} complete={complete} onPathEnd={() => probe.clear()}
             onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
-            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={note} onPreview={onPreview} acts={acts} onSort={setListSort} />
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} thumbs={tree.thumbs} target={target} note={gone !== null ? <><Name text={gone} /> is not available now</> : note} onPreview={onPreview} acts={acts} onSort={setListSort} />
         <FileShowConfirm />
         {dialogs}
     </>;

@@ -91,7 +91,7 @@ import { pageRebuild } from "./agent/run-assembly";
 import { runControlPayloadError } from "./sw/run-payload-check";
 import { asIsTokens, forBackendFromPage, forPage, forTurn, scanTurn, withAsIs } from "./sw/sw-scrub";   // error text bound for a page, without the config's secrets; a page's model request, without a registered secret
 import { TurnUnreadable } from "./secret-registry";
-import { secretRegistryOp } from "./sw/sw-secret-registry";
+import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
@@ -1021,7 +1021,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // judged by the sender the browser reports; every answer is names and a count, never a value.
     if (message.type === "SECRET_REGISTRY") {
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
-        secretRegistryOp((message.payload || {}) as { op?: unknown; name?: unknown; value?: unknown }).then(sendResponse, (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        const payload = (message.payload || {}) as { op?: unknown; name?: unknown; value?: unknown };
+        secretRegistryOp(payload).then(sendResponse, () => sendResponse({ error: registryFailure(payload.op) }));
         return true;
     }
     // The person's background-task list (CHAT_PAGE.md, "Background tasks"): every task this worker holds, and the person's

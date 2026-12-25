@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { createRequire } from "node:module";
@@ -1067,7 +1068,7 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         assert.ok(view?.textContent.includes("MODEL_TEXT"), "the raw view shows it");
         marked(view, "the raw view");
         assert.equal(view.previousElementSibling?.textContent, SENT, "the line stands directly above the raw view, visible without a hover");
-        assert.equal(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
+        sameNode(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
         assert.ok(holders().every((e) => preview.contains(e) || view.contains(e)));
         [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "rendered").click();
         await w.tick();
@@ -1377,6 +1378,15 @@ test("a rule added between the card and the answer: the count on the card is sta
     assert.deepEqual(P.runPolicies(run).map((p) => p.label), ["Mine", "No tool0"]);
     const tool = proposePolicyTool((d) => d, { check: () => ({ proposals: rules }), added: (q) => P.runPolicies(run).find((r) => r.source === q.source && r.effect === q.effect)?.label }, { shell: true });
     assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(the run already held the rule "Mine", so "No tool1" was not kept\)/);
+});
+
+test("one source proposed with two effects is two rules, and holding one says nothing of the other", async () => {
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const run = newRun(), of = (effect) => ({ consumer: "sh", effect, source: '(c) => c.argv[0] === "tool"', label: effect }), rules = [of("deny"), of("ask")];
+    assert.deepEqual(P.newToRun(run, rules).map((d) => d.held), [false, false]);
+    P.addRunPolicy(run, { ...of("deny"), origin: "proposed" });
+    assert.deepEqual(P.newToRun(run, rules).map((d) => [d.rule.effect, d.held]), [["deny", true], ["ask", false]]);
 });
 
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {
