@@ -151,7 +151,7 @@ export interface MlTasks {
     /** Wait for a task to end, and get its result: `text`, and `value`, a `@tool:` pointer to the whole when it was stored.
      *  Any end is an answer (`status` `done`, `failed`, `cancelled` or `orphaned`), not a throw. Past `timeoutMs` it throws
      *  `StillRunning` with `e.task`; the task runs on. A result your code waited for is not delivered again as a
-     *  `[task <id> …]` message, unless the cell ends in an error.
+     *  `[task <id> …]` message, unless the cell fails, is stopped or is lost.
      * @param id the task
      * @param opts `timeoutMs`: the longest wait (default: until the task ends) */
     wait(id: string, opts?: { timeoutMs?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string; value?: string }>;
