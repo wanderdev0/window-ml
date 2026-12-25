@@ -39,13 +39,13 @@ function change(win, el, by, apply) {
 // --- the proposal cards, answered on the card itself ---
 
 const PROPOSALS = {
-    "a policy proposal": { tool: "propose_policy", arguments: { x: 1 }, renderIn: { type: "code", text: "return true; // POLICY-DRAFT", lang: "javascript", note: "n", rules: [{ effect: "allow", source: "return true;", note: "a" }] } },
+    "a policy proposal": { yes: "Accept", tool: "propose_policy", arguments: { x: 1 }, renderIn: { type: "code", text: "return true; // POLICY-DRAFT", lang: "javascript", note: "n", rules: [{ effect: "allow", source: "return true;", note: "a" }] } },
     "a setting proposal": { tool: "change_setting", arguments: { key: "autoTitles" }, renderIn: { type: "setting", key: "autoTitles", name: "SETTING-DRAFT", class: "ordinary", from: true, to: false, synced: true } },
     "a manifest proposal": { tool: "propose_manifest", arguments: { x: 1 }, renderIn: { type: "code", text: "{ \"program\": \"MANIFEST-DRAFT\" }", lang: "json" } },
 };
-for (const [name, step] of Object.entries(PROPOSALS)) {
+for (const [name, { yes = "Approve", ...step }] of Object.entries(PROPOSALS)) {
     const mark = /[A-Z]+-DRAFT/.exec(JSON.stringify(step))[0];
-    for (const [label, decision] of [["Approve", true], ["Deny", false]]) {
+    for (const [label, decision] of [[yes, true], ["Deny", false]]) {
         pressRows([{
             name: `${name} on the card, ${label}`,
             world: async () => {
