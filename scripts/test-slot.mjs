@@ -225,10 +225,10 @@ const FOOTPRINTS_USED = 40;
 const MEASURE_MIN_MS = 10_000;
 /** Stop V8 compiling in the background, for a command-line script that ends with `process.exit`. Node before 26.15.1 can
  *  hang there for good: it waits for a V8 worker thread, and a worker short of heap waits for the main thread to collect
- *  garbage (nodejs/node issue 64274). `NODE_OPTIONS` refuses these flags, so the script sets them itself, first thing. */
+ *  garbage (nodejs/node issue 64274). `NODE_OPTIONS` refuses these flags, so the script sets them itself, first thing.
+ *  Maglev and TurboFan go off altogether: `--no-concurrent-recompilation` has no effect once Node is running. */
 export function stopBackgroundCompile() {
-    v8.setFlagsFromString("--no-concurrent-sparkplug");
-    v8.setFlagsFromString("--no-concurrent-recompilation");
+    for (const flag of ["--no-concurrent-sparkplug", "--no-maglev", "--no-turbofan"]) v8.setFlagsFromString(flag);
 }
 /** The environment a detached job is given: these names, and those matching `ENV_PREFIXES`, never a secret's. */
 const ENV_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR", "FORCE_COLOR", "NO_COLOR", "NODE_OPTIONS", "DISPLAY"];

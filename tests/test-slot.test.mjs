@@ -1343,16 +1343,37 @@ test("short: an attached run past its cap says so on stderr, not the longer-time
 
 // --- exit: no background compile that process.exit could wait on for good ---
 
-test("the queue script and the test runner stop V8's background compiles when run, and an import of the queue script does not", () => {
+test("stopBackgroundCompile: hot functions made after it are never compiled on a V8 worker, and without it they are", () => {
+    const hot = (stop) => {
+        const src = `import { stopBackgroundCompile } from ${JSON.stringify(pathToFileURL(SLOT).href)}; ${stop ? "stopBackgroundCompile();" : ""} console.log("== hot");
+            let s = 0;
+            for (let k = 0; k < 20; k++) {
+                const f = new Function("a", "let t = " + k + "; for (let i = 0; i < 20000; i++) t = (t * 31 + a + i) | 0; return t;");
+                for (let j = 0; j < 60; j++) s ^= f(j);
+                await new Promise((r) => setImmediate(r));
+            }
+            console.log("== end", s);`;
+        const r = spawnSync(process.execPath, ["--trace-opt", "--trace-osr", "--input-type=module", "-e", src], { cwd: ROOT, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        const ran = r.stdout.split("== hot\n")[1];
+        assert.match(ran, /== end/);
+        return ran.split("\n").filter((l) => l.includes("kConcurrent")).length;
+    };
+    assert.ok(hot(false) > 0, "control: V8 compiles hot functions in the background, and the trace says so");
+    assert.equal(hot(true), 0);
+});
+
+test("the queue script and the test runner stop background compiles when run, and an import of the queue script does not", () => {
+    // Which flags each entry point sets; what they do is the row above. Sparkplug's background compiles have no trace line.
     const log = `data:text/javascript,import v8 from "node:v8"; const set = v8.setFlagsFromString; v8.setFlagsFromString = (f) => { console.error("v8 flag " + f); set(f); };`;
     const flags = (...a) => {
         const r = spawnSync(process.execPath, ["--import", log, ...a], { cwd: ROOT, env: { ...process.env, TEST_SLOT_DIR: tmpDir() }, encoding: "utf8" });
         assert.equal(r.status, 0, r.stderr);
         return r.stderr.split("\n").filter((l) => l.startsWith("v8 flag ")).map((l) => l.slice("v8 flag ".length));
     };
-    const both = ["--no-concurrent-sparkplug", "--no-concurrent-recompilation"];
-    assert.deepEqual(flags(SLOT, "status"), both);
-    assert.deepEqual(flags(path.join(ROOT, "scripts", "test.mjs"), "--list"), both);
+    const all = ["--no-concurrent-sparkplug", "--no-maglev", "--no-turbofan"];
+    assert.deepEqual(flags(SLOT, "status"), all);
+    assert.deepEqual(flags(path.join(ROOT, "scripts", "test.mjs"), "--list"), all);
     assert.deepEqual(flags("--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(SLOT).href)})`), []);
 });
 
