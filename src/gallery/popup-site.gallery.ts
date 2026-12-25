@@ -780,9 +780,9 @@ export const gallery: GalleryEntry[] = [{
         "settings, fetch sites, long names": hostsOpen({ hosts: ["a-very-long-subdomain-name.quarterly-planning.research-tools.example.com", "example.net", "localhost"] }),
         "settings, fetch sites, invalid entry": hostsOpen({ hostInput: "exa mple.com", status: { at: "host", kind: "err", text: "Enter a valid hostname, e.g. raw.githubusercontent.com" } }),
         "settings, fetch sites, localhost added": hostsOpen({ hosts: ["example.net", "localhost"], status: { at: "perms", kind: "warn", title: LOCAL_TITLE, text: localNotice("localhost")! } }),
-        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", title: "Problem: Google Sheets access was not granted", text: "Access was not granted. You can also allow it in the browser's Extensions manager (Site access → On all sites)." } }),
+        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", title: "Problem: Google Sheets access was not granted", text: "You can allow it in the browser's Extensions manager (Site access → On all sites)." } }),
         "settings, permissions, extensions page did not open": settings("permissions", { status: { at: "incognito", kind: "err", title: "Problem: the extensions page did not open",
-            text: "Open this address yourself and turn on “Allow in Incognito”.", address: "chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop", note: "The extensions page did not open (No current window)." } }),
+            text: "Open this address yourself and turn on “Allow in Incognito”.", address: "chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop", note: "No current window" } }),
     },
     notes: [
         "A mockup: HTML in the popup's tokens and icons, nothing wired. CLICK it: every choice, the bring row, the gear, Back and the settings rows work, so the motion can be judged.",
