@@ -1,11 +1,13 @@
 // task-list.gallery.tsx — the background-task page (`#/tasks`) in the component gallery, over the typed fixture feed:
 // empty, one session, a cell queued behind a running one, every status and stop cost, a gone session with a task that survives it, and a long list.
-// Stop and Stop all are the fixture's stubs, and each call is written to the entry's log.
+// Stop and Stop all are the fixture's stubs, and each call is written to the entry's log. The selected variants are
+// made the way a person makes them: a Ctrl or Cmd click on the drawn rows.
 
 import { h, render } from "preact";
 import { signal } from "@preact/signals";
 import type { GalleryEntry, MountedEntry } from "../gallery/gallery-entry";
 import { installServices, services } from "../sidebar/services";
+import { isMacPlatform } from "../sidebar/transcript/file-goto";
 import type { SessionKey, SessionSummary } from "../session/session-host";
 import { TasksPage } from "./task-list";
 import { demoTaskRows, fixtureTaskService, manyTaskRows } from "./task-fixture";
@@ -17,6 +19,26 @@ const TITLES: Record<string, string> = { [KEYS.waiting]: "Cheapest AMS → LIS f
 
 /** Which rows a variant draws. */
 type Variant = "empty" | "one session" | "queued cell" | "every status" | "gone session" | "long list";
+
+/** A variant that draws "every status" and then acts on it: a filter chip pressed, rows selected, Stop all pressed. */
+const ACTS: Record<string, { chip?: string; select: string[]; ask?: boolean }> = {
+    "two selected": { select: ["t1", "t2"] },
+    "one selected, filtered": { chip: "Running", select: ["t5"] },
+    "two selected, confirm": { select: ["t1", "t2"], ask: true },
+};
+
+/** Do a variant's {@link ACTS} once its rows are drawn; `live` says whether that drawing is still the one shown. */
+async function act(el: Element, a: (typeof ACTS)[string], live: () => boolean): Promise<void> {
+    const frame = () => new Promise((r) => setTimeout(r, 30));
+    for (let i = 0; i < 100 && live() && !el.querySelector(".task-row[data-sel]"); i++) await frame();
+    if (!live()) return;
+    if (a.chip) [...el.querySelectorAll<HTMLElement>(".task-filter")].find((b) => b.textContent?.startsWith(a.chip!))?.click();
+    await frame();
+    for (const id of a.select) el.querySelector(`.task-row[data-task="${id}"] .task-sum`)?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, ...(isMacPlatform() ? { metaKey: true } : { ctrlKey: true }) }));
+    await frame();
+    if (a.ask) el.querySelector<HTMLElement>(".task-stop-all")?.click();
+}
 
 function rowsFor(v: Variant): TaskRow[] {
     const all = demoTaskRows(NOW, KEYS);
@@ -45,27 +67,31 @@ function indexFor(rows: TaskRow[]): ReadonlyMap<SessionKey, SessionSummary> {
     return m;
 }
 
-/** The tasks page in the component gallery: one entry, a variant per fixture (empty, one session, a queued cell, every status, a gone session, a long list). */
+/** The tasks page in the component gallery: one entry, a variant per fixture (empty, one session, a queued cell, every status, a gone session, a long list, rows selected). */
 export const gallery: GalleryEntry[] = [{
     id: "tasks-page",
     title: "Background tasks page",
     summary: "The #/tasks page over a fixture feed: a header per session, status and text filters, Stop and Stop all.",
     groups: ["chat"],
     props: { variant: "every status" },
-    variants: Object.fromEntries((["empty", "one session", "queued cell", "every status", "gone session", "long list"] as Variant[]).map((v) => [v, { variant: v }])),
+    variants: Object.fromEntries([...["empty", "one session", "queued cell", "every status", "gone session", "long list"], ...Object.keys(ACTS)].map((v) => [v, { variant: v }])),
     notes: "The rows are `task-fixture.ts`. Stop and Stop all call the fixture's stub, which marks the row cancelled; each call is logged. A Stop on a Python task asks first.",
     mount(el, props, api): MountedEntry {
         const before = services();
+        let drawing = 0;
         const draw = (p: unknown) => {
-            const rows = rowsFor(((p as { variant?: Variant })?.variant) ?? "every status");
+            const variant = (p as { variant?: string })?.variant ?? "every status";
+            const acts = ACTS[variant], mine = ++drawing;
+            const rows = rowsFor(acts ? "every status" : variant as Variant);
             const feed = fixtureTaskService("laptop", rows, () => NOW);
             const cancel = feed.cancel;
             installServices({ ...before, tasks: feed.list, tasksRuntime: "laptop",
                 cancelTask: async (s, run, id, o) => { api.log(`cancelTask ${s} ${run} ${id}`); return cancel(s, run, id, o); } });
             render(null, el);
             render(h(TasksPage, { store: { index: signal(indexFor(rows)) } }), el);
+            if (acts) void act(el, acts, () => mine === drawing);
         };
         draw(props);
-        return { update: draw, destroy: () => { render(null, el); installServices(before); } };
+        return { update: draw, destroy: () => { drawing++; render(null, el); installServices(before); } };
     },
 }];
