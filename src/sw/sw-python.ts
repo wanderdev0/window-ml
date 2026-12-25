@@ -11,7 +11,9 @@ import { cutSnapshot, secretFormsNow } from "./sw-scrub";
 import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
-import { activeRuns, attachedFilesOf, execReads, isWorkerRun, onSessionRelease, pageValueSession, runControllers, type ReleaseReason } from "./sw-runs";
+import { activeRuns, attachedFilesOf, execReads, hydrationDone, isWorkerRun, onSessionRelease, pageValueSession, payloadFiles, runControllers, type ReleaseReason } from "./sw-runs";
+import type { StartRunPayload } from "../contract/contract-messages";
+import type { FilePointer } from "../pointers/file-pointer";
 import { TABLE_NOT_HELD } from "../pointers/value-store";
 import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
@@ -513,18 +515,40 @@ export function pythonReaped(message: any, sender: chrome.runtime.MessageSender,
     if (dropped && typeof dropped.count === "number" && dropped.count > 0) recordRunLog(run, { subsystem: "python", kind: "dropped", reason: "at-reap", detail: { count: dropped.count, afterCell: Number(dropped.afterCell) || 0 } });
 }
 
+/** Where a saved session's payload is read; sw-sessions.ts binds it. Unbound, a run this worker does not hold has no files. */
+let savedPayload: ((runId: string) => Promise<StartRunPayload | undefined>) | null = null;   // state: plumbing — bound once at worker start
+
 /**
- * FILES_ATTACHED: the offscreen document asks which files a session holds, for Python's `/files` mount. Answered from the
- * run's shelf, never from a pointer store made for the asking. Only the offscreen document is answered: anyone else, a
- * missing session or one this worker does not know gets none.
+ * Bind where the payload of a saved session is read, for the attached files of a run this worker no longer holds.
+ * @param src the reader
+ */
+export function setSavedPayloadSource(src: typeof savedPayload): void { savedPayload = src; }
+
+/** FILES_ATTACHED's answer: a session's files in the shape the reader lists them. */
+type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string }[] };
+
+/**
+ * FILES_ATTACHED: the offscreen document asks which files a session holds, for Python's `/files` mount and the files
+ * panel. Answered from the run's shelf, never from a pointer store made for the asking; for a run this worker does not
+ * hold (settled before the worker last started), from the saved session. Only the offscreen document is answered: anyone
+ * else, a missing session or one nobody knows gets none.
  * @param message `{ session }`, the run's id
  * @param sender who sent it
- * @returns the files, in the shape the reader lists them (`handle`, `name`, `key`, `bytes`, `sha256`)
+ * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`); a promise only when the saved session is read
  */
-export function filesAttached(message: any, sender: chrome.runtime.MessageSender): { files: { handle: string; name: string; key: string; bytes: number; sha256: string }[] } {
+export function filesAttached(message: any, sender: chrome.runtime.MessageSender): AttachedAnswer | Promise<AttachedAnswer> {
     const session = message?.session;
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { files: [] };
-    return { files: attachedFilesOf(session).map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })) };
+    const listed = (files: FilePointer[]): AttachedAnswer => ({ files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })) });
+    const held = attachedFilesOf(session);
+    if (held) return listed(held);
+    return (async () => {
+        await hydrationDone.catch(() => {});   // a run being restored is the newer copy
+        const restored = attachedFilesOf(session);
+        if (restored) return listed(restored);
+        const saved = payloadFiles(await savedPayload?.(session).catch(() => undefined));
+        return listed(attachedFilesOf(session) ?? saved);   // a resume while the store was read holds it now
+    })();
 }
 
 /**

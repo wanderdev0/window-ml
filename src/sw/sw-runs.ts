@@ -800,11 +800,12 @@ defineState({
     },
 });
 
-/** The files a run the worker built holds, from its payload (a page's payload never carries them, `pageStartPayload`). */
-function workerFiles(runId: string): FilePointer[] {
-    const p = bgRuns.get(runId)?.p;
-    return p?.builtBy === "worker" && Array.isArray(p.files) ? p.files : [];
-}
+/** The attached files a payload names, when the worker built its run (a page's payload never carries them, `pageStartPayload`). */
+export const payloadFiles = (p: StartRunPayload | undefined): FilePointer[] =>
+    (p?.builtBy === "worker" && Array.isArray(p.files) ? p.files : []);
+
+/** The files a run the worker built holds, from its payload. */
+const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(runId)?.p);
 
 /** The records of the attached files the person deleted from a run the worker built, from its payload. */
 function workerDeletedFiles(runId: string): DeletedFile[] {
@@ -823,13 +824,13 @@ export function dropFileFromMemory(runId: string, record: DeletedFile): void {
 
 /**
  * The files attached to a session, read without making a pointer store for it: its live store's shelf, else the run's
- * payload (a worker evicted since). Empty for a session this worker does not know.
+ * payload (a worker evicted since).
  * @param runId the session's run id
- * @returns its attached files
+ * @returns its attached files, or undefined for a run this worker does not hold: only its saved session names them then
  */
-export function attachedFilesOf(runId: string): FilePointer[] {
+export function attachedFilesOf(runId: string): FilePointer[] | undefined {
     const live = tokensByRun.get(runId);
-    return live ? live.files.all() : workerFiles(runId);
+    return live ? live.files.all() : bgRuns.has(runId) ? workerFiles(runId) : undefined;
 }
 
 /** This run's pointer store, created on the first turn and REUSED by every later turn of the same session. A store

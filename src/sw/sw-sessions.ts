@@ -55,7 +55,7 @@ import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscr
 import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
-import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
+import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
@@ -496,7 +496,7 @@ export function configureSessionCommands(run: RunDeps): void {
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
-        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
+        previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
         deleteFile: (hash, path) => deleteSessionFile(hash, path),
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
         readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
@@ -820,6 +820,9 @@ defineState({
 });
 
 setFileDeleteStore(sessionStore);   // a deleted attached file leaves the saved payload too (sw-files-manage.ts)
+// The attached files of a chat that settled before this worker started are named by its saved session alone.
+setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
+
 // A run's Python loss the session's record holds and the model was not told (TABLESS_RUN.md, "As built, part 6"): read
 // at each of its cells, so a release whose offscreen document then closed is still told, once (`nsToldAt`).
 setPythonLossSource({
