@@ -78,8 +78,9 @@ export interface TaskExecutor {
      * cancels it at the turn's end. Absent reads as false: the task runs on after the answer (rule 4b).
      */
     turnBound?: boolean;
-    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise). */
-    cancel(): Promise<{ confirmed: boolean; text: string }>;
+    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise), and, when an
+     *  interrupt ended a cell, the sentence on what it left of the run's names: a stop with words of its own ends with it. */
+    cancel(): Promise<{ confirmed: boolean; text: string; names?: string }>;
     /**
      * The output so far, or null when the executor cannot read it while the call runs (said so, never a fake ""). `asked`
      * is true for `task tail`, where the model chose the length; false for the tail nobody asked for (`ml.current.tasks`),
@@ -1385,11 +1386,11 @@ function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promis
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
     persist(runId);
     t.stopping = (async () => {
-        const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
+        const c: Awaited<ReturnType<TaskExecutor["cancel"]>> = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
         t.status = c.confirmed ? "cancelled" : "orphaned";
         t.endedMs = Date.now();
-        t.text = c.confirmed ? why.text : why.unconfirmed;
+        t.text = !c.confirmed ? why.unconfirmed : c.names ? `${why.text.replace(/\.$/, "")}; ${c.names}` : why.text;
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: why.reason, ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
         if (tasks.get(runId)?.get(t.id) !== t) return { confirmed: c.confirmed };
         if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text: t.text, result: null }); return { confirmed: c.confirmed }; }

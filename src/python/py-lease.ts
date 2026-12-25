@@ -90,7 +90,27 @@ export type CellCancelWhy = "unread" | "kept-running" | "no-channel";
 
 /** The sandbox's whole answer to a cancel: how it ended, and, for a kill, why. `why` is absent only when the
  *  sandbox did not say (an older answer, a test stand-in, or a cancel that was not a kill). */
-export type CellCancelAnswer = { how: CellCancel; why?: CellCancelWhy };
+export type CellCancelAnswer = { how: CellCancel; why?: CellCancelWhy; kept?: KeptNames };
+
+/** Which of the run's names an interrupted cell left: `all`, its own included (an approved cell writes the run's names as
+ *  it goes, and a cell that still finished handed its own over), or `earlier` (a cell run unasked works on a copy, handed
+ *  over only when it finishes). Absent when the sandbox did not say. */
+export type KeptNames = "all" | "earlier";
+
+/** What an interrupted cell left of the run's names, as the model reads it wherever a stop is reported. */
+const KEPT_NAMES: Record<KeptNames | "unknown", string> = {
+    all: "this run's names are kept, including those this cell had set.",
+    earlier: "this run's earlier names are kept, not those this cell set.",
+    unknown: "this run's earlier names are kept; those this cell set may not be.",
+};
+
+/**
+ * The sentence on names for a cancel whose interrupt landed, or null for any other end (each has its own words).
+ * @param a the sandbox's answer
+ */
+export function keptNamesText(a: CellCancelAnswer): string | null {
+    return a.how === "interrupted" ? KEPT_NAMES[a.kept ?? "unknown"] : null;
+}
 
 /**
  * The knob's value as minutes: a finite number from 1 to 60, rounded down, else the ceiling.

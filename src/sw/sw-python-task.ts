@@ -18,7 +18,7 @@ import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
-import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
+import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, keptNamesText, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { tailLines } from "../agent/output-clip";
 import type { RawCut } from "../dom/dom";
@@ -71,13 +71,32 @@ const capText = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} min
  * @param a the sandbox's answer
  */
 export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
-    const how = typeof a === "string" ? a : a.how, why = typeof a === "string" ? undefined : a.why;
-    if (how === "interrupted") return "interrupted (KeyboardInterrupt); its names are kept.";
+    const answer = typeof a === "string" ? { how: a } : a, { how, why } = answer;
+    const kept = keptNamesText(answer);
+    if (kept) return `interrupted (KeyboardInterrupt); ${kept}`;
     if (how !== "killed") return "it had already ended.";
     if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; this run's names are lost.`;
     if (why === "kept-running") return "it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; this run's names are lost.";
     if (why === "no-channel") return "the sandbox has no way to interrupt a cell, so it was terminated; this run's names are lost.";
     return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; this run's names are lost.`;
+}
+
+/** A cell's cancel as its task's executor answers it: what it did, and what it left of the run's names when the interrupt landed. */
+function cancelDone(answer: CellCancelAnswer): { confirmed: true; text: string; names?: string } {
+    const names = keptNamesText(answer);
+    return { confirmed: true, text: pyCancelText(answer), ...(names ? { names } : {}) };
+}
+
+/**
+ * An attached cell's result after a Stop interrupted it: its `KeyboardInterrupt` line says which names are left. Any
+ * other result (the cell caught it and ended its own way, the sandbox was killed) is unchanged.
+ * @param r the cell's result
+ * @param answer what the cancel did
+ */
+export function withKeptNames<R>(r: R, answer: CellCancelAnswer): R {
+    const names = keptNamesText(answer), error = (r as { error?: unknown } | null | undefined)?.error;
+    if (!names || typeof error !== "string" || !/(^|\n)KeyboardInterrupt\s*$/.test(error)) return r;
+    return { ...r, error: `${error.trimEnd()}; ${names}` };
 }
 
 /**
@@ -182,7 +201,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
     return { settle, exec: {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
-        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return { confirmed: true, text: pyCancelText(answer) }; },
+        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return cancelDone(answer); },
         tail: pyTail(cell), tailAbsent: "", settled,
     } };
 };
@@ -240,7 +259,8 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
         const signal = turnSignal(o.runId, o.seq);
         // A Stop while the cell is attached: its interrupt (the tool call then answers with the KeyboardInterrupt). The
         // listener is removed when it detaches: a detached cell is the turn end's to cancel.
-        const onAbort = () => { void cancelPyCell(o.cell); };
+        let stopped: Promise<CellCancelAnswer> | undefined;
+        const onAbort = () => { stopped = cancelPyCell(o.cell); };
         // Its turn is already stopped: the send refuses the cell (`PythonCaller.stopped`).
         if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
         const forget = onPyCellStarted(o.cell, () => {
@@ -259,7 +279,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             });
             const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
-                cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return { confirmed: true, text: pyCancelText(answer) }; },
+                cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return cancelDone(answer); },
                 tail: pyTail(o.cell),
                 tailAbsent: "", settled,
             } });
@@ -281,7 +301,9 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             forget();
             signal?.removeEventListener("abort", onAbort);
             if (settleTask) { settleTask(x as { ok: R } | { err: unknown }); return; }
-            if ("ok" in x) resolve(x.ok as R); else reject(x.err);
+            if (!("ok" in x)) reject(x.err);
+            else if (stopped) void stopped.then((answer) => resolve(withKeptNames(x.ok as R, answer)));
+            else resolve(x.ok as R);
         });
     });
 }
@@ -381,7 +403,7 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
                 // The offscreen document does not have it yet: it is stopped as it starts.
                 if (answer.how === "ended" && !started) { await begun; if (started) answer = await cancelPyCell(o.cell); else if (dropped) return { confirmed: true, text: TASK_NOT_STARTED }; }
                 if (answer.how !== "ended") cancelled = answer;
-                return { confirmed: true, text: pyCancelText(answer) };
+                return cancelDone(answer);
             },
             tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
             tailAbsent: "", settled,
