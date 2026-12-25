@@ -5015,7 +5015,7 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
     background: transparent; color: var(--fg); border: 1px solid var(--border);
 }
 .chat-dialog .btn:hover { background: var(--panel-2); }
-.chat-dialog .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chat-dialog .btn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 /* The confirming button is the filled one, not a red one: the dialog is the warning, and a red button in a calm
    page shouts a second time about something the sentence above it has already said. The task list's Stop is the exception (`destructive`, chat.css):
    it ends work that cannot be brought back. */

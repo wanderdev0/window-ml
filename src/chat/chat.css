@@ -1784,8 +1784,10 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A button that reads as a link inside a sentence (opening Settings from a note). */
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
+/* The tasks page's one corner radius: its search, its buttons and a selected block. */
+.chat-tasks { --task-radius: 10px; }
 /* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
-.task-tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
+.task-tools { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
 /* The tasks page's filter chips: one line, scrolled sideways where it does not fit. The padding keeps a focus ring inside the scroller. */
 .task-filters { flex: 0 0 100%; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
 .task-filters::-webkit-scrollbar { display: none; }
@@ -1796,16 +1798,22 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A chip's dot: its rows' colour, held still. An empty inline block sits on the baseline, which centres it on the capitals. */
 .task-filter .dot { display: inline-block; margin-right: 6px; animation: none; }
 /* The tasks page's text search. */
-.task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; }
+.task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; }
 /* Its keyboard focus: the accent ring this page's other controls take, since the box has no border to tint. */
 .task-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A narrow phone with rows selected: Stop and Clear leave the search little, so its padding gives way to its words. */
+@container (max-width: 300px) { .task-tools:has(.task-clear) .task-find { padding-left: 8px; padding-right: 6px; } }
 /* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
-   "Stop 99 shown", so the search beside it keeps its width while the count changes. */
-.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 11em; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
+   "Stop 99 selected", so the search beside it keeps its width while the count changes. */
+.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 12em; white-space: nowrap; padding: 0 14px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
 .task-stop-all:focus-visible:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); }
 @media (hover: hover) { .task-stop-all:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); } }
 .task-stop-all:disabled { opacity: .5; cursor: default; }
-@media (pointer: coarse) { .task-filter, .task-find, .task-stop-all { min-height: 40px; } }
+/* Clear, beside Stop while rows are selected: it gives the selection up and stops nothing, so it is never red. */
+.task-clear { flex: 0 0 auto; padding: 0 10px; border: none; border-radius: var(--task-radius); background: none; color: var(--fg-dim); font: inherit; font-size: .92em; cursor: pointer; }
+.task-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .task-clear:hover { background: var(--panel); color: var(--fg); } }
+@media (pointer: coarse) { .task-filter, .task-find, .task-stop-all, .task-clear { min-height: 40px; } }
 /* How many stops Stop all could not confirm. */
 .task-report { color: var(--warn); margin: 0 0 10px; padding: 0 12px; }
 /* One session's background tasks on the tasks page, under its header. */
@@ -1817,6 +1825,21 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 @media (pointer: coarse) { .chat-link.task-head-go::after { content: ""; position: absolute; inset: -11px -6px; } }
 /* A gone session's header on the tasks page: its last known title, as text. */
 .task-gone { color: var(--fg-dim); }
+/* A SELECTED task row, in the files panel's selected tint, 8px past each side without moving anything. Adjacent ones are
+   one block, rounded at its two ends. */
+.task-row.task-selected { position: relative; isolation: isolate; }
+.task-row.task-selected::before { content: ""; position: absolute; inset: 0 -8px; z-index: -1; pointer-events: none; border-radius: var(--task-radius); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.task-row.task-selected:has(+ .task-selected)::before { bottom: -1px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.task-row.task-selected + .task-selected::before { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* No rule line against a block's rounded ends. */
+.task-row.task-selected:not(:has(+ .task-selected)), .task-row:not(.task-selected):has(+ .task-selected) { border-bottom-color: transparent; }
+/* "Selected", for assistive technology only. */
+.task-sel-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A long press selects a row, so it must not also start the browser's text selection. The open detail keeps it. */
+@media (pointer: coarse) {
+    .task-row[data-sel] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    .task-row[data-sel] .task-detail { -webkit-user-select: text; user-select: text; }
+}
 /* The nav's way to the tasks page, with the running count beside the glyph. */
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
@@ -2754,9 +2777,10 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
 .fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.fp-body li[aria-selected="true"] > [data-sel]:hover, .fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
+.fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
 .fp-body .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
-.fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* A row with no `⋮` has no wrap to carry the tint: it carries its own. */
+.fp-body li[aria-selected="true"] > .fp-row:hover, .fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap { border-radius: 6px; }
 .fp-tilewrap { border-radius: 8px; }
 .fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }
@@ -2767,6 +2791,13 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-crumb { background: none; border: none; border-radius: 4px; padding: 2px 4px; font: inherit; font-size: .92em; color: var(--fg-dim); cursor: pointer; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 .fp-crumb:hover, .fp-crumb[aria-current="location"] { color: var(--fg); }
 .fp-crumb:hover { background: var(--panel-2); }
+/* The root segment as a menu: the name, cut short when it must be, and a caret that stays. */
+.fp-root { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.fp-root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-root-caret { display: inline-flex; flex: 0 0 auto; transform: rotate(90deg); color: var(--fg-faint); }
+.fp-root-caret svg { width: 11px; height: 11px; }
+.fp-root-menu { max-width: min(280px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto; cursor: default; }
+.fp-root-menu .chat-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-path-edit { flex: 0 0 auto; min-width: 24px; min-height: 24px; }
 .fp-path-input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: none; color: var(--fg); font: inherit; font-size: .92em; padding: 6px 8px; }
 .fp-target, .fp-lrow.fp-target > td { background: var(--panel-2); }
@@ -2821,6 +2852,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
+/* A row is as tall to the finger whether or not it has a `⋮`: a folder on disk is read-only and its rows have none. 46px in the list is that
+   40px button and the cell's own padding. */
+@media (pointer: coarse) { .fp-row { min-height: 40px; } .fp-lrow > td { height: 46px; box-sizing: border-box; } }
 /* The list: one folder as a table, the header sorting by its column. */
 .fp-list-wrap, .fp-grid-wrap { min-width: 0; }
 .fp-list { width: 100%; border-collapse: collapse; font-size: .92em; }

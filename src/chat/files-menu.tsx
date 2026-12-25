@@ -10,11 +10,13 @@ import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
-import { IconEye, IconEyeOff, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
+import { IconChevron, IconEye, IconEyeOff, IconFile, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
-import { MenuItem } from "./menu";
-import { IconFolderMove } from "./files-rows";
+import { MenuItem, MenuSection } from "./menu";
+import { IconFolder, IconFolderMove, mountLabel } from "./files-rows";
+import { visibleControlsLine } from "../agent/security";
+import { Name, VisibleText } from "../sidebar/visible-text";
 import type { ChatStore } from "./chat-store";
 
 /** What the menu would send for one row: hide its stored path, show it, or remove the session rule that hides exactly it. */
@@ -169,7 +171,7 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
             <button ref={btn} data-action={action?.kind} {...{
                 [MENU_EVENT]: (e: CustomEvent<{ x: number; y: number }>) => setOpen({ top: e.detail.y, left: e.detail.x }),
                 [HIDE_EVENT]: () => { if (action?.kind === "hide") void runFileAction(store, sessionKey, entry, label, action); },
-            }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={`Options for ${truncate(label, 60)}`} aria-haspopup="menu" aria-expanded={!!open}
+            }} class={`fp-more-btn hbtn${open ? " on" : ""}`} aria-label={visibleControlsLine(`Options for ${truncate(label, 60)}`)} aria-haspopup="menu" aria-expanded={!!open}
                 onClick={(e) => {
                     e.stopPropagation();
                     if (open) { setOpen(null); return; }
@@ -186,6 +188,67 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
             ) : null}
         </>
     );
+}
+
+/**
+ * The path bar's root segment when the session has folders on disk: a button naming where the view is, opening a menu of
+ * the session's files ("Files") and each folder by name, the current one ticked. Picking the current one goes to its top.
+ * Arrows, Home and End move in the menu, Escape and Tab close it.
+ *
+ * @group chat
+ * @gallery shelf {"roots": ["work", "notes"]}
+ * @gallery a folder {"mount": "work", "roots": ["work", "notes"], "atTop": true}
+ */
+export function RootMenu({ mount, roots, atTop, onPick }: {
+    /** the folder on disk the view is in; absent, the session's files */
+    mount?: string;
+    /** the folders' names, in the runtime's order */
+    roots: readonly string[];
+    /** the view is at the top of it */
+    atTop?: boolean;
+    /** a choice: a folder's name, or undefined for the session's files */
+    onPick?: (mount: string | undefined) => void;
+}) {
+    const [open, setOpen] = useState<{ top: number; left: number } | null>(null);   // state: ui (where the menu is open)
+    const btn = useRef<HTMLButtonElement>(null);
+    const menu = useRef<HTMLDivElement>(null);
+    const back = () => btn.current?.focus();
+    useMenuClose(!!open, () => setOpen(null), [menu, btn], back);
+    useKeptInside(menu, open);
+    const items = () => [...menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []];
+    useLayoutEffect(() => { if (open) (items().find((i) => i.getAttribute("aria-checked") === "true") ?? items()[0])?.focus({ preventScroll: true }); }, [!!open]);
+    const show = () => {
+        const r = btn.current?.getBoundingClientRect();
+        if (r) setOpen({ top: r.bottom + 4, left: Math.max(8, r.left) });
+    };
+    const pick = (name: string | undefined) => () => { setOpen(null); back(); onPick?.(name); };
+    const onKey = (e: KeyboardEvent) => {
+        // the panel behind has keys of its own (its selection), which a menu's must not reach
+        e.stopPropagation();
+        const all = items(), at = all.indexOf(document.activeElement as HTMLElement);
+        const to = e.key === "ArrowDown" ? (at + 1) % all.length : e.key === "ArrowUp" ? (at <= 0 ? all.length - 1 : at - 1) : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+        if (to !== null) { e.preventDefault(); all[to]?.focus(); }
+        else if (e.key === "Escape") { e.preventDefault(); setOpen(null); back(); }
+        else if (e.key === "Tab") { setOpen(null); back(); }
+    };
+    const label = mountLabel(mount);
+    return <>
+        <button ref={btn} class="fp-crumb fp-root" aria-current={atTop ? "location" : undefined} aria-haspopup="menu" aria-expanded={!!open}
+            aria-label={visibleControlsLine(`${label}: choose a folder`)}
+            onClick={() => (open ? setOpen(null) : show())}
+            onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); show(); } }}>
+            <span class="fp-root-name"><Name text={label} /></span>
+            <span class="fp-root-caret" aria-hidden="true"><IconChevron /></span>
+        </button>
+        {open ? (
+            <div ref={menu} class="chat-menu fp-menu fp-root-menu" role="menu" aria-label="Folders" style={`top:${open.top}px;left:${open.left}px`} onKeyDown={onKey}>
+                <MenuItem icon={<IconFile />} label="Files" radio={{ on: !mount }} onPick={pick(undefined)} />
+                <MenuSection name="On disk, read-only">
+                    {roots.map((r) => <MenuItem key={r} icon={<IconFolder />} label={visibleControlsLine(r)} drawn={<bdi><VisibleText text={r} line /></bdi>} radio={{ on: r === mount }} onPick={pick(r)} />)}
+                </MenuSection>
+            </div>
+        ) : null}
+    </>;
 }
 
 /** What showing exposes, in words: a file the model can read from its next cell, or a folder and what is in it. */
@@ -226,10 +289,10 @@ export function FileShowConfirm() {
     return (
         <Dialog onClose={close} labelledBy="fp-show-h" describedBy="fp-show-p" alert initialFocus={cancel}>
             <h2 id="fp-show-h">Show this to the model?</h2>
-            <p id="fp-show-p">{showWords(c.entry, truncate(c.label, 80))}</p>
-            {c.exposes ? <p class="chat-dialog-hint">{c.exposes.length
+            <p id="fp-show-p"><VisibleText text={showWords(c.entry, truncate(c.label, 80))} line /></p>
+            {c.exposes ? <p class="chat-dialog-hint"><VisibleText line text={c.exposes.length
                 ? `Removing this rule lets ${c.exposes.length === 1 ? "another rule" : `${c.exposes.length} other rules`} decide: ${c.exposes.join(", ")}.`
-                : "Removing this rule widens what the model can read, and nothing else hides it."} Show it anyway?</p> : null}
+                : "Removing this rule widens what the model can read, and nothing else hides it."} /> Show it anyway?</p> : null}
             {error ? <p class="chat-dialog-hint" role="alert">{error}</p> : null}
             <div class="chat-dialog-actions">
                 <button ref={cancel} class="btn" onClick={close}>Cancel</button>

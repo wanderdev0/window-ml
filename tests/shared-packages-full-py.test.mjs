@@ -9,7 +9,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
-import { PY_PACKAGE_LOADS } from "../src/python/python-env.ts";
+import { startPackages } from "../src/python/python-env.ts";
 import { sharePackages, SHARED_PACKAGES } from "../src/python/shared-packages.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
@@ -24,8 +24,7 @@ before(async () => {
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     py.setStdout({ batched: () => {} });
     py.setStderr({ batched: () => {} });
-    await py.loadPackage(PY_PACKAGE_LOADS);
-    sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), false);
+    await startPackages(py, () => { sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), false); });
 }, { timeout: 180000 });
 
 // --- the full worker: moved, not marked, and the listing says so -----------------------------------------------------
