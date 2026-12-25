@@ -5,34 +5,11 @@
 // built `wmlhost`.
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { test, expect } from "./fake-log-fixture.mjs";
-import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
+import { launchExtension, configureExtension } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
-import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { startPageServer } from "../../examples/cross-page/serve.mjs";
-
-const HAS_PYODIDE = fs.existsSync(fileURLToPath(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)));
-const NO_PYODIDE = "needs the bundled Pyodide (npm run fetch-pyodide, then build)";
-const WMLHOST = wmlhostBinary();
-
-/** An extension page on the chat page at `hash`, failing the test on a page error. */
-async function chatPage(ext, errors, hash = "") {
-    const page = await ext.context.newPage();
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`chrome-extension://${ext.extensionId}/chat.html${hash}`);
-    await page.locator(".chat").waitFor();
-    return page;
-}
-
-/** The worker's task list, read as the Tasks page reads it (an extension-page message). */
-const taskRows = async (extPage) => extPage.evaluate(async () => (await chrome.runtime.sendMessage({ type: "TASK_LIST" }))?.data?.rows ?? []);
-
-/** No task is left running or queued. */
-async function expectNothingRunning(extPage) {
-    await expect.poll(async () => (await taskRows(extPage)).filter((r) => r.status === "running").map((r) => `${r.id} ${r.summary}`),
-        { timeout: 20_000, message: "a task is still running at the end of the row" }).toEqual([]);
-}
+import { registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
+import { HAS_PYODIDE, NO_PYODIDE, WMLHOST, NO_WMLHOST, alive, chatPage, expectNothingRunning, sent, tabRun, taskId, taskRows, toolText } from "./background-helpers.mjs";
 
 // --- a long cell in a run with no tab, started on the chat page ---
 
@@ -113,7 +90,6 @@ async function noTabCell(o) {
 /** The cell stamps its own start, so the figure does not include Python's cold start. */
 const stampedCell = (seconds) => ["import time", 'print("CELL-START", int(time.time() * 1000), flush=True)', `time.sleep(${seconds})`, 'print("CELL-END", 6 * 7)'].join("\n");
 const startStamp = (text) => Number(/CELL-START (\d+)/.exec(text)?.[1] ?? 0);
-const toolText = (body) => (body.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n");
 
 test("a run with no tab: a cell the person approved, past the default lease, is listed in the session dialog and on the Tasks page; its result is read at the next message", async () => {
     test.skip(!HAS_PYODIDE, NO_PYODIDE);
@@ -165,53 +141,6 @@ test("a run with no tab: a cell the model gave an estimate for stays in the turn
         expect(errors).toEqual([]);
     } finally { await ext.close(); await fake.stop(); }
 });
-
-// --- runs on a tab ---
-
-/**
- * One worker-built run on a tab of a local site, started with `script` for the fake model, and the real Tasks page open
- * beside it. `end` closes everything.
- * @param {any[]} script the fake model's turns
- * @param {{ config?: object, profile?: string, beforeStart?: (ext: any) => Promise<void> }} [o]
- */
-async function tabRun(script, o = {}) {
-    const fake = await startFakeLlm({ model: "fake-model" });
-    const site = await startPageServer({});
-    const ext = await launchExtension(o.profile ? { userDataDir: o.profile } : {});
-    const errors = [];
-    // The person says yes to every card: these rows are about what happens after a call is let run.
-    let approving = true;
-    const approver = (async () => {
-        while (approving) {
-            for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals?.list?.() ?? []).catch(() => [])) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key).catch(() => {});
-            await new Promise((r) => setTimeout(r, 150));
-        }
-    })();
-    const end = async () => { approving = false; await approver; await ext.close(); await fake.stop(); await site.stop(); };
-    try {
-        await o.beforeStart?.(ext);
-        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", autoApprovePython: true, ...o.config });
-        fake.setScript(script);
-        const page = await ext.context.newPage();
-        await page.goto(site.url + "/");
-        await waitForMl(page);
-        const tasksPage = await chatPage(ext, errors, "#/tasks");
-        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
-        const { hash } = await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "run it in the background", surface: "hud", hud: "quiet" }, { approvalRouting: "both" }), tabId);
-        /** The run's turn is over: the worker holds no controller for it. */
-        const turnOver = () => expect.poll(() => ext.sw.evaluate((h) => globalThis.__mlRunStateForTest().controllers.includes(h), hash), { timeout: 30_000, message: "the turn settled" }).toBe(false);
-        const send = (text) => ext.sw.evaluate(({ h, text }) => globalThis.__mlUserRunActionForTest(h, "send", { text, surface: "hud" }), { h: hash, text });
-        return { fake, ext, errors, tasksPage, hash, turnOver, send, end };
-    } catch (e) {
-        await end();
-        throw e;
-    }
-}
-
-/** The messages of every request the model got, as one string each. */
-const sent = (fake, i) => JSON.stringify(fake.calls()[i]?.messages ?? []);
-/** The task id a detached or queued answer named, newest first. */
-const taskId = (body) => [...toolText(body).matchAll(/task (t[0-9a-f]{6})\b/g)].at(-1)?.[1];
 
 // --- a long cell and the wake ---
 
@@ -288,11 +217,8 @@ test("a second cell sent while the first runs waits, shown as waiting, then star
 
 // --- an ml.sh command: tailed and cancelled by the model ---
 
-/** Whether the operating system still has a process `pid`. Signal 0 sends nothing. */
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { if (e.code === "ESRCH") return false; throw e; } };
-
 test("a detached ml.sh command: the model tails a line of it and cancels it, and its process is gone", async () => {
-    test.skip(!WMLHOST, "no built wmlhost: `npm run fetch-host`, or set E2E_WMLHOST");
+    test.skip(!WMLHOST, NO_WMLHOST);
     test.setTimeout(120_000);
     const profile = tempProfile(), ws = tempWorkspace();
     // It writes its own pid, then prints for two minutes: long past the row, so only the cancel can end it.
