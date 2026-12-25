@@ -310,7 +310,21 @@ export interface HostMount { id: string; path: string; root: string; mode: "rw" 
 
 /** What a judgment was made on (FILE_ATTACHMENTS.md H8): the file's identity, size and modification time, and its
  *  sha256 when it is at or under the diff cap. The worker keeps the one `stat` gave and sends it back unchanged. */
-export interface HostBasis { dev: number; ino: number; size: number; mtimeNs: number; sha256?: string }
+export interface HostBasis { dev: HostInt; ino: HostInt; size: number; mtimeNs: HostInt; sha256?: string }
+
+/** A 64-bit integer of the host's, as it sent it: decimal digits in a string. A host up to 0.14.0 sends a number, which
+ *  JSON parsing has already rounded past 2^53. Send it back as it came, and compare it as it came; {@link hostMtimeMs} alone reads one. */
+export type HostInt = string | number;
+
+/**
+ * A host's modification time in ms, for a person to read and never to send back: `mtimeNs` without its last six digits.
+ * @param ns the field as the host sent it
+ * @returns 0, which is drawn as no time, for a negative value or one that is not digits
+ */
+export function hostMtimeMs(ns: unknown): number {
+    if (typeof ns === "number") return ns > 0 && Number.isFinite(ns) ? Math.floor(ns / 1e6) : 0;
+    return typeof ns === "string" && /^\d{7,20}$/.test(ns) ? Number(ns.slice(0, -6)) : 0;
+}
 
 /** `stat`'s facts about one path in a mount (H7). The host computes each from its held descriptor. `gitUndoable` is
  *  null when git cannot be asked or the repository's config runs code; `ignored` null when git cannot be asked. */
@@ -335,7 +349,7 @@ export interface HostMountFacts {
 export interface HostListing {
     mount: string;
     path: string;
-    entries: { name: string; kind: "file" | "dir" | "symlink" | "other" | null; size: number | null; mtimeNs: number | null; lossy?: true }[];
+    entries: { name: string; kind: "file" | "dir" | "symlink" | "other" | null; size: number | null; mtimeNs: HostInt | null; lossy?: true }[];
     total: number;
     more: boolean;
 }
