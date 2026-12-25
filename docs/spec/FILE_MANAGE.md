@@ -6,8 +6,8 @@ for several rows at once when every one offers it) and the arrow, Enter and Esca
 `files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
 panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
 (`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
-(`src/chat/file-download.ts`), which nothing in the panel sends yet. Proposed: the rest, which includes the panel's
-Download, and Delete under `attached/`. This is
+(`src/chat/file-download.ts`), which the panel's Download sends, by the row menu and the selection bar. Proposed: the
+rest, which includes Delete under `attached/`. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -58,7 +58,7 @@ on a phone too.
 - **Cmd-click (Ctrl-click) adds or removes one row; Shift-click selects the range** from the last row clicked, in the
   order drawn. Selection is within one panel's listing; changing folder in the list or grid clears it.
 - **The selection bar.** While anything is selected, the path bar's row shows `<n> selected`, the actions that apply to
-  every selected row (Move to… and Delete…, built; Download, only while one row is selected, not built) and a clear
+  every selected row (Move to… and Delete…, built; Download, only while one row is selected, built) and a clear
   button. An action not offered on one selected row is not offered for the selection. Download of several rows is not in
   this slice: one save prompt per file is a prompt storm, and an archive of them is its own design. The bar never moves
   the rows below it.
@@ -181,6 +181,32 @@ never carries a value the masked copy hides. The bytes go from the worker to the
 there to the person's disk; no web page, hub device or model sees them, and nothing new reaches a page. This holds under
 `attached/` and `agent/` alike: the person gets the masked copy, never the stored bytes where the two differ. No run log,
 housekeeping record, transcript or export takes a `files.read` answer or its bytes.
+
+**The person is told when the saved copy differs.** A `files.read` answer carries `masked: true` when the mask changed a
+byte of the range it answers.
+
+- It is about that range. A value cut by a range's edge marks each range in which it changed a byte; a match beside the
+  range, in the window the mask reads around it, does not. A file that already holds a fake's text is not marked by it.
+- The download reads each range once and marks the save when any of its ranges was marked: no second pass, nothing kept.
+  A file replaced between two ranges fails the download and marks nothing.
+- It is given only for a Download's own ranges: 512 KiB asked for, from a multiple of 512 KiB. On such a
+  range an absent field means the mask changed no byte of it. Any other range never has the field, and there its absence
+  means nothing, so no caller can place a value or measure its length by moving or narrowing ranges.
+- It reaches this browser's own extension pages, as the rest of the answer does, and nothing else: no hub sender, page,
+  model, run log or export. The channels code reads through are not told either (`onMasked`, `ranged-reader.ts`).
+- The panel shows a note with the file's name, without a click, in the panel of the session the file is from, also when
+  that panel was closed or showed another session when the save was made. The name comes from outside: it is drawn as
+  text through the marked-text path, so a control, direction or invisible character shows as a mark.
+- The note is a card that goes away by itself: 10 seconds on screen, counted only while it is drawn in its session's panel
+  and the page is visible, so not while the panel is behind another tab of the dock. The time is held while the pointer
+  is over the card or focus is in it, and at least 4 seconds are left after that. So a save that ended while the panel
+  was closed is told in full when it opens. A refusal or a failed read does not go away by itself.
+- The note is kept in the page's memory, by session, and holds the file's name and nothing of its content. Beside its time
+  it ends when it is dismissed, at the next Download in that session, when the session is archived or deleted, and when
+  the page is reloaded or closed (the browser closed included). A session missing from a list of sessions is not taken as
+  removed: the first list after a worker restart may be incomplete.
+- Privacy mode does not cover `files.read` (no run and no tab is in it: the person takes their own file), so a Download
+  in a session whose page is covered works and shows its note as in any other.
 
 **A live run.** Each delete, rename or move is told to every live run of the session through its inbox, the same as
 any notice ("The person deletes or moves a file"), with the shown paths. A move is told as a rename. A run that has
@@ -368,7 +394,8 @@ Every string a person reads, as literals for the coordinator (`<name>`, `<n>` an
   - `This file or folder is no longer there.` and `A folder cannot be moved into itself.`
   - `The session's files could not be changed.` (the store failed, or any answer
     not listed here); for one row among several, `It could not be changed.`
-- Download: no new string; a failure reads `The file could not be read.`
+- Download: a failure reads `The file could not be read.` A save with a value replaced reads, after the file's name,
+  `Secret values in this file were replaced with placeholders in the saved copy.`
 
 The model-facing inbox lines, for the coordinator's prompt review:
 

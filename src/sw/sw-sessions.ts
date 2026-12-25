@@ -494,7 +494,7 @@ export function configureSessionCommands(run: RunDeps): void {
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
-        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
+        previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
         deleteFile: (hash, path) => deleteSessionFile(hash, path),
         renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
         readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
