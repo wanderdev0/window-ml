@@ -1927,6 +1927,7 @@ of 300,000) is faked like the preview.
 Three helpers apply it. `fakeStrings` fakes many strings in one call. `fakeValue` fakes a value's strings, an object's
 keys included, and its bytes value by value; with `wire`, it reads ML_WIRE form (`{ $bytes }`, the `{ "$": … }` wrap).
 `fakeToken` fakes a pointer's value (`worker-readonly-ml.ts`), all but its image, which is pixels.
+JSON text served to code is masked per string literal. BUILT.
 
 **Who is served, and through what.**
 
