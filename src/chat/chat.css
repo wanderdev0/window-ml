@@ -1916,6 +1916,12 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .set-check:has(> input.switch) > span { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 /* `font: inherit`, so that `1lh` on the input is the label's line and not the input's own. */
 .chat-settings-body .set-check > input.switch { order: 1; margin-left: auto; font: inherit; margin-top: calc((1lh - 18px) / 2); }
+/* On touch a switch row's box is 44px: padding on the row, which a section's own row takes back from its margins so the words and the switch stay where they were (a row nested deeper only grows, so it cannot cover its neighbour). A real box rather than a pseudo-element's: a phone browser moves a tap towards the controls' own boxes. Two such rows in a row stand far enough apart that neither box covers the other. 18px is this sheet's `.set-section > :not(summary)` spacing. */
+@media (pointer: coarse) {
+    .chat-settings-body .set-check:has(> input.switch) { --tap: max(0px, (44px - 1lh) / 2); padding-block: var(--tap); }
+    .chat-settings-body .set-section > .set-check:has(> input.switch) { margin-top: calc(18px - var(--tap)); margin-bottom: calc(-1 * var(--tap)); }
+    .chat-settings-body .set-section > .set-check:has(> input.switch) + .set-check:has(> input.switch) { margin-top: var(--tap); }
+}
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
 
 /* ===================== THE START PAGE (start-page.tsx) =====================

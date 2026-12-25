@@ -877,7 +877,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Model combobox (ModelPicker): a text input + a caret that drops the full server model list (filtered by
    what's typed). Replaces the native <datalist>, which hid non-matching entries + closed on re-render. */
 .model-pick { position: relative; }
-.model-pick input { padding-right: 28px; }
+.model-pick input { width: 100%; padding-right: 28px; }
 .model-pick-caret { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 26px;
     display: flex; align-items: center; justify-content: center; font-size: .72em;
     background: transparent; border: none; border-radius: 0 5px 5px 0; color: var(--fg-faint); cursor: pointer; }
