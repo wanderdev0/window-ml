@@ -73,16 +73,17 @@ function readPatchFile(file) {
 }
 
 /** Everything that is checked here before a request; returns the job's params, the list's hash and the mutants. */
-export async function prepare({ argv, cwd = REPO, testFiles = null, ...git }) {
+export async function prepare({ argv, cwd = REPO, ...git }) {
     const { commit, tests, patches, seconds } = parseArgs(argv);
     const check = boxRefusal({ job: "unit", sha: commit, cwd, ...git });
     if (check.refused) throw new Refusal(check.refused, check.unpushed ? 77 : 2);
-    const known = testFiles ?? (await import(pathToFileURL(path.join(cwd, "scripts", "test-genres.mjs")).href)).ALL;
+    // The table lists file names without their folder; a file in a subfolder of tests/ is not in it.
+    const { ALL } = await import(pathToFileURL(path.join(cwd, "scripts", "test-genres.mjs")).href);
     const files = normalizeTestFiles(tests);
     if (files.length > TEST_FILES_MAX) throw new Refusal(`at most ${TEST_FILES_MAX} test files per run`);
     for (const f of files) {
         if (f === "tests/live.test.js") throw new Refusal("tests/live.test.js needs a real backend and never runs in a mutation job");
-        if (!known.includes(f)) throw new Refusal(`not a test file of scripts/test-genres.mjs: ${f}`);
+        if (!ALL.includes(f.slice("tests/".length))) throw new Refusal(`not a test file of scripts/test-genres.mjs: ${f}`);
     }
     const listText = gitText(cwd, ["show", `${commit}:${EXCLUDED_FILE}`]);
     const excluded = listText === null ? null : parseExcluded(listText);

@@ -42,7 +42,8 @@ client reads it at the commit, the job reads its own copy, and the two hashes mu
 A patch may not add, delete, rename or copy a file, change a mode, touch a symlink or a binary, or name a path that is
 absolute or has a dot component. Limits: 64 KiB, 16 files and 1000 changed lines per patch, 100 test files and a request of
 120,000 bytes per run. The client refuses all of this before it sends anything, and refuses a patch made from another version
-of a file. The job checks again on every copy.
+of a file and the same patch
+given twice (exit 2). The job checks again on every copy.
 
 ## Outcomes
 

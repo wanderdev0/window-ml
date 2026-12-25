@@ -197,11 +197,20 @@ test("the first failing title is read from that mutant's own output", () => {
 
 // --- the command, on a fake box ---
 
-/** A throwaway repo with a source file, the list and a patch for the file, and the injected git facts of a pushed commit. */
+/** This repo's own test table and every script it imports, as `[path, text]`. */
+function testTable(rel = "scripts/test-genres.mjs", seen = new Map()) {
+    if (seen.has(rel)) return seen;
+    const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    seen.set(rel, text);
+    for (const m of text.matchAll(/^(?:import|export)\b[^;]*?from "(\.[^"]+)";/gm)) testTable(path.posix.join(path.posix.dirname(rel), m[1]), seen);
+    return seen;
+}
+
+/** A throwaway repo with a source file, the list, two test files and this repo's own test table, and the injected git facts of a pushed commit. */
 function repo() {
     const cwd = TMP(), git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", ...a], { cwd, encoding: "utf8" });
     git("init", "-q");
-    for (const [f, text] of [["src/a.ts", "one\ntwo\n"], ["scripts/build-web.mjs", "x\n"], [EXCLUDED_FILE, LIST]]) { fs.mkdirSync(path.join(cwd, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(cwd, f), text); }
+    for (const [f, text] of [["src/a.ts", "one\ntwo\n"], ["scripts/build-web.mjs", "x\n"], [EXCLUDED_FILE, LIST], ["tests/a.test.mjs", ""], ["tests/live.test.js", ""], ["tests/e2e/b.test.mjs", ""], ...testTable()]) { fs.mkdirSync(path.join(cwd, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(cwd, f), text); }
     git("add", "."); git("commit", "-qm", "base");
     const commit = git("rev-parse", "HEAD").trim(), dir = TMP();
     const make = (name, f, text) => {
@@ -212,7 +221,7 @@ function repo() {
         fs.writeFileSync(at, was);
         return file;
     };
-    const deps = { cwd, testFiles: ["tests/a.test.mjs", "tests/live.test.js"], remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
+    const deps = { cwd, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git", remoteHeads: () => [commit] };
     return { cwd, commit, make, deps, git };
 }
 
@@ -298,7 +307,7 @@ test("refused before any request: bad arguments, files, patches and checkout exi
             [[], 2, /usage/], [args({ "--tests": null }), 2, /usage/], [args({ "--patch": null }), 2, /usage/], [[...args(), "--force", "x"], 2, /usage/], [[...args(), "--seconds"], 2, /usage/], [[...args(), "--commit", r.commit], 2, /usage/],
             [args({ "--commit": r.commit.slice(0, 12) }), 2, /full 40-character/], [args({ "--commit": A }), 2, /checked-out HEAD/],
             [args({ "--seconds": "9" }), 2, /10 to 600/], [args({ "--seconds": "601" }), 2, /10 to 600/], [args({ "--seconds": "1e2" }), 2, /10 to 600/],
-            [args({ "--tests": "nope.test.mjs" }), 2, /not a test file/], [args({ "--tests": "live.test.js" }), 2, /never runs in a mutation job/], [args({ "--tests": Array.from({ length: 101 }, (_, i) => `${i}.js`).join(" ") }), 2, /at most 100/],
+            [args({ "--tests": "nope.test.mjs" }), 2, /not a test file/], [args({ "--tests": "tests/e2e/b.test.mjs" }), 2, /not a test file/], [args({ "--tests": "live.test.js" }), 2, /never runs in a mutation job/], [args({ "--tests": Array.from({ length: 101 }, (_, i) => `${i}.js`).join(" ") }), 2, /at most 100/],
             [args({ "--patch": path.join(r.cwd, "none.patch") }), 2, /cannot read the patch none\.patch/], [args({ "--patch": text }), 2, /\(shape\)/], [args({ "--patch": listed }), 2, /\(excluded\)/],
             [args({ "--patch": untracked }), 2, /\(path\)/], [args({ "--patch": stale }), 2, /\(blob\)/], [[...args(), "--patch", good], 2, /patch 2 \(one\.patch\) is the same as patch 1 \(one\.patch\)/],
         ];
