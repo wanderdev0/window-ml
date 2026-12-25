@@ -32,7 +32,7 @@ globalThis.chrome = {
     },
     offscreen: { hasDocument: async () => true },
     storage: {
-        local: { get: async (k) => { onLocal?.(k); return Object.fromEntries([k].flat().filter((x) => x in local).map((x) => [x, local[x]])); }, set: async () => {}, remove: async () => {} },
+        local: { get: async (k) => { await onLocal?.(k); return Object.fromEntries([k].flat().filter((x) => x in local).map((x) => [x, local[x]])); }, set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}), chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", ...sync }), set: async () => {} },
         session: {
             get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session); return Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])); },
@@ -42,14 +42,15 @@ globalThis.chrome = {
     },
     tabs: {},
 };
-const { pyKernelBusy, pyQueueFull, pyDetachedText, blocksNext, dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
+const { pyKernelBusy, pyQueueFull, pyDetachedText, blocksNext, dropPyTaskMemory, rehydratePyTask } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonNamespace } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, taskStarted, withTasks, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, taskStarted, withTasks, taskRowsOf, LEVEL_LOST, PERSON_STOPPED } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
 const { taskRowOf, personCancel } = await import("../src/sw/sw-task-feed.ts");
 const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
 const { wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { clientTurnStopped } = await import("../src/sw/sw-call-dispatch.ts");
+const { setPythonDialectForTest } = await import("../src/agent/python-dialect.ts");
 const { PY_LEASE_MS } = await import("../src/python/py-lease.ts");
 const { __resetPrivacyCopy, PRIVACY_KEY, PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
 
@@ -228,7 +229,101 @@ test("a cell still waiting attached when the running one fails is told so in its
     } finally { await run.done(); }
 });
 
+test("a third cell waits on how the queued one ends once it runs: failed, or cancelled with the names lost, and it is not run", T, async () => {
+    for (const [how, r, why] of [[null, { ok: false, error: "ValueError" }, "failed"], ["killed", {}, "was cancelled and this run's names were lost with it"]]) {
+        const run = newRun(); await hold(run);
+        try {
+            const { id: second } = await queue(run, "b()");
+            run.end("hold()");
+            await until(() => run.sent("b()").length === 1);
+            run.start("b()");
+            const { id: third } = await queue(run, "c()");
+            assert.equal(run.row(third).queuedBehind, second);
+            if (how) { cancelHow = how; await taskAction(run.runId, { op: "cancel", id: second }); }
+            run.end("b()", r);
+            await until(() => run.row(third).status !== "running");
+            assert.equal(run.row(third).status, "failed");
+            assert.equal(run.row(third).text, `Not run: task ${second} ${why}. Nothing of it ran; send it again if you still need it.`);
+            assert.equal(run.sent("c()").length, 0);
+            assert.equal(pyKernelBusy(run.runId), null);
+        } finally { cancelHow = "interrupted"; await run.done(); }
+    }
+});
+
+test("a queued cell cancelled between the free kernel and its send touched no name, so the third cell behind it runs", T, async () => {
+    const run = newRun(), code = "import js\nb()"; await hold(run);
+    let open;
+    try {
+        const { id } = await queue(run, code, {}, { approved: false });
+        // The second cell's check at its start is held on its read of the trusted sites.
+        local = { ml_site_always: ["https://x.example"] };
+        let checking = false;
+        const gate = new Promise((r) => { open = r; });
+        onLocal = (k) => { if ([k].flat().includes("ml_site_selfapprove") && !checking) { checking = true; return gate; } };
+        run.end("hold()");
+        await until(() => checking);
+        const p = run.call("c()"); await flush();
+        assert.match(pyQueueFull(run.runId), new RegExp(`task ${id} is running .* another cell is queued behind it`));
+        await taskAction(run.runId, { op: "cancel", id });
+        await until(() => run.sent("c()").length === 1);
+        open(); await flush();
+        assert.equal(run.row(id).status, "cancelled");
+        assert.equal(run.sent(code).length, 0);
+        run.start("c()"); run.end("c()", { stdout: "third" });
+        assert.match(await p, /third/);
+    } finally { open?.(); onLocal = null; local = {}; await run.done(); }
+});
+
+test("an earlier holder's end that arrives after the next cell took the kernel leaves it that cell's", T, async () => {
+    const run = newRun();
+    try {
+        // Read back after a restart: its cancel frees the kernel, and its own end comes later.
+        const old = rehydratePyTask(run.runId, { id: "t0000aa", ref: { kind: "py", cell: "wpy-old" } });
+        assert.match(pyKernelBusy(run.runId), /t0000aa/);
+        await old.exec.cancel();
+        assert.equal(pyKernelBusy(run.runId), null);
+        const id = await hold(run, "b()");
+        old.settle({ status: "failed", text: "late", result: null });
+        await old.exec.settled; await flush();
+        assert.match(pyKernelBusy(run.runId) ?? "the kernel is free", new RegExp(`task ${id} `));
+    } finally { await run.done(); }
+});
+
 // --- removal: nothing is sent, and the running cell is left alone ---
+
+test("a cell that reaches the queue with its turn already stopped ends at once: nothing waits and nothing is sent", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        run.ctl.abort();
+        let said = null;
+        void run.call("b()").then((x) => { said = x; });
+        await flush();
+        assert.equal(said, "threw: not run: its turn was stopped");
+        assert.equal(pyQueueFull(run.runId), null);
+        run.end("hold()"); await flush();
+        assert.equal(run.sent("b()").length, 0);
+    } finally { await run.done(); }
+});
+
+test("a cell started from the queue carries no turn: a Stop of the one that queued it leaves it running", T, async () => {
+    const run = newRun(), clientOf = (code) => wireClient(run.sent(code)[0].wire.client);
+    await hold(run);
+    try {
+        assert.equal(clientOf("hold()").turn, run.ctl.signal, "control: a cell sent by its call carries its turn");
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        run.start("b()");
+        assert.equal(clientOf("b()").turn, undefined);
+        run.ctl.abort(); await flush();
+        assert.equal(run.row(id).status, "running");
+        assert.deepEqual(run.cancels(), []);
+        assert.equal(clientTurnStopped(clientOf("b()")), false);
+        run.end("b()", { stdout: "ran on" });
+        await until(() => run.row(id).status === "done");
+        assert.match(run.row(id).text, /ran on/);
+    } finally { await run.done(); }
+});
 
 test("a Stop of the turn removes a cell waiting attached, and leaves one that is a task and the running cell", T, async () => {
     const run = newRun(); await hold(run);
@@ -384,6 +479,26 @@ test("a cell no one approved is judged again at its start: a setting turned off,
     }
 });
 
+test("a waiting cell inside the dialect still runs when its site lost its trust during the wait; one outside it does not", T, async () => {
+    // The verdict on a cell that was not run is always "outside", so an inside one is a stand-in; the inside try is the real one.
+    setPythonDialectForTest((c) => c === "b()");
+    try { for (const [code, goes, grant] of [["b()", true, {}], ["c()", true, { inside: true, code: null }], ["import js\nb()", false, {}]]) {
+        const run = newRun(); await hold(run);
+        try {
+            sync = { autoApprovePython: true };
+            local = { ml_site_always: ["https://x.example"], ml_site_selfapprove: ["https://x.example"] };
+            const { id } = await queue(run, code, {}, { approved: false, ...grant });
+            local = {};
+            run.end("hold()");
+            await until(() => run.sent(code).length === 1 || run.row(id).status !== "running");
+            assert.equal(run.sent(code).length, goes ? 1 : 0, run.row(id).text);
+            if (!goes) { assert.match(run.row(id).text, /^Not run: .*needs the person's approval/); continue; }
+            run.end(code, { stdout: "ran" });
+            await until(() => run.row(id).status === "done");
+        } finally { local = {}; sync = {}; await run.done(); }
+    } } finally { setPythonDialectForTest(null); }
+});
+
 test("a queued cell with no approval of its own, or another cell's, is refused at the send when its site lost its trust since the start's check", T, async () => {
     const code = "import js\nb()", key = "ml_site_selfapprove";
     // `passes`: how many reads of the trusted sites still find this one. The start's check makes the first, for a cell no
@@ -483,6 +598,24 @@ test("a restarted worker ends a waiting cell not run, never as lost or running, 
         assert.equal(run.sent("b()").length, 0);
         assert.equal(run.sent("hold()").length, holder);
     } finally { await run.done(); }
+});
+
+test("a waiting row stored with the person's Stop, or its site's lost level, ends as that stop after a restart, in its own words", T, async () => {
+    for (const [mark, text] of [["personStopped", PERSON_STOPPED], ["levelLost", LEVEL_LOST]]) {
+        const run = newRun(); await hold(run);
+        try {
+            const { id } = await queue(run, "b()");
+            await flush();
+            const key = `ml_tasks:${run.runId}`;
+            session[key] = session[key].map((r) => (r.id === id ? { ...r, [mark]: true } : r));
+            await evict(run);
+            await until(() => run.row(id).status !== "running");
+            assert.deepEqual([run.row(id).status, run.row(id).text], ["cancelled", text], mark);
+            assert.deepEqual(run.inbox().filter((m) => m.includes(id)), [`[task ${id} cancelled: ${text}]`], mark);
+            run.end("hold()"); await flush();
+            assert.equal(run.sent("b()").length, 0, mark);
+        } finally { await run.done(); }
+    }
 });
 
 test("a running row stored before the queue (no queuedBehind) is attached again as before", T, async () => {
