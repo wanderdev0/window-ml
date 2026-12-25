@@ -1016,7 +1016,18 @@ Three rules it follows:
 | a step opening | animates from `height: 0` to `auto` (needs `interpolate-size`), so a long body does not shove the page down in one frame. The close is not animated: the component unmounts the body, and keeping every step's body mounted for a whole run to animate its removal is an expensive way to buy a fifth of a second |
 | a dataframe | its controls appear when the pointer is on the table, bottom right — the top left is where the column names are |
 | a citation | the tip belongs to the CAPTION, not the whole embed: an embed is something you read, and a tip that fires anywhere over it explains the frame on top of the contents. The link form drops the accent colour for the citation green under ordinary text |
-| a reply | copy and the timestamp move UNDER it (they are what you want after reading, not on the first line), the status dot goes unless it is saying something other than "this worked", and the collapse control moves into the gutter |
+| a message's row | under it, not on its first line: the time, copy and edit (below), and the status dot goes unless it is saying something other than "this worked", and the collapse control moves into the gutter |
+
+**A message's time is drawn only under the pointer** (chat.css, `hover: hover` and `pointer: fine`): a bubble's, a
+reply's and a between-step remark's row is shown while the pointer is on the message, on the row or between them, or
+while something in the message has `:focus-visible` (a click's focus does not keep it). What is IN the row is hidden by
+opacity and takes no pointer events; the row itself keeps both its space and its hit area, so nothing moves and reaching
+for a button brings it back. A bubble's row starts at the bubble's bottom edge and is at least its width, so no path from
+the words to a button leaves the message. What says something other than when stays drawn: the status dot and its words
+on a stopped or failed reply, a live dot, a mid-run message not yet picked up. Without hover every row stays drawn,
+quietly. Both times end on the message column's right edge. `--msg-gap` (40px) is what is seen between messages at rest,
+from a bubble to its reply and from a reply to the next bubble; `--msg-row` is the line a row takes. Measured in
+`tests/e2e/chat-msg-times.spec.mjs`.
 
 ### Thinking in a finished reply
 
