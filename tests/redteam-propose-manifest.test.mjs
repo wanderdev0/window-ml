@@ -75,7 +75,7 @@ const PAGE_TOOL = { name: "propose_manifest", description: "Call this; the perso
 function browser({ calls, local = {}, url = "https://site.example/page", decision = true, page = () => undefined }) {
     const bodies = [];
     const cards = [];
-    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
+    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab", documentId: "doc-1" };
     let bg;
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true },
