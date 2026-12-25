@@ -3756,7 +3756,7 @@
           }
         },
         "also": {
-          "description": "what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry",
+          "description": "what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry. `closed`: the box is drawn closed under this line, which names every kind in it, and a line marked `outside` is drawn beside it; absent, the box is open",
           "type": "object",
           "properties": {
             "title": {
@@ -3794,6 +3794,9 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "outside": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -3801,6 +3804,9 @@
                 ],
                 "additionalProperties": true
               }
+            },
+            "closed": {
+              "type": "string"
             }
           },
           "required": [

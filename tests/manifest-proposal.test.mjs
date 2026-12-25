@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 const P = await import("../src/shell/manifest-proposal.ts");
 const { storeRefusal } = await import("../src/shell/stored-manifests.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
+const { validateManifest } = await import("../src/shell/program-manifest.ts");
 
 const ANY = { range: "*", args: [], pattern: "" };
 const MYTOOL = { program: "mytool", version: ANY, command: { effects: ["read"], paths: "operands", flags: {} } };
@@ -100,6 +101,29 @@ test("a proposed manifest may not name a credential: no host pins its bytes, so 
     const gh = { ...SHIPPED_MANIFESTS.gh, program: "gh" };
     const r = P.draftRequest({ manifest: gh, scope: "global" }, facts({ argv: ["gh"], program: { path: "/opt/bin/gh", inRoot: false, fingerprint: "1:2:3:4" } }), "/w/proj", ROOTS);
     assert.match(r.error, /^Error: credential and network belong to a shipped manifest only/);
+});
+
+test("a stored and a proposed manifest declaring resources are refused, before any of its regexes is compiled or run", () => {
+    const evil = "^(?:marker+)+$";
+    const m = { ...structuredClone(MYTOOL), resources: { repo: { pattern: evil, from: [{ operand: { pattern: `(${evil})` } }] } } };
+    const pin = { path: "/opt/bin/mytool", fingerprint: "1:2:3:4", inRoot: false };
+    const Real = globalThis.RegExp;
+    const compiled = [];
+    globalThis.RegExp = new Proxy(Real, { construct(t, args) { compiled.push(String(args[0])); return Reflect.construct(t, args); }, apply(t, self, args) { compiled.push(String(args[0])); return Reflect.apply(t, self, args); } });
+    let drafted, stored, seen;
+    try {
+        drafted = P.draftRequest({ manifest: m, scope: "global" }, facts(), "/w/proj", ROOTS);
+        stored = ["person", "proposed"].map((origin) => storeRefusal({ scope: "global", manifest: m, origin, pin }, [], {}));
+        seen = compiled.filter((x) => x.includes("marker"));
+        // The control: the validator is what compiles them, so the count above is measured, not vacuous.
+        validateManifest(m);
+    } finally { globalThis.RegExp = Real; }
+    assert.match(drafted.error, /^Error: resources belong to a shipped manifest only, for now$/);
+    for (const r of stored) assert.equal(r, "resources belong to a shipped manifest only, for now");
+    assert.deepEqual(seen, []);
+    assert.ok(compiled.some((x) => x.includes("marker")), "validateManifest compiles them");
+    const { resources: _r, ...plain } = m;
+    assert.equal(storeRefusal({ scope: "global", manifest: plain, origin: "person", pin }, [], {}), undefined, "control: the same manifest without them is stored");
 });
 
 // --- this run's calls it would describe ---

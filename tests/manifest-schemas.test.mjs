@@ -134,7 +134,35 @@ const prim = (m, p) => { m.command.primaries["-name"] = p; };
 /** One entry per rule validateManifest enforces: [name, base, mutate]. Both the schema and the validator must reject it. */
 const GH = () => ({ ...BIN(), program: "gh", credential: { provider: "github" }, network: { ports: [443] } });
 
+/** A manifest that names a repository as its resource (PROGRAM_MANIFEST.md, "Resources"), one source of each kind. */
+const RES = () => {
+    const m = BIN();
+    m.resources = { repo: { pattern: "[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}", from: [{ flag: ["-R", "--repo"] }, { operand: { pattern: "^https://x\\.test/([^/]+/[^/]+)/pull/\\d+$" } }, { cwd: { gitRemote: { hosts: ["x.test"] } } }] } };
+    m.command.effects = ["read", { resource: "repo", family: "pr.merge", op: "write" }];
+    return m;
+};
+const source = (m, f) => { m.resources.repo.from = [f]; };
+
 const INVALID = [
+    // resources: what a program acts on beyond the filesystem
+    ["resources not an object", RES, (m) => { m.resources = []; }],
+    ["a resource name with a `:`", RES, (m) => { m.resources["a:b"] = m.resources.repo; }],
+    ["a resource not an object", RES, (m) => { m.resources.other = 1; }],
+    ["an unknown resource key", RES, (m) => { m.resources.repo.extra = 1; }],
+    ["a resource without a pattern", RES, (m) => { delete m.resources.repo.pattern; }],
+    ["an empty resource pattern", RES, (m) => { m.resources.repo.pattern = ""; }],
+    ["a resource without sources", RES, (m) => { m.resources.repo.from = []; }],
+    ["a source of two kinds", RES, (m) => source(m, { flag: ["-R"], operand: { pattern: "(a)" } })],
+    ["a source of an unknown kind", RES, (m) => source(m, { env: "GH_REPO" })],
+    ["a flag source that names no flag", RES, (m) => source(m, { flag: ["repo"] })],
+    ["an empty flag source", RES, (m) => source(m, { flag: [] })],
+    ["an operand source with another key", RES, (m) => source(m, { operand: { pattern: "(a)", group: 1 } })],
+    ["a cwd source without hosts", RES, (m) => source(m, { cwd: { gitRemote: { hosts: [] } } })],
+    ["a cwd source with a host in capitals", RES, (m) => source(m, { cwd: { gitRemote: { hosts: ["X.test"] } } })],
+    ["a cwd source of another kind", RES, (m) => source(m, { cwd: { hgPath: { hosts: ["x.test"] } } })],
+    ["a family with a `:`", RES, (m) => { m.command.effects[1].family = "pr:merge"; }],
+    ["a resource term without an op", RES, (m) => { delete m.command.effects[1].op; }],
+    ["a resource term that also names a target", RES, (m) => { m.command.effects[1].target = "o/r"; }],
     // which operands a writer writes (FILE_ATTACHMENTS.md H9)
     ["writtenOperands other than \"last\"", BIN, (m) => cmd(m, { writtenOperands: "first" })],
     // a program that reveals other processes (ruling 31): one value
@@ -286,7 +314,7 @@ const INVALID = [
 ];
 
 test("the schema and validateManifest both accept every base, and both reject each enumerated invalid manifest", () => {
-    for (const base of [BIN, FIND, SCRIPT, FLAV, SED]) {
+    for (const base of [BIN, FIND, SCRIPT, FLAV, SED, RES]) {
         assert.deepEqual(validateManifest(base()), [], `${base.name} under validateManifest`);
         assert.deepEqual(bySchema(base()), [], `${base.name} under the schema`);
     }
@@ -303,8 +331,8 @@ test("the schema lists exactly the validator's keys, at every level", () => {
     // Enumerate, do not sample: the validator's key sets are read from its source, and each must appear in INVALID.
     const src = fs.readFileSync(here("src/shell/program-manifest.ts"), "utf8");
     const sets = Object.fromEntries([...src.matchAll(/const (\w+_KEYS) = new Set\(\[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/"([^"]+)"/g)].map((x) => x[1])]));
-    assert.deepEqual(Object.keys(sets).sort(), ["COMMAND_KEYS", "FLAG_KEYS", "MANIFEST_KEYS", "OVERLAY_KEYS", "PRIMARY_KEYS", "VERSION_KEYS"]);
-    const props = { OVERLAY_KEYS: PROGRAM_SCHEMA.$defs.FlavourOverlay.properties, COMMAND_KEYS: PROGRAM_SCHEMA.$defs.CommandSpec.properties, FLAG_KEYS: PROGRAM_SCHEMA.$defs.FlagSpec.properties, PRIMARY_KEYS: PROGRAM_SCHEMA.$defs.PrimarySpec.properties, VERSION_KEYS: PROGRAM_SCHEMA.$defs.ManifestVersion.properties, MANIFEST_KEYS: PROGRAM_SCHEMA.properties };
+    assert.deepEqual(Object.keys(sets).sort(), ["COMMAND_KEYS", "FLAG_KEYS", "MANIFEST_KEYS", "OVERLAY_KEYS", "PRIMARY_KEYS", "RESOURCE_KEYS", "RESOURCE_TERM_KEYS", "VERSION_KEYS"]);
+    const props = { RESOURCE_KEYS: PROGRAM_SCHEMA.$defs.ResourceSpec.properties, RESOURCE_TERM_KEYS: PROGRAM_SCHEMA.$defs.ProgramEffect.anyOf[2].properties, OVERLAY_KEYS: PROGRAM_SCHEMA.$defs.FlavourOverlay.properties, COMMAND_KEYS: PROGRAM_SCHEMA.$defs.CommandSpec.properties, FLAG_KEYS: PROGRAM_SCHEMA.$defs.FlagSpec.properties, PRIMARY_KEYS: PROGRAM_SCHEMA.$defs.PrimarySpec.properties, VERSION_KEYS: PROGRAM_SCHEMA.$defs.ManifestVersion.properties, MANIFEST_KEYS: PROGRAM_SCHEMA.properties };
     for (const [set, keys] of Object.entries(sets)) assert.deepEqual(Object.keys(props[set]).sort(), [...keys].sort(), `${set}: the schema lists exactly the validator's keys`);
 });
 
@@ -312,6 +340,9 @@ test("the schema lists exactly the validator's keys, at every level", () => {
 
 /** Rules validateManifest enforces that this schema CANNOT state. Each must be rejected by the validator and ACCEPTED by the schema: when the schema learns one, move it to INVALID. */
 const SCHEMA_GAPS = [
+    ["an effect names a resource the manifest declares (a cross-reference to the top-level `resources`)", RES, (m) => { m.command.effects[1].resource = "other"; }],
+    ["a resource's pattern is a regex the engine compiles (as $.version.pattern)", RES, (m) => { m.resources.repo.pattern = "("; }],
+    ["an operand source's pattern captures a name (a rule on the regex's meaning)", RES, (m) => source(m, { operand: { pattern: "^https://" } })],
     ["$.version.pattern is a regex the engine compiles (JSON Schema's `format: regex` is an annotation, and not the same dialect: the host reads it as a Rust regex, this validator as an ECMAScript one)", BIN, (m) => { m.version.pattern = "("; }],
     ["every `harden` argument is a flag THIS command lists (a cross-reference between a value and the keys of a sibling object)", BIN, (m) => cmd(m, { harden: ["--not-listed"] })],
     ["every `harden` argument is a flag this command lists, so it is not the empty list's element either (the same cross-reference, a subcommand)", BIN, (m) => { m.command.subcommands.sub.harden = ["-v"]; }],

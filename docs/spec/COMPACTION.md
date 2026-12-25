@@ -1,6 +1,7 @@
 # Open topic: compaction of long sessions
 
-**Status: open, not started** (noted 2026-09-15). Nothing is decided but the rules for stopping one (2026-12-25, below).
+**Status: open, not started** (noted 2026-09-15). Decided so far: it manages the register only (2026-12-05, below), and the rules for stopping one
+(2026-12-25, below).
 
 ## The problem
 

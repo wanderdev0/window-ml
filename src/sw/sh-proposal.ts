@@ -67,6 +67,8 @@ export const SH_LIFT_REASONS = [
     "a constant with an invisible, control or text-direction character; write it without that character",
     // The lifter's for argv, which has no equality on an element: the forms that do lift.
     '.includes(…) on argv (no exact test for a word anywhere in it; test one place, c.argv[1] === "…", or a prefix, c.argv.some((x) => x.startsWith("…")), which also admits longer words)',
+    // The lifter's, last: the tests name a reason by its place.
+    "the resource kind api, which the rule language does not have",
 ] as const;
 
 /** One of {@link SH_LIFT_REASONS}. */

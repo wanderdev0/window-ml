@@ -7,7 +7,10 @@
 
 import { tokenize } from "./tokenizer";
 import { Parser, Node } from "./parser";
-import { OPS, RESOURCE_KINDS as KINDS } from "../effects";
+import { OPS, RESOURCE_KINDS } from "../effects";
+
+/** The resource kinds a proposal may name: every one but `api`, whose atoms and card lines are a later slice (POLICIES.md, "A call that sends the person's credential"). */
+const KINDS = RESOURCE_KINDS.filter((k) => k !== "api");   // state: fixed
 
 /** A field, as a path from `c` (or from a list's element, after `"@"`). A number follows `"argv"` only. */
 export type TreeField = readonly (string | number)[];
@@ -205,6 +208,11 @@ function fits(t: FieldType, v: unknown): boolean {
     return false;
 }
 
+/** Refuse a comparison of a resource's kind with `api`, the one kind `KINDS` leaves out. */
+function noApiKind(f: Ref, values: readonly unknown[]): void {
+    if (f.r === "field" && f.type.t === "enum" && f.type.values === KINDS && values.includes("api")) no("the resource kind api, which the rule language does not have");
+}
+
 /** Whether a reference is a fact holding one value (not a list, an object or the effect set). */
 const scalarField = (f: Ref): f is Extract<Ref, { r: "field" }> =>
     f.r === "field" && ["str", "host", "url", "path", "bool", "num", "enum", "nullable"].includes(f.type.t);
@@ -274,6 +282,7 @@ function compare(n: Node, s: Scope, root: FieldType): PolicyTree {
     }
     if (!scalarField(l)) return no("a comparison of a fact that is not a single value");
     if (!isScalar(r.value) || !fits(l.type, r.value)) return no(`${JSON.stringify(r.value)} is not a value of ${l.path.join(".")}`);
+    noApiKind(l, [r.value]);
     const t: PolicyTree = { op: "is", field: l.path, value: r.value };
     return op === "===" ? t : neg(t);
 }
@@ -302,6 +311,7 @@ function call(n: Node, s: Scope, root: FieldType): PolicyTree {
         const f = ref(n.args[0], s, root);
         if (!scalarField(f)) return no("includes of something that is not a single fact");
         if (!o.values.every((v) => isScalar(v) && fits(f.type, v))) no(`a value in the list is not a value of ${f.path.join(".")}`);
+        noApiKind(f, o.values);
         return { op: "oneOf", field: f.path, values: o.values as TreeScalar[] };
     }
     if (m === "includes" && o.r === "field" && (o.type.t === "list" || o.type.t === "argv"))
