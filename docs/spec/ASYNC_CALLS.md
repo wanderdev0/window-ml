@@ -1271,8 +1271,8 @@ the coordinator first:
      `text` is null exactly where the `task` tool's tail says the output is absent, and "" when nothing was printed.
    - A wait that cannot end is refused at the call: on itself, in a cycle, or on a cell queued behind the caller.
    - A result claimed by a cell that ends `done` does not go to the inbox: the cell's own result names it, in a last
-     line `collected task <id>: <status>`. A claim whose cell ends any other way is dropped, and the result goes to the
-     inbox.
+     line `collected task <id>: <status>`, with `, @tool:<pointer>` after it when the whole result was stored. A claim
+     whose cell ends any other way is dropped, and the result goes to the inbox.
    - An `exec` or `fetch_url` task ends with its turn, and a cell that outlives the turn reads it as cancelled.
    - A form that starts a process without waiting and returns its handle replaces the `expectMs: 1` trick. The async
      lane builds it.

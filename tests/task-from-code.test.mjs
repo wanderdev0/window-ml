@@ -81,6 +81,16 @@ test("a wait that runs out throws StillRunning with the task, claims nothing, an
     assert.equal(reads(r, t.id), 1);
 });
 
+test("a wait longer than a timer can hold waits for the task, and does not run out at once", async () => {
+    for (const ms of [2 ** 31 - 1, 2 ** 31, 2 ** 32 + 1, Number.MAX_VALUE]) {
+        const r = run(), t = task(r), c = cell(r);
+        const p = T.awaitTask(c.me, t.id, ms).catch((e) => e.code);
+        await settle();
+        await t.end();
+        assert.deepEqual(await p, { id: t.id, status: "done", text: "42", result: null }, `timeoutMs ${ms}`);
+    }
+});
+
 test("a queued task: tail names what it is behind, and a run-out wait says it has not started", async () => {
     const r = run(), a = task(r), q = task(r, { queuedBehind: a.id }), c = cell(r);
     assert.equal((await T.tailTask(c.me, q.id)).queuedBehind, a.id);

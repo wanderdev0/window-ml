@@ -27,6 +27,7 @@ import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut }
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
+import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
 import { isNoTab } from "./no-tab";
 import { CANCELS_ITSELF, TaskCallError, claimKey, collectedLines, waitRefusal, type CodeCell, type CodeWait } from "./task-waits";
@@ -1610,7 +1611,7 @@ const notStarted = (t: Task): string => `task ${t.id} has not started: it is que
  * @param t the task
  * @param owner who waits ({@link Waiter})
  * @param signal ends the wait with null: the turn's, or the cell's own
- * @param ms the longest wait; absent waits for the end or the signal
+ * @param ms the longest wait, cut to what a timer holds (about 24.8 days); absent waits for the end or the signal
  * @param ranOut called when `ms` passed
  * @returns the end, or null when the wait ended first
  */
@@ -1619,7 +1620,7 @@ function waitFor(t: Task, owner: Waiter["owner"], signal: AbortSignal | undefine
         const stop = (o: AwaitAnswer | null): void => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); dropWaiters(t, (w) => w === me); resolve(o); };
         const onAbort = (): void => stop(null);
         const me: Waiter = { owner, give: stop };
-        const timer = ms === undefined ? undefined : setTimeout(() => { ranOut?.(); stop(null); }, ms);
+        const timer = ms === undefined ? undefined : setTimeout(() => { ranOut?.(); stop(null); }, Math.min(ms, MAX_TIMER_MS));
         signal?.addEventListener("abort", onAbort, { once: true });
         (t.waiters ??= []).push(me);
     });
