@@ -101,6 +101,51 @@ test("an option stands alone only when the rule admits one command, and carries 
     assert.ok(flags('["git","rg"].includes(c.argv[0])').every((f) => /^(git|rg) /.test(f)));
 });
 
+// --- a write to an API beside a write to a file ---
+
+const { API_WRITES, API_WRITES_RULE } = await import("./fixtures/api-writes-manifest.mjs");
+const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+const BEFORE = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8"));
+
+/** The card, its prose and its breadth for a rule over the manifest with API writes. */
+function overApi(effect, source = API_WRITES_RULE) {
+    const { tree } = liftPolicy(source, "sh"), breadth = deriveBreadth(tree, API_WRITES);
+    const p = { consumer: "sh", effect, source, label: "Use hubber", sh: { tree, source, breadth } };
+    return { breadth, card: CARD.shRuleCard(p, RECORD), note: CARD.shCardNote(p, RECORD).split("\n") };
+}
+
+test("the closed line and the box name an API write and a file write apart, and an option that does both once under each", () => {
+    for (const effect of ["allow", "ask", "deny"]) {
+        const { card, note } = overApi(effect);
+        assert.deepEqual(card.also.effects, [
+            { label: "Changes data online", flags: ["--merge", "--both"] }, { label: "Reaches the network", flags: ["--merge", "--both", "--fetch"] }, { label: "Writes a file", flags: ["--save", "--both"] },
+        ]);
+        // The kinds with their counts and nothing else: no total that would count `--both` twice.
+        const counts = "changes data online (2), reaches the network (3), writes a file (2)", lines = card.also.lines.filter((l) => !l.outside).map((l) => l.text);
+        assert.equal(card.also.closed, `${T.also[effect]} ${[counts, ...lines].join(", ")}`);
+        const of = (flag) => note.filter((l) => l.startsWith(`\`hubber ${flag}\`: `)).map((l) => l.split(": ")[1]).sort();
+        assert.deepEqual(of("--both"), ["changes data online", "reaches the network", "writes a file"]);
+        assert.deepEqual(of("--merge"), ["changes data online", "reaches the network"]);
+        assert.deepEqual(of("--save"), ["writes a file"]);
+        assert.deepEqual(of("--fetch"), ["reaches the network"], "a plain network term says no more than that");
+    }
+});
+
+test("every kind of option has a phrase of its own", () => {
+    const words = Object.values(T.flag);
+    assert.equal(new Set(words).size, words.length);
+    for (const w of overApi("allow").breadth.warnings) if (w.flag) assert.ok(T.flag[w.kind], w.kind);
+});
+
+test("upgrade: a rule stored before the API phrase holds no kind, and proposing it again derives them afresh", () => {
+    assert.deepEqual(Object.keys(BEFORE.policy).sort(), ["consumer", "effect", "label", "source"]);
+    assert.ok(!JSON.stringify(BEFORE).includes("hanges data online"), "control: the fixture is from before the phrase");
+    const { card } = overApi(BEFORE.policy.effect, BEFORE.policy.source);
+    assert.ok(card.also.closed.includes("changes data online (2)"), card.also.closed);
+    assert.equal(BEFORE.renderIn.card.also.effects.find((e) => e.label === "Writes a file").flags.includes("--merge"), true, "control: the old card said it of an API write");
+});
+
 // --- the sentence ---
 
 test("the sentence is closed only when the rows say every condition of the rule", () => {
