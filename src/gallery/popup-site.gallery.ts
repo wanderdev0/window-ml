@@ -546,7 +546,7 @@ function waitingCard(p: SiteMockProps): string {
     return items.length ? `<div class="pm-card"><div class="pm-card-h">Waiting for you</div>${items.join(`<div class="pm-sep"></div>`)}</div>` : "";
 }
 
-/** The self-approval confirmation for one request: never one click from the card, and Allow is held for a second. */
+/** The self-approval confirmation for one request: never one click from the card, and Allow is disabled for the first second. */
 function reviewDialog(r: Request): string {
     return `<div class="md-back"><div class="md-box" role="dialog" aria-modal="true" aria-labelledby="md-title" aria-describedby="md-what">
     <strong id="md-title">${esc(r.origin)} wants to approve its own actions.</strong>
