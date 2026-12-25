@@ -83,10 +83,20 @@ test("an ask or a deny draws its box closed under the worker's line, and one cli
     }
 });
 
-test("an allow's box is open, and so is any box with no closed line: a card stored before there was one", async () => {
-    const allow = card();
-    allow.also = { ...allow.also, closed: "This also allows: runs a program (2)" };
-    for (const [id, c] of [["ao1", card()], ["ao2", allow], ["ao3", quietCard("deny", { closed: undefined })], ["ao4", { ...quietCard("deny"), effect: "later" }]]) {
+test("an allow's box is closed as well, in the warning's colour, with every line outside it", async () => {
+    const c = card(), closed = "This also allows: runs a program (2), writes a file (1)";
+    const w = await shown("ac1", step("ac1", {}, { ...c, also: { ...c.also, closed, lines: c.also.lines.map((l) => ({ ...l, outside: true })) } }));
+    const box = w.shadow.querySelector(".rulec-also.warn"), flags = [...box.querySelectorAll(".rulec-flag")], lines = [...box.querySelectorAll(".rulec-line")];
+    assert.equal(box.querySelector(".disc-head").textContent.trim(), closed);
+    assert.ok(flags.length === 3 && flags.every(hidden));
+    assert.ok(lines.length === 2 && !lines.some(hidden));
+    box.querySelector(".disc-head").click();
+    await w.flush();
+    assert.ok(!flags.some(hidden));
+});
+
+test("a box with no closed line is open: a card stored before there was one", async () => {
+    for (const [id, c] of [["ao1", card()], ["ao3", quietCard("deny", { closed: undefined })]]) {
         const w = await shown(id, step(id, {}, c));
         const parts = [...w.shadow.querySelectorAll(".rulec-also .rulec-flag, .rulec-also .rulec-line, .rulec-also .rulec-also-title")];
         assert.equal(parts.length, 6, id);

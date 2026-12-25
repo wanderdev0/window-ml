@@ -74,7 +74,7 @@ test("every warning of the derivation is in the box, or in the words of an open 
 test("a working folder named by its path keeps its own line in the box, since the row does not say it is outside", () => {
     const { card } = both('c.argv[0] === "git" && c.argv[1] === "log" && c.cwd.path === "/w/proj"');
     assert.equal(row(card, "Working folder").value, "/w/proj");
-    assert.deepEqual(card.also.lines, [{ text: T.outsideCwd }]);
+    assert.deepEqual(card.also.lines, [{ text: T.outsideCwd, outside: true }]);
     assert.deepEqual(both('c.argv[0] === "git" && c.argv[1] === "log"').card.also.lines, [], "control: \"anywhere\" says it");
 });
 
@@ -132,7 +132,7 @@ test("only an allow marks a wide value, and only an allow says how far it reache
 /** What a closed line must say of a box: each kind with its count, and each line that is not left outside. */
 const saysAll = (also) => [...also.effects.map((e) => `${e.label[0].toLowerCase()}${e.label.slice(1)} (${e.flags.length})`), ...also.lines.filter((l) => !l.outside).map((l) => l.text)];
 
-test("an ask or a deny has a closed line that names every kind its box holds, and an allow has none", () => {
+test("the box of what else a rule covers has a closed line that names every kind in it with its count", () => {
     const { r } = both('c.argv[0] === "git"', "deny");
     // Every warning the measure can raise, put on one rule: the kinds come from the card's own words, so a new one is asked for here.
     const flags = Object.keys(T.flag).flatMap((kind, i) => Array.from({ length: i + 1 }, (_, n) => ({ kind, program: "git", under: [], flag: `--${kind}-${n}` })));
@@ -148,8 +148,11 @@ test("an ask or a deny has a closed line that names every kind its box holds, an
         assert.deepEqual(also.lines.filter((l) => l.outside), [{ code: "frob", text: T.unannotated, outside: true }], "a program no manifest describes stays outside");
         assert.ok(!/frob|--/.test(also.closed), "no text of the rule or of an option");
     }
-    assert.equal(at("allow").closed, undefined, "an allow's box is open");
-    assert.deepEqual(at("allow").effects, at("deny").effects);
+    const allow = at("allow");
+    assert.equal(allow.closed, `This also allows: ${saysAll(allow).join(", ")}`);
+    assert.deepEqual(allow.effects, at("deny").effects);
+    assert.deepEqual(allow.lines, at("deny").lines.map((l) => ({ ...l, outside: true })), "an allow keeps every line outside, in full");
+    assert.equal(allow.lines.length, 4);
 });
 
 test("a box with no option in it has no closed line, and a rule with nothing to add has no box", () => {
