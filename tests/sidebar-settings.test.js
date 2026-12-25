@@ -1026,6 +1026,20 @@ test("policy page: one row per global and per run policy, with its effect, tags 
     assert.match(sec.querySelector(".pol-builtin").textContent, /built-in default/);
 });
 
+test("policy page: an sh policy that reads an api resource says nothing enforces it, and no other policy says so", async () => {
+    const api = `(c) => c.effects.writes.every((r) => r.kind === "api" && r.target === "o/r")`;
+    const { w } = await settingsWithPolicies(policyView({
+        global: [
+            policy("api", { consumer: "sh", source: api }),
+            policy("plain", { consumer: "sh", source: `(c) => c.argv[0] === "gh"` }),
+            policy("other", { consumer: "fetch", source: api }),
+        ], runs: [], broken: {},
+    }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.deepEqual(rows.map((r) => [r.dataset.policyId, r.textContent.includes("Decided here, not enforced by the sandbox or the credential")]),
+        [["api", true], ["plain", false], ["other", false]]);
+});
+
 test("policy page: a broken policy shows its reason and that it decides nothing", async () => {
     const { w } = await settingsWithPolicies(policyView());
     const rows = section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]");

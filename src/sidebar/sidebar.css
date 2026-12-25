@@ -3425,6 +3425,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .row-name .ctl-mark { white-space: nowrap; }
 /* A stored entry's grey facts start where its name does. */
 .pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
+/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
+.pol-row > .pol-unenforced { color: var(--fg-dim); }
 /* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
 .secrets-bad { container-type: inline-size; }
 @container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }
@@ -5390,6 +5392,11 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-flags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 /* One option as a chip; a long one breaks inside it. */
 .rulec-flag { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; max-width: 100%; }
+/* The box closed: its line is the box's title, wraps, and keeps the chevron on its first line. */
+.rulec-also .disc-head { align-items: flex-start; padding: 0; text-align: left; font: inherit; color: inherit; }
+.rulec-also .disc-head .tri { flex: none; line-height: inherit; height: 1lh; align-items: center; }
+.rulec-also .disc-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rulec-folded { display: flex; flex-direction: column; gap: 5px; padding-top: 5px; }
 /* The rule's code. */
 .rulec-code { min-width: 0; }
 .rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
