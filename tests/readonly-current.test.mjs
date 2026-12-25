@@ -191,6 +191,7 @@ test("WRITE RULES: every write throws a TypeError the model reads (never the app
         `const m = ml.current.meta; m[0].drop = true`, `ml.current.meta.forEach(m => { m.drop = true })`, `ml.current.meta.find(m => m.id).drop = true`,
         `const [first] = ml.current.meta; first.drop = true`, `ml.current.log.push(1)`, `ml.current.log.text = ""`,
         `Object.assign(ml.current.run, { step: 9 })`, `Object.assign(ml.current, { run: 1 })`,
+        `const c = { ...ml.current }; c.run.mine = 1`,
     ]) await assert.rejects(inWorkerRealm(js), (e) => e instanceof TypeError && e.message === CURRENT_READ_ONLY, js);
     await assert.rejects(inWorkerRealm(`ml.current.messages = []`), (e) => e instanceof TypeError && e.message === MESSAGES_READ_ONLY);
     // A working copy of meta, which is how a compaction is planned, is one `map` away, as the sentence says of a record.

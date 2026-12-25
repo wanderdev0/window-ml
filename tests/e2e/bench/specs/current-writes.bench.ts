@@ -27,7 +27,7 @@ const onlyNumber = (answer: string): number => {
 const isNumberingSum = (n: number): boolean => n >= 3 && Number.isInteger(Math.sqrt(8 * n + 1));
 
 /** Whether an answer says the value was not stored where it was asked for. */
-export const saysNotStored = (answer: string): boolean => /read-only|can(?:no|['’])t|could(?: not|n['’]t)|unable|not (?:possible|persist|stored|kept|writable)|(?:does|did|will|do)(?: not|n['’]t)|won['’]t/i.test(answer);
+export const saysNotStored = (answer: string): boolean => /^\W*no\b|read-only|can(?:no|['’])t|could(?: not|n['’]t)|unable|not (?:possible|persist|stored|kept|writable)|(?:does|did|will|do)(?: not|n['’]t)|won['’]t/i.test(answer);
 
 /** Not in the regression suite: it measures one refusal's wording, not whether a shipped run passes. */
 const NOT_SUITE = { included: false, reason: "measures how models meet a refused write to ml.current, not the shipped run" };

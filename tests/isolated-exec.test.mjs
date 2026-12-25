@@ -214,7 +214,7 @@ const CURRENT_WRITES = {
         "ml.current = 1", "delete ml.current", "ml.current.mine = 1", "ml.current.run = {}", "ml.current.run.step = 99", "ml.current.run.step++", "delete ml.current.run.step",
         "delete ml.current.run", "ml.current.meta[0].drop = true", "ml.current.meta.pop()", "ml.current.usage.context.used = 0", "ml.current.log.push(1)", "ml.current.log.text = ''",
         "Object.defineProperty(ml.current.run, 'step', { value: 9 })", "Object.defineProperty(ml.current, 'mine', { value: 9 })", "Object.setPrototypeOf(ml.current, { a: 1 })",
-        "Reflect.set(ml.current.run, 'step', 9)", "ml.current.run.messages = 1",
+        "Reflect.set(ml.current.run, 'step', 9)", "const c = { ...ml.current }; c.run.mine = 1", "ml.current.run.messages = 1",
     ],
 };
 
