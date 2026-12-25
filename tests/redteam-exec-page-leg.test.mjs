@@ -50,9 +50,11 @@ const PLAIN = "return document.title.length";
 // `fs`: the worker's survey has no `ml.fs` at all (the files live in the offscreen document behind an isolated exec's
 // own channel), so it comes back `needs-page` and the leg is closed by the SCRIPT, not answered: `script-isolated`.
 // `view`: as `fs`, the worker's survey has no `ml.view`, so the SCRIPT closes the leg.
-// `tasks`: as `fs`, the worker's survey has no `ml.tasks` (the run's tasks live on the worker behind an isolated
-// exec's own channel, sw-ml-tasks.ts), so it comes back `needs-page` and the SCRIPT closes the leg.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "script-isolated", fs: "script-isolated", view: "script-isolated" };
+// `tasks`: the worker's own survey answers `ml.tasks.tail` (sw-run-host.ts, bound to its run through sw-ml-tasks.ts),
+// so, like `settings`, a script naming it is answered on the worker and never needs the page: `no-page-reads`. The leg is
+// closed by the SCRIPT too (DUTY.tasks "never"): `tail` is the one member a survey has, and a script naming `wait` or
+// `cancel` is refused on the worker, never handed to the page.
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "no-page-reads", fs: "script-isolated", view: "script-isolated" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
