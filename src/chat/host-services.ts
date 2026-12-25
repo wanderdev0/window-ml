@@ -9,11 +9,13 @@ import type { Command, RuntimeId, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import type { SidebarServices } from "../sidebar/services";
 import { view } from "../sidebar/store";
+import { taskHost } from "../sidebar/step-tasks";
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import type { ClientPlatform } from "./platform";
 import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
+import { summaryFor, summaryTab } from "./session-summary";
 
 /**
  * What the ENTRY knows about a runtime's box that the chat core cannot ask for itself. `modelResident` answers for
@@ -52,6 +54,14 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         const rt = store.runtime(id.runtime);
         return rt && rt.online && mayCommand(rt, type, { key, summary: summaryOf(key) }, store.host.self) ? { id, rt } : null;
     };
+    // A step's status dot opens the Tasks tab of the page's session information dialog (step-tasks.ts). Only where the
+    // entry has a task feed: without one no dot says anything of a task.
+    taskHost.value = readings.tasks ? {
+        session: (hash) => {
+            const s = summaryOf(hash as SessionKey);
+            return s ? { background: s.background, open: () => { summaryTab.value = "tasks"; summaryFor.value = hash as SessionKey; } } : null;
+        },
+    } : null;
     return {
         sideCalls: (key) => {
             const id = idOf(key);

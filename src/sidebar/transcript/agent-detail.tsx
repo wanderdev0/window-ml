@@ -31,6 +31,7 @@ import {
     FieldBusy, Code, CopyBtn, SheetChip, Stamp, Dot, InlineFold,
     decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
+import { readTasks, stepTaskDot, useStepTasks } from "../step-tasks";
 import { Disclosure } from "../disclosure";
 import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
@@ -593,6 +594,17 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // call. The step keeps its own state; only the live chrome is withheld.
     const cut = !!st.pending && !live;
     const inFlight = !!st.pending && !cut;
+    // What this call left running in the background (step-tasks.ts). Its dot says that instead of "Completed", and
+    // where this surface has the session information dialog it is a button to the Tasks tab, beside the head (a
+    // button cannot hold a button) over a space the head keeps for it.
+    const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
+    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
+    const dotOpens = taskDot ? tasks.open : null;
+    const dot = taskDot
+        ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
+        : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
+            tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
+            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
     // becomes the control in place when the call is decided, instead of appearing under the click.
     const railed = focusMode.value;
@@ -605,15 +617,14 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         <div ref={rootRef} data-astep-seq={st.seq} data-rev={stepRev}
             class={`astep tool${fresh ? " fresh" : ""}${dimmed ? " away" : ""}${open ? " open" : ""}${closing ? " closing" : ""}${handoff != null ? " handoff" : handed && open ? " handed" : ""}${inFlight ? " pending" : ""}${(awaiting || askWaiting) && !cut ? " awaiting" : ""}${st.approval ? (st.approval === "denied" ? " appr-no" : (st.approval === "skipped" || st.approval === "cancelled") ? " appr-skip" : " appr-yes") : ""}`}
             style={handoff ? { "--handoff-h": `${handoff}px` } : fresh && slot ? { "--in-delay": `${Math.min(slot, 5) * 45}ms` } : undefined}>
+            {dotOpens ? dot : null}
             <button class="astep-head" onClick={toggle}>
                 <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span>
                 {/* WHEN and HOW LONG ride the dot's tip: both facts already existed on the step — the stamp in the
                     gutter, the duration in the Out block — which is to say behind a scroll and behind a disclosure,
                     while the dot is what the eye is on when the question is asked. `toolMs` is the TOOL's clock and
                     not the step's, because a step's time is mostly a human standing at an approval gate. */}
-                <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
-                    tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
-                    warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />
+                {dotOpens ? <span class="dot-space" aria-hidden="true" /> : dot}
                 {/* Tool-authored short summary (contract MlTool.summary) → hover tooltip, both surfaces. */}
                 {/* THE MODEL'S OWN ACCOUNT of this call (the reserved `title` argument), where it wrote one. It is a
                     CLAIM about what it meant to do — not derived from anything, not checked against anything — so
