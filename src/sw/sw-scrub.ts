@@ -734,7 +734,7 @@ export const TURN_HELD = "This turn stopped: the registered secrets could not be
  * registered value the content, the reasoning and the call arguments of every message but a turn a person or a page sent
  * ({@link isSentTurn}), which stays as its own scrub left it. Changed messages are replaced, never edited, so a copy of
  * the array keeps what it held; images are not read. A registry that changed to one that cannot be read holds the send,
- * and every later one until it can be; one that was already unreadable when the history was last masked holds nothing.
+ * and every later one until it can be; the one that was already unreadable when the history was last masked holds nothing.
  * @param under the registry the history was last masked under (`registryStateNow`); null when that is not known, which
  *  masks at the first send
  * @param on `masked` is told how many messages one check changed, when any did; `held` is told of a held send and answers
@@ -742,7 +742,8 @@ export const TURN_HELD = "This turn stopped: the registered secrets could not be
  * @returns the check
  */
 export function historyCheck(under: RegistryState | null, on: { masked?: (count: number) => void; held?: () => string } = {}): SendCheck {
-    const holds = (now: RegistryState): boolean => !now.ready && !(under && !under.ready && under.bad === now.bad);
+    // Never read at all (`bad` null) is not "the same as before": no value is known to have been masked.
+    const holds = (now: RegistryState): boolean => !now.ready && !(now.bad !== null && under?.bad === now.bad);
     const check = (messages: NeutralMessage[]): boolean => {
         const now = registryStateNow();
         if (holds(now)) throw new Error(on.held?.() ?? REQUEST_HELD);

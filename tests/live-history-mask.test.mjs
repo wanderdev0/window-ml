@@ -12,10 +12,11 @@ const area = (store) => ({
     set: async (o) => { Object.assign(store, structuredClone(o)); },
     remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
 });
-const listeners = [], local = {};
+const listeners = [], local = {}, area0 = area(local);
+let broken = true;   // the first read of the store fails, as a browser's can
 const sync = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m1", apiFormat: "openai" };
 globalThis.chrome = {
-    storage: { local: area(local), session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
+    storage: { local: { ...area0, get: async (keys) => { if (broken) throw new Error("no storage"); return area0.get(keys); } }, session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
 const { forPage, historyCheck, REQUEST_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
@@ -56,6 +57,16 @@ const limited = () => new Response("slow down", { status: 429, headers: { "retry
 
 // --- the check: what one mask changes ---
 
+test("a registry that was never read holds the send, for a history begun in that state too", async () => {
+    await assert.rejects(registryReady());
+    const cold = registryStateNow();
+    assert.deepEqual([cold.ready, cold.bad], [false, null], "control: not read, and nothing unreadable was stored");
+    assert.throws(() => historyCheck(cold)(history()), { message: REQUEST_HELD });
+    broken = false;
+    await registryReady();
+    assert.equal(historyCheck(registryStateNow())(history()), false, "read: nothing is registered, and the send goes");
+});
+
 test("a changed registry masks every message but the person's turn: content, reasoning, call arguments; images are as they were", () => {
     register([]);
     const check = historyCheck(registryStateNow()), messages = history(), before = structuredClone(messages), objects = [...messages];
@@ -89,6 +100,29 @@ test("the same list changes nothing, a list not known masks at once, and each ch
     assert.equal(unknown(messages), true);
     assert.equal(unknown(messages), false, "the second time the list is the same");
     assert.deepEqual(told, [4]);
+    register([SECRET, OTHER]);
+    assert.equal(unknown(messages), false);
+    assert.deepEqual(told, [4], "a change that alters no message is not told");
+    // Checked once under a list, the history is not read again under the same one.
+    const sealed = messages.map((m) => new Proxy(m, { get() { throw new Error("read again"); } }));
+    assert.equal(unknown(sealed), false);
+});
+
+test("a value registered before the first send stays masked in a second form of the same request", T, async () => {
+    register([]);
+    sync.chatUrl = "http://host-early/api/chat/completions";
+    try {
+        const messages = history(), real = historyCheck(registryStateNow());
+        let asked = 0;
+        // Registered after the request was built and before its first send: only that send's check changes anything.
+        const check = Object.assign((m) => { if (!asked++) register([SECRET]); return real(m); }, { onHeld: real.onHeld });
+        const sent = await wire((b) => b.stream_options || b.stream_metrics
+            ? new Response("stream_options is not supported", { status: 400 })
+            : new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "done" } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }),
+        () => streamAgentTurn({ messages }, () => {}, undefined, check));
+        assert.ok(sent.length >= 2);
+        for (const body of sent) assert.ok(!JSON.stringify(JSON.parse(body).messages[3]).includes(VALUE));
+    } finally { sync.chatUrl = "http://host/api/chat/completions"; }
 });
 
 test("two registrations between two sends are both masked, and removing one restores nothing", () => {
@@ -198,6 +232,10 @@ test("while the registry cannot be read a page is told that a held request was n
     store(BAD);
     assert.deepEqual(await forPage({ error: REQUEST_HELD, detail: "x" }), { error: REQUEST_HELD });
     for (const error of [`${REQUEST_HELD} `, `${REQUEST_HELD} ${OTHER.value}`, `a ${REQUEST_HELD}`, OTHER.value, [REQUEST_HELD], { REQUEST_HELD }, null]) assert.deepEqual(await forPage({ error }), { error: "The request failed." });
+    // The error a held send throws, with a cause that holds a value: its message is the sentence and nothing of the cause; the object itself stays closed.
+    const thrown = new Error(REQUEST_HELD, { cause: new Error(OTHER.value) });
+    assert.deepEqual(await forPage({ error: thrown.message }), { error: REQUEST_HELD });
+    assert.deepEqual(await forPage({ error: thrown }), { error: "The request failed." });
     store([]);
 });
 

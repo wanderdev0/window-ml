@@ -70,6 +70,7 @@ test("a list that turns unreadable stops the run before its next request; a work
         const rows = plain(await bad.w.log()).filter((x) => x.subsystem === "secrets" && x.kind === "step-held");
         assert.equal(rows.length, 1, `${kind}: the log says it once`);
         assert.equal(rows[0].reason, "registry-unreadable");
+        assert.deepEqual([Object.keys(rows[0]).sort(), rows[0].detail], [["detail", "kind", "level", "origin", "reason", "run", "subsystem", "t"], { step: 2 }], "nothing else is in the record");
         for (const word of [VALUE, "ACME_TOKEN", "OTHER", "other-secret-value"]) assert.ok(!JSON.stringify(rows).includes(word), `${kind}: the record carries "${word}"`);
         if (kind === "worker") assert.equal(errorOf(bad.w), STOPPED);
         else {
