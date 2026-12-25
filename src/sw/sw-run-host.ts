@@ -1122,7 +1122,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             tabId: () => tabId,
             page: () => ({ title: p.pageTitle, url: tabUrlNow() }),
             rebuild: () => (p.crossPage === false ? undefined : runRebuilds.get(runId) ?? p.rebuild),
-            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged) consentedOrigins.add(origin); },
+            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged && origin) consentedOrigins.add(origin); },
             // The tab a navigate from no tab opened: its named page passes, any other is judged as an arrival (`judgeHere`).
             arrived: (url, named) => { namedNav = named; judgeHere(url); return !!arrivalHold(runId); },
         };

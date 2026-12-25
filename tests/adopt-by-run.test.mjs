@@ -52,7 +52,7 @@ const nav = (url) => ({ name: "navigate", args: { url } });
  * `before()` runs as the model is asked for it, so a row can change the switch after the adopt and before a page tool), and the
  * page answering `ADOPT_RUN_NOW` through `onAdopt(tabId, msg)` (default: at once). A page tool answers `toolSecret`, once `hold` lets it.
  */
-function world({ tabs, script = [], hold, toolSecret = "PAGE-SECRET", local = {}, session = { privacyModeSession: true }, indexedDB, onAdopt, onPage, onTabsGet, openCreated = false, auto = true, privacy = true } = {}) {
+function world({ tabs, script = [], hold, toolSecret = "PAGE-SECRET", local = {}, session = { privacyModeSession: true }, indexedDB, onAdopt, onPage, onTabsGet, openCreated = false, auto = true, privacy = true, decide = true } = {}) {
     let bg;
     const toTab = [];
     bg = loadBackground({
@@ -75,7 +75,7 @@ function world({ tabs, script = [], hold, toolSecret = "PAGE-SECRET", local = {}
         onTabMessage: async (tabId, msg) => {
             toTab.push([tabId, msg]);
             if (msg.type === "ADOPT_RUN_NOW") return onAdopt ? onAdopt(tabId, msg) : { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, shellOn(tabId, tabs.find((t) => t.id === tabId)?.url));
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: decide } }, shellOn(tabId, tabs.find((t) => t.id === tabId)?.url));
             if (!tabs.some((t) => t.id === tabId)) throw new Error("Could not establish connection. Receiving end does not exist.");
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             const p = msg.payload ?? {};
@@ -462,10 +462,10 @@ const navNote = (reason) => `[the tab your navigate opened could not take this r
  * A kept run settled on tab 7 (VAULT) whose tab then closed, so it is held with no tab and its row keeps the page. The chat
  * page's port is subscribed to it. `cover` is the switch to set once the tab is closed.
  */
-async function noTabAtVault({ policies = [], cover = pendingOnly(VAULT), onTabsGet, onAdopt } = {}) {
+async function noTabAtVault({ policies = [], cover = pendingOnly(VAULT), onTabsGet, onAdopt, decide } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const tabs = [{ id: 7, windowId: 3, active: true, url: VAULT, title: "Vault" }, { id: 8, windowId: 3, active: false, url: OTHER_DOC, title: "Other" }];
-    const w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, ...(onAdopt ? { onAdopt: (t, m) => onAdopt(t, m, w) } : {}), local: policies.length ? { ml_policies_global: policies } : {}, ...(onTabsGet ? { onTabsGet: (id, a) => onTabsGet(id, a, w) } : {}) });
+    const w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, decide, ...(onAdopt ? { onAdopt: (t, m) => onAdopt(t, m, w) } : {}), local: policies.length ? { ml_policies_global: policies } : {}, ...(onTabsGet ? { onTabsGet: (id, a) => onTabsGet(id, a, w) } : {}) });
     const hash = await w.settled("probe", { keep: true });
     tabs.splice(0, 1);
     w.bg.closeTab(7);
@@ -621,6 +621,85 @@ test("G: session.resume with extra fields (nav, judge) is the same resume: a hel
     const plainRefused = await refuses({});
     assert.deepEqual(plainRefused.res, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
     assert.deepEqual(await refuses(extra), plainRefused);
+});
+
+/** Every tab the browser opens from here on has gone to `landed` by the time it is ready. Answers its id once opened. */
+function opensAt(w, tabs, landed) {
+    const { tabs: tabsApi, scripting, webNavigation } = w.bg.context.chrome, create = tabsApi.create;
+    let opened;
+    tabsApi.create = async (props) => {
+        const t = await create(props); opened = t.id;
+        tabs.find((x) => x.id === opened).url = landed;
+        w.bg.commit(opened, { documentId: "doc-opened", url: landed });
+        return t;
+    };
+    scripting.executeScript = async () => [{ frameId: 0, result: true }];
+    webNavigation.onErrorOccurred ??= { addListener: () => {}, removeListener: () => {} };
+    return () => opened;
+}
+/**
+ * A held run whose navigate to NEWS (a policy answers it, no card) opened a tab that landed on LANDED. `steps` follow the
+ * navigate in the same turn, `lead` calls come before it; an arrival's ask is answered `answer`; `r.to(url)` sends the tab on, its page taking the run's tools again.
+ */
+const LANDED = "https://landed.example/a", LANDED_B = "https://landed.example/b";
+async function navLanded({ policies = [], steps = [], lead = [], back, answer = "deny" } = {}) {
+    const r = await noTabAtVault({ cover: null, decide: false, policies: [allow("news.example"), ...policies] });
+    r.to = (url) => {
+        const documentId = `doc-${url}`;
+        r.tabs.find((x) => x.id === 4243).url = url;
+        r.w.bg.commit(4243, { documentId, url });
+        void r.w.bg.send({ type: "RUN_READOPTED", payload: { runId: r.hash, pageInfo: "" } }, { ...shellOn(4243, url), documentId });
+    };
+    opensAt(r.w, r.tabs, LANDED);
+    if (back) r.w.bg.context.chrome.tabs.goBack = async () => { r.to(back); };
+    r.asked = [];
+    const post = r.port.messages.push.bind(r.port.messages);
+    r.port.messages.push = (...ms) => {
+        for (const m of ms) for (const a of m.message?.event?.asks ?? []) {
+            if (a.state !== "pending" || r.asked.some((x) => x.id === a.id)) continue;
+            r.asked.push(a);
+            if (a.kind === "arrival") r.port.send({ type: "cmd", id: 600 + r.asked.length, command: { type: "approval.answer", session: ofSession(r.hash), seq: m.message.event.seq, ask: a.id, decision: answer } });
+        }
+        return post(...ms);
+    };
+    r.w.reset();
+    r.w.script.push(...lead, nav(NEWS), ...steps.map((s) => s(r)));
+    r.cards = (await turnWithCards(r, "open the news", "deny")).cards;
+    return r;
+}
+test("F: a navigate from no tab that lands on another origin no policy names: the run is placed there, and the landed origin is not granted to the turn", T, async () => {
+    // The tab goes on to a third site by itself, so a navigate to the landed origin is no longer one to the page's own.
+    const r = await navLanded({ steps: [(r) => ({ ...nav(LANDED_B), before: async () => { r.to(OTHER_DOC); await flush(); } })] });
+    assert.deepEqual(r.w.bg.tabsCreated.map((t) => t.url), [NEWS]);
+    assert.ok(r.w.sentTo(4243, "ADOPT_RUN_NOW").length > 0, "the run moved onto the opened tab");
+    assert.equal(r.row().background?.noTab ?? false, false);
+    assert.equal(r.cards, 1, "a navigate to the landed origin asks");
+});
+test("F: after such a navigate the page it landed on is the run's page, so its next turn goes back there with no card", T, async () => {
+    // Accepted: the run can reach that page again through the address it was allowed, and a read of it from elsewhere still asks.
+    const r = await navLanded();
+    assert.equal(r.cards, 0, "control: the navigate itself had no card");
+    r.to(OTHER_DOC); await flush();
+    assert.equal(await cardsFor(r.w, r.hash, LANDED_B, hudOn(4243, OTHER_DOC)), 0);
+});
+for (const [name, effect, answer, after, cards] of [
+    ["a policy denies", "deny", "deny", false, 1],
+    ["a policy denies, the move made after the turn", "deny", "deny", true, 1],
+    ["the person declines on its card", "ask", "deny", false, 1],
+    ["a policy asks about, the move made after the turn and no one asked yet", "ask", "deny", true, 1],
+    ["the person approves on its card (control)", "ask", "approve", false, 0],
+]) test(`F: a landed page ${name}: a later turn's navigate to its origin from another page ${cards ? "asks" : "does not ask"}`, T, async () => {
+    // The policy is about the landed page alone, so what answers a navigate elsewhere on that origin is only what the run holds.
+    const policy = { id: `p-${effect}-landed`, scope: "global", consumer: "fetch", effect, source: `(c) => c.url === ${JSON.stringify(LANDED)}`, label: "The landed page", origin: "person", created: 1760000000000 };
+    // `after`: the navigate is the last step of the turn's budget (5), so the move finds no step to be made before.
+    const r = await navLanded({ policies: [policy], answer, back: OTHER_DOC, ...(after ? { lead: Array(4).fill({ name: "scroll", args: {} }) } : { steps: [() => ({ name: "scroll", args: {} })] }) });
+    assert.ok(await until(async () => (await r.w.bg.context.__mlRunLog.all()).some((e) => e.run === r.hash && e.kind === "moved")), "the run was placed on the opened tab");
+    const moved = (await r.w.bg.context.__mlRunLog.all()).find((e) => e.run === r.hash && e.kind === "moved");
+    assert.equal(!moved.detail?.live, after, "control: which of the two moves this row is about");
+    if (!after) assert.deepEqual([...new Set(r.asked.map((a) => a.kind))], [effect === "deny" ? "arrival-denied" : "arrival"], "control: the landed page was judged");
+    if (r.tabs.find((x) => x.id === 4243).url !== OTHER_DOC) r.to(OTHER_DOC);
+    await flush();
+    assert.equal(await cardsFor(r.w, r.hash, LANDED_B, hudOn(4243, OTHER_DOC)), cards);
 });
 
 // --- the adopt's retry after the content scripts were restored (adoptOnTab's second catch) ---
@@ -840,6 +919,109 @@ for (const how of ["queued", "saved"]) test(`S: a tab that leaves the site while
     assert.ok(w.sentTo(8, "RUN_TOOL_IN_PAGE").some(([, m]) => m.payload?.finish), "and told to let it go");
     assert.deepEqual(await dropsOf(w, run), [["other-site", 8]]);
     assert.ok(!(await rowOf(w, run)).includes("third.example"));
+});
+// A resume that opens its own tab is held to the address it opens, which may lead elsewhere before the page is ready.
+const LANDS = [
+    ["on another site", SITE, THIRD, false],
+    ["on the same host's https page", SITE.replace("https:", "http:"), SITE, true],
+    ["on www. of the host", OTHER_DOC, OTHER_DOC.replace("//", "//www."), false],
+    ["where it was opened (control)", SITE, SITE, true],
+];
+for (const how of ["held", "saved"]) for (const [name, asked, landed, taken] of LANDS) test(`S: a ${how} session resumed in a tab it opens, which lands ${name}, is ${taken ? "resumed there" : "refused, and nothing of that site is kept for its next turn"}`, T, async () => {
+    const { IDBFactory } = require("fake-indexeddb");
+    const tabs = how === "held" ? SITE_TABS() : SITE_TABS().slice(1);
+    let w, run;
+    if (how === "held") { w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, decide: false }); run = await w.settled("probe", { keep: true }); await new Promise((r) => setTimeout(r, 300)); }
+    else { const first = await keptRun(); run = first.hash; w = await evicted(first, { tabs, openCreated: true, decide: false }); }
+    const openedId = opensAt(w, tabs, landed);
+    const port = w.bg.connect("ml-sessions", PAGE);
+    port.send({ type: "events", sub: 1, hash: run }); await flush(); w.reset();
+    const res = await command(w.bg, { type: "session.resume", session: ofSession(run), target: { kind: "blank", url: asked } });
+    await flush();
+    const opened = openedId();
+    const dividers = () => port.messages.filter((m) => m.type === "stream" && m.message?.event?.kind === "session-resumed").length;
+    assert.deepEqual([res.ok, res.error?.message], taken ? [true, undefined] : [false, MOVE_OTHER_SITE]);
+    assert.equal(w.sentTo(opened, "ADOPT_RUN_NOW").length > 0, taken, "the page is sent the run's tools only when the session is resumed there");
+    assert.deepEqual([dividers() > 0, await dropsOf(w, run), w.bg.tabsRemoved], [taken, taken ? [] : [["other-site", opened]], []]);
+    const there = `${new URL(landed).origin}/y`;
+    if (taken) return assert.equal(await cardsFor(w, run, there, hudOn(opened, landed)), 0, "the site it was resumed on is its own");
+    assert.ok(!(await rowOf(w, run)).includes(new URL(landed).host), "the row names the other site");
+    let from;
+    if (how === "saved") {
+        assert.equal(w.state().bgRuns.includes(run), false);
+        assert.equal((await command(w.bg, { type: "session.resume", session: ofSession(run), target: { kind: "tab", tabId: 9 } })).ok, true);
+        from = hudOn(9, SITE);
+    }
+    assert.equal(await cardsFor(w, run, there, from), 1, "a navigate to the site it landed on asks");
+    // The way on: the person brings the session here from the tab itself.
+    assert.ok(await until(() => w.ended(run)));
+    assert.deepEqual(await w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(opened, landed)), { data: true });
+    assert.equal(await cardsFor(w, run, there, hudOn(opened, landed)), 0);
+});
+for (const how of ["held", "saved"]) test(`S: a ${how} session resumed onto a picked tab that goes to another site while it takes the run's tools is refused, and keeps nothing of the run`, T, async () => {
+    const { IDBFactory } = require("fake-indexeddb");
+    const tabs = how === "held" ? SITE_TABS() : SITE_TABS().slice(1);
+    let w, run;
+    const onAdopt = async (t) => { if (t === 8) { goThird(w, tabs); await flush(); } return { pageInfo: "" }; };
+    if (how === "held") { w = world({ tabs, indexedDB: new IDBFactory(), onAdopt }); run = await w.settled("probe", { keep: true }); await new Promise((r) => setTimeout(r, 300)); }
+    else { const first = await keptRun(); run = first.hash; w = await evicted(first, { tabs, onAdopt }); }
+    w.reset();
+    const res = await command(w.bg, { type: "session.resume", session: ofSession(run), target: { kind: "tab", tabId: 8 } });
+    assert.deepEqual([res.ok, res.error?.message], [false, MOVE_OTHER_SITE]);
+    assert.ok(w.sentTo(8, "RUN_TOOL_IN_PAGE").some(([, m]) => m.payload?.finish), "the page that took the tools is told to let them go");
+    assert.deepEqual(await dropsOf(w, run), [["other-site", 8]]);
+    assert.ok(!(await rowOf(w, run)).includes("third.example"));
+});
+for (const how of ["held", "saved"]) test(`S: a ${how} session resumed onto a picked tab that goes to another site between the pick and the adopt is refused, and the page is sent nothing`, T, async () => {
+    const { IDBFactory } = require("fake-indexeddb");
+    const tabs = how === "held" ? SITE_TABS() : SITE_TABS().slice(1);
+    let w, run, armed = false;
+    // The browser answers the pick with the site; the tab has left it before the next question.
+    const onTabsGet = async (id) => { if (armed && id === 8) { armed = false; goThird(w, tabs); await flush(); } };
+    if (how === "held") { w = world({ tabs, indexedDB: new IDBFactory(), onTabsGet }); run = await w.settled("probe", { keep: true }); await new Promise((r) => setTimeout(r, 300)); }
+    else { const first = await keptRun(); run = first.hash; w = await evicted(first, { tabs, onTabsGet }); }
+    w.reset(); armed = true;
+    const res = await command(w.bg, { type: "session.resume", session: ofSession(run), target: { kind: "tab", tabId: 8 } });
+    assert.equal(armed, false, "control: the tab changed after it was picked");
+    assert.deepEqual([res.ok, res.error?.message], [false, MOVE_OTHER_SITE]);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 0);
+    assert.deepEqual(await dropsOf(w, run), [["other-site", 8]]);
+    assert.ok(!(await rowOf(w, run)).includes("third.example"));
+});
+test("S: the site a resume that opened its own tab is held to: https for http on one host and default ports, else the address's own", T, async () => {
+    const { openedSite } = await import("../src/session/session-commands.ts");
+    for (const [asked, landed, site] of [
+        ["http://a.example/x", "https://a.example/y", "https://a.example"],
+        ["https://a.example/x", "http://a.example/x", "https://a.example"],
+        ["http://a.example:8080/x", "https://a.example/x", "http://a.example:8080"],
+        ["http://a.example/x", "https://a.example:8443/x", "http://a.example"],
+        ["http://a.example/x", "https://www.a.example/x", "http://a.example"],
+        ["http://a.example/x", "https://b.example/x", "http://a.example"],
+        ["https://a.example/x", undefined, "https://a.example"],
+        ["https://a.example/x", "", "https://a.example"],
+        ["http://a.example/x", "chrome-error://chromewebdata/", "http://a.example"],
+    ]) assert.equal(openedSite(asked, landed), site, `${asked} → ${landed}`);
+});
+for (const covered of [false, true]) test(`S: a run the person starts in a tab it opens ${covered ? "is refused when privacy mode covers the page it landed on" : "runs on the page it landed on, which is its own; the address it was opened at is another site"}`, T, async () => {
+    const tabs = SITE_TABS(), w = world({ tabs, openCreated: true, decide: false }), openedId = opensAt(w, tabs, THIRD);
+    // The switch covers the landed page alone: turned on once the tab is open.
+    if (covered) w.bg.context.chrome.scripting.executeScript = async () => { w.bg.setLocal({ privacyMode: tabsOnly(openedId()) }); await flush(); return [{ frameId: 0, result: true }]; };
+    const res = await command(w.bg, { type: "agent.start", runtime: "local", task: "look", target: { kind: "blank", url: SITE } });
+    assert.deepEqual(w.bg.tabsCreated.map((t) => t.url), [SITE]);
+    if (covered) {
+        assert.deepEqual([res.ok, res.error?.message], [false, PLACEMENT_TAB]);
+        return assert.deepEqual([w.sentTo(openedId(), "ADOPT_RUN_NOW").length, w.modelCalls().length], [0, 0]);
+    }
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const run = res.data.session.hash, on = () => hudOn(openedId(), tabs.find((t) => t.id === openedId()).url);
+    assert.ok(await until(() => w.modelCalls().length > 0 && w.ended(run))); await flush(10);
+    const row = await rowOf(w, run);
+    assert.ok(row.includes(THIRD) && !row.includes(`"url":"${SITE}"`), row.slice(0, 400));
+    // From another page, so neither is the page's own.
+    tabs.find((t) => t.id === openedId()).url = NEWS; w.bg.commit(openedId(), { documentId: "doc-news", url: NEWS }); await flush();
+    assert.equal(await cardsFor(w, run, "https://site.example/y", on()), 1);
+    assert.ok(await until(() => w.ended(run)));
+    assert.equal(await cardsFor(w, run, "https://third.example/y", on()), 0);
 });
 test("S: on a tab privacy mode covers, the HUD's list is answered and the move is refused (kept on purpose)", T, async () => {
     const w = world({ tabs: SITE_TABS() }), run = await w.settled();

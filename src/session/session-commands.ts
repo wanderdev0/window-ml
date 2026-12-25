@@ -48,6 +48,19 @@ export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, 
 /** What the person is told when the tab shows another site than the one they asked for the session on. Names no site. */
 export const OTHER_SITE = "The tab went to another site before the session arrived, so the session was not moved. Bring it here again if you want it on this site.";
 
+/**
+ * The site a resume that opened its own tab is held to: the address's origin, or its https form when the site answered
+ * http with https on the same host and default ports. Any other origin is another site, `www.` included.
+ * @param asked the address the tab was opened at
+ * @param landed the page it shows, if the browser reports it
+ */
+export function openedSite(asked: string, landed: string | undefined): string {
+    const a = new URL(asked);
+    let l: URL;
+    try { l = new URL(landed ?? asked); } catch { return a.origin; }
+    return a.protocol === "http:" && l.protocol === "https:" && a.hostname === l.hostname && !a.port && !l.port ? l.origin : a.origin;
+}
+
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
 
@@ -707,9 +720,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const t = await resolveTarget(c.target as { kind?: unknown; tabId?: unknown; url?: unknown } | undefined);
             if (t.error) return t.error;
 
-            // The site the person asked for it on: the asking surface's own tab, else the chosen tab as it is now. A tab this
-            // command opened was chosen by its address, which may redirect, so nothing is compared for it.
-            const site = from.site ?? ((c.target as { kind?: unknown } | undefined)?.kind === "tab" ? new URL(t.url).origin : undefined);
+            // The site the person asked for it on: the asking surface's own tab, else the chosen tab as it is now, else the
+            // address of the tab this command opened, which may have led elsewhere.
+            const opened = (c.target as { kind?: unknown } | undefined)?.kind !== "tab";
+            const site = from.site ?? (opened ? openedSite(t.url, (await deps.getTab(t.tabId))?.url) : new URL(t.url).origin);
             let outcome: PageOutcome | "adopted" | "other-site";
             try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site); }
             catch (e) {

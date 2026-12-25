@@ -189,9 +189,9 @@ export function takeMovedNote(runId: string): string | undefined {
  * @param runId the run
  * @param snap the run's snapshot in `bgRuns`
  * @param tabId the tab it is on now
- * @param page the page that tab is on
+ * @param page the page that tab is on; `origin` absent when its arrival is held, so that no later turn starts from it
  */
-function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
+function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin?: string; url: string; title?: string }): void {
     snap.tabId = tabId;
     snap.restarted = false;
     snap.p = { ...offNoTab(snap.p), pageOrigin: page.origin, pageUrl: page.url, pageTitle: page.title };
@@ -256,7 +256,8 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // is, so a policy that denies or asks about it holds the run before anything of it reaches the page (nav-arrival.ts).
     if (opts.nav) {
         if (unfragmented(url) === opts.nav.named) markSpoken(runId, url);
-        else await holdStands(toTabId, runId);
+        // Held: its origin is the run's only by the person's answer (`grantRunOrigin`), never by having been landed on.
+        else if (await holdStands(toTabId, runId) && snap.p.pageUrl === url) snap.p = { ...snap.p, pageOrigin: undefined };
     }
     recordRunLog(runId, { subsystem: "tab", kind: "moved", detail: { from, to: toTabId } });
     // On a tab again: a release deadline its old tab's closing set is void.
@@ -397,7 +398,7 @@ export interface LiveTurn {
     rebuild: () => RebuildConfig | undefined;
     /** re-point the turn's stored page (`pageOrigin`, `pageUrl`, `pageTitle`) at the destination, and its turn-local
      *  consent unless `judged` (a navigate's tab: the arrival judge decided what it consents) */
-    onPage: (page: { origin: string; url: string; title?: string }, judged?: boolean) => void;
+    onPage: (page: { origin?: string; url: string; title?: string }, judged?: boolean) => void;
     /** judge the page a navigate's tab landed on with the turn's arrival judge, the page it named passing as named; true
      *  when that holds the run there (nav-arrival.ts) */
     arrived: (url: string, named: string) => boolean;
@@ -462,10 +463,12 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const origin = new URL(url).origin;
     // A navigate's tab is granted nothing here: its card granted the page it named, and the arrival judge decides the rest.
     if (!nav) grantRunOrigin(runId, origin);
-    turn.onPage({ origin, url, title: tab.title || undefined }, !!nav);
+    // Held at its arrival: its origin is the run's only by the person's answer, never by having been landed on.
+    const page = { ...(held ? {} : { origin }), url, title: tab.title || undefined };
+    turn.onPage(page, !!nav);
     const snap = bgRuns.get(runId);
     if (snap) {
-        placeOnTab(runId, snap, to, { origin, url, title: tab.title || undefined });
+        placeOnTab(runId, snap, to, page);
     } else {
         // A first turn has no snapshot yet: its session row follows now all the same, so the page it left stops being
         // one recorded for it (`runCovered` reads the row) before its turn ends.

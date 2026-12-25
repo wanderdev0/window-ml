@@ -244,8 +244,9 @@ loop the page hosts ends with its page, and is unchanged.
   in `HANDLE_MAP` and is not a hub command. The overlay cannot reload, and needs no way to: it is a shell in the
   crashed tab's own document, so it is gone before the offer exists.
 - **A session goes only to the site its person asked for it on.** The worker reads that origin from the message's sender as
-  it arrives (for a resume onto a tab picked elsewhere, from the tab as it is picked). A move whose tab is on another
-  origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
+  it arrives (for a resume onto a tab picked elsewhere, from the tab as it is picked; for a resume that opens its own
+  tab, from the address it opens, whose https form on the same host and default ports counts as that site). A move whose
+  tab is on another origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
   page, no tab. It is logged (`move-dropped`, reason `other-site`), a page that took the tools is told to let them go,
   and the person is told. One compare (`onAskedSite`, `move-run.ts`) serves a settled run, a queued move and a saved session.
 - **The per-tab grants stay behind** (step 1), and the old origin is not carried as the run's start (step 4).
