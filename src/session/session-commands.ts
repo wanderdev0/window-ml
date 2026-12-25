@@ -31,7 +31,7 @@ import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
-import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isAgentPath, isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
@@ -1094,7 +1094,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.deleteFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
-            if (!isAgentPath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
+            if (!isAgentPath(c.path) && !isAttachedFilePath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
             const r = await deps.deleteFile(s.id.hash, c.path).catch(() => null);
             if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);

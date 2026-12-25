@@ -159,6 +159,43 @@ test("SessionStore.payload answers the newest payload without reading a message,
     assert.equal(await store.payload("run1"), undefined, "a deleted session");
 });
 
+test("SessionStore.payload answers the payload of a session stored in the old form, before migrate has run", { timeout: 10000 }, async () => {
+    const idb = new IDBFactory(), hash = "old1";
+    const done = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+    // A version-1 database: the history a field of the session's row, which has no `form`.
+    const open = idb.open("ml-saved-sessions", 1);
+    open.onupgradeneeded = () => { open.result.createObjectStore("sessions", { keyPath: "hash" }); open.result.createObjectStore("events"); };
+    const db = await done(open);
+    const tx = db.transaction(["sessions"], "readwrite");
+    const payload = { task: "hi", builtBy: "worker", files: [{ id: "abc1234", name: "a.txt", data: "v1" }] };
+    const summary = { id: { runtime: "local", hash }, saved: true, lastTs: 1, createdTs: 1, status: "done" };
+    tx.objectStore("sessions").put({ hash, summary, lastTs: 1, createdTs: 1, bytes: 1, count: 0, history: { kind: "agent", messages: [{ role: "user", content: "hi" }], payload } });
+    await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); });
+    db.close();
+    const store = new SessionStore(indexedDbBackend(idb), {});
+    assert.deepEqual(await store.payload(hash), payload);
+    assert.equal(store.historyForm(hash).form, 1, "still in the old form");
+});
+
+// --- a request that arrives while the runs are being restored ---
+
+test("FILES_ATTACHED sent while the run restore is held answers the restored run's files once it is let go", { timeout: 30000 }, async () => {
+    const run = "abcd1234", file = { id: "abc1234", name: "server.log", type: "text/plain", data: "v1", doc: "v1", bytes: 3, sha256: "aa", lines: 1, pages: 0, turn: 1 };
+    let release;
+    const holdRestore = new Promise((r) => { release = r; });
+    const p = { runId: run, task: "t", systemPrompt: "S", builtBy: "worker", crossPage: false, tools: [], files: [file] };
+    const bg = loadBackground({ holdRestore, local: { [`ml_bgrun_${run}`]: { p, tabId: SITE.id, messages: [{ role: "user", content: "hi" }], version: "9.9.9", ts: Date.now() } } });
+    let answer;
+    const asked = ask(bg, run).then((a) => (answer = a));
+    // Another message answered and the queue drained: an answer that did not wait for the restore is in by now.
+    await askQuota(bg);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(answer, undefined, "answered before the run was restored");
+    release();
+    await asked;
+    assert.deepEqual(answer, { files: [{ handle: file.id, name: file.name, key: file.data, bytes: file.bytes, sha256: file.sha256 }] });
+});
+
 // --- the worker's answer: not a page's ---
 
 test("FILES_ATTACHED is not a page's message: the relay has no entry for it", () => {

@@ -541,14 +541,21 @@ export function filesAttached(message: any, sender: chrome.runtime.MessageSender
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { files: [] };
     const listed = (files: FilePointer[]): AttachedAnswer => ({ files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })) });
     const held = attachedFilesOf(session);
-    if (held) return listed(held);
-    return (async () => {
-        await hydrationDone.catch(() => {});   // a run being restored is the newer copy
-        const restored = attachedFilesOf(session);
-        if (restored) return listed(restored);
-        const saved = payloadFiles(await savedPayload?.(session).catch(() => undefined));
-        return listed(attachedFilesOf(session) ?? saved);   // a resume while the store was read holds it now
-    })();
+    return held ? listed(held) : savedOrHeldFiles(session).then(listed);
+}
+
+/**
+ * The files attached to a session, whether this worker holds its run or only its saved session does.
+ * @param session the run's id
+ */
+export async function savedOrHeldFiles(session: string): Promise<FilePointer[]> {
+    const held = attachedFilesOf(session);
+    if (held) return held;
+    await hydrationDone.catch(() => {});   // a run being restored is the newer copy
+    const restored = attachedFilesOf(session);
+    if (restored) return restored;
+    const saved = payloadFiles(await savedPayload?.(session).catch(() => undefined));
+    return attachedFilesOf(session) ?? saved;   // a resume while the store was read holds it now
 }
 
 /**

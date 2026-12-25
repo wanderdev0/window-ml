@@ -5,12 +5,17 @@
 
 import { ensureOffscreen } from "./sw-offscreen";
 import { dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
-import { closeFileDelete, fileDeletesReady, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
+import { closeFileDelete, fileDeletesReady, openFileDelete, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
+import { savedOrHeldFiles } from "./sw-python";
+import { sessionFakeForms } from "./sw-fake-key";
+import { pathHiddenNow } from "./sw-files-hide";
+import { maskName } from "../secret-mask";
+import { deletedRecord } from "../pointers/file-pointer";
 import { releaseFileKeys } from "./sw-values";
 import { recordHousekeeping } from "./sw-housekeeping";
 import type { SessionStore } from "../session/session-store";
 import { quotedPath } from "../python/files-reader";
-import { MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "../session/files-manage";
+import { isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "../session/files-manage";
 import type { ManageServed, PersonChange } from "../session/files-manage-serve";
 
 /** The most changes one line names; the rest are counted. */
@@ -84,10 +89,11 @@ async function change<T>(hash: string, msg: Record<string, unknown>, take: (ok: 
 /**
  * Delete one file or folder of a session, for the person.
  * @param hash the session, as the command handler resolved it
- * @param path a shown path under `agent/`
+ * @param path a shown path under `agent/`, or one attachment, `attached/<handle>/<name>`
  * @param deps how to reach the offscreen document
  */
 export function deleteSessionFile(hash: string, path: string, deps: ManageRelayDeps = defaultDeps): Promise<ManageAnswer<FilesDeleted>> {
+    if (isAttachedFilePath(path)) return deleteAttachedFile(hash, path);
     return change(hash, { type: "FILES_DELETE", path }, (o) => o && count(o.files) && count(o.folders) && count(o.hidden) ? { files: o.files, folders: o.folders, hidden: o.hidden } : null, deps);
 }
 
@@ -119,6 +125,40 @@ export async function finishFileDelete(entry: FileDelete): Promise<void> {
     await saved?.rewritePayload(session, (p) => withoutFile(p, record));
     await releaseFileKeys(session, keys);
     await closeFileDelete(entry);
+}
+
+const deleting = new Set<string>();   // state: plumbing — the attached files whose delete is being asked now, `<session>/<id>`
+
+/**
+ * Delete one attached file for the person (FILE_MANAGE.md, "The order of a delete"). Answers once the journal holds the
+ * delete and no reader finds the file; a stored copy or bytes that could not follow are left to the next worker start.
+ * @param hash the session, as the command handler resolved it
+ * @param path `attached/<handle>/<name>`, the name as stored or as a listing shows it
+ */
+async function deleteAttachedFile(hash: string, path: string): Promise<ManageAnswer<FilesDeleted>> {
+    const [, handle, name] = path.split("/");
+    const key = `${hash}/${handle}`;
+    // The second of two asked at once finds the file gone, as one asked a moment later does.
+    if (deleting.has(key)) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
+    deleting.add(key);
+    try { return await deleteOneAttached(hash, handle!, name!); } finally { deleting.delete(key); }
+}
+
+/** {@link deleteAttachedFile}, once no other delete of the file is under way. */
+async function deleteOneAttached(hash: string, handle: string, name: string): Promise<ManageAnswer<FilesDeleted>> {
+    const f = (await savedOrHeldFiles(hash)).find((x) => x.id === handle);
+    if (!f) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
+    const forms = await sessionFakeForms(hash).catch(() => null);
+    const shown = forms ? maskName(f.name, forms) : null;
+    if (name !== f.name && name !== shown) return { fail: "not-found", message: MANAGE_SENTENCE.missing };
+    const hidden = await pathHiddenNow(hash, `/files/attached/${f.id}/${f.name}`);
+    const entry: FileDelete = { session: hash, record: deletedRecord(f, Date.now()), keys: [...new Set([f.data, f.doc])] };
+    try { await openFileDelete(entry, () => dropFileFromMemory(hash, entry.record)); }
+    catch { return { fail: "unavailable", message: MANAGE_SENTENCE.unavailable }; }
+    // By the name a listing shows, or to nobody: never by one that may hold a secret.
+    if (shown !== null) tellPersonChange(hash, { change: "delete", path: `attached/${f.id}/${shown}`, folder: false });
+    await finishFileDelete(entry).catch(() => { /* the entry stays open: the next worker start carries on */ });
+    return { ok: { files: 1, folders: 0, hidden: hidden ? 1 : 0 } };
 }
 
 /** At worker start: finish the deletes the last worker left open, one after another, each with its housekeeping line. */

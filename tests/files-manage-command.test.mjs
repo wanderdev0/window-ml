@@ -52,10 +52,13 @@ test("a hub sender is refused both at every scope, for a known and an unknown se
 test("a bad path, another runtime, a runtime without the feature, and a throw: each refused with no other text", T, async () => {
     const { run, calls } = handler();
     for (const p of ["", "agent", "agent/../x", "/agent/x", "attached/h/x", "x", undefined, null, 5, ["agent/x"]]) {
-        assert.deepEqual((await run({ ...DEL, path: p })).error, { code: "invalid", message: S.path });
+        // One attachment is a path a delete takes; a rename never does.
+        if (p !== "attached/h/x") assert.deepEqual((await run({ ...DEL, path: p })).error, { code: "invalid", message: S.path });
         assert.deepEqual((await run({ ...REN, to: p })).error, { code: "invalid", message: S.path });
         assert.deepEqual((await run({ ...REN, from: p })).error, { code: "invalid", message: S.path });
     }
+    for (const p of ["attached", "attached/", "attached/h", "attached/h/", "attached/h/d/x", "attached/../agent/x", "attached/h/..", "attached//x", "/attached/h/x", "attached/h/x\0"])
+        assert.deepEqual((await run({ ...DEL, path: p })).error, { code: "invalid", message: S.path }, p);
     assert.equal((await run({ ...DEL, session: { runtime: "other", hash: HASH } })).error.code, "not-found");
     assert.deepEqual(calls, []);
     const none = handler({ deleteFile: undefined, renameFile: undefined }).run;

@@ -3,7 +3,7 @@
 import { addGlobalPolicy, addRunPolicy, filesHideEntries, globalPolicies, onPoliciesChanged, policiesReady, removeFromSession, runPolicies, sessionPolicies } from "./sw-policies";
 import { isOffscreenSender } from "./sw-offscreen";
 import { sessionArea } from "./sw-housekeeping";
-import { HIDE_ENTRIES_MAX, patternRefusal, type HideEffect, type HideEntry } from "../files-hide";
+import { HIDE_ENTRIES_MAX, patternRefusal, resolveHidden, type HideEffect, type HideEntry } from "../files-hide";
 
 /**
  * FILES_HIDE_LIST: the offscreen document's `/files` reader asks for one session's hiding rules (POLICIES.md, "Every reader
@@ -17,6 +17,17 @@ export async function filesHideList(message: unknown, sender: chrome.runtime.Mes
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { entries: null };
     await policiesReady;
     return { entries: filesHideEntries(session) ?? null };
+}
+
+/**
+ * Is a path of a session's files hidden now, by the rules the offscreen reader goes by. Rules that cannot be read hide it.
+ * @param session the session's hash
+ * @param path the path as rules are written, `/files/…`
+ */
+export async function pathHiddenNow(session: string, path: string): Promise<boolean> {
+    await policiesReady;
+    const entries = filesHideEntries(session);
+    return !entries || resolveHidden(path, entries).hidden;
 }
 
 /** How many listed sessions' rules are kept to compare against; past it the oldest listed is dropped, and a change to
