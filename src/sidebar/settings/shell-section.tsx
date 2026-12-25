@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { MlConfig } from "../../contract";
 import type { ShellStatus } from "../../sw/sw-shell";
 import { SettingLbl } from "./settings-label";
+import { OnOff } from "../switch";
 import { formatHostVersion, hostInstall, parseHostVersion, type HostInstall, type HostPlatform } from "../../shell/host-install";
 import { HostInstallGuide } from "./host-install-guide";
 import { made, saysMade } from "../made";
@@ -15,6 +16,27 @@ import type { Made } from "../../input-made";
 /** One path a line, blank lines and surrounding space dropped. */
 export function linesOf(text: string): string[] {
     return text.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+/**
+ * A box over a stored list, one entry a line, that is saved when the person leaves it. It shows what is stored, so a config
+ * that arrives after the box was drawn is shown too, and holds a draft only from an edit until the save.
+ * @param stored the list as the config has it now
+ * @param save writes the list the person left in the box; never called for a box they did not change
+ */
+function useListDraft(stored: string[] | undefined, save: (list: string[]) => void): { value: string; onInput: (e: any) => void; onBlur: () => void } {
+    const text = (stored ?? []).join("\n");
+    const [draft, setDraft] = useState<{ value: string; from: string } | null>(null);
+    return {
+        value: draft?.value ?? text,
+        // Taken back to the text the edit began from, or to the list as it is now, is no edit: the list can load in between,
+        // and an empty box from before it loaded must not write an empty list over it.
+        onInput: (e) => {
+            const value = e.target.value, from = draft?.from ?? text;
+            setDraft(value === from || value === text ? null : { value, from });
+        },
+        onBlur: () => { if (draft === null) return; setDraft(null); save(linesOf(draft.value)); },
+    };
 }
 
 /** What the status line says: ready (and where calls run), or why not. */
@@ -44,9 +66,6 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
     platform?: HostPlatform;
 }) {
     const [status, setStatus] = useState<ShellStatus | null>(initial ?? null);
-    const [roots, setRoots] = useState((c.shellRoots ?? []).join("\n"));
-    const [path, setPath] = useState((c.shellPath ?? []).join("\n"));
-    const [reveals, setReveals] = useState((c.shellRevealsAllow ?? []).join("\n"));
     const [platform, setPlatform] = useState<HostPlatform | null>(givenPlatform ?? null);
     const [checking, setChecking] = useState(false);
     // "Check again" in the installer guide: a hello to the host, whether or not ml.sh is on (the person pressed it).
@@ -66,6 +85,9 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
             else setStatus({ enabled: !!c.shellEnabled, ready: false, sandboxed: false, error: r?.error || "No answer from the extension." });
         });
     };
+    const roots = useListDraft(c.shellRoots, (list) => { const by = made(); void setField("shellRoots", list).finally(() => measure(true, by)); });
+    const path = useListDraft(c.shellPath, (list) => { const by = made(); void setField("shellPath", list).finally(() => measure(true, by)); });
+    const reveals = useListDraft(c.shellRevealsAllow, (list) => { void setField("shellRevealsAllow", list); });
     useEffect(() => {
         measure(false);
         if (!givenPlatform && typeof chrome !== "undefined" && chrome.runtime?.getPlatformInfo) {
@@ -88,30 +110,24 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
             <div class="set-note">Let an approved script start <b>programs on this machine</b> with <code>ml.sh.run(["git", "status"])</code>: an argument list, never a shell command. It is there only inside an agent run (the HUD, the sidebar, the chat page), never in a page's own console. <b>Every call asks you</b>, showing exactly what will run, in which folder, under which sandbox. Programs run through the <b>process host</b>, a separate program you install once. <b>Off by default.</b></div>
             {install ? <HostInstallGuide install={install} answered={status?.hostAnswers} update={update} busy={checking} onCheck={probe} /> : null}
             <label data-setting="shellEnabled" class="set-check">
-                <input type="checkbox" checked={!!c.shellEnabled} onChange={(e: any) => { const by = made(); void setField("shellEnabled", e.target.checked).finally(() => measure(true, by)); }} />
+                <OnOff checked={!!c.shellEnabled} onChange={(e: any) => { const by = made(); void setField("shellEnabled", e.target.checked).finally(() => measure(true, by)); }} />
                 <SettingLbl k="shellEnabled" />
             </label>
             <label data-setting="shellRoots" class="set-field">
                 <SettingLbl k="shellRoots" />
-                <textarea class="set-input shell-roots" rows={3} spellcheck={false} placeholder="/Users/you/src/project" value={roots}
-                    onInput={(e: any) => setRoots(e.target.value)}
-                    onBlur={() => { const by = made(); void setField("shellRoots", linesOf(roots)).finally(() => measure(true, by)); }} />
+                <textarea class="set-input shell-roots" rows={3} spellcheck={false} placeholder="/Users/you/src/project" {...roots} />
             </label>
             <label data-setting="shellSandbox" class="set-check">
-                <input type="checkbox" checked={c.shellSandbox !== false} onChange={(e: any) => { const by = made(); void setField("shellSandbox", e.target.checked).finally(() => measure(true, by)); }} />
+                <OnOff checked={c.shellSandbox !== false} onChange={(e: any) => { const by = made(); void setField("shellSandbox", e.target.checked).finally(() => measure(true, by)); }} />
                 <SettingLbl k="shellSandbox" />
             </label>
             <label data-setting="shellPath" class="set-field">
                 <SettingLbl k="shellPath" />
-                <textarea class="set-input shell-path" rows={2} spellcheck={false} placeholder="/opt/homebrew/bin" value={path}
-                    onInput={(e: any) => setPath(e.target.value)}
-                    onBlur={() => { const by = made(); void setField("shellPath", linesOf(path)).finally(() => measure(true, by)); }} />
+                <textarea class="set-input shell-path" rows={2} spellcheck={false} placeholder="/opt/homebrew/bin" {...path} />
             </label>
             <label data-setting="shellRevealsAllow" class="set-field">
                 <SettingLbl k="shellRevealsAllow" />
-                <textarea class="set-input shell-reveals" rows={2} spellcheck={false} placeholder="ps" value={reveals}
-                    onInput={(e: any) => setReveals(e.target.value)}
-                    onBlur={() => setField("shellRevealsAllow", linesOf(reveals))} />
+                <textarea class="set-input shell-reveals" rows={2} spellcheck={false} placeholder="ps" {...reveals} />
             </label>
             <div class={`set-hint shell-status${status?.ready ? (status.sandboxed ? " ok" : " warn") : status?.enabled ? " warn" : ""}`}>
                 {shellStatusText(status)}{" "}

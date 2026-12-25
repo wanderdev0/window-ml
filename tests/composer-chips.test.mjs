@@ -3,6 +3,7 @@
 // answer, the chip row, the markers and the "Sent as is" line in a bubble, and the two exports. Names only: never a token or a value.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -186,10 +187,10 @@ test("a message you sent shows each recorded cut as a pill with the name; the ra
     assert.equal(root.querySelector(".utext-mark").textContent, "PLUG_PASSWORD");
     assert.equal(root.querySelector(".utext").textContent, "pw is PLUG_PASSWORD ok");
     render(h(UserText, { text: "pw is [REDACTED:PLUG_PASSWORD] ok", marks: true }), root);
-    assert.equal(root.querySelector(".utext-mark"), null, "the same text with no recorded cut draws as written");
+    sameNode(root.querySelector(".utext-mark"), null, "the same text with no recorded cut draws as written");
     assert.equal(root.querySelector(".utext").textContent, "pw is [REDACTED:PLUG_PASSWORD] ok");
     render(h(UserText, { text: "pw is [REDACTED:PLUG_PASSWORD] ok", cuts: [[6, "PLUG_PASSWORD"]] }), root);
-    assert.equal(root.querySelector(".utext-mark"), null);
+    sameNode(root.querySelector(".utext-mark"), null);
     assert.equal(root.querySelector(".utext").textContent, "pw is [REDACTED:PLUG_PASSWORD] ok");
 });
 
@@ -199,9 +200,9 @@ test("the 'Sent as is' line names the values, once each, and is absent without a
     render(h(SentAsIs, { names: ["A", "B", "A"] }), root);
     assert.equal(root.querySelector(".sent-asis").textContent, "Sent as is: A, B");
     render(h(SentAsIs, { names: [] }), root);
-    assert.equal(root.querySelector(".sent-asis"), null);
+    sameNode(root.querySelector(".sent-asis"), null);
     render(h(SentAsIs, {}), root);
-    assert.equal(root.querySelector(".sent-asis"), null);
+    sameNode(root.querySelector(".sent-asis"), null);
 });
 
 // --- the exports: names, never a token ---
@@ -236,7 +237,7 @@ test("UPGRADE: a turn #2049 stored, its display with markers and no asIs or cuts
     document.body.appendChild(root);
     render(h("div", null, h(UserText, { text: old.turns[0].display.typed, marks: true, cuts: old.turns[0].display.cuts }), h(SentAsIs, { names: old.turns[0].display.asIs })), root);
     // Stored before the scrub recorded its cuts (2026-11-29): no pill, since a marker is drawn only where a cut was recorded.
-    assert.equal(root.querySelector(".utext-mark"), null);
+    sameNode(root.querySelector(".utext-mark"), null);
     assert.match(root.querySelector(".utext").textContent, /\[REDACTED:PLUG_PASSWORD\]/);
-    assert.equal(root.querySelector(".sent-asis"), null);
+    sameNode(root.querySelector(".sent-asis"), null);
 });

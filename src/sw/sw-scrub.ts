@@ -7,7 +7,7 @@ import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { registryIsReady, registryNeedsRepair, registryReady, registrySubsNow } from "./sw-secret-registry";
-import type { SecretForm } from "../secret-mask";
+import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
@@ -63,6 +63,49 @@ export async function secretFormsNow(): Promise<SecretForm[]> {
     const named = new Map(turnSubs(cfg, (name) => `[REDACTED:${name}]`).map((s) => [s.find, s.put]));
     const seen = new Set<string>();
     return [...config, ...registrySubsNow()].filter((s) => s.find && !seen.has(s.find) && !!seen.add(s.find)).sort((a, b) => b.find.length - a.find.length).map((s) => ({ find: s.find, ...(s.ci ? { ci: true } : {}), put: named.get(s.find) ?? s.put }));
+}
+
+/** What {@link shownNameNow} masks with, as last read, beside the registry's list it was read under; undefined while
+ *  none are known or since a secret setting changed. */
+let known: { forms: SecretForm[]; under: readonly RegistrySub[] } | undefined;   // state: cache
+/** Counts the changes of a secret setting, so a read begun before one never lands after it. */
+let settingTurn = 0;   // state: cache
+let formsRead: Promise<void> | null = null;   // state: plumbing
+
+/** The forms, when they hold for what the registry has NOW: a value just registered is in its list before any change event. */
+const formsKnown = (): SecretForm[] | undefined => (known && registryIsReady() && known.under === registrySubsNow() ? known.forms : undefined);
+
+/** Read the forms {@link shownNameNow} masks with, so a later call that cannot wait has them. A secret that changes
+ *  meanwhile is read again before this ends; one that cannot be read leaves the forms unknown. */
+export function warmShownNames(): Promise<void> {
+    // Known already: a read that ended before it was assigned below would stand as the one under way for good.
+    if (formsKnown()) return Promise.resolve();
+    return formsRead ??= (async () => {
+        try {
+            while (!formsKnown()) {
+                await registryReady();
+                const turn = settingTurn, under = registrySubsNow(), forms = await secretFormsNow();
+                if (turn === settingTurn) known = { forms, under };
+            }
+        } catch { /* unknown: a name is not said */ } finally { formsRead = null; }
+    })();
+}
+
+// Guarded: a module imported outside the worker (a test, a page bundle) has no `chrome` at import.
+if (typeof chrome !== "undefined") chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === "sync" && SECRET_KEYS.some((k) => k in changes)) { settingTurn++; known = undefined; }
+});
+
+/**
+ * A stored file name as the model is shown it, for a caller that cannot wait (the file shelf). Fails closed: with the
+ * secrets not read yet, or changed since, there is no name, and a read of them starts.
+ * @param name the stored name
+ * @returns the masked name, or undefined when it cannot be told now
+ */
+export function shownNameNow(name: string): string | undefined {
+    const forms = formsKnown();
+    if (!forms) { void warmShownNames(); return undefined; }
+    return maskName(name, forms);
 }
 
 /**

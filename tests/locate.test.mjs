@@ -5,6 +5,7 @@
 // raw hit to the meaningful element) and IS testable against a real DOM.
 import { test } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import * as locate from "../src/dom/locate.js";
 
@@ -163,7 +164,7 @@ test("clickables: a non-semantic div with cursor:pointer is caught via the point
     // OUTERMOST pointer element (the clickable card), not the leaf.
     assert.equal(representativeFor(doc.getElementById("t"), "clickables").id, "card");
     // Plain text with no pointer + no semantics → nothing qualifies.
-    assert.equal(representativeFor(doc.getElementById("plain"), "clickables"), null);
+    sameNodeLoose(representativeFor(doc.getElementById("plain"), "clickables"), null);
 });
 
 test("images / inputs filters climb to the nearest matching element; all passes the hit through", () => {
@@ -173,9 +174,9 @@ test("images / inputs filters climb to the nearest matching element; all passes 
         <div id="bare">nothing</div>`);
     assert.equal(representativeFor(doc.getElementById("img"), "images").id, "img");
     assert.equal(representativeFor(doc.getElementById("inp"), "inputs").id, "inp");
-    assert.equal(representativeFor(doc.getElementById("lbl"), "inputs"), null); // label is not an input; nothing above it matches
+    sameNodeLoose(representativeFor(doc.getElementById("lbl"), "inputs"), null); // label is not an input; nothing above it matches
     assert.equal(representativeFor(doc.getElementById("bare"), "all").id, "bare");
-    assert.equal(representativeFor(doc.getElementById("bare"), "clickables"), null);
+    sameNodeLoose(representativeFor(doc.getElementById("bare"), "clickables"), null);
 });
 
 test("isClickish recognises semantic roles and the pointer-cursor convention", () => {

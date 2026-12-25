@@ -2,6 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -22,9 +23,9 @@ const draw = (props) => {
 
 test("one card: no head, no buttons, no count, no has-head; the card still draws", () => {
     const root = draw({ count: 1 });
-    assert.equal(root.querySelector(".card-deck-head"), null);
-    assert.equal(root.querySelector("button"), null);
-    assert.equal(root.querySelector(".card-deck-count"), null);
+    sameNode(root.querySelector(".card-deck-head"), null);
+    sameNode(root.querySelector("button"), null);
+    sameNode(root.querySelector(".card-deck-count"), null);
     assert.ok(!root.querySelector(".card-deck").classList.contains("has-head"));
     assert.match(root.textContent, /the card/);
 });

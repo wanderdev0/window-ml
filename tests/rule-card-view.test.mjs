@@ -2,6 +2,8 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose, sameNodes } from "./same-node.mjs";
+import { readFileSync } from "node:fs";
 import helpers from "./helpers.js";
 import sidebar from "./sidebar-helpers.js";
 
@@ -42,11 +44,86 @@ test("every row, chip and line of a rule card is drawn, in place of the note, an
     assert.ok(el, "the card is drawn");
     for (const s of EVERY) assert.ok(el.textContent.includes(s), `missing: ${s}`);
     assert.ok(el.textContent.includes(MARKUP), "a label and a value keep their markup as typed");
-    assert.equal(el.querySelector("img, a"), null, "no element is made from a string");
-    assert.equal(el.querySelector("details"), null);
-    for (const n of el.querySelectorAll(".rulec-row, .rulec-flag, .rulec-line")) assert.equal(n.closest('[aria-hidden="true"], details:not([open])'), null);
+    sameNodeLoose(el.querySelector("img, a"), null, "no element is made from a string");
+    sameNodeLoose(el.querySelector("details"), null);
+    for (const n of el.querySelectorAll(".rulec-row, .rulec-flag, .rulec-line")) sameNodeLoose(n.closest('[aria-hidden="true"], details:not([open])'), null);
     assert.ok(!w.shadow.querySelector(".astep.tool").textContent.includes("THE PROSE NOTE"), "the note is not drawn beside the card");
     assert.ok(el.querySelector(".rulec-warn") && el.querySelector(".rulec-also.warn"));
+});
+
+// --- the "also" box: closed only where the worker sent a closed line ----------------------------------------
+
+const CLOSED = "This also covers: runs a program (2), writes a file (1), a secret file";
+const quietCard = (effect, over = {}) => {
+    const c = card({ effect });
+    return { ...c, also: { ...c.also, title: "This also covers", closed: CLOSED, lines: [{ code: "frob", text: "no manifest describes this program", outside: true }, { text: "a secret file" }], ...over } };
+};
+const hidden = (n) => !!n.closest('[aria-hidden="true"]');
+
+test("an ask or a deny draws its box closed under the worker's line, and one click opens the whole list, on both sides", async () => {
+    for (const effect of ["ask", "deny"]) {
+        const w = await shown(`af-${effect}`, step(`af-${effect}`, {}, quietCard(effect)));
+        const box = () => w.shadow.querySelector(".rulec-also"), head = () => box().querySelector(".disc-head");
+        const inside = () => [...box().querySelectorAll(".rulec-flag, .rulec-line")].filter((n) => !n.textContent.includes("frob"));
+        const check = async (side) => {
+            assert.equal(head().textContent.trim(), CLOSED, side);
+            assert.equal(head().getAttribute("aria-expanded"), "false", side);
+            assert.equal(inside().length, 4, side);
+            assert.ok(inside().every(hidden), `${side}: the list is closed`);
+            const out = [...box().querySelectorAll(".rulec-line")].filter((n) => !hidden(n)).map((n) => n.textContent);
+            assert.deepEqual(out, ["frob: no manifest describes this program"], `${side}: outside, in full`);
+            head().click();
+            await w.flush();
+            assert.ok(inside().length === 4 && !inside().some(hidden), `${side}: open`);
+        };
+        await check("first side");
+        head().click();
+        await w.flush();
+        codeSwitch(w.shadow).click();
+        await w.flush();
+        await check("code side");
+    }
+});
+
+test("an allow's box is closed as well, in the warning's colour, with every line outside it", async () => {
+    const c = card(), closed = "This also allows: runs a program (2), writes a file (1)";
+    const w = await shown("ac1", step("ac1", {}, { ...c, also: { ...c.also, closed, lines: c.also.lines.map((l) => ({ ...l, outside: true })) } }));
+    const box = w.shadow.querySelector(".rulec-also.warn"), flags = [...box.querySelectorAll(".rulec-flag")], lines = [...box.querySelectorAll(".rulec-line")];
+    assert.equal(box.querySelector(".disc-head").textContent.trim(), closed);
+    assert.ok(flags.length === 3 && flags.every(hidden));
+    assert.ok(lines.length === 2 && !lines.some(hidden));
+    box.querySelector(".disc-head").click();
+    await w.flush();
+    assert.ok(!flags.some(hidden));
+});
+
+test("on the code side too the card stands in place of the note", async () => {
+    const w = await shown("rc3", step("rc3"));
+    codeSwitch(w.shadow).click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".rulec-code"), "control: the code side");
+    assert.ok(!w.shadow.querySelector(".astep.tool").textContent.includes("THE PROSE NOTE"));
+});
+
+/** A deny's card exactly as the version before the closed line stored it. */
+const STORED = JSON.parse(String.raw`{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"git or frob","code":true},{"label":"Subcommand","value":"any subcommand"},{"label":"Argument 1","value":"log","code":true},{"label":"Arguments","value":"1 or more"},{"label":"Paths","value":"also outside your workspace folders, also secret files"},{"label":"Working folder","value":"/w/proj","code":true},{"label":"Repositories whose config can run a program","value":"matched, also when the config could not be read"},{"label":"Runs","value":"in the sandbox on this computer, on this computer without the sandbox or in a container"}],"also":{"title":"This also covers","effects":[{"label":"Writes a file","flags":["git log --output"]},{"label":"Names a path","flags":["git log --output","git log -O"]},{"label":"Runs a program","flags":["git log --ext-diff","git log --textconv","git log --show-signature"]}],"lines":[{"code":"frob","text":"no manifest describes this program, so what it can do is unknown"},{"text":"a working folder outside your workspace folders"}]},"matches":"No ml.sh calls in this run yet.","label":{"title":"The model calls this rule","text":"No log"},"sentence":"argv[0] is one of \"git\" or \"frob\", and argv[1] is \"log\", and cwd.path is \"/w/proj\"","sentenceOpen":false}`);
+
+test("a card stored before there was a closed line is drawn open, whole", async () => {
+    const w = await shown("st1", step("st1", {}, STORED));
+    const box = w.shadow.querySelector(".rulec-also"), flags = [...box.querySelectorAll(".rulec-flag")], lines = [...box.querySelectorAll(".rulec-line")];
+    assert.deepEqual(flags.map((n) => n.textContent), STORED.also.effects.flatMap((x) => x.flags));
+    assert.equal(lines.length, STORED.also.lines.length);
+    assert.ok(flags.length && lines.length && ![...flags, ...lines].some(hidden));
+    assert.equal(box.querySelector(".rulec-also-title").textContent, "This also covers");
+    sameNodeLoose(box.querySelector(".disc-head"), null);
+});
+
+test("a card stored before an API write had a phrase of its own is drawn with its stored words, and none is added", async () => {
+    const { card: old } = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8")).renderIn;
+    const w = await shown("st2", step("st2", {}, old)), box = w.shadow.querySelector(".rulec-also");
+    assert.equal(box.querySelector(".disc-head").textContent.trim(), old.also.closed);
+    assert.deepEqual([...box.querySelectorAll(".rulec-flag")].map((n) => n.textContent), old.also.effects.flatMap((e) => e.flags));
+    assert.ok(!w.shadow.querySelector(".rulec").textContent.toLowerCase().includes("changes data online"));
 });
 
 test("the card is drawn in the spec's order: what the rule does, its rows, what else it covers, the count, the model's name, the sentence", async () => {
@@ -72,7 +149,7 @@ test("ask and deny carry no warning class; an effect this version does not know 
     for (const [hash, effect, amber] of [["ef1", "ask", false], ["ef2", "deny", false], ["ef3", "later-effect", true]]) {
         const w = await shown(hash, step(hash, {}, card({ effect, rows })));
         assert.equal(!!w.shadow.querySelector(".rulec-also.warn"), amber, effect);
-        assert.equal(w.shadow.querySelector(".rulec-warn"), null);
+        sameNodeLoose(w.shadow.querySelector(".rulec-warn"), null);
         assert.ok(w.shadow.querySelector(".rulec").textContent.includes("--ext-diff"), "the warnings are still listed");
     }
 });
@@ -102,17 +179,17 @@ test("the code side keeps what the rule does, the lines under it and what else i
     const el = () => w.shadow.querySelector(".rulec"), sw = () => codeSwitch(w.shadow);
     assert.equal(sw().textContent.trim(), "code");
     assert.equal(sw().getAttribute("aria-pressed"), "false", "a card opens on its first side");
-    assert.equal(el().querySelector(".rulec-code"), null, "the code is on the other side");
+    sameNodeLoose(el().querySelector(".rulec-code"), null, "the code is on the other side");
     sw().click();
     await w.flush();
     assert.equal(sw().getAttribute("aria-pressed"), "true");
     for (const s of ["Run matching ml.sh calls", "does not describe still asks", "This also allows", "--ext-diff", "--output", "a secret file"]) assert.ok(el().textContent.includes(s), `missing: ${s}`);
     assert.ok(el().querySelector(".rulec-also.warn"), "the box keeps its warning colour");
-    assert.equal(el().querySelector(".rulec-rows"), null);
+    sameNodeLoose(el().querySelector(".rulec-rows"), null);
     assert.equal(el().querySelector(".rulec-code .code").textContent.trim(), SOURCE);
     assert.ok(el().querySelector(".rulec-code .code-tools"), "its tools sit over the code, not the title");
-    assert.deepEqual(which(w.shadow), [], "no choice where the worker sent no second text");
-    assert.equal(el().querySelector(".rulec-written"), null);
+    sameNodes(which(w.shadow), [], "no choice where the worker sent no second text");
+    sameNodeLoose(el().querySelector(".rulec-written"), null);
     sw().click();
     await w.flush();
     assert.ok(el().querySelector(".rulec-rows") && !el().querySelector(".rulec-code"));
@@ -135,7 +212,7 @@ test("where the model wrote the rule differently two buttons choose the text, th
     assert.deepEqual(which(w.shadow).map((b) => b.textContent), ["What runs", "As the model wrote it"]);
     assert.deepEqual(pressed(), ["true", "false"]);
     assert.equal(code(), SOURCE);
-    assert.equal(w.shadow.querySelector(".rulec-written"), null, "one text at a time");
+    sameNodeLoose(w.shadow.querySelector(".rulec-written"), null, "one text at a time");
     both("what runs");
     which(w.shadow)[1].click();
     await w.flush();
@@ -169,7 +246,7 @@ test("the model's own text is drawn as text only, coloured or not: no element, n
     const w = await shown("cs3", step("cs3", { arguments: { rules: [{ effect: "allow", when, label: "x" }] } }, card({ written: 0 })));
     await ownText(w);
     const own = w.shadow.querySelector(".rulec-written");
-    assert.equal(own.querySelector("a, button, img, script, input, [title], [data-tip], [onclick], [role], [tabindex], .tt, .code-tools"), null);
+    sameNodeLoose(own.querySelector("a, button, img, script, input, [title], [data-tip], [onclick], [role], [tabindex], .tt, .code-tools"), null);
     assert.ok(!/[\u202E\u200B]/.test(own.textContent), "the characters themselves are not drawn");
     const drawn = (t) => t.replaceAll("\u202E", "\u27E8U+202E\u27E9").replaceAll("\u200B", "\u27E8U+200B\u27E9");
     assert.equal(own.querySelector("pre").textContent, drawn(when), "every other character is there as written");
@@ -194,19 +271,36 @@ test("the model's own text is the one at the place the worker names, so a repeat
     assert.equal(w.shadow.querySelector(".rulec-code .code").textContent.trim(), SOURCE);
 });
 
+test("the two buttons over the code carry no tooltip", async () => {
+    const w = await shown("cs10", step("cs10", { arguments: { effect: "allow", when: WRITTEN, label: "x" } }, card({ written: 0 })));
+    codeSwitch(w.shadow).click();
+    await w.flush();
+    assert.equal(which(w.shadow).length, 2, "control: the buttons are drawn");
+    sameNodeLoose(w.shadow.querySelector(".rulec-which .tt-pop, .rulec-which [role='tooltip']"), null);
+});
+
+test("a proposal drawn a section per rule offers the model's own text too", async () => {
+    const d = proposal(["allow", "deny"]);
+    d.rules[0].card.written = 0;
+    delete d.rules[1].card;
+    const w = await shown("cs11", step("cs11", { arguments: { rules: [{ when: WRITTEN }] }, renderIn: d }));
+    assert.equal(w.shadow.querySelectorAll(".rule-section").length, 2, "control: sections, not a deck");
+    assert.equal(await ownText(w), WRITTEN);
+});
+
 test("arguments that hold no text at the named place draw the stored rule alone", async () => {
     for (const [hash, args] of [["cs5", {}], ["cs6", { rules: [null] }], ["cs7", { rules: [{ when: 5 }] }], ["cs8", undefined], ["cs9", { rules: "x" }]]) {
         const w = await shown(hash, step(hash, { arguments: args }, card({ written: 0 })));
         codeSwitch(w.shadow).click();
         await w.flush();
         assert.equal(w.shadow.querySelector(".rulec-code .code").textContent.trim(), SOURCE, hash);
-        assert.equal(w.shadow.querySelector(".rulec-which"), null, hash);
+        sameNodeLoose(w.shadow.querySelector(".rulec-which"), null, hash);
     }
 });
 
 test("a place that is no rule of the call draws the stored rule alone", async () => {
     const args = { rules: [{ effect: "allow", when: WRITTEN, label: "x" }] };
-    const own = async (hash, written, a) => { const w = await shown(hash, step(hash, { arguments: a }, card({ written }))); const got = await ownText(w); if (got === undefined) { assert.deepEqual(which(w.shadow), []); assert.equal(w.shadow.querySelector(".rulec-code .code").textContent.trim(), SOURCE); } return got; };
+    const own = async (hash, written, a) => { const w = await shown(hash, step(hash, { arguments: a }, card({ written }))); const got = await ownText(w); if (got === undefined) { sameNodes(which(w.shadow), []); assert.equal(w.shadow.querySelector(".rulec-code .code").textContent.trim(), SOURCE); } return got; };
     assert.equal(await own("pl", 0, args), WRITTEN, "the control: a real place");
     for (const [i, bad] of [1, -1, 0.5, "0", null, true, {}, [0], WRITTEN].entries()) assert.equal(await own(`pl${i}`, bad, args), undefined, JSON.stringify(bad));
     assert.equal(await own("plone", 1, { when: WRITTEN }), undefined, "the one-rule form has place 0 alone");
@@ -298,11 +392,11 @@ test("a move onto the last card disables Next, and the deck takes the focus from
     const w = await shown("dk14", step("dk14", { renderIn: proposal(["allow", "deny"]) }));
     const next = w.shadow.querySelector(".rule-deck-next");
     next.focus();
-    assert.equal(w.shadow.activeElement, next, "the control: Next has the focus");
+    sameNodeLoose(w.shadow.activeElement, next, "the control: Next has the focus");
     next.click();
     await w.flush();
     assert.equal(next.disabled, true);
-    assert.equal(w.shadow.activeElement, w.shadow.querySelector(".card-deck"));
+    sameNodeLoose(w.shadow.activeElement, w.shadow.querySelector(".card-deck"));
 });
 
 test("each card of a deck opens on its first side, also after the one before was turned to its code", async () => {
@@ -313,6 +407,34 @@ test("each card of a deck opens on its first side, also after the one before was
     w.shadow.querySelector(".rule-deck-next").click();
     await w.flush();
     assert.ok(w.shadow.querySelector(".rulec-rows") && !w.shadow.querySelector(".rulec-code"));
+});
+
+test("another proposal drawn on the same step starts its deck at the first card", async () => {
+    const w = await shown("dk16", step("dk16", { renderIn: proposal(["allow", "deny"]) }));
+    w.shadow.querySelector(".rule-deck-next").click();
+    await w.flush();
+    assert.deepEqual(cards(w.shadow.querySelector(".rule-deck")), ["Title 2"], "control");
+    await w.dispatch(step("dk16", { renderIn: proposal(["allow", "ask"]) }));
+    await w.flush();
+    assert.deepEqual(cards(w.shadow.querySelector(".rule-deck")), ["Title 1"]);
+});
+
+test("no answer of the step that approves is sent while a rule is unseen, Keep included", async () => {
+    const grants = [{ kind: "fetch-url", urls: ["https://a.test/x"] }];
+    const w = await shown("dk17", step("dk17", { renderIn: proposal(["allow", "deny"]), grants }));
+    const posted = [];
+    w.window.postMessage = (d) => posted.push(d);
+    const keep = () => w.shadow.querySelector(".astep-approve .appr-btn.remember");
+    const answers = () => posted.filter((m) => m.__mlSidebarApp === "approval");
+    await unseen(w, 1);
+    keep().click();
+    await w.flush();
+    assert.deepEqual(answers(), []);
+    w.shadow.querySelector(".rule-deck-next").click();
+    await unseen(w, 0);
+    keep().click();
+    await w.flush();
+    assert.deepEqual(answers().map((m) => m.decision), [true], "the control: with each card seen it answers");
 });
 
 test("the step: Accept does nothing until each card was shown, one already held included, and the line counts what is left", async () => {
@@ -389,7 +511,7 @@ test("the corner card: Enter on a control of the deck, or on the code switch, ne
 test("the corner card with one rule: Enter on the code switch never answers, and on the card's text it does", async () => {
     const one = () => ({ type: "code", text: SOURCE, lang: "javascript", format: true, note: "N", card: card() });
     const c = await corner("dk15", one());
-    assert.equal(c.w.shadow.querySelector(".rule-deck"), null);
+    sameNodeLoose(c.w.shadow.querySelector(".rule-deck"), null);
     await c.key("Enter", {}, codeSwitch(c.w.shadow));
     assert.deepEqual(c.answers(), []);
     await c.key("Enter", {}, c.w.shadow.querySelector(".rulec-title"));
@@ -413,7 +535,7 @@ test("Deny answers at once, on the step and on the corner card, by button and by
 test("a proposal with a rule that has no card of fields is no deck: every rule is drawn at once and Accept answers", async () => {
     const d = proposal(["allow", "deny"]);
     const w = await shown("dk9", step("dk9", { renderIn: { ...d, rules: [d.rules[0], { effect: "deny", source: "c.host === 'x.example'", note: "THE FETCH NOTE" }] } }));
-    assert.equal(w.shadow.querySelector(".rule-deck, .rule-list"), null);
+    sameNodeLoose(w.shadow.querySelector(".rule-deck, .rule-list"), null);
     assert.equal(w.shadow.querySelectorAll(".rule-section").length, 2);
     assert.match(w.shadow.querySelector(".astep.tool").textContent, /Title 1[\s\S]*THE FETCH NOTE/);
     assert.equal(line(w.shadow), undefined);
@@ -463,6 +585,18 @@ test("the corner card asks the same, and Enter still accepts", async () => {
     w.window.postMessage = (d) => posted.push(d);
     w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     assert.equal(posted.find((m) => m.__mlSidebarApp === "approval")?.decision, true);
+});
+
+test("the corner card counts the rules one Accept adds", async () => {
+    const c = await corner("q4", proposal(["allow", "deny"]));
+    assert.equal(c.foot().querySelector(".appr-ask").textContent, "Accept these 2 policies?");
+});
+
+test("a proposal drawn with no count of what it adds is not called new", async () => {
+    const { approvalWords } = await import("../src/sidebar/transcript/approval-row.tsx");
+    const { adds: _, ...stored } = proposal(["allow", "deny"]);
+    const words = approvalWords("propose_policy", stored);
+    assert.doesNotMatch(`${words.ask} ${words.does}`, /\bnew\b/);
 });
 
 test("another tool whose descriptor has a card keeps the ordinary question and Approve", async () => {

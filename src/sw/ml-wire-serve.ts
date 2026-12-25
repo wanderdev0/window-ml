@@ -10,6 +10,10 @@ import { askSiteOf } from "../ask-site";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 
+/** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
+ *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
+export const WIRE_VALUE_CAP = 1 << 20;
+
 /** A per-call decision on a gated member: run it, refuse it, or ask the person and wait for `decided`. */
 export type WireGateDecision = { allow: true } | { deny: string } | { ask: string; decided: Promise<boolean> };
 
@@ -333,12 +337,17 @@ export interface WireClient {
     run: string | null;
     realm: WireRealm;
     tabUrl: () => string;
+    /** The language of the code, for a refusal that suggests some. Absent: Python. */
+    lang?: "js";
     /** The running step that started the code, as the opener knew it: where a nested ask for one of its calls is shown
      *  (docs/spec/ML_WIRE.md, "the step an ask rides is a fact of the handle, never of the message"). Absent: code no
      *  step started, which can raise no ask. */
     step?: { seq: number; local: { step: number; seq: number } };
     /** The abort of the turn that started its code (sw-call-dispatch.ts `clientTurnStopped`). Absent: found by its step. */
     turn?: AbortSignal;
+    /** What the python_exec call its code came from was approved for (sw-ml-table.ts), set by the worker at the open and
+     *  never by a message. Absent: a call that needs an approval has none. */
+    grant?: import("./worker-tools").PyGrant;
     /** The evaluation steps its code's calls may still spend, all of them together (docs/spec/ML_WIRE.md, "One budget a
      *  cell"). Each call alone is already bounded; this is what bounds a loop of them. */
     budget: { left: number };
@@ -384,10 +393,10 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; turn?: AbortSignal; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; lang?: "js"; step?: WireClient["step"]; turn?: AbortSignal; grant?: WireClient["grant"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"]; cuts?: WireClient["cuts"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.lang ? { lang: c.lang } : {}), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), ...(c.run && c.turn ? { turn: c.turn } : {}), ...(c.run && c.grant ? { grant: c.grant } : {}), budget: { left: STEP_BUDGET }, calls, ...(c.cuts ? { cuts: c.cuts } : {}), ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
     return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
 }
 

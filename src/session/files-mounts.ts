@@ -5,6 +5,7 @@
 import { HostError, READ_CHUNK, bytesOf, type HostBasis, type HostClient, type HostMount, type HostMountFacts } from "../shell/host-protocol";
 import { resolveHidden, type HideEntry } from "../files-hide";
 import { isBinary } from "./cell-edits";
+import { MOUNT_SENTENCE } from "./files-mount-say";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { PREVIEW_QUEUE_MAX, PREVIEW_READ_TIMEOUT_MS, isZip } from "./files-preview-serve";
 import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SIDE, THUMB_SOURCE_MAX, isThumbImage, thumbFit, tooLargeBytes, tooLargePixels, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
@@ -29,18 +30,7 @@ const MOUNT_READS_IN_FLIGHT = 4;
 /** At most this many cursors kept per runtime; the oldest is forgotten first. */
 const MOUNT_CURSORS_MAX = 1024;
 
-/** The fixed sentences of the mount half: never a path, a name, a size or a byte of a file. */
-export const MOUNT_SENTENCE = {
-    unknown: "no such folder: list the roots again",
-    cursor: "this cursor is not one this listing gave",
-    notConnected: "the folder's host is not connected",
-    busy: "the folder could not be opened now, try again",
-    notAFolder: "not a folder",
-    noSuchFolder: "no such folder",
-    pageFull: "too many previews for one page: list the folder again",
-    protected: "this file is protected",
-    unavailable: "the folder could not be read",
-} as const;
+export { MOUNT_SENTENCE };
 
 /** The host calls a panel mount uses, and nothing else: no `store`, `remove`, `rename` or `put`. */
 export type PanelHostClient = Pick<HostClient, "mount" | "unmount" | "list" | "stat" | "fetch" | "isClosed">;
@@ -173,6 +163,8 @@ export class PanelMounts {
     private readonly byRoot = new Map<string, string>();
     // state: plumbing — opaque cursors, bound to a session, a token and a path.
     private readonly cursors = new Map<string, { hash: string; token: string; path: string; offset: number }>();
+    // state: plumbing — the roots each session has listed, for the change hint; kept past a token's drop, until release.
+    private readonly listed = new Map<string, Set<string>>();
     private readonly gate = new Gate(MOUNT_READS_IN_FLIGHT);
     private readonly books = new Gate(1);
     private booksAdmitted = 0;   // state: plumbing — workbook previews between admission and answer
@@ -214,6 +206,8 @@ export class PanelMounts {
             rec.lastListed = ++this.clock;
             rec.thumbs.delete(path);
             const mount = await this.ensureMount(rec);
+            // Not for a token dropped meanwhile: a release that ran first has already forgotten the session.
+            if (this.tokens.get(rec.token) === rec) this.listed.set(hash, (this.listed.get(hash) ?? new Set()).add(mount.path));
             const entries = await this.deps.hideEntries(hash);
             if (!entries) refuse("unavailable", MOUNT_SENTENCE.unavailable);
             const limit = Math.max(1, Math.min(MOUNT_PAGE_MAX, opts.limit ?? MOUNT_PAGE_MAX));
@@ -352,20 +346,16 @@ export class PanelMounts {
 
     /** Release a session's panel mounts: its last subscriber ended. */
     async release(hash: string): Promise<void> {
+        this.listed.delete(hash);
         for (const rec of [...this.tokens.values()]) if (rec.hash === hash) this.drop(rec, true);
     }
 
     /** At the end of an `ml.sh` call: whether the session listed a root holding a directory the call acted in or a path
-     *  it was given to write, so a `files-changed` with no `dirs` is due. */
+     *  it was given to write, so a `files-changed` with no `dirs` is due. A root whose token was dropped (the mount cap,
+     *  a closed connection) is still on the person's screen, so it counts until the session's panel is released. */
     touches(hash: string, dirs: readonly string[], writePaths: readonly string[]): boolean {
         const under = (root: string, p: string) => p === root || p.startsWith(root.endsWith("/") ? root : `${root}/`);
-        for (const rec of this.tokens.values()) {
-            if (rec.hash !== hash || !rec.lastListed) continue;
-            // A root whose mount the cap let go is still on the person's screen, so it counts by the root's own path.
-            const root = rec.mount?.path ?? rec.root;
-            if ([...dirs, ...writePaths].some((p) => under(root, p))) return true;
-        }
-        return false;
+        return [...(this.listed.get(hash) ?? [])].some((root) => [...dirs, ...writePaths].some((p) => under(root, p)));
     }
 
     // --- the parts ---
