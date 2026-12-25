@@ -701,6 +701,8 @@ test("summary dialog: the content is as far from the right edge as from the left
             scrolled.add(m.scrolls);
             const all = [...m.left, ...m.right];
             expect(Math.max(...all) - Math.min(...all), `${tab} at ${viewport.width}x${viewport.height}: ${JSON.stringify(m)}`).toBeLessThanOrEqual(1);
+            const strip = await page.locator(".sum-tabs").evaluate((el) => ({ shown: el.clientHeight, holds: el.scrollHeight }));
+            expect(strip.holds, `the tab strip is not squashed: ${JSON.stringify(strip)}`).toBeLessThanOrEqual(strip.shown + 1);
             if (tab === "Tasks") {
                 const over = await page.evaluate(() => {
                     const edge = document.querySelector("#sum-panel").getBoundingClientRect().right;
