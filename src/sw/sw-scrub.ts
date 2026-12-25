@@ -113,7 +113,7 @@ export function shownNameNow(name: string): string | undefined {
  * A response bound for a page, with every `error` string scrubbed: the config's secrets, then each registered value as
  * a bare `[REDACTED]`, so a page never learns a name. Applied by the router to every answer to a page-started message
  * and to the streaming port's error. Fails closed: a config or a registry that cannot be read leaves an error carrying
- * nothing but that the request failed.
+ * nothing but that the request failed, or, for exactly that sentence of ours, that it was not sent ({@link REQUEST_HELD}).
  * @param response what the handler answered
  * @returns the response a page may read
  */
@@ -123,7 +123,10 @@ export async function forPage<T>(response: T): Promise<T> {
         await registryReady();
         const subs = bareSubs();
         return mapErrorStrings(response, (s) => scrubAll(s, secrets, subs).text);
-    } catch { return (response && typeof response === "object" && "error" in response ? { error: "The request failed." } : response) as T; }
+    } catch {
+        if (!response || typeof response !== "object" || !("error" in response)) return response;
+        return { error: response.error === REQUEST_HELD ? REQUEST_HELD : "The request failed." } as T;
+    }
 }
 
 /** The keys of a render whose strings are image data, which the scrub leaves alone. */

@@ -1,6 +1,6 @@
-// registry-unreadable-run.test.mjs — a run going on while the stored secrets list turns into a form the code does not
-// know: what the model reads, what a page reads, and who may repair the list (docs/spec/SECRET_HANDLES.md, "The scrub as
-// built"). The store's own reads and changes are tests/registry-unreadable.test.mjs.
+// registry-unreadable-run.test.mjs — a run going on while the stored secrets list changes, or turns into a form the code
+// does not know: what is sent, what the model and a page read, and who may repair the list (docs/spec/SECRET_HANDLES.md,
+// "The scrub as built"). The store's own reads and changes are tests/registry-unreadable.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -13,6 +13,8 @@ const VALUE = "Zq9SecretValue7731";
 const GOOD = [{ name: "ACME_TOKEN", value: VALUE }];
 const BAD = [...GOOD, { name: "OTHER", value: "other-secret-value", v: 2 }];
 const PLAIN = "Error: the tool failed (its message could not be checked).";
+const STOPPED = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
+const NOT_SENT = "The request was not sent.";
 const REPAIR = "The registered secrets could not be read. The person can repair them in Settings, Secrets.";
 /** A call whose refusal quotes the value, whichever kind of run makes it. */
 const CALL = { name: `no_such_tool_${VALUE}`, args: {} };
@@ -23,6 +25,19 @@ const toolTexts = (w) => plain(w.state.bodies.at(-1)).messages.filter((m) => m.r
 const placesOf = (v, path = "") => typeof v === "string" ? (v.includes(VALUE) ? [path] : [])
     : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => placesOf(x, `${path}.${k}`)) : [];
 
+/** The error a run's last turn ended with, as its own surface was told it. */
+const errorOf = (w) => w.bg.tabMessages.map(([, m]) => plain(m)?.event).filter((e) => e?.kind === "agent-result").at(-1)?.error;
+
+/** Repairs the list and lets the person continue a stopped run; the tool results its next request carries. */
+async function retried(w, hash) {
+    const before = w.chatCount();
+    w.bg.setLocal({ [KEY]: GOOD });
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "continue", surface: "hud" } }, hudOn(7));
+    assert.ok(await until(() => w.chatCount() > before), "the repaired run asked the model again");
+    assert.ok(await until(() => w.ended(hash)), "and ended");
+    return toolTexts(w);
+}
+
 /** Holds a run at its first model call, lets `during` act on the worker, then lets it end. */
 async function heldRun(kind, during, calls = [CALL]) {
     const w = world({ local: { [KEY]: GOOD }, script: [...calls] });
@@ -31,7 +46,7 @@ async function heldRun(kind, during, calls = [CALL]) {
         const hash = await w.startHeld();
         during(w);
         await w.settle(hash);
-        return { w, read: toolTexts(w), answer: null };
+        return { w, hash, read: toolTexts(w), answer: null };
     }
     const n = w.chatCount();
     w.state.holdOn = true;
@@ -40,43 +55,87 @@ async function heldRun(kind, during, calls = [CALL]) {
     during(w);
     w.releaseAll();
     const answer = await run.settled();
-    return { w, read: toolTexts(w), answer };
+    return { w, hash: run.hash, read: toolTexts(w), answer };
 }
 
 // --- what a run reads once the list cannot be read ---
 
-test("a worker-built run is told who can repair the list; a page-built run reads today's sentence and no more", T, async () => {
+test("a list that turns unreadable stops the run before its next request; a worker-built run says what to repair, a page is told only that nothing was sent", T, async () => {
     for (const kind of ["worker", "page"]) {
         const good = await heldRun(kind, () => {});
         assert.equal(good.read.length, 1, `${kind}: control: one tool result`);
         assert.ok(good.read[0].includes("[REDACTED:ACME_TOKEN]") && !good.read[0].includes(VALUE), `${kind}: control: a good list scrubs: ${good.read[0]}`);
         const bad = await heldRun(kind, (w) => w.bg.setLocal({ [KEY]: BAD }));
-        assert.equal(bad.read.length, 1, kind);
-        if (kind === "worker") assert.ok(bad.read[0].startsWith(`${PLAIN} ${REPAIR}`), bad.read[0]);
+        assert.equal(bad.w.chatCount(), 1, `${kind}: no second request`);
+        const rows = plain(await bad.w.log()).filter((x) => x.subsystem === "secrets" && x.kind === "step-held");
+        assert.equal(rows.length, 1, `${kind}: the log says it once`);
+        assert.equal(rows[0].reason, "registry-unreadable");
+        for (const word of [VALUE, "ACME_TOKEN", "OTHER", "other-secret-value"]) assert.ok(!JSON.stringify(rows).includes(word), `${kind}: the record carries "${word}"`);
+        if (kind === "worker") assert.equal(errorOf(bad.w), STOPPED);
         else {
-            assert.ok(bad.read[0].startsWith(PLAIN), bad.read[0]);
-            const page = JSON.stringify([bad.read, bad.answer, bad.w.bg.tabMessages]);
+            assert.deepEqual(bad.answer, { error: NOT_SENT });
+            // The name the model itself gave its call is the one place the value stands in a run that went on.
+            const held = placesOf(plain(good.answer));
+            assert.ok(held.length && held.every((at) => /\.(tool|tool_calls\.\d+\.name)$/.test(at)), held.join());
+            const page = JSON.stringify([bad.answer, bad.w.bg.tabMessages]);
             for (const word of ["Settings, Secrets", "registered secrets", "OTHER", "ACME_TOKEN"]) assert.ok(!page.includes(word), `the page's run carries "${word}"`);
         }
-        assert.ok(!JSON.stringify(bad.read).includes(VALUE), kind);
-        // The name the model itself gave its call is the one place the value stands, with a readable list as without.
-        const held = placesOf(plain(bad.answer));
-        assert.deepEqual(held, placesOf(plain(good.answer)), `${kind}: the page's answer holds it nowhere new`);
-        assert.ok(held.every((at) => /\.(tool|tool_calls\.\d+\.name)$/.test(at)), held.join());
         assert.deepEqual(plain(bad.w.bg.localStore[KEY]), BAD, `${kind}: the store is untouched`);
     }
 });
 
-test("a tool's own refusal never reaches the model while the list cannot be read, and does on a readable one", T, async () => {
+test("continued after the repair, a stopped worker-built run sends its history masked, runs no tool twice, and its withheld result says who can repair", T, async () => {
+    const bad = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
+    const read = await retried(bad.w, bad.hash);
+    assert.equal(bad.w.chatCount(), 2);
+    assert.equal(read.length, 1, "one call, one result");
+    assert.ok(read[0].startsWith(`${PLAIN} ${REPAIR}`), read[0]);
+    assert.ok(!JSON.stringify(read).includes(VALUE));
+});
+
+test("a run stopped twice stays stopped until the list can be read", T, async () => {
+    const bad = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
+    await bad.w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: bad.hash, action: "continue", surface: "hud" } }, hudOn(7));
+    assert.ok(await until(async () => plain(await bad.w.log()).filter((x) => x.kind === "step-held").length === 2), "the second try was held too");
+    assert.ok(await until(() => bad.w.ended(bad.hash)));
+    assert.equal(bad.w.chatCount(), 1);
+    assert.equal(errorOf(bad.w), STOPPED);
+    assert.equal((await retried(bad.w, bad.hash)).length, 1);
+});
+
+test("a tool's own refusal never reaches the model when the list could not be read at its scrub, and does on a readable one", T, async () => {
     // Why the inner refusals carry no repair line: the run's last scrub replaces every result whole.
     const calls = [{ name: "dereference", args: { token: "@tool:abcdef1" } }];
     const good = await heldRun("worker", () => {}, calls);
     assert.equal(good.read.length, 1);
     assert.match(good.read[0], /abcdef1/, "control: the refusal quotes the pointer it refused");
     const bad = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }), calls);
-    assert.equal(bad.read.length, 1);
-    assert.ok(bad.read[0].startsWith(`${PLAIN} ${REPAIR}`), bad.read[0]);
-    assert.ok(!bad.read[0].includes("abcdef1") && !/withheld|no such|dereference/i.test(bad.read[0]), `the refusal's own text reached the model: ${bad.read[0]}`);
+    const read = await retried(bad.w, bad.hash);
+    assert.equal(read.length, 1);
+    assert.ok(read[0].startsWith(`${PLAIN} ${REPAIR}`), read[0]);
+    assert.ok(!read[0].includes("abcdef1") && !/withheld|no such|dereference/i.test(read[0]), `the refusal's own text reached the model: ${read[0]}`);
+});
+
+// --- a list that changes and can be read ---
+
+test("a value registered between two steps is masked in every later request, in the run's own history, and the log says how many messages changed", T, async () => {
+    const late = "Late5ecretValue4420";
+    const calls = [{ name: `no_such_tool_${late}`, args: { q: late } }, { name: "no_such_tool", args: {} }];
+    const w = world({ local: { [KEY]: GOOD }, script: calls });
+    w.join(7);
+    const hash = await w.startHeld();
+    w.gates.shift()();
+    assert.ok(await until(() => w.chatCount() === 2));
+    assert.ok(toolTexts(w)[0].includes(late), "control: not registered yet");
+    w.bg.setLocal({ [KEY]: [...GOOD, { name: "LATE", value: late }] });
+    await w.settle(hash);
+    assert.equal(w.chatCount(), 3);
+    const sent = plain(w.state.bodies.at(-1)).messages;
+    assert.ok(toolTexts(w)[0].includes("[REDACTED:LATE]"), toolTexts(w)[0]);
+    for (const m of sent) assert.ok(!String(m.content).includes(late) && !(m.tool_calls ?? []).some((c) => c.function.arguments.includes(late)), JSON.stringify(m));
+    const rows = plain(await w.log()).filter((x) => x.subsystem === "secrets" && x.kind === "history-masked");
+    assert.deepEqual(rows.map((x) => x.detail), [{ step: 3, messages: 2 }]);
+    assert.ok(!/LATE|ACME/.test(JSON.stringify(rows)) && !JSON.stringify(rows).includes(late));
 });
 
 // --- when the repair sentence is left out ---
@@ -98,17 +157,18 @@ test("a result withheld for a reason other than the list's form carries no repai
     assert.ok(bad.read[0].startsWith(PLAIN), `control: the result was withheld: ${bad.read[0]}`);
     assert.ok(!bad.read[0].includes(REPAIR), bad.read[0]);
     const unknown = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
-    assert.ok(unknown.read[0].startsWith(`${PLAIN} ${REPAIR}`), `control: the same run over an unknown form is told: ${unknown.read[0]}`);
+    const [told] = await retried(unknown.w, unknown.hash);
+    assert.ok(told.startsWith(`${PLAIN} ${REPAIR}`), `control: the same run over an unknown form is told: ${told}`);
 });
 
-test("a page-built run handed to the worker reads no repair sentence", T, async () => {
+test("a page-built run handed to the worker reads no repair sentence, stopped or continued", T, async () => {
     const bad = await heldRun("page", (w) => w.bg.setLocal({ [KEY]: BAD, ml_site_always: [], ml_site_agents: {} }));
     assert.ok((await bad.w.log()).some((r) => r.kind === "handed-to-worker"), "control: the run was handed over");
-    assert.equal(bad.read.length, 1);
-    assert.ok(bad.read[0].startsWith(PLAIN), `control: the result was withheld: ${bad.read[0]}`);
-    assert.ok(!bad.read[0].includes(REPAIR), bad.read[0]);
-    const built = await heldRun("worker", (w) => w.bg.setLocal({ [KEY]: BAD }));
-    assert.ok(built.read[0].startsWith(`${PLAIN} ${REPAIR}`), `control: a worker-built run is told: ${built.read[0]}`);
+    assert.equal(bad.w.chatCount(), 1, "the next request was held");
+    assert.ok(!JSON.stringify([bad.answer, bad.w.bg.tabMessages]).includes("registered secrets"));
+    const [read] = await retried(bad.w, bad.hash);
+    assert.ok(read.startsWith(PLAIN), `control: the result was withheld: ${read}`);
+    assert.ok(!read.includes(REPAIR), read);
 });
 
 // --- who may read or repair the list ---

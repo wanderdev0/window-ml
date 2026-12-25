@@ -18,7 +18,7 @@ globalThis.chrome = {
     storage: { local: area(local), session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
-const { historyCheck, REQUEST_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { forPage, historyCheck, REQUEST_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
@@ -39,10 +39,15 @@ const history = () => [
 /** The store as another tab's or a newer build's write leaves it, heard as the browser tells it. */
 const store = (v) => { local[SECRET_REGISTRY_KEY] = v; for (const fn of listeners) fn({ [SECRET_REGISTRY_KEY]: { newValue: v } }, "local"); };
 const BAD = { v: 99, unknown: OTHER.value };
-/** Runs `f` with fetch answered by `answer(body, n)`, and gives every body sent, as text. */
+const others = new Set();
+/** Runs `f` with fetch answered by `answer(body, n)`, and gives every chat request's body, as text. */
 async function wire(answer, f) {
     const sent = [], was = globalThis.fetch;
-    globalThis.fetch = async (_url, init) => { sent.push(init.body); return await answer(JSON.parse(init.body), sent.length); };
+    globalThis.fetch = async (url, init) => {
+        if (String(url) !== sync.chatUrl) { others.add(String(url)); return new Response("", { status: 404 }); }   // a question about the model, asked once a process
+        sent.push(init.body);
+        return await answer(JSON.parse(init.body), sent.length);
+    };
     try { await f(); } finally { globalThis.fetch = was; }
     return sent;
 }
@@ -189,6 +194,13 @@ test("a registry already unreadable when the history was last masked holds nothi
     store([]);
 });
 
+test("while the registry cannot be read a page is told that a held request was not sent, by that sentence alone; any other error stays closed", async () => {
+    store(BAD);
+    assert.deepEqual(await forPage({ error: REQUEST_HELD, detail: "x" }), { error: REQUEST_HELD });
+    for (const error of [`${REQUEST_HELD} `, `${REQUEST_HELD} ${OTHER.value}`, `a ${REQUEST_HELD}`, OTHER.value, [REQUEST_HELD], { REQUEST_HELD }, null]) assert.deepEqual(await forPage({ error }), { error: "The request failed." });
+    store([]);
+});
+
 test("entries that can still be read beside one that cannot do not let a changed store through", () => {
     store([]);
     const check = historyCheck(registryStateNow());
@@ -247,7 +259,18 @@ test("a chat's turns after a registration send masked replies, the stored chat s
         assert.deepEqual(events.filter((e) => e.kind === "chat")[n - 1].request.messages, sent);
     }
     assert.ok(stored.get(hash).messages.filter((m) => m.role === "assistant").every((m) => m.content === `answer ${VALUE}`), "the stored chat is not rewritten");
+    // A registry that cannot be read holds the turn, and the person reads what to repair; read again, the next turn is masked.
+    store(BAD);
+    await chat.sendBackgroundChat(hash, "held");
+    for (let i = 0; i < 400 && !events.some((e) => e.kind === "chat-error"); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(events.filter((e) => e.kind === "chat-error").map((e) => e.error), [TURN_HELD]);
+    assert.equal(requests.length, 4, "nothing was sent");
+    store([SECRET]);
+    await chat.sendBackgroundChat(hash, "after");
+    await settled(5);
+    assert.ok(requests[4].filter((m) => m.role === "assistant").every((m) => m.content === `answer ${MARK}`));
     chat.forgetBackgroundChat(hash);
+    store([]);
 });
 
 // --- the mark on what the worker wrote ---
@@ -260,10 +283,29 @@ test("a history stored before the mark existed keeps its user-role messages and 
     for (const i of [0, 2, 3]) assert.ok(!JSON.stringify(messages[i]).includes(VALUE), `message ${i}`);
 });
 
+test("a task's result, a notice and a tool's images carry the mark; what a person sends, at the start or on the way, does not", async () => {
+    const { runBackgroundAgent } = await import("../src/agent/agent-host.ts");
+    let step = 0, seen;
+    const inbox = [{ text: "task done", task: "t1" }, { text: "two writes were lost", notice: "files" }, { text: "typed on the way", origin: { surface: "hud" } }, "a plain line"];
+    await runBackgroundAgent({ task: "typed first", systemPrompt: "SYS", tools: [{ name: "look", capabilities: ["vision"] }] }, {
+        callModel: async (messages) => { seen = structuredClone(messages); return step++ ? { content: "done", tool_calls: [] } : { content: "", tool_calls: [{ id: "c1", name: "look", arguments: {} }] }; },
+        delegateTool: async () => ({ result: "captured", image: PIXEL, imageLabel: "viewport" }),
+        approve: async () => true,
+        drainInbox: () => inbox.splice(0),
+    });
+    const users = seen.filter((m) => m.role === "user");
+    assert.deepEqual(users.map((m) => [m.by ?? null, m.images ? "[image]" : m.content]),
+        [[null, "typed first"], ["worker", "task done"], ["worker", "two writes were lost"], [null, "typed on the way"], [null, "a plain line"], ["worker", "[image]"]]);
+});
+
 test("the mark is in no snapshot a script reads and in no message given to a page", () => {
     const messages = history();
     const snap = snapshotCurrent({ run: { id: "r" }, messages, recorded: [], now: 1 });
     assert.ok(snap.messages.every((m) => !("by" in m)));
     assert.deepEqual(withoutAuthor(messages[4]), { role: "user", content: `task result ${VALUE}`, images: [PIXEL] });
     assert.equal(messages[4].by, "worker", "the run's own copy keeps it");
+});
+
+test("control: what the sends above asked besides chat requests were questions about the model", () => {
+    for (const url of others) assert.match(url, /\/api\/(models|show|ps|info|v1\/models)|\/tokenize$/);
 });
