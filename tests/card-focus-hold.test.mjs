@@ -208,7 +208,7 @@ async function shell() {
             return { answered, end: () => { for (const f of gone) f(port); } };
         },
         /** The app asks for the focus: "approval" is the card's own ask, `true` a person's Steer. Returns how often the frame took it. */
-        ask: async (why = "approval") => { const was = focused; app.postMessage({ __mlSidebarCardFocus: why }); await turns(); return focused - was; },
+        ask: async (why = "approval", seq = 1) => { const was = focused; app.postMessage({ __mlSidebarCardFocus: why, ...(why === "approval" ? { of: `h1:${seq}` } : {}) }); await turns(); return focused - was; },
         told: () => toApp.filter((m) => m.__mlCardFocusFree).length,
         /** Focuses the page's own field `id`, as a click in the page does. */
         inField: (id) => { w.document.getElementById(id).focus(); assert.equal(w.document.activeElement.id, id); },
@@ -217,9 +217,9 @@ async function shell() {
         /** A person clicks into the card: the browser focuses its frame, and nothing asks for it. */
         press: () => { focusFrame.call(frame); assert.equal(w.document.activeElement.id, "ml-sb-card"); },
         /** The card's own answer to its approval. */
-        answer: async () => { app.postMessage({ __mlSidebarApp: "approval", hash: "h1", seq: 1, approved: true }); await turns(); },
+        answer: async (seq = 1) => { app.postMessage({ __mlSidebarApp: "approval", hash: "h1", seq, decision: true }); await turns(); },
         /** The card's approval ended; `used` is whether the card saw a key or the pointer while it waited. */
-        ended: async (used = false) => { app.postMessage({ __mlSidebarCardDone: { used } }); await turns(); },
+        ended: async (used = false, own = false) => { app.postMessage({ __mlSidebarCardDone: { used, own } }); await turns(); },
         close: () => w.close(),
     };
 }
@@ -412,14 +412,46 @@ test("a card a person went to by Steer keeps the focus when an approval ends els
     }
 });
 
-test("a page's own message that says the approval ended moves no focus", T, async () => {
+test("an answer that waits before it is sent: the focus goes back at the card's own report, and the late answer moves nothing", T, async () => {
     const s = await borrowed();
-    const m = { __mlSidebarCardDone: { used: false } };
-    s.w.postMessage(m, "*");
-    s.pagePort.onmessage?.({ data: m });
-    await turns();
-    assert.equal(s.at(), CARD);
+    await s.ended(true, true);
+    assert.equal(s.at(), "f", "the report did not give it back");
+    s.inField("g");
+    await s.ask("approval", 2);
+    await s.answer(1);
+    assert.equal(s.at(), CARD, "the late answer took the focus from the next approval");
+    await s.answer(2);
+    assert.equal(s.at(), "g");
     s.close();
+});
+
+test("a late answer to an earlier approval moves nothing when the next one asked while the card had the focus", T, async () => {
+    const s = await borrowed();
+    await s.ask("approval", 2);
+    await s.answer(1);
+    assert.equal(s.at(), CARD);
+    await s.answer(2);
+    assert.equal(s.at(), "f");
+    s.close();
+});
+
+test("a page that posts a look-alike of the card's report moves no focus, and makes the shell neither remember nor forget a field", T, async () => {
+    for (const own of [true, false]) for (const used of [true, false]) {
+        const s = await borrowed();
+        const say = async () => { for (const m of [{ __mlSidebarCardDone: { used, own } }, { __mlSidebarCardFocus: "approval", of: "h1:2" }]) { s.w.postMessage(m, "*"); s.pagePort.onmessage?.({ data: m }); } await turns(); };
+        await say();
+        assert.equal(s.at(), CARD);
+        await s.answer();
+        assert.equal(s.at(), "f", "the field was forgotten, or another approval was named");
+        s.press();
+        s.inField("g");
+        await say();
+        assert.equal(s.at(), "g");
+        s.press();
+        await s.ended();
+        assert.equal(s.at(), CARD, "a field was remembered");
+        s.close();
+    }
 });
 
 // --- the card: it asks again only for an approval that still waits ---
@@ -475,7 +507,7 @@ test("the card says once that its approval ended elsewhere, and nothing while it
     assert.deepEqual(dones(u), [], "it said so while the approval waits");
     await u.w.dispatch(agentStep("g1", 1, OVER));
     await u.w.flush();
-    assert.deepEqual(dones(u), [{ used: false }]);
+    assert.deepEqual(dones(u), [{ used: false, own: false }]);
     u.win.close();
 });
 
@@ -485,13 +517,13 @@ for (const [what, type] of [["a key", "keydown"], ["a press", "pointerdown"], ["
         u.doc.body.dispatchEvent(Object.assign(new u.win.Event(type, { bubbles: true }), { key: "a" }));
         await u.w.dispatch(agentStep("g1", 1, OVER));
         await u.w.flush();
-        assert.deepEqual(dones(u), [{ used: true }]);
+        assert.deepEqual(dones(u), [{ used: true, own: false }]);
         u.posted.length = 0;
         await u.w.dispatch(agentStep("g1", 2, { ...STEP, seq: 2 }));
         await u.w.flush();
         await u.w.dispatch(agentStep("g1", 2, { ...OVER, seq: 2 }));
         await u.w.flush();
-        assert.deepEqual(dones(u), [{ used: false }]);
+        assert.deepEqual(dones(u), [{ used: false, own: false }]);
         u.win.close();
     });
 
@@ -534,7 +566,7 @@ for (const [what, seqs] of [["at the same step number", [0, 0]], ["at different 
         await show(1);
         assert.deepEqual(dones(u), [], "it said an approval is over that still waits");
         await over("g2", seqs[1]);
-        assert.deepEqual(dones(u), [{ used: true }]);
+        assert.deepEqual(dones(u), [{ used: true, own: false }]);
         u.win.close();
     });
 
@@ -572,10 +604,39 @@ test("the card says that an approval ended although another waits: answered else
         const first = [...u.doc.querySelectorAll(".card-tabs .card-tab")].findIndex((t) => t.classList.contains("on"));
         if (used) { keydown(u.win, u.doc.body, "Enter"); await until(() => approval(u), "the answer"); await u.w.flush(); }
         else await over(["g1", "g2"][first], 0);
-        assert.deepEqual(dones(u), [{ used }]);
+        assert.deepEqual(dones(u), [{ used, own: used }]);
         u.win.close();
     }
 });
+
+for (const [tool, args] of [["fetch_url", { url: "https://a.test/x" }], ["navigate", { url: "https://a.test/x" }]])
+    for (const prompt of ["accepted", "refused", "left open"])
+        test(`${tool}, Chrome's prompt ${prompt}: the card reports its own answer before the prompt is over, and the next approval waits as usual`, T, async () => {
+            const { u } = await waiting();
+            let asked = 0, over = null;
+            u.win.chrome.permissions = { ...u.win.chrome.permissions, request: () => { asked++; return new Promise((r) => { over = r; }); } };
+            const gate = { ...STEP, tool, arguments: args };
+            await u.w.dispatch(agentStep("g1", 1, OVER));
+            await u.w.dispatch(agentStep("g1", 2, { ...gate, seq: 2 }));
+            await u.w.flush();
+            u.posted.length = 0;
+            keydown(u.win, u.doc.body, "Enter");
+            await until(() => asked, "Chrome's prompt");
+            await u.w.flush();
+            assert.deepEqual([dones(u), u.toHost("approval").length], [[{ used: true, own: true }], 0]);
+            await u.w.dispatch({ kind: "agent-start", id: "g2", ts: Date.now(), save: false, session: { hash: "g2", turn: 0 }, task: "second" });
+            await u.w.dispatch({ kind: "agent-person", id: "g2", ts: Date.now(), save: false, session: { hash: "g2", turn: 0 } });
+            await u.w.dispatch(agentStep("g2", 1, STEP));
+            await u.w.flush();
+            if (prompt !== "left open") {
+                over(prompt === "accepted");
+                await until(() => approval(u), "the answer");
+                assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [["g1", 2, true]]);
+                await u.w.flush();
+            }
+            assert.equal(dones(u).length, 1, "a report was made for the approval that still waits");
+            u.win.close();
+        });
 
 test("each ask inside one step is an approval of its own: the card says that the first is over when the second waits", T, async () => {
     const u = await ui({ card: true }), ask = (n, state) => shAsk({ id: `a${String(n).repeat(24)}`, state });
@@ -585,7 +646,7 @@ test("each ask inside one step is an approval of its own: the card says that the
     await step(ask(1, "pending"));
     assert.deepEqual(dones(u), [], "control: the first waits");
     await step(ask(1, "approved"), ask(2, "pending"));
-    assert.deepEqual(dones(u), [{ used: false }]);
+    assert.deepEqual(dones(u), [{ used: false, own: false }]);
     keydown(u.win, u.doc.body, "Enter");
     await until(() => approval(u), "the answer");
     assert.deepEqual(u.toHost("approval").map((m) => m.ask), [`a${"2".repeat(24)}`]);
@@ -595,7 +656,16 @@ test("each ask inside one step is an approval of its own: the card says that the
 test("the card says that an approval is over when it goes to a run a site started, whose approval takes no focus", T, async () => {
     const { u, show } = await twoWaiting([0, 0], { person2: false });
     await show(1);
-    assert.deepEqual(dones(u), [{ used: true }]);
+    assert.deepEqual(dones(u), [{ used: true, own: false }]);
+    u.win.close();
+});
+
+test("the card reports its own answer to a site's run too, since the person may have gone to the card by Steer", T, async () => {
+    const u = await gated({ card: true });
+    keydown(u.win, u.doc.body, "Enter");
+    await until(() => approval(u), "the answer");
+    await u.w.flush();
+    assert.deepEqual(dones(u), [{ used: false, own: true }]);
     u.win.close();
 });
 
