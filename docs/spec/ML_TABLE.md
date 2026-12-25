@@ -230,7 +230,9 @@ its rows have no other read to name, so their refusals end at the reason.
   whose text carries a note or is past the wire's cap. The Python it gives is outside the read-only dialect, so a cell
   that was read without asking then asks.
 - **In the read-only dialect** a list in hand is read without asking only when the script built the list, each record and
-  each object in a record. This is decided by provenance, before anything reads a property. A list from `JSON.parse` or
+  each object in a record. This is decided by provenance, before anything reads a property. `ml.table` itself
+  reads no property of a list or record the script did not build before the person is asked; a member read the script
+  writes itself runs the page's code, as [`readonly-exec.md`](../dev/readonly-exec.md) says. A list from `JSON.parse` or
   from a fetch result asks; the fetch result itself, its URL and its pointer do not.
 
 ## Ownership (ruling 57, amended by ruling 89)
