@@ -1,5 +1,7 @@
 // python-dialect-callers.ts — which callables a cell inside the Python dialect may hand to something that calls them, and the names that ask when it reads them.
 
+import { ML_POINT_TYPES } from "./ml-points";
+
 /** Builtins that call an argument, as [name, positional index of the callable or null, keyword or null]. Each is
  *  registered with a check: the callable is None, the cell's own function, in `DIALECT_CALLABLE_ARGS`, or a class in
  *  `DIALECT_ONE_ARG_CLASSES` where the call hands it one argument. */
@@ -99,7 +101,7 @@ def _ml_data_classes(_loaded):
 # The numpy and pandas classes the checks compare with, and the objects the dialect lists, taken ONCE, when the dialect is
 # set up. Read at each check instead, through sys.modules or a module's attribute, they would be whatever an approved
 # cell put there since, and a module's own __getattr__ would run.
-_ml_lib = {}
+_ml_lib = {"points": {}}
 
 def _ml_library(_admitted):
     import pathlib, sys, types
@@ -175,6 +177,7 @@ def _ml_stored(_x):
             pass
     return _out
 
+${ML_POINT_TYPES}
 def _ml_callers_before(_restricted, restricted):
     import builtins
     collections, datetime, decimal, fractions, pathlib, re, types = _ml_std["collections"], _ml_std["datetime"], _ml_std["decimal"], _ml_std["fractions"], _ml_std["pathlib"], _ml_std["re"], _ml_std["types"]
@@ -217,6 +220,13 @@ def _ml_callers_before(_restricted, restricted):
             return list(_x)
         if issubclass(_t, _leaves):
             return []
+        # ml.Point and ml.Box: what their fields hold, read through the slots recorded when the dialect was set up.
+        _slots = _ml_lib["points"].get(id(_t))
+        if _slots is not None:
+            try:
+                return [_s.__get__(_x) for _s in _slots]
+            except AttributeError:
+                raise LookupError("a field")
         if _ml_of_arrow(_t, "DataType"):
             return []
         if _ml_of_arrow(_t, "ChunkedArray"):
@@ -332,9 +342,13 @@ def _ml_callers_after(_restricted, restricted, _admitted, _refused):
     def _walk_check(func, self, args, kwargs):
         _judge("walk", args[2] if len(args) > 2 else (kwargs or {}).get("onerror"))
     _restricted.allow_call(os.walk, True, _walk_check)
+    # Made here, or by a cell's setup before this: the two are then among the classes loaded before the check.
+    _points = _ml_point_types()._fields
     restricted._ml_known.update(_ml_known_classes())
     restricted._ml_data.update(_ml_data_classes(restricted._ml_known))
+    restricted._ml_data.update({id(_c): _c for _c in _points})
     _ml_lib.update(_ml_library(_admitted))
+    _ml_lib["points"] = {id(_c): tuple(_ml_fact(_c, "__dict__")[_f] for _f in (*_fs, "_image")) for _c, _fs in _points.items()}
     restricted._ml_lib, restricted._ml_std = _ml_lib, _ml_std
     restricted._ml_names = _ml_names_check(restricted, frozenset(_refused))
     return ""
