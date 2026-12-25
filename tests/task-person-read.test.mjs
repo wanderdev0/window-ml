@@ -248,12 +248,12 @@ const coverTabs = (tabs) => {
     for (const l of localListeners) l({ privacyMode: { newValue } }, "local");
 };
 /** A running task of run `hash` on tab 7, whose kept output is `out` and whose model tail is `small`. */
-function feedTask(hash, out, small = "console (1 line so far):\nsmall") {
+function feedTask(hash, out, small = "console (1 line so far):\nsmall", during = () => {}) {
     bindTaskFeed({ index: { list: () => [{ id: { runtime: "laptop", hash }, title: "t", page: { tabId: 7, url: "https://a.example/" } }], recordedUrls: () => [] } }, () => "laptop", (id) => id === "laptop");
     const asks = { kept: 0, tail: [] };
     const id = detachTask(hash, { tool: "exec", startedMs: Date.now(), leaseMs: 1000, expectMs: null, exec: {
         cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: (...a) => { asks.tail.push(a); return small; }, tailAbsent: "no tail", settled: new Promise(() => {}),
-        kept: () => { asks.kept++; const k = out.read(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; },
+        kept: async () => { asks.kept++; const k = out.read(); await during(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; },
     } });
     return { id, asks, read: (rev) => personTail({ session: `laptop:${hash}`, run: hash, id, ...(rev === undefined ? {} : { rev }) }) };
 }
@@ -289,6 +289,22 @@ test("a run privacy mode covers is answered its status and no text: no times, no
     } finally { coverTabs([]); }
     assert.equal((await t.read()).text, open.text, "control: uncovered again");
     await endTasks("feed-covered");
+});
+
+test("a run covered while its output is being read is answered as a covered one, and a value registered meanwhile arrives as its marker", async () => {
+    const out = new ExecTail(1000);
+    out.push("private LATE-VALUE-0123456789\n", 5);
+    let during = () => {};
+    const t = feedTask("feed-during", out, undefined, () => during());
+    try {
+        during = () => { _setRegistryForTest([{ name: "LATE", value: "LATE-VALUE-0123456789" }]); };
+        const a = await t.read();
+        assert.ok(a.text.includes("private") && !a.text.includes("LATE-VALUE"), a.text);
+        assert.equal("marks" in a, false, "a masked text has no times");
+        during = () => coverTabs([7]);
+        assert.deepEqual(await t.read(), { status: "running", text: null });
+        assert.equal(t.asks.kept, 2, "control: the output had been read before the switch covered the run");
+    } finally { coverTabs([]); _setRegistryForTest([{ name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }]); await endTasks("feed-during"); }
 });
 
 test("`task tail` and `ml.current.tasks` are made from the executor's `tail` alone, word for word, and never from what the person is shown", async () => {

@@ -119,7 +119,8 @@ export async function personCancel(payload: unknown): Promise<TaskStopAnswer & {
  * One task's output for the person's detail (TASK_TAIL), READ-ONLY (`taskOutputOf`). The triple must belong together,
  * split as Stop splits it: a session of another runtime, a run that is not the session's or an id the run does not hold
  * answers as UnknownTask, so another session's task is not readable by naming its id. A run privacy mode covers has no
- * output sent: its status stands, its text is withheld, as its summary is.
+ * output sent: its status stands, its text is withheld, as its summary is. Asked before the read and again after it, since
+ * the switch can cover the run while the output is on its way.
  * @param payload `{ session, run, id, rev? }` as the list sent it
  * @returns the answer, or why there is none
  */
@@ -132,8 +133,11 @@ export async function personTail(payload: unknown): Promise<TaskTailAnswer | { e
     await hydrateTasks(hash);
     const row = taskRowsOf(hash).find((r) => r.id === p.id);
     if (!row) return { error: UNKNOWN_TASK };
-    if (await covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page)) return { status: row.status, text: null };
-    return (await taskOutputOf(hash, p.id, p.rev)) ?? { error: UNKNOWN_TASK };
+    const hidden = () => covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page);
+    if (await hidden()) return { status: row.status, text: null };
+    const answer = await taskOutputOf(hash, p.id, p.rev);
+    if (!answer) return { error: UNKNOWN_TASK };
+    return await hidden() ? { status: answer.status, text: null } : answer;
 }
 
 /**
