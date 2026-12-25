@@ -2,6 +2,7 @@
 // history yet, with some, and when the browser keeps nothing.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -50,7 +51,7 @@ test("a remote runtime: its own empty text, and no measuring from here", async (
     const empty = await mount(null, { emptyText: "Lab box keeps no saved sessions." });
     assert.match(empty.textContent, /Lab box keeps no saved sessions/);
     const host = await mount({ history: [snap(1)], now: snap(2, { unmeasured: 400 }), largest: [] }, {});
-    assert.equal(host.querySelector("button"), null);
+    sameNode(host.querySelector("button"), null);
     assert.doesNotMatch(host.textContent, /Measure exactly/);
 });
 
@@ -90,7 +91,7 @@ test("the history chart reads out a day's time and every part's bytes, from the 
 
     plot.dispatchEvent(new window.MouseEvent("pointerleave", { bubbles: true })); await settle();
     assert.equal(cursorTip.value, null, "leaving takes the readout down");
-    assert.equal(host.querySelector(".rc-cross"), null);
+    sameNode(host.querySelector(".rc-cross"), null);
 
     plot.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0 })); await settle();
     assert.match(await tipText(), /Total1000 B/, "a tap (pointer down) reads the nearest day, here the first");
@@ -110,7 +111,7 @@ test("the largest sessions open when the surface can open one, and are plain row
     assert.deepEqual(opened, ["bbbb0002"], "by the session's own hash, even one with no title");
 
     const plain = await mount({ history: [snap(1)], now: snap(2), largest }, {});
-    assert.equal(plain.querySelector(".stor-largest button"), null);
+    sameNode(plain.querySelector(".stor-largest button"), null);
     assert.match(plain.textContent, /Lamp hunt/);
 });
 

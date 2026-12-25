@@ -4,6 +4,7 @@
 // (docs/spec/FILE_ATTACHMENTS.md, "The files panel" and "The file browser shows the mounts").
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -132,7 +133,7 @@ test("a directory is fetched only when it is opened, once, and again after it wa
     await openRow(rowOf("attached"));
     assert.deepEqual(listed(), ["", "attached"]);
     await openRow(rowOf("attached"));   // close
-    assert.equal(rowOf("a.txt"), undefined, "a closed folder holds nothing");
+    sameNode(rowOf("a.txt"), undefined, "a closed folder holds nothing");
     await openRow(rowOf("attached"));
     assert.deepEqual(listed(), ["", "attached", "attached"], "reopening asks again, so what it shows is not stale");
 });
@@ -148,7 +149,7 @@ test("`next` fetches the next page, from a \"more\" row", async () => {
     await click(more);
     assert.deepEqual(listed(), ["", "attached", "attached@2"]);
     assert.deepEqual(rows().map((r) => r.querySelector(".fp-name").textContent), ["attached", "a.txt", "b.txt", "c.txt", "sub", "agent"]);
-    assert.equal(root.querySelector(".fp-more"), null, "none on the last page");
+    sameNode(root.querySelector(".fp-more"), null, "none on the last page");
 });
 
 // --- rows ---
@@ -163,7 +164,7 @@ test("a hidden entry shows its name, a hidden mark, its size and time, and nothi
     assert.equal(r.querySelector(".fp-size").textContent, "2.00 KiB");
     assert.ok(r.querySelector(".fp-time").textContent.length > 0);
     assert.equal(r.tagName, "DIV", "a file row is not a button: there is nothing to open");
-    assert.equal(root.querySelector("img, pre, iframe"), null, "no preview");
+    sameNode(root.querySelector("img, pre, iframe"), null, "no preview");
 });
 
 test("two entries with one shown label are two rows, each with its own size", async () => {
@@ -195,7 +196,7 @@ test("a row shows `realName` when there is one and carries the annotation; witho
     await openRow(rowOf("attached"));
     const r = rowOf("quarterly report.txt");
     assert.ok(r, "the stored name is shown");
-    assert.equal(rowOf("upload-1.txt"), undefined);
+    sameNode(rowOf("upload-1.txt"), undefined);
     const note = r.querySelector(".fp-sees");
     assert.equal(note.getAttribute("aria-label"), "The model sees this as upload-1.txt");
     cursorTip.value = null;
@@ -264,8 +265,8 @@ test("the read-only mark shows only where a row differs from its folder", async 
     await openRow(rowOf("attached"));
     await openRow(rowOf("agent"));
     assert.ok(rowOf("attached").querySelector(".fp-ro"), "attached/ differs from the root, which is writable");
-    assert.equal(rowOf("report.pdf").querySelector(".fp-ro"), null, "a file inside a read-only folder says nothing more, drawn as its handle folder's one row");
-    assert.equal(rowOf("mine.txt").querySelector(".fp-ro"), null);
+    sameNode(rowOf("report.pdf").querySelector(".fp-ro"), null, "a file inside a read-only folder says nothing more, drawn as its handle folder's one row");
+    sameNode(rowOf("mine.txt").querySelector(".fp-ro"), null);
     assert.ok(rowOf("pinned.txt").querySelector(".fp-ro"), "a read-only file in a writable folder is marked");
 });
 
@@ -361,7 +362,7 @@ test("a one-file handle folder is one row: the file's label, the handle dim afte
     assert.equal(report.querySelector(".fp-handle")?.textContent, "3fa91c2");
     assert.equal(report.querySelector(".fp-size").textContent, "3.91 KiB");
     assert.equal(report.tagName, "DIV", "a file's row, not a folder's button");
-    assert.equal(rowOf("3fa91c2"), undefined, "no folder row for it");
+    sameNode(rowOf("3fa91c2"), undefined, "no folder row for it");
     assert.ok(rowOf("quarterly report.txt")?.querySelector(".fp-sees"), "the file's stored name and the model's name, as any file row");
     assert.ok(rowOf("c41d7a0")?.matches("button.fp-dir"), "a folder of two stays a folder");
     assert.deepEqual(listed(), ["", "attached"], "no handle folder was listed");
@@ -382,8 +383,8 @@ test("UPGRADE: a runtime from before `only` lists handle folders as folders, and
     host.filesOnly = false;
     await mountPanel();
     await openRow(rowOf("attached"));
-    assert.equal(rowOf("report.pdf"), undefined);
-    assert.equal(root.querySelector(".fp-handle"), null);
+    sameNode(rowOf("report.pdf"), undefined);
+    sameNode(root.querySelector(".fp-handle"), null);
     await openRow(rowOf("3fa91c2"));
     assert.ok(rowOf("report.pdf"), "the file, inside its opened folder");
     assert.deepEqual(listed(), ["", "attached", "attached/3fa91c2"]);
@@ -399,7 +400,7 @@ test("UPGRADE: a handle folder an older build hid by a rule on exactly its path 
     await openRow(rowOf("attached"));
     assert.ok(rowOf("3fa91c2")?.matches("button.fp-dir"), "drawn as the folder its rule is on");
     assert.ok(rowOf("3fa91c2").querySelector(".fp-hidden"), "marked hidden");
-    assert.equal(rowOf("report.pdf"), undefined, "not drawn as its file while the folder's rule stands");
+    sameNode(rowOf("report.pdf"), undefined, "not drawn as its file while the folder's rule stands");
     assert.ok(rowOf("quarterly report.txt"), "positive control: an unruled handle folder is still one row");
     await click(menuBtn("3fa91c2"));
     await click([...root.querySelectorAll(".fp-menu *")].find((n) => /Show to the model/.test(n.textContent)));
@@ -410,7 +411,7 @@ test("UPGRADE: a handle folder an older build hid by a rule on exactly its path 
     assert.deepEqual(sent.map((c) => [c.id, c.confirm === true]), [[added.data.id, false], [added.data.id, true]], "the folder's own rule, removed after the confirm");
     await flush();
     assert.ok(rowOf("report.pdf"), "with the rule gone the folder is drawn as its file");
-    assert.equal(rowOf("report.pdf").querySelector(".fp-hidden"), null, "and shown");
+    sameNode(rowOf("report.pdf").querySelector(".fp-hidden"), null, "and shown");
 });
 
 test("an `only` that is not a file is drawn as the folder it is on", async () => {
@@ -420,7 +421,7 @@ test("an `only` that is not a file is drawn as the folder it is on", async () =>
     render(h(FilesPanelView, { dirs: { "": page } }), root);
     await flush();
     assert.ok(rowOf("h1")?.matches("button.fp-dir"));
-    assert.equal(rowOf("inner"), undefined);
+    sameNode(rowOf("inner"), undefined);
 });
 
 // --- the three views: the tree as before, a list of one folder, a grid of it; the choice is remembered per device ---
@@ -438,7 +439,7 @@ test("the view toggle switches between tree, list and grid, and the choice is wr
     assert.ok(root.querySelector(".fp-level"));
     await click(modeBtn("List"));
     assert.ok(root.querySelector(".fp-list"), "a table of the folder");
-    assert.equal(root.querySelector(".fp-level"), null);
+    sameNode(root.querySelector(".fp-level"), null);
     assert.equal(p.m.get(FILES_MODE_KEY), "list");
     await click(modeBtn("Grid"));
     assert.ok(root.querySelector(".fp-grid"));
@@ -473,7 +474,7 @@ test("a folder row of the list opens on a click and on Enter, and the way up goe
     await mountPanel();
     await click(modeBtn("List"));
     const open = async (name) => { const tr = [...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === name); tr.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await flush(10); };
-    assert.equal(root.querySelector(".fp-up"), null, "nothing above the root");
+    sameNode(root.querySelector(".fp-up"), null, "nothing above the root");
     await openRow([...root.querySelectorAll(".fp-lrow")].find((r) => r.querySelector(".fp-name").textContent === "attached"));
     await flush(10);
     assert.deepEqual(lnames(), ["sub", "a.txt", "b.txt", "c.txt"]);
@@ -514,7 +515,7 @@ test("the grid draws a kind icon by extension, never a thumbnail, and the kinds 
     for (const [n, k] of [["x.png", "image"], ["y.pdf", "pdf"], ["z.csv", "table"], ["run.py", "code"], ["n.txt", "text"], ["blob.bin", "file"], ["d", "folder"]]) {
         assert.match(kindOf(n), new RegExp(`fp-kind-${k}\\b`), `${n} is ${k}`);
     }
-    assert.equal(root.querySelector(".fp-grid img, .fp-grid canvas"), null, "no thumbnails");
+    sameNode(root.querySelector(".fp-grid img, .fp-grid canvas"), null, "no thumbnails");
     assert.deepEqual(host.commands.map((c) => c.type).filter((t) => t !== "files.list" && !t.startsWith("session.") && !t.startsWith("policy.")).length, 0);
 });
 
@@ -571,7 +572,7 @@ test("completions: a case-insensitive prefix of the folders being typed in; Down
     assert.equal(pbInput().value, "attached/sub/", "Enter on a suggestion completes it, and does not go");
     assert.ok(pbInput(), "the field is still open: nothing was gone to");
     await press("Enter");
-    assert.equal(pbInput(), null, "Enter on a full path goes, and the field closes");
+    sameNode(pbInput(), null, "Enter on a full path goes, and the field closes");
     assert.deepEqual(crumbs(), ["Files", "attached", "sub"]);
     assert.deepEqual(lnames(), ["deeper"]);
 });
@@ -592,7 +593,7 @@ test("a path that does not exist says so in words, and stays open to be fixed; a
     await press("Enter");
     assert.match(alertText(), /“a\.txt” is a file, not a folder/);
     await press("Escape");
-    assert.equal(pbInput(), null, "Escape closes the field");
+    sameNode(pbInput(), null, "Escape closes the field");
     assert.equal(alertText(), null);
     assert.deepEqual(crumbs(), ["Files"], "and goes nowhere");
 });
@@ -601,7 +602,7 @@ test("in the tree, going to a path expands the tree down to it and shows the row
     await setup(TREE);
     loadFilesOpen(prefs());
     await mountPanel();
-    assert.equal(rowOf("deep.txt"), undefined);
+    sameNode(rowOf("deep.txt"), undefined);
     await editPath();
     await typeInto("attached/sub");
     await press("Enter");
@@ -768,8 +769,8 @@ test("typing a path reaches no action: the commands sent are listings and nothin
         if (pbInput()) await press("Escape");
     }
     assert.equal(host.commands.filter((c) => c.type !== "files.list").length, before, "no hide, show, open or policy command came from the bar");
-    assert.equal(root.querySelector(".fp-menu"), null, "no row menu was opened");
-    assert.equal(document.querySelector(".chat-dialog"), null, "and no confirmation");
+    sameNode(root.querySelector(".fp-menu"), null, "no row menu was opened");
+    sameNode(document.querySelector(".chat-dialog"), null, "and no confirmation");
 });
 
 test("a hidden folder completes and lists as the listing shows it: its mark, its name, and nothing read of what is inside", async () => {
@@ -960,7 +961,7 @@ test("in the tree, Back opens the way to its folder again after a collapse", asy
     assert.ok(rowOf("deep.txt"), "the path bar opened the way to attached/sub/");
     await goTo("agent");
     await openRow(rowOf("attached"));
-    assert.equal(rowOf("deep.txt"), undefined, "attached/ collapsed");
+    sameNode(rowOf("deep.txt"), undefined, "attached/ collapsed");
     await click(navBtn("Back"));
     await flush(10);
     assert.ok(rowOf("deep.txt"), "Back opened the way to attached/sub/ again");
@@ -984,7 +985,7 @@ test("a request for a file opens its folder and marks that row, scrolled into vi
     assert.equal(marked().length, 1);
     assert.equal(marked()[0].querySelector(".fp-name").textContent, "c.csv");
     await until(() => document.activeElement === marked()[0], 100);
-    assert.equal(document.activeElement, marked()[0], "focused once it is drawn");
+    sameNode(document.activeElement, marked()[0], "focused once it is drawn");
     assert.equal(fileGoTo.value, null, "taken");
     assert.equal(sayings(), undefined);
 });
@@ -1017,7 +1018,7 @@ test("a name the folder does not list marks nothing and says so, as text", async
     requestFileGoTo("aaaa0001", "agent/a/b/<b>gone.csv");
     await until(() => sayings());
     assert.equal(sayings(), GO_TO_SENTENCE.missing("<b>gone.csv"));
-    assert.equal(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
+    sameNode(root.querySelector(".fp-path-err b"), null, "drawn as text, never as markup");
     assert.equal(marked().length, 0);
 });
 
@@ -1337,7 +1338,7 @@ test("arrows move, Shift+arrow extends, Enter opens, Escape clears and goes no f
     await click(lrow("a.txt"));
     await key(lrow("a.txt"), "ArrowDown");
     assert.deepEqual(selectedNames(), ["b.txt"]);
-    assert.equal(document.activeElement, lrow("b.txt"), "focus moves with it");
+    sameNode(document.activeElement, lrow("b.txt"), "focus moves with it");
     await key(lrow("b.txt"), "ArrowDown", { shiftKey: true });
     await key(lrow("c.txt"), "ArrowDown", { shiftKey: true });
     assert.deepEqual(selectedNames(), ["b.txt", "c.txt", "d.txt"]);
@@ -1515,12 +1516,12 @@ test("Clear selection puts focus on the row the selection was anchored at", asyn
     await listing("list");
     await click(lrow("a.txt"));
     await mouse(lrow("c.txt"), "click", { shiftKey: true });
-    assert.equal(document.activeElement, lrow("c.txt"), "positive control: focus is elsewhere");
+    sameNode(document.activeElement, lrow("c.txt"), "positive control: focus is elsewhere");
     const x = root.querySelector("[aria-label='Clear selection']");
     x.focus();
     await click(x);
     assert.equal(barText(), null);
-    assert.equal(document.activeElement, lrow("a.txt"));
+    sameNode(document.activeElement, lrow("a.txt"));
 });
 
 test("by touch: a finger that moves is scrolling, not pressing", async () => {

@@ -8,6 +8,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.js";
 import { pythonCellInDialect, pythonOutsideWhy } from "../src/agent/python-dialect.ts";
@@ -60,7 +61,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { stockCore = true; skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py);
     py.runPython(WORLDS);
 }, { timeout: 240000 });
 
@@ -218,12 +219,12 @@ test("DATA ONLY: a binding that reaches code, at any depth, puts the cell outsid
     if (skip) return t.skip(skip);
     const cases = [
         ["g = map(abs, [-1, 2])", /'g' holding a map/],
-        ["f = open", /'f' holding a builtin it captured \(open\)/],
-        ["xs = [1, [2, (3, open)]]", /'xs' holding a builtin it captured \(open\)/],
+        ["f = len", /'f' holding a builtin it captured \(len\)/],
+        ["xs = [1, [2, (3, len)]]", /'xs' holding a builtin it captured \(len\)/],
         ["d = {getattr: 1}", /'d' holding a builtin it captured \(getattr\)/],
-        ["import pandas as pd\ndf = pd.DataFrame({'a': [1, open]})", /'df' holding a builtin it captured \(open\)/],
-        ["import numpy as np\na = np.array([1, open], dtype=object)", /'a' holding a builtin it captured \(open\)/],
-        ["return open", /the value it returns holding a builtin it captured \(open\)/],
+        ["import pandas as pd\ndf = pd.DataFrame({'a': [1, len]})", /'df' holding a builtin it captured \(len\)/],
+        ["import numpy as np\na = np.array([1, len], dtype=object)", /'a' holding a builtin it captured \(len\)/],
+        ["return len", /the value it returns holding a builtin it captured \(len\)/],
     ];
     const gateFirst = [];
     for (const [code, re] of cases) {
@@ -240,7 +241,7 @@ test("DATA ONLY: a binding that reaches code, at any depth, puts the cell outsid
     // Shapes the gate refuses before any copy-back (a class, `yield` or a bare generator expression, defaultdict, DataFrame.attrs):
     // outside all the same. If the dialect admits one later, it belongs in the list above.
     for (const code of ["class C:\n    pass", "g = (i for i in range(3))", "def _gen():\n    yield 1\ng = _gen()", "import collections\nd = collections.defaultdict(lambda: 0)",
-                        "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ndf.attrs['f'] = open"]) {
+                        "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ndf.attrs['f'] = len"]) {
         const out = await cell(world("none"), code);
         assert.ok(out.refused && !/^it leaves /.test(out.refused), `${code}: refused by the gate (${JSON.stringify(out)})`);
     }
@@ -295,20 +296,20 @@ test("DATA ONLY: the walk's type edges (iterators, patterns, partials, classes, 
         "f = filter(lambda x: x, [1])\nreturn 1",
         "f = iter([1, 2])\nreturn 1",
         "import re\nf = re.compile('x')\nreturn 1",
-        "import functools\nf = functools.partial(open, '/x')\nreturn 1",
+        "import functools\nf = functools.partial(len, '/x')\nreturn 1",
         "import operator\nf = operator.itemgetter(0)\nreturn 1",
         "import collections\nf = collections.namedtuple('P', 'x')\nreturn 1",
         "f = type('C', (), {})\nreturn 1",
         "import io\nf = io.StringIO()\nreturn 1",
-        "import numpy as np\na = np.array(open, dtype=object)\nreturn 1",
-        "import numpy as np\na = np.array([(1, open)], dtype=[('a', int), ('b', object)])\nreturn 1",
+        "import numpy as np\na = np.array(len, dtype=object)\nreturn 1",
+        "import numpy as np\na = np.array([(1, len)], dtype=[('a', int), ('b', object)])\nreturn 1",
         "import numpy as np\na = np.matrix([[1, 2]])\nreturn 1",
         "import pandas as pd\ndf = pd.DataFrame({'a': [1, 2]}, index=pd.MultiIndex.from_tuples([('x', 1), ('y', 2)]))\nreturn 1",
-        "import pandas as pd\ndf = pd.DataFrame({'a': [1]}, index=pd.Index([open], dtype=object))\nreturn 1",
-        "import pandas as pd\ns = pd.Series([1, 2], name=open)\nreturn 1",
+        "import pandas as pd\ndf = pd.DataFrame({'a': [1]}, index=pd.Index([len], dtype=object))\nreturn 1",
+        "import pandas as pd\ns = pd.Series([1, 2], name=len)\nreturn 1",
         "import pandas as pd\ndf = pd.DataFrame({'a': pd.Categorical(['x', 'y'])})\nreturn 1",
-        "import collections\nd = collections.deque([lambda: open])\nreturn 1",
-        "import collections\nc = collections.Counter({1: open})\nreturn 1",
+        "import collections\nd = collections.deque([lambda: len])\nreturn 1",
+        "import collections\nc = collections.Counter({1: len})\nreturn 1",
     ];
     for (const code of held) {
         const ns = world("none");
