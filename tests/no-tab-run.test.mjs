@@ -1727,18 +1727,21 @@ test("restart: a saved run stopped before its first step completed (a snapshot, 
     assert.equal(sent.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("probe")).length, 1, `the turn's task is in the request once: ${JSON.stringify(sent.messages.filter((m) => m.role !== "system"))}`);
 });
 
-test("restart: a turn started again from its task reads the task as its scrub left it, not as it was typed", T, async () => {
+test("restart: a turn cut at its first model call reads its task as the scrub left it, not as it was typed, from the stored message and, with none stored, from the stored task", T, async () => {
     const value = "Zq9SecretValue7731";
-    const b = await liveAtRestart({ holdAt: 0, req: { task: `sign in with ${value}` }, local: { ml_secret_registry: [{ name: "ACME_TOKEN", value }] } });
-    const snap = b.old.bg.localStore[`ml_bgrun_${b.hash}`];
-    assert.equal(snap.messages.length, 0, "control: no history is stored, so the task is what starts the turn");
-    assert.ok(snap.p.task.includes("sign in with [REDACTED:ACME_TOKEN]") && !JSON.stringify(snap).includes(value), JSON.stringify(snap.p.task));
-    const r = await afterRestart(b);
-    await resumeHeld(r);
-    assert.equal((await send(r, "go on")).ok, true);
-    const users = r.bodies().at(-1).messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
-    assert.equal(users.filter((u) => u.includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, users.join("\n"));
-    assert.ok(!JSON.stringify(r.bodies().at(-1)).includes(value));
+    for (const older of [false, true]) {
+        const b = await liveAtRestart({ holdAt: 0, req: { task: `sign in with ${value}` }, local: { ml_secret_registry: [{ name: "ACME_TOKEN", value }] } });
+        const snap = b.old.bg.localStore[`ml_bgrun_${b.hash}`];
+        assert.equal(snap.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, `the turn's message is stored: ${JSON.stringify(snap.messages)}`);
+        assert.ok(snap.p.task.includes("sign in with [REDACTED:ACME_TOKEN]") && !JSON.stringify(snap).includes(value), JSON.stringify(snap.p.task));
+        if (older) snap.messages = [];   // as a build stored it that kept no history before the first reply: the task is what starts the turn
+        const r = await afterRestart(b);
+        await resumeHeld(r);
+        assert.equal((await send(r, "go on")).ok, true);
+        const users = r.bodies().at(-1).messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
+        assert.equal(users.filter((u) => u.includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, `older ${older}: ${users.join("\n")}`);
+        assert.ok(!JSON.stringify(r.bodies().at(-1)).includes(value), `older ${older}`);
+    }
 });
 
 test("restart: a call in flight when the browser closed: the resumed model is sent the resume's result for it, as after an eviction", T, async () => {
