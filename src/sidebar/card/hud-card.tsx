@@ -18,7 +18,7 @@ import { exportSession, printSession } from "../export/export";
 import { IconChevron, IconWarn, IconSend, IconPlay } from "../icons";
 import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval, showWorking } from "../ui-kit";
 import { acceptWait, approvalWords } from "../transcript/approval-row";
-import { deckRules, unseenRules } from "./rule-seen";
+import { unseenRules } from "./rule-seen";
 import { AskList } from "../transcript/ask-card";
 import { ContinueRun, ReplyBubble } from "../transcript/reply";
 import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT } from "../transcript/agent-detail";
@@ -426,7 +426,7 @@ export function CardApp() {
         const onKey = (e: KeyboardEvent) => {
             // Enter approves (nothing focused); Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
             // Enter-adjacent, so granting a session-long fetch permission can't be a slip of the Approve key.
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); decideKey(true, true); } }
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); if (!e.repeat) decideKey(true, true); } }
             else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
                 // The key belongs to what has the focus: a text box takes it, and the browser presses a focused button.
                 const owner = keyOwner(e);
@@ -434,8 +434,8 @@ export function CardApp() {
                 // A held Enter presses a button once: its repeats could page a deck to the end and run on into Accept.
                 if (owner === "control") { if (e.repeat) e.preventDefault(); return; }
                 e.preventDefault();
-                // A held Enter that paged a deck to its last card must not run on into Accept.
-                if (!isRefusedPkgCard(pendingStep.renderIn) && !(e.repeat && deckRules(pendingStep.renderIn))) decideKey(true);
+                // Accepting takes a new press: a key held down from one card does not answer the next.
+                if (!e.repeat && !isRefusedPkgCard(pendingStep.renderIn)) decideKey(true);
             }
             else if (e.key === "Escape") { e.preventDefault(); decideKey(false); }
         };

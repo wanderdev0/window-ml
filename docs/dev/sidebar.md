@@ -250,6 +250,7 @@ Whose key it is, is decided by what has the focus on the card (`card/card-keys.t
 - A text box keeps Enter and Space as typing.
 - A button, a link or another control is pressed by the browser, and the card adds nothing. A held Enter presses it once.
 - With neither focused, a scrolling region included, Enter accepts and Space does nothing.
+- Accepting and keeping each take a new press: a key held down from one card does not answer the next.
 - Escape denies and ⌘/Ctrl+K keeps, wherever the focus is. While the note field is open none of these apply.
 
 ## Mermaid diagrams in model text
