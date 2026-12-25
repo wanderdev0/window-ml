@@ -910,6 +910,25 @@ test("the panel's Download on an open handle folder follows the view: none in th
     assert.equal(saved[0].name, "in.txt");
 });
 
+test("the list's selection bar Download on an open one-file handle folder saves its file", async () => {
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    await setup({ rt: reads(), tree: HANDLE() });
+    root = await mount();
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    requestFileGoTo(KEY, "attached/3fa91c2");
+    await frame(); await flush();
+    assert.ok(row("attached/3fa91c2/in.txt"), "the handle folder is open in the tree");
+    filesMode.value = "list";
+    await frame(); await flush();
+    await select("attached/3fa91c2");
+    assert.ok($(".fp-seldownload"), "the bar offers Download");
+    await click($(".fp-seldownload"));
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => c.path), ["attached/3fa91c2/in.txt"]);
+    assert.equal(saved[0].name, "in.txt");
+});
+
 // --- download: reading and saving ---
 
 /** What the panel saved, through the platform's `saveFile`. */
@@ -1086,6 +1105,38 @@ test("a Download picked from a menu drawn before the row went or was hidden read
     } finally { process.off("unhandledRejection", onRejected); }
 });
 
+test("the same path in two sessions downloads in both at once, and a file downloads again once its first Download has finished", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    const held = holdReads();
+    await item("agent/fail.txt", "Download");
+    render(h(FilesPanel, { store, sessionKey: OTHER, narrow: false }), root);
+    await frame(); await flush();
+    await openFolder("agent");
+    await item("agent/fail.txt", "Download");
+    assert.deepEqual(held.out.map((c) => [c.session.hash, c.path]), [["aaaa0001", "agent/fail.txt"], ["bbbb0002", "agent/fail.txt"]]);
+    held.release();
+    await until(() => saved.length === 2);
+    await frame(); await flush();
+    assert.equal(saved.length, 2, "one file for each session");
+    await item("agent/fail.txt", "Download");
+    await until(() => saved.length === 3);
+    assert.equal(saved.length, 3, "asked for again, saved again");
+});
+
+test("a new Download clears what the failed one before it said", async () => {
+    await panel({ rt: reads(), tree: DOWNLOADS() });
+    refuseReads(READ_SENTENCE.changed);
+    await item("agent/fail.txt", "Download");
+    await until(() => notes().length);
+    assert.deepEqual(notes(), [READ_SENTENCE.unavailable]);
+    delete host.handlers["files.read"];
+    const held = holdReads();
+    await item("agent/other.txt", "Download");
+    assert.deepEqual(notes(), [], "gone as the next one starts");
+    held.release();
+    await until(() => saved.length);
+});
+
 // --- download: the note after a save with secret values replaced ---
 
 const masked = (name) => file(name, { masked: true });
@@ -1240,6 +1291,16 @@ test("a deleted session's note is dropped, and a save still being read then adds
     await gone();
     unmountAll();
     root = await mount();
+    assert.deepEqual(notes(), []);
+});
+
+test("deleting the session takes its saved note off a panel that is still showing it", async () => {
+    await panel({ rt: reads(), tree: SECRETS() });
+    await save("agent/keys.json");
+    assert.deepEqual(notes(), [noteFor("keys.json")]);
+    host.deleteSession(KEY);
+    await gone();
+    assert.ok($(".fp"), "the panel is still there");
     assert.deepEqual(notes(), []);
 });
 
@@ -1531,6 +1592,63 @@ test("closing the panel leaves no timer and no visibility listener of the note's
     await flush();
     assert.equal(live.size, 0);
     assert.equal(listening.size, 0);
+});
+
+test("a saved note made not to expire is still there long after the time one leaves at", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    const el = document.body.appendChild(document.createElement("div"));
+    panels.push(el);
+    let dismissed = 0;
+    render(h(A.SavedNote, { name: "out.json", sentence: A.MASKED_SAYS, expires: false, onDismiss: () => dismissed++ }), el);
+    await tick(t, A.SAVED_NOTE_MS);
+    assert.equal(leavingSlots(), 0, "not collapsing");
+    await tick(t, 60_000);
+    assert.deepEqual(notes(), [noteFor("out.json")]);
+    assert.equal(leavingSlots(), 0);
+    assert.equal(dismissed, 0);
+});
+
+test("a second press of the x while the note collapses does not start the collapse again", async (t) => {
+    // jsdom has no Web Animations: stand one in and keep what would shut the card's box.
+    const collapses = [], proto = dom.window.HTMLElement.prototype;
+    // The shutting one ends invisible; the box has no height here, so height cannot tell it from the opening.
+    proto.animate = (frames) => { if (frames.at(-1).opacity === 0) collapses.push(frames); };
+    t.after(() => { delete proto.animate; });
+    await withNote(t);
+    await click($(".fp-note-x"));
+    assert.equal(leavingSlots(), 1);
+    assert.equal(collapses.length, 1);
+    await tick(t, 100);
+    await click($(".fp-note-x"));
+    assert.equal(collapses.length, 1, "it goes on shutting, not from the start");
+    await tick(t, 1_000);
+    assert.deepEqual(notes(), []);
+});
+
+test("told twice at once whether the note is drawn, the panel goes by the later answer", async (t) => {
+    let report;
+    stub(t, globalThis, "IntersectionObserver", class {
+        constructor(cb) { report = async (...seen) => { cb(seen.map((isIntersecting) => ({ isIntersecting }))); await gone(); }; }
+        observe() {}
+        disconnect() {}
+    });
+    await withNote(t);
+    await report(true, false);
+    await tick(t, 60_000);
+    assert.equal(leavingSlots(), 0, "last said not drawn: held");
+    await report(false, true);
+    await tick(t, A.SAVED_NOTE_MS);
+    assert.equal(leavingSlots(), 1, "last said drawn: its time runs");
+});
+
+test("closing a note while the focus is elsewhere leaves the focus where it was", async (t) => {
+    await withNote(t);
+    const elsewhere = document.body.appendChild(document.createElement("input"));
+    elsewhere.focus();
+    assert.equal(document.activeElement, elsewhere);
+    await click($(".fp-note-x"));
+    assert.equal(leavingSlots(), 1, "closing");
+    assert.equal(document.activeElement, elsewhere);
 });
 
 // --- download: the saved note is announced ---
