@@ -23,6 +23,7 @@ const NODE_HELPERS = new Set(["paneTip", "memberTip"]);
 
 /** Arguments that are none of the shapes above, each with why it is ours or a node. Keyed `file|argument text`. */
 const NAMED = new Map([
+    ["src/chat/task-list.tsx|selectTip", "one of the three sentences written in selectHint (task-rows.ts): our own words"],
     ["src/chat/page-chip.tsx|tip", "a JSX node (the page's title and URL as children): drawn as text"],
     ["src/sidebar/card/card-start.tsx|list", "a JSX <ul> of startMechanics lines: drawn as text"],
     ["src/sidebar/transcript/approval-row.tsx|list", "a JSX <ul> of approvalMechanics lines: drawn as text"],
