@@ -20,7 +20,7 @@ import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
-    asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
+    chipDot, asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
     stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs,
     taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
@@ -356,7 +356,7 @@ function StopConfirm() {
             <p id="task-stop-p">{STOP_COST_WORDS["may-reset-python"]} This cannot be undone.</p>
             <div class="chat-dialog-actions">
                 <button ref={cancel} class="btn" onClick={close}>Cancel</button>
-                <button class="btn primary" onClick={() => { close(); a.go(); }}>Stop</button>
+                <button class="btn primary destructive" onClick={() => { close(); a.go(); }}>Stop</button>
             </div>
         </Dialog>
     );
@@ -429,7 +429,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                     <button type="button" class={`task-filter${statuses.size ? "" : " on"}`} aria-pressed={!statuses.size} onClick={() => setStatuses(new Set())}>All</button>
                                     {taskChips(seen, statuses).map((c) => (
                                         <button key={c.name} type="button" class={`task-filter${c.on ? " on" : ""}`} aria-pressed={c.on}
-                                            onClick={() => setStatuses((cur) => toggleChip(cur, c.name, seen))}>{c.label} <span class="task-filter-n">{c.count}</span></button>
+                                            onClick={() => setStatuses((cur) => toggleChip(cur, c.name, seen))}><Dot {...chipDot(c.name)} bare />{c.label} <span class="task-filter-n">{c.count}</span></button>
                                     ))}
                                 </div>
                             ) : null}
@@ -478,7 +478,7 @@ function StopAllConfirm({ plan, onCancel, onGo }: { plan: StopAllPlan; onCancel:
             {w.cost ? <p id="task-all-p">{w.cost}</p> : null}
             <div class="chat-dialog-actions">
                 <button ref={cancel} class="btn" onClick={onCancel}>Cancel</button>
-                <button class="btn primary" onClick={onGo}>Stop</button>
+                <button class="btn primary destructive" onClick={onGo}>Stop</button>
             </div>
         </Dialog>
     );

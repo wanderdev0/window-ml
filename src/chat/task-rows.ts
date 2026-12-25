@@ -144,6 +144,14 @@ export function taskDot(r: Pick<TaskRow, "status" | "queuedBehind">): { status: 
 }
 
 /**
+ * The dot a filter chip draws: the one {@link taskDot} gives the rows the chip counts, so the two cannot differ.
+ * @param name the chip
+ */
+export function chipDot(name: TaskFilterName): ReturnType<typeof taskDot> {
+    return taskDot(name === "waiting" ? { status: "running", queuedBehind: "t0" } : { status: name });
+}
+
+/**
  * How long a task has run, in ms: to its end once ended, else to now. `startedMs` is on the runtime's clock; `skewMs` (this
  * client's clock less the runtime's, from the feed's `at`) moves it onto this one, so a skewed device never draws a
  * negative time.

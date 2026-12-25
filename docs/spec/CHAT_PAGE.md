@@ -456,10 +456,12 @@ reports background work the page says "Tasks on other runtimes are not listed he
   a button that opens it. A session the list no longer holds (`owner.gone`) is headed by `owner.title` as text, or "A
   session that is gone" when it is null, with nothing to click, and its rows still draw: a task can outlive its session.
 - Filters: an All chip and one chip per status some row has, each with its count, on one line that scrolls sideways where
-  it is narrow. A queued row is counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
+  it is narrow. A chip carries the dot its rows have, still even where a row's pulses; All has none. A queued row is
+  counted under Waiting, not Running. A selected chip whose count drops to 0 stays until it
   is turned off, so the list never widens under a "Stop all". Beside them a text filter over the kind's word, the tool's
   name and the summary, matched as literal text. They narrow what is drawn, never what the feed holds.
-- Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first.
+- Stop on every running row, as on the tab: only a `may-reset-python` Stop asks first. In that confirm and in "Stop all"'s
+  the button that stops is red, and Cancel has the focus as it opens.
 - A QUEUED row (`queuedBehind`: a `python_exec` cell waiting behind the run's detached cell, nothing of it run) keeps
   `status: "running"`, so an older client still reads it and the running counts outside this page include it. It is
   drawn as Waiting for "<summary>", naming the task it waits for in the same session and run, or as "queued behind t3"
@@ -498,7 +500,7 @@ there is one (its `subscriptions` list, step 7, will sit beside `rows` and is no
 page and the panel read this browser's worker (`TASK_LIST` and `TASK_CANCEL`, extension pages only,
 `src/sw/sw-task-feed.ts`; `docs/dev/async-calls.md`, "The person's task list"). The web build's demo and the gallery
 answer from one typed fixture feed (`src/chat/task-fixture.ts`, `window.__chatTasks` on the demo), whose Stop is a stub
-that records each call. The phone has no `tasks` member: a Stop from another device is a hub command not built yet.
+that records each call and whose sample outputs have the form the worker sends (`tests/chat-task-fixture.test.mjs`). The phone has no `tasks` member: a Stop from another device is a hub command not built yet.
 
 **What it must not do.** Draw `summary`, `owner.title`, `end.code` or what is typed in the filter as anything but text:
 a row whose summary holds HTML, a Markdown link, a `window-ml:` link or a bidirectional override draws it as typed

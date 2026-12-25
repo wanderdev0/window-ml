@@ -1749,6 +1749,19 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-search-box svg { width: 20px; height: 20px; flex: 0 0 auto; }
 .chat-search-box input { flex: 1 1 auto; min-width: 0; border: none; background: none; outline: none; color: var(--fg); font: inherit; font-size: 1.05em; }
 .chat-search-box input::placeholder { color: var(--fg-faint); }
+/* A search box's clear button in our own X, quiet, with a pointer, on every search box of this page: the browser's own
+   is a blue glyph that keeps the arrow cursor. */
+input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin: 0 -2px 0 6px; cursor: pointer;
+    background-color: var(--fg-faint);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type="search"]::-webkit-search-cancel-button:hover { background-color: var(--fg); }
+/* A finger gets 28px to hit: the box grows and its margins give the growth back, and the mask keeps the glyph 14px. */
+@media (pointer: coarse) {
+    input[type="search"]::-webkit-search-cancel-button { width: 28px; height: 28px; margin: -7px -9px -7px -1px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+}
 .chat-search-label { margin: 34px 0 10px; padding: 0 12px; color: var(--fg-dim); font-size: .95em; }
 /* The search page's foot: what limits the search, such as an archive folder that needs reconnecting. One CARD per
    note, the attention inbox's shape and its "limits" stripe — this is the same kind of thing (nothing is lost, one
@@ -1780,8 +1793,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .task-filter { flex: 0 0 auto; white-space: nowrap; padding: 5px 12px; border: none; border-radius: 999px; background: var(--panel); color: var(--fg-dim); font: inherit; font-size: .92em; cursor: pointer; }
 .task-filter.on { background: var(--panel-2); color: var(--fg); }
 .task-filter-n { font-variant-numeric: tabular-nums; }
+/* A chip's dot: its rows' colour, held still. An empty inline block sits on the baseline, which centres it on the capitals. */
+.task-filter .dot { display: inline-block; margin-right: 6px; animation: none; }
 /* The tasks page's text search. */
 .task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; }
+/* Its keyboard focus: the accent ring this page's other controls take, since the box has no border to tint. */
+.task-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
    "Stop 99 shown", so the search beside it keeps its width while the count changes. */
 .task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 11em; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -2087,15 +2104,6 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    away and moves nothing, the rows above the list end where its rows end, and no empty strip sits beside the rows. The
    bar is a styled 6px one (below), which is never a 0px overlay bar. */
 .tp-list { overflow-y: auto; scrollbar-gutter: stable; margin-right: -6px; min-height: 36px; flex: 1 1 auto; }
-/* The filter's clear button in our own X, quiet, with a pointer: the browser's own is a blue glyph that keeps the
-   arrow cursor. */
-.tp-filter::-webkit-search-cancel-button {
-    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin: 0 -2px 0 6px; cursor: pointer;
-    background-color: var(--fg-faint);
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.tp-filter::-webkit-search-cancel-button:hover { background-color: var(--fg); }
 /* A row: icon, title, host, and a check on the chosen one. */
 .tp-row {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: none; border-radius: 10px;
@@ -2394,6 +2402,11 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    it lands on. */
 .chat-dialog-actions { flex-wrap: wrap; row-gap: 8px; }
 .chat-dialog .btn { white-space: nowrap; }
+/* A confirm whose button ends running work (the tasks list's two Stops): filled red, its text in the page's own colour so
+   it reads on the light theme's dark red and the dark theme's pale one. Hover moves it toward the text colour of the page,
+   which widens that gap. */
+.chat-dialog .btn.primary.destructive { background: var(--err); border-color: var(--err); color: var(--bg); }
+.chat-dialog .btn.primary.destructive:hover { background: color-mix(in srgb, var(--err) 85%, var(--fg)); border-color: color-mix(in srgb, var(--err) 85%, var(--fg)); filter: none; }
 /* The page in question is a URL, so it wraps where it must rather than pushing the dialog wider than the screen. */
 .chat-bs-url { overflow-wrap: anywhere; padding: 1px 5px; border-radius: 5px; background: var(--panel-2); }
 .chat-bs-note, .chat-bs-steps { color: var(--fg-dim); font-size: .92em; margin: 8px 0 0; }

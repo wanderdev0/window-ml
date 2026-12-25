@@ -67,6 +67,68 @@ test("tasks page: filters narrow the rows and never rewrite the address; #/tasks
     await p2.page.close();
 });
 
+// --- the filter chips' dots, the search box's X, and the demo's output ---
+
+test("tasks page: each filter chip draws its rows' dot, still and unnamed; All draws none", async () => {
+    const { page, errors } = await open("#/tasks");
+    // One queued row, so the Waiting chip is drawn too.
+    await page.evaluate((w) => {
+        const t = globalThis.__chatTasks, h = t.rows.find((r) => r.id === "t2");
+        t.rows = [...t.rows, { ...h, id: "t9", queuedBehind: "t2", owner: { ...h.owner, session: w } }];
+    }, WAITING);
+    await expect(rowOf(page, "t9")).toHaveCount(1, { timeout: 6000 });
+    const chips = [["Running 4", "t1"], ["Waiting 1", "t9"], ["Done 1", "t3"], ["Failed 1", "t4"], ["Cancelled 1", "t6"], ["Not confirmed stopped 1", "t7"]];
+    for (const [name, id] of chips) {
+        const dot = page.getByRole("button", { name, exact: true }).locator(".dot");
+        await expect(dot).toHaveAttribute("class", await rowOf(page, id).locator(".tt > .dot").getAttribute("class"));
+        await expect(dot).toHaveCSS("animation-name", "none");
+        await expect(dot).toHaveAttribute("aria-hidden", "true");
+    }
+    await expect(page.locator(".task-filter .dot")).toHaveCount(chips.length);
+    await expect(page.locator(".task-filter .tt, .task-filter [role=tooltip]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "All", exact: true }).locator(".dot")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("tasks page: the X at the end of the search box empties it, and every row is back", async () => {
+    const { page, errors } = await open("#/tasks");
+    const find = page.locator(".task-find");
+    await find.fill("rsync");
+    await expect(page.locator(".task-row")).toHaveCount(1);
+    const box = await find.boundingBox();
+    // The 14px X ends 10px short of the box's right edge: 12px of padding, less its -2px margin.
+    await page.mouse.click(box.x + box.width - 17, box.y + box.height / 2);
+    await expect(find).toHaveValue("");
+    await expect(page.locator(".task-row")).toHaveCount(8);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("task detail: the demo's running Python row shows its lines, not the shell's sentence", async () => {
+    const { page, errors } = await open("#/tasks");
+    await rowOf(page, "t2").locator(".task-disc").click();
+    await expect(page.locator(".task-out")).toContainText("fold 2/5: rmse 40.9");
+    await expect(page.locator(".task-out")).not.toContainText("This host reports");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("stop: both confirms draw their Stop in red, and Cancel keeps the focus", async () => {
+    const { page, errors } = await open("#/tasks");
+    for (const ask of [rowOf(page, "t2").locator(".task-stop"), page.getByRole("button", { name: "Stop all", exact: true })]) {
+        await ask.click();
+        const dlg = page.locator(".chat-dialog");
+        const red = await dlg.evaluate((d) => { const s = d.appendChild(document.createElement("span")); s.style.color = "var(--err)"; const c = getComputedStyle(s).color; s.remove(); return c; });
+        await expect(dlg.getByRole("button", { name: "Stop", exact: true })).toHaveCSS("background-color", red);
+        await expect(dlg.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await dlg.getByRole("button", { name: "Cancel" }).click();
+    }
+    expect(await calls(page)).toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- Stop ---
 
 test("stop: asks only when it may reset Python, and the confirm names that cost; other stops go at once", async () => {
@@ -565,6 +627,8 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     const dlg = page.locator(".chat-dialog");
     const toggle = (id) => dlg.locator(`.task-row[data-task="${id}"] .task-disc`);
     const out = dlg.locator(".task-out");
+    // The demo gives t1 sample lines; this test starts it with none.
+    await page.evaluate(() => { delete globalThis.__chatTasks.outputs.t1; });
     await toggle("t1").hover();
     await expect(page.locator(".cursor-tip")).toHaveText("Show this task's output");
     await toggle("t1").click();

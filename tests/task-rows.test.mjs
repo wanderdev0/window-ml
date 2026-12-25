@@ -776,3 +776,15 @@ test("Stop all sends a second stop to a task whose first came back unconfirmed, 
         assert.equal(all().disabled, true, "nothing is left to stop");
     } finally { t.end(); }
 });
+
+// --- the filter chips' dots ---
+
+test("filter chips: each takes the dot of the rows it counts, every filter name", () => {
+    const all = ["running", "waiting", "done", "failed", "cancelled", "orphaned"];
+    assert.deepEqual(all, ["running", "waiting", ...T.TASK_STATUSES.filter((s) => s !== "running")], "every filter name is enumerated");
+    for (const name of all) {
+        const r = name === "waiting" ? row({ queuedBehind: "t7" }) : row({ status: name });
+        const mine = T.taskDot(r), chip = T.chipDot(name);
+        assert.deepEqual([chip.status, !!chip.warn, !!chip.hollow], [mine.status, !!mine.warn, !!mine.hollow], name);
+    }
+});
