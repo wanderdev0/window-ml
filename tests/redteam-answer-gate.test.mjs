@@ -274,6 +274,7 @@ test("RED TEAM answer gate: control: a refused run's page agent event is judged 
 
 // --- the tab's document, the other gates, and the refused later start ---
 
+// Guard for the rule: a tab the browser reports no document for is not refused by its document; the agent level, the run's site and the other gates still refuse it. Holds on the base and at head (never seen red).
 test("RED TEAM answer gate: a tab the browser reports no document for is not refused by its document, and the agent level and the run's site still refuse it", T, async () => {
     const OTHER_SITE = "https://other.example", OTHER_HOME = `${OTHER_SITE}/app`;
     const s = session({
@@ -301,6 +302,7 @@ test("RED TEAM answer gate: a tab the browser reports no document for is not ref
     assert.deepEqual(claim, { error: WORKER_RUN_REFUSED }, `a run another site's page started is refused the no-document tab: ${JSON.stringify(claim)}`);
 });
 
+// Guard for the rule: a later start that is refused before the worker hosts the run is answered as the refused start and adds no end of the earlier run. Holds on the base and at head (never seen red).
 test("RED TEAM answer gate: a later start of the run that is refused before the worker hosts it answers the refused start and adds no end of the earlier run", T, async () => {
     const { s, ends, reply } = await refusedEnd();
     const listed = row(s.bg), told = panel(s.bg);
