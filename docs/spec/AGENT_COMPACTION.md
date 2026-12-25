@@ -262,7 +262,7 @@ context is valid is a check the harness runs, with no judgement in it. Unbuilt a
   returns is a copy, as a frame of the type it had. Whether it returns to its old place or to the top of the stack is a
   cache question, open below.
 
-What follows from those six, as a reading and not as his words:
+What follows from those six, as a reading and not as Shane's words:
 
 - Every piece of text in the context is one of three things: a copy of the log, a deterministic rendering of a logged
   typed object, or the model's own words in a frame whose type says so. Who wrote a thing is carried by the frame's
