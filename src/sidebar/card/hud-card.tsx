@@ -16,6 +16,8 @@ import { orbStatus } from "../transcript/orb-status";   // the orb's live status
 import { exportSession, printSession } from "../export/export";
 import { IconChevron, IconWarn, IconSend, IconPlay } from "../icons";
 import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval } from "../ui-kit";
+import { acceptWait, approvalWords } from "../transcript/approval-row";
+import { deckRules, unseenRules } from "./rule-seen";
 import { AskList } from "../transcript/ask-card";
 import { ContinueRun, ReplyBubble } from "../transcript/reply";
 import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT } from "../transcript/agent-detail";
@@ -415,6 +417,7 @@ export function CardApp() {
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
         if (run.person) toHost({ __mlSidebarCardFocus: true });
         const decideKey = (ok: boolean, persist = false) => {
+            if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
             decidedSteps.add(stepKey(h, seq)); clearHighlight(); void decideGate(pendingStep, h, seq, ok, persist); rev.value++;
         };
@@ -422,7 +425,11 @@ export function CardApp() {
             // Enter approves; Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
             // Enter-adjacent, so granting a session-long fetch permission can't be a slip of the Approve key.
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); decideKey(true, true); } }
-            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (!isRefusedPkgCard(pendingStep.renderIn)) decideKey(true); }
+            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                // A held Enter that paged a deck to its last card must not run on into Accept.
+                if (!isRefusedPkgCard(pendingStep.renderIn) && !(e.repeat && deckRules(pendingStep.renderIn))) decideKey(true);
+            }
             else if (e.key === "Escape") { e.preventDefault(); decideKey(false); }
         };
         window.addEventListener("keydown", onKey);
@@ -466,6 +473,7 @@ export function CardApp() {
     const summaryHead = anyPend ? "Approval needed" : doneN === runs.length ? "All tasks complete" : doneN > 0 ? "Some tasks complete" : "Tasks running…";
     const decide = (ok: boolean, persist = false, feedback?: string) => {
         if (!pendingStep || pendingStep.seq == null) return;
+        if (ok && !pendingAsk && unseenRules(stepKey(run.hash, pendingStep.seq), pendingStep.renderIn)) return;
         setSayingFor("");
         if (pendingAsk) { decidedSteps.add(askKey(run.hash, pendingStep.seq, pendingAsk.id)); sendApproval(run.hash, pendingStep.seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
         decidedSteps.add(stepKey(run.hash, pendingStep.seq));
@@ -620,7 +628,11 @@ export function CardApp() {
                     const showGrants = hasPersistGrants(pendingStep.grants);
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
                     const filesRule = filesRuleAnswers(pendingStep.renderIn);
+                    const words = approvalWords(pendingStep.tool, pendingStep.renderIn);
+                    const wait = pendingStep.seq == null ? undefined : acceptWait(stepKey(run.hash, pendingStep.seq), pendingStep.tool, pendingStep.renderIn);
                     return <div class="card-foot card-foot-appr">
+                        {words ? <span class="appr-ask">{words.ask}</span> : null}
+                        {wait ? <span class="appr-wait">{wait}</span> : null}
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
@@ -635,7 +647,7 @@ export function CardApp() {
                                     <button class="appr-btn no appr-deny-more" aria-label="Deny with a message"
                                         {...cursorTipOn("Deny with a message")} onClick={() => { draft.current = ""; setSayingFor(gateKey); }}><IconChevron /></button>
                                 </span>
-                                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"} <kbd class="kb">⏎</kbd></button>
+                                <button class={`appr-btn yes${wait ? " held" : ""}`} {...(wait ? { "aria-disabled": "true" as const } : {})} onClick={() => decide(true)}>{filesRule ? "This session" : words?.yes ?? "Approve"} <kbd class="kb">⏎</kbd></button>
                                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                                 {showGrants ? <button class="appr-btn yes remember" title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)" onClick={() => decide(true, true)}>Keep <kbd class="kb">{KEEP_HINT}</kbd></button> : null}
                             </div>}
