@@ -38,7 +38,7 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -1631,7 +1631,7 @@ export async function refilePageStart(origin: string, runId: string, tabId: numb
     sessionServer.remove(row.id);
     for (const ev of held) {
         const back = underRunId(ev, key, runId);
-        if (pageMayWrite(back.kind, workerClaimOf(back))) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
+        if (pageMayAdd(back)) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
     }
 }
 
@@ -1734,4 +1734,14 @@ export function workerClaimOf(ev: unknown): WorkerClaim {
     if (isWorkerRun(h)) return "owns";
     if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
     return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
+}
+
+/**
+ * Whether the worker lets a page-sent event into the session it names, now: `pageMayWrite` asked with everything the
+ * worker knows of that session. The one question for every path a page's event takes here.
+ * @param ev the event a page sent
+ * @returns true when the page may add it
+ */
+export function pageMayAdd(ev: unknown): boolean {
+    return pageMayWrite((ev as { kind?: unknown } | null)?.kind, workerClaimOf(ev), endWithheld(eventSession(ev) ?? ""));
 }

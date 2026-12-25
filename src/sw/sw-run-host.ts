@@ -92,7 +92,7 @@ import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { hostPageTools, promptWithPageTools } from "./page-tool-route";
 import { answerCuts } from "./page-tool-text";
-import { pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { endWithheld, withholdEnds, workerTellsEnds, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -124,7 +124,8 @@ import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, typ
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
 import { arrivalAnsweredText, arrivalNoBackText, arrivalDeniedText, clickDeniedText, arrivalWaitingText, arrivalHold, arrivalLine, arrivalSettled, arrivalVerdict, clearArrival, holdArrival, judgeTurnStart, unfragmented, watchArrivals, watchBetweenTurns } from "./nav-arrival";
 import { adoptOnTab } from "./adopt-run";
-import { approvalFor, cancelReasons, gatePageTurn, noteRunEnd, noteRunStart, personClaimed } from "./sw-start-approval";
+import { HANDED_ANSWER } from "./sw-answer-gate";
+import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, noteRunStart, personClaimed } from "./sw-start-approval";
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
@@ -141,9 +142,6 @@ export const RESTORE_WAIT_MS = 10_000;
 
 /** The answer to a page's START_RUN or RESUME_RUN when the worker's runs are not restored within `RESTORE_WAIT_MS`. */
 export const RESTORE_PENDING = "Refused for now: the extension is still restoring its runs. Try again.";
-
-/** What the page that started a turn is answered when its run was handed to the worker during it: no result, no history. */
-const HANDED_ANSWER = "This run was handed to the extension: this site may no longer use window.ml, so its result is not sent here.";
 
 /** A tool call built for a page-built run whose run was handed to the worker before the call was sent. */
 class HandedOverMidCall extends Error {
@@ -343,7 +341,7 @@ export const delegateStreams = new Map<string, (chunk: string, ts?: number, skip
 /** Host one background agent run for a tab: START_RUN begins one, RESUME_RUN continues a stored one with a
  *  follow-up. The loop runs here (extension origin) and delegates every tool back to the page that built the
  *  toolset; `sendResponse` fires once the whole run finishes, so the caller keeps its channel open. */
-export function startBackgroundRun(message: any, sender: chrome.runtime.MessageSender, sendResponse: (r: any) => void): void {
+export function startBackgroundRun(message: any, sender: chrome.runtime.MessageSender, sendResponse: TurnAnswer): void {
     // sender.tab.id is the delegation + debug-fanout target.
     const tabId = sender.tab?.id;
     if (tabId == null) { sendResponse({ error: `${message.type} must come from a tab (content script).` }); return; }
@@ -489,7 +487,12 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             // A later turn's history is the worker's, never the page's copy (Q4): what this run said and was told is what
             // the person allowed it, and a page could otherwise hand it a conversation it never had. None held (the worker
             // restarted between turns) is an empty one, which still continues the session rather than restarting it.
-            const history = verdict.first ? undefined : (bgRuns.get(p.runId)?.messages ?? []);
+            const held = verdict.first ? undefined : bgRuns.get(p.runId);
+            const history = verdict.first ? undefined : (held?.messages ?? []);
+            // Its steps start after every step the run has taken: a page answered an error for its last turn never advanced
+            // the bases it sends, and a call numbered over an earlier one would replace it, its pointer id included.
+            p.stepBase = Math.max(Number(p.stepBase) || 0, held?.p.stepBase ?? 0);
+            p.seqBase = Math.max(Number(p.seqBase) || 0, held?.p.seqBase ?? 0);
             // Who built it, from the browser's stamp, once: the person's later messages reach a page only there.
             await notePageBuilt(p.runId, tabId, origin, "run");
             await hostScrubbed({ ...message, payload: { ...p, resumeMessages: history } }, { origin, person: verdict.person, first: verdict.first, docId, ...(verdict.pagePrefix ? { pagePrefix: verdict.pagePrefix } : {}) }, verdict.refund);
@@ -604,16 +607,19 @@ export interface SiteTurn { origin: string; person: boolean; first: boolean; doc
  *  fields, because a page's RESUME_RUN reaches here unfiltered and must not stamp its message as typed somewhere else.
  *  `inputNote` is the line the model reads after the turn's task when registered secrets were taken out of it (`forTurn`,
  *  ruling 39): the caller scrubbed the task, and the transcript shows it without the line. */
-export function hostRun(message: any, tabId: number, sendResponse: (r: any) => void, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+export function hostRun(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
     // Whatever the turn's setup throws is answered, never left unhandled with the page waiting on it. What the setup had
     // registered by then is undone inside `hostTurn`, which alone knows how far it got.
     let answered = false;
-    const once = (r: any): void => { if (answered) return; answered = true; sendResponse(r); };
+    const once: TurnAnswer = (r, onWithheld) => { if (answered) return; answered = true; sendResponse(r, onWithheld); };
     try { hostTurn(message, tabId, once, turnOrigin, site, turnImages, inputNote); } catch (e) { once({ error: (e as Error)?.message || String(e) }); }
 }
 
+/** Answers a turn's caller. `onWithheld` runs just before a page is given a refusal in the answer's place (sw-answer-gate.ts). */
+type TurnAnswer = (r: any, onWithheld?: (refusal: string) => unknown) => void;
+
 /** The body of `hostRun`: one turn of one run, from its registrations to its answer. */
-function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
+function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOrigin?: import("../contract/contract-run").PromptOrigin, site?: SiteTurn, turnImages?: string[], inputNote?: string): void {
     // Design A: run an ml.agent loop HERE (extension origin), delegating each tool back to the page
     // (RUN_TOOL_IN_PAGE) and gating approval through the sidebar. Whoever built the run (the page for a console
     // ml.agent, the worker for a run the user started) registered the live builtin tools in the page under runId;
@@ -945,6 +951,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             handedSince();
             await arrivalSettled(tabId);
             if (arrivalHold(runId)) throw new Error("the tab arrived on a page this run is held on");
+            // A site's run is held to its agent level as it is stored now, as it is when the lists' own event is heard: that
+            // stops it, and `delegateSend` asks whether it was stopped right after this.
+            if (site && !byWorker()) await dropRevoked();
         };
         // A run that may not cross origins is let cross by the person's word: THIS navigate's destination is allowed by an
         // approved policy (origin `proposed` or `person`, never a builtin), judged now, at the send (POLICIES.md, "The person's word").
@@ -1441,12 +1450,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // OFF we emit the run's lifecycle (start + result) here too; overlay gets them from the page's bus
         // and devtools from the panel forward, so emitting them here as well would double up — off only.
         /**
-         * @param event the lifecycle event
+         * @param told the lifecycle event
          * @param o.callerGone a page crash was latched this turn, so the page-side caller of a turn it started may be dead
          *        with its renderer and never emit this result: the worker fans it too, as it does for a run that navigated.
          *        When the caller lived after all, both copies arrive and each surface admits one (result-key.ts) (#2527)
          */
-        const emitLifecycle = (event: Record<string, unknown>, o: { callerGone?: boolean } = {}): void => {
+        const emitLifecycle = (told: Record<string, unknown>, o: { callerGone?: boolean } = {}): boolean => {
+            const event = workerTellsEnds(runId) ? { ...told, workerEnds: true } : told;
             // Buffer FIRST (before any fan decision) so the replay stream includes the `agent` start + result
             // even on an overlay run where the page-side caller — not this — is what fans them live. Without
             // the start event a re-adopted card can't rebuild the session.
@@ -1461,7 +1471,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // A turn a page crash ended (`callerGone`): the caller's document usually died with its renderer, and without
             // this the panel, the card and the session index would stay on "running". A caller that lived (a reload between
             // the crash and here) sends its own copy too: the same result by its key, which each surface admits once.
-            if (p.surface !== "off" && !hasNavigated && !byWorker() && !o.callerGone) return;
+            if (p.surface !== "off" && !hasNavigated && !byWorker() && !o.callerGone) return false;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
             // We're the SOLE fanner in this branch (off, or overlay/devtools post-nav), so feed a connected panel
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
@@ -1469,8 +1479,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // the reducer and the index admit once (result-key.ts); no-op without a panel.
             relayDebugEvent(tabId, BY_WORKER, event);
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
+            return true;
         };
-        endSession = (error) => emitLifecycle({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error });
+        endSession = (error) => emitLifecycle({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error }, { callerGone: endWithheld(runId) });
         // Only a FRESH run announces the session start; a RESUME continues an existing sidebar/card
         // session (re-emitting `agent` would wipe its accumulated steps), so it streams new steps + a
         // fresh agent-result under the same hash instead. EXCEPTION (fix C): a run RESURRECTED from storage
@@ -2982,19 +2993,24 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
                 // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
                 // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.
-                const callerGone = crashedThisTurn(runId) !== undefined;
-                emitLifecycle({
+                const callerGone = endWithheld(runId) || crashedThisTurn(runId) !== undefined;
+                const end = {
                     kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: res.steps },
                     summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, answerMedia,
                     ...(answer ? { answer } : {}),
-                }, { callerGone });
+                };
+                emitLifecycle(end, { callerGone });
                 // Sync the run's final history back so a createAgent handle's control.messages stays live,
                 // + this run's step/seq extents so the page advances its bases for the NEXT turn's offset. The
                 // answer element visuals ride on `res` too, so the page-side caller's own agent-result carries them.
                 // A turn the page started whose run was handed to the worker meanwhile (a revoke, nav-handover.ts): the page
                 // waiting on this answer is the one that lost the run, so it is told so and given nothing the worker did.
                 if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
-                sendResponse({ data: { ...res, answerMedia }, messages, stepCount: runMaxStep, seqCount: runMaxSeq });
+                sendResponse({ data: { ...res, answerMedia }, messages, stepCount: runMaxStep, seqCount: runMaxSeq },
+                    // The page that would tell our surfaces how the turn ended is refused it, so the worker does, and that
+                    // page tells no end of the run from now on (`endWithheld`). Told already, it is the same end by its key, and still
+                    // says to the page's shell that the page was refused.
+                    (refusal) => { const kept = withholdEnds(runId); emitLifecycle({ ...end, withheld: refusal }, { callerGone: true }); return kept; });
             })
             .catch((err) => {
                 // Kept resumable as a turn that ended is, from the history the failed turn reached: without it a first turn
@@ -3017,9 +3033,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 };
                 // A crash latched before the failure: fanned for a caller that may be dead, with its error as the page's own
                 // copy has it (the router's `forPage`), so a live caller's copy carries the same key and one is admitted.
-                if (crashedThisTurn(runId) !== undefined) void forPage(failed).then((e) => emitLifecycle(e, { callerGone: true }));
-                else emitLifecycle(failed);
-                sendResponse({ error: handedThisTurn() ? HANDED_ANSWER : err?.message || String(err) });
+                const callerGone = endWithheld(runId) || crashedThisTurn(runId) !== undefined;
+                let told = false;
+                if (callerGone) void forPage(failed).then((e) => emitLifecycle(e, { callerGone: true }));
+                else told = emitLifecycle(failed);
+                sendResponse({ error: handedThisTurn() ? HANDED_ANSWER : err?.message || String(err) },
+                    async (refusal) => { const kept = withholdEnds(runId); emitLifecycle({ ...(told ? failed : await forPage(failed)), withheld: refusal }, { callerGone: true }); await kept; });
             })
             .finally(settle);
     } catch (e) {
