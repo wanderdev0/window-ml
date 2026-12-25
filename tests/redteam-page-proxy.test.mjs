@@ -286,8 +286,4 @@ test("a page value's toJSON runs only in the page leg's formatting, sees nothing
     }
 });
 
-test("a page proxy cannot cross into the worker realm: the copy boundary refuses it with no trap run", () => {
-    const { p, traps } = makeProxy("alt", { a: 1 });
-    assert.throws(() => structuredClone(p), (e) => e?.name === "DataCloneError");
-    assert.deepEqual(traps, []);
-});
+// Not a row: structuredClone on a page proxy (makeProxy("alt", { a: 1 })) is refused by the platform with a DataCloneError before any trap runs, with no code of ours on the path; the page's tools offer copy is tests/page-offer-proxy.test.mjs.
