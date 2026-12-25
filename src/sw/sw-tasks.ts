@@ -86,8 +86,9 @@ export interface TaskExecutor {
      * is true for `task tail`, where the model chose the length; false for the tail nobody asked for (`ml.current.tasks`),
      * which stays small. Asked, the program's OUTPUT comes back as a TailAnswer and a plain string is the executor's own
      * notice (it has just ended, the host could not read it): only output is cited (ToolResult.cite).
+     * `"code"` is `ml.tasks.tail`: as much output as asked, and nothing stored, since a tail from code writes nothing.
      */
-    tail(lines: number, asked?: boolean): string | TailAnswer | null | Promise<string | TailAnswer | null>;
+    tail(lines: number, asked?: boolean | "code"): string | TailAnswer | null | Promise<string | TailAnswer | null>;
     /** The sentence the model reads where `tail` is null. */
     tailAbsent: string;
     /** Settles once the call ends, however it ends. */
@@ -1749,7 +1750,7 @@ export function nameTaskResult(runId: string, id: string, pointer: string): stri
 export async function tailTask(cell: CodeCell, id: unknown, lines?: number): Promise<{ id: string; status: TaskStatus; text: string | null; queuedBehind?: string }> {
     const t = await taskOfCell(cell, id);
     if (t.status !== "running") return { id: t.id, status: t.status, text: t.text ?? "" };
-    const x = await t.exec.tail(Math.max(1, Math.min(TASK_TAIL_MAX_LINES, Math.floor(Number(lines) || 20))), false);
+    const x = await t.exec.tail(Math.max(1, Math.min(TASK_TAIL_MAX_LINES, Math.floor(Number(lines) || 20))), "code");
     const text = typeof x === "string" ? x : x?.text ?? null;
     return { id: t.id, status: "running", text: text === null ? null : (await forModel(text)).text, ...(t.queuedBehind !== undefined ? { queuedBehind: t.queuedBehind } : {}) };
 }

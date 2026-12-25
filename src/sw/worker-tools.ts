@@ -18,7 +18,7 @@ import { filesRuleOutcome } from "./sw-files-proposal";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { installOutcome } from "./sw-pkg-install";
 import { taskTool } from "../tools/task-tool";
-import { detachedCapMs, notRunText, taskAction } from "./sw-tasks";
+import { cellDetached, cellEnded, detachedCapMs, notRunText, taskAction } from "./sw-tasks";
 import { proposalOutcome } from "./sw-manifest-proposal";
 import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
@@ -44,7 +44,8 @@ import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python
 import { runCovered } from "./run-covered";
 import { privacyRefusal } from "./sw-privacy";
 import { pythonCellInDialect } from "../agent/python-dialect";
-import { markWireTask } from "./ml-wire-serve";
+import { markWireTask, wireCell } from "./ml-wire-serve";
+import type { CodeCell } from "./task-waits";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
@@ -661,6 +662,9 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     let attached = true;
     // The cell's wire client, marked as the task's at the detach: its later asks are the task's, not the step's.
     let wireHandle: string | undefined;
+    // The cell as a waiter on the run's tasks (`ml.tasks`): what it read is settled when it ends, or by its task's end.
+    let waiter: CodeCell | undefined;
+    const isTask = (task: string): void => { if (wireHandle) markWireTask(wireHandle, task); if (waiter) cellDetached(waiter, task); };
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     const cuts = answerCuts();
     const untrusted = async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted";
@@ -680,7 +684,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ...(pyCall?.inside ? { inside: true } : {}),
         ...(pyCall?.bridges ? { bridges: true } : {}),
         stopped: queued ? queued.stopped : stopped,
-        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; if (queued) markWireTask(h, queued.task); } } : {}),
+        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; waiter = wireCell(h); if (queued) isTask(queued.task); } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
@@ -688,6 +692,14 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     const shape = (r: Awaited<ReturnType<typeof send>>) => {
         const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
         return cutsLine ? { ...res, cutsLine } : res;
+    };
+    // An ATTACHED cell's result, or its error: it ends with a line for each task result the cell read, or, when the cell
+    // did not end well, those results go to the model on their own.
+    const attachedEnd = async (r: Promise<Awaited<ReturnType<typeof send>>>) => {
+        let res: ReturnType<typeof shape> | undefined;
+        try { res = shape(await r); } finally { if (!res && waiter) cellEnded(waiter, false); }
+        const collectedLine = waiter ? cellEnded(waiter, (res as { ok?: unknown }).ok !== false) : "";
+        return collectedLine ? { ...res, collectedLine } : res;
     };
     const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
@@ -710,9 +722,10 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     });
     if (waited) return waited;
     const call = send();
-    if (!leased) return shape(await call);
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); }, late });
-    return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
+    if (!leased) return attachedEnd(call);
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; isTask(task); }, late })
+        .catch((e) => attachedEnd(Promise.reject(e)));
+    return (r as PyDetached).detached ? r as PyDetached : attachedEnd(Promise.resolve(r as Awaited<typeof call>));
 }
 
 /** A sandbox answer as python_exec reads it: a refusal or failure thrown, the cell's inputs and its stored table added. */

@@ -195,6 +195,27 @@ def _ml_make(_send, _codec):
         return _call_sync("fetch", (url,), {"format": format} if format != "markdown" else {})
     _fetch.__name__ = _fetch.__qualname__ = "fetch"
 
+    def _wait(id, timeoutMs=None):
+        """Wait for a task of this run and get its result: \`r = ml.tasks.wait(e.task)\`, then \`r["status"]\`, \`r["text"]\` and,
+        when the whole was stored, \`r["value"]\`. Past \`timeoutMs\` it raises MlError \`StillRunning\`; the task runs on."""
+        return _call_sync("tasks.wait", (id,), {} if timeoutMs is None else {"timeoutMs": timeoutMs})
+
+    def _cancel(id):
+        """End a task of this run. \`cancelled\` is True only when this call ended it and that was confirmed."""
+        return _call_sync("tasks.cancel", (id,), {})
+
+    def _tail(id, lines=None):
+        """A running task's last \`lines\` lines of output (default 20), or an ended one's text, in \`text\`."""
+        return _call_sync("tasks.tail", (id,), {} if lines is None else {"lines": lines})
+
+    class _Tasks:
+        """This run's tasks, from code: \`wait\`, \`cancel\` and \`tail\`, each answering in place."""
+        __slots__ = ()
+        wait, cancel, tail = staticmethod(_wait), staticmethod(_cancel), staticmethod(_tail)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __repr__(self): return "<ml.tasks: wait, cancel, tail>"
+    for _k, _f in (("wait", _wait), ("cancel", _cancel), ("tail", _tail)): _f.__name__, _f.__qualname__ = _k, "tasks." + _k
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -249,12 +270,14 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
+        \`ml.table\`, \`ml.fetch\` and \`ml.tasks\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
+        \`r = ml.tasks.wait(id)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
+        tasks = _Tasks()
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):
