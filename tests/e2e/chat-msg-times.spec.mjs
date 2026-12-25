@@ -128,6 +128,92 @@ test("pictures and measured gaps", async () => {
     await p.close();
 });
 
+// Pictures of replies as long as a model's usually are, to judge the gap between messages by: one-line ones make any
+// gap look wide. `MSG_GAP=<px>` tries another gap without a build.
+const LONG = [
+    "## What the three plans differ in\n\nThe **Basic** plan is the cheapest on paper, but it leaves out two things you are likely to want:\n\n- no export, so your notes stay in the app\n- history is kept for `30 days` only\n- one device at a time\n\nFor one person who never moves their notes elsewhere, it is enough.",
+    "I read the two other pages. The **Plus** plan adds export and keeps a year of history; **Team** adds shared folders on top, which you said you do not need.\n\n| Plan | Per month | Export | History |\n|---|---|---|---|\n| Basic | 4 | no | 30 days |\n| Plus | 7 | yes | 1 year |\n| Team | 12 | yes | unlimited |\n\nSo **Plus** is the one I would pick: the three extra a month buys the export, and without it leaving later is hard.",
+    "Yes. The export is a folder of plain Markdown files, one per note, with attachments beside them:\n\n```\nnotes/\n  garden-plan.md\n  garden-plan/photo-1.jpg\n```\n\nLinks between notes are kept as relative paths, so they still open in any editor. Tags become a line at the top of each file.",
+];
+
+async function openLong({ viewport = DESKTOP, touch = false } = {}) {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce", hasTouch: touch, isMobile: touch });
+    const page = await context.newPage();
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await page.evaluate((LONG) => {
+        const hash = "cccc1111", t0 = Date.now() - 3_600_000;
+        let n = 0;
+        const ev = (e) => ({ id: hash, ts: t0 + ++n * 1000, save: false, session: { hash, turn: e.step || 0 }, ...e });
+        const call = (step, code) => ev({ kind: "agent-step", step, seq: step, tool: "exec", approval: "readonly", toolMs: 12, arguments: { js: code }, result: "3" });
+        const reply = (summary, steps) => ev({ kind: "agent-result", summary, steps });
+        const task = "Which of these plans should I take?";
+        globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "done", createdTs: t0, lastTs: t0 + 60_000, pendingApprovals: 0, saved: false, task }, [
+            ev({ kind: "agent", task, model: "qwen3:32b", maxSteps: 10 }),
+            reply(LONG[0], 0),
+            ev({ kind: "agent-say", text: "I do move my notes around now and then, so export matters to me. Can you check what the other two plans give for it, and whether the price difference is worth it?", display: { typed: "I do move my notes around now and then, so export matters to me. Can you check what the other two plans give for it, and whether the price difference is worth it?", context: [{ kind: "file", file: { name: "plans.csv", type: "text/csv", bytes: 1840, lines: 4 } }, { kind: "file", file: { name: "my-notes-sizes.txt", type: "text/plain", bytes: 920, lines: 31 } }] } }),
+            call(1, "document.querySelectorAll('.plan').length"), call(2, "[...document.querySelectorAll('.price')].map(p => p.textContent)"),
+            ev({ kind: "agent-step", step: 3, reasoning: "Export and history are what differ; lay them side by side." }),
+            reply(LONG[1], 2),
+            ev({ kind: "agent-say", text: "And what does the export look like?" }),
+            reply(LONG[2], 2),
+        ]);
+    }, LONG);
+    await page.locator('.chat-row[data-session="laptop:cccc1111"]').last().click();
+    await expect(page.locator(".chat-transcript .msg.user")).toHaveCount(3);
+    await expect(page.locator(".chat-transcript .msg.asst")).toHaveCount(3);
+    if (process.env.MSG_GAP) await page.addStyleTag({ content: `.chat.calm { --msg-gap: ${Number(process.env.MSG_GAP)}px !important; }` });
+    await page.mouse.move(0, 0);
+    return { page, close: () => context.close() };
+}
+
+/** Put the second bubble near the top, so a bubble, its reply and the next bubble are all on screen. */
+const scrollToSecond = async (page, top) => {
+    for (let i = 0; i < 3; i++) {
+        await page.locator(".chat-transcript .msg.user").nth(1).evaluate((el, top) => {
+            let s = el.parentElement;
+            while (s && !(s.scrollHeight > s.clientHeight && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+            s.scrollTop += el.getBoundingClientRect().top - top;
+        }, top);
+        await page.waitForTimeout(200);
+    }
+};
+
+test("pictures of a long conversation", async () => {
+    test.skip(!PICS, "set MSG_PICS to a directory");
+    const tag = process.env.MSG_TAG || "after";
+    const d = await openLong();
+    await scrollToSecond(d.page, 110);
+    await themes(d.page, `long-${tag}-1100-rest`);
+    await d.page.emulateMedia({ colorScheme: "light" });
+    await d.page.locator(".msg.user").nth(1).locator(".utext").hover();
+    await d.page.screenshot({ path: path.join(PICS, `long-${tag}-1100-on-bubble.png`) });
+    await d.page.locator(".msg.asst").nth(1).locator(".md p").first().hover();
+    await d.page.screenshot({ path: path.join(PICS, `long-${tag}-1100-on-reply.png`) });
+    await d.close();
+    const p = await openLong({ viewport: PHONE, touch: true });
+    await scrollToSecond(p.page, 70);
+    await themes(p.page, `long-${tag}-390-touch`);
+    await p.close();
+    // The same two turns on a tall page, at rest, for a side-by-side of gaps; the gaps are read off the page.
+    for (const [viewport, touch] of [[{ width: 1100, height: 1300 }, false], [{ width: 390, height: 1300 }, true]]) {
+        const c = await openLong({ viewport, touch });
+        await c.page.emulateMedia({ colorScheme: "light" });
+        await scrollToSecond(c.page, 90);
+        const g = await c.page.evaluate(() => {
+            const all = (q) => [...document.querySelectorAll(`.chat-transcript ${q}`)];
+            const box = (e) => e.getBoundingClientRect();
+            const users = all(".msg.user"), replies = all(".msg.asst .asst-body > .md");
+            const files = Math.max(...all(".sent-ctx .el-pill").map((e) => box(e).bottom));
+            const round = (v) => Math.round(v);
+            return { filesToNext: round(box(all(".astreak-head")[0]).top - files), toReply: round(box(replies[2]).top - box(users[2]).bottom), toNext: round(box(users[2]).top - box(replies[1]).bottom) };
+        });
+        console.log(`CMP ${tag} ${viewport.width} ${JSON.stringify(g)}`);
+        await c.page.screenshot({ path: path.join(PICS, `cmp-${tag}-${viewport.width}.png`) });
+        await c.close();
+    }
+});
+
 test("with a mouse a message's time is drawn only under the pointer, nothing moves for it, and it is reached from the words", async () => {
     const { page, errors, close } = await open();
     const user = page.locator(".msg.user").nth(1), asst = page.locator(".msg.asst").nth(1), remark = page.locator(".aturn-prose").first();

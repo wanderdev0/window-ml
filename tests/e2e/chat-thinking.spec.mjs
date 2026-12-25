@@ -53,7 +53,7 @@ const thoughts = (page) => page.locator(".chat-transcript .athought");
 const shot = async (page, name) => {
     if (!PICS) return;
     for (const theme of ["light", "dark"]) {
-        await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+        await page.emulateMedia({ colorScheme: theme });
         await page.screenshot({ path: path.join(PICS, `${name}-${theme}.png`), animations: "disabled" });
     }
 };
