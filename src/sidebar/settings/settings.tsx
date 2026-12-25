@@ -5,6 +5,7 @@
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type SiteEdit, type SiteLists } from "../../site-access";
 import { SiteRows } from "./site-rows";
+import { PolicyDialog, type PolicyValues } from "./policy-dialog";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
@@ -680,8 +681,8 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
 /** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
 const policyToEdit = signal<string | undefined>(undefined);   // state: ui
 
-/** What a page-tool card's "Make a policy from this" asked the add form to start with: the consumer, effect and a source made from the card's three literals. Taken by the form when it is drawn, then cleared; nothing is saved by it. */
-const policyDraft = signal<PolicyDraft | undefined>(undefined);   // state: ui
+/** A page-tool card's "Make a policy from this", waiting for the Policies section: what its add dialog starts with (the consumer, effect and a source made from the card's three literals), or `plain` where the literals made no source. Taken when the section is drawn, then cleared; nothing is saved by it. */
+const policyDraft = signal<PolicyDraft | "plain" | undefined>(undefined);   // state: ui
 
 /** The Settings body on screen, for a link's target: the sidebar draws it in a shadow root `document` cannot see. */
 let panelBody: HTMLElement | null = null;   // state: ui
@@ -694,12 +695,12 @@ function markRow(el: Element): void {
 }
 
 /**
- * Fill the Policies add form, once it is drawn, with the source for a page-tool card's rule. The rule travels here and never in an
- * address: its literals are written by the page.
- * @param rule the card's three literals (a source that does not hold up leaves the form plain)
+ * Open the "Add policy" dialog, once the Policies section is drawn, with the source for a page-tool card's rule. Called
+ * only from the card's own button. The rule travels here and never in an address: its literals are written by the page.
+ * @param rule the card's three literals (a source that does not hold up opens the plain dialog)
  */
 export function fillPolicyDraft(rule: PageRule): void {
-    policyDraft.value = draftOf(rule);
+    policyDraft.value = draftOf(rule) ?? "plain";
 }
 
 /**
@@ -709,7 +710,7 @@ export function fillPolicyDraft(rule: PageRule): void {
  */
 export function openPanelRoute(r: PanelRoute): void {
     if (r.policy) policyToEdit.value = r.policy;
-    // A route with literals fills the add form with a source that held up (`draftOf`); literals that did not leave it plain.
+    // A route with literals opens the add dialog, filled with a source that held up (`draftOf`), else plain.
     if (r.newPolicy) fillPolicyDraft(r.newPolicy);
     showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
     markReturn();
@@ -1194,7 +1195,7 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
 }
 
 /**
- * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens an inline editor, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
+ * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens the policy dialog, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
  * @group settings
  * @gallery scoped to a repository {"policy": {"id": "p2c3d4e", "scope": "global", "consumer": "sh", "effect": "allow", "source": "(c) => c.credential.provider === \"github\" && c.effects.writes.every((r) => r.kind === \"api\" ? r.family === \"pr.merge\" && r.target === \"me/site\" : r.kind === \"net\")", "label": "merge in me/site", "origin": "person", "created": 1760000000000}}
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
@@ -1206,25 +1207,21 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
  */
 export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { policy: PolicyRecord; broken?: string; notDerived?: boolean; onEdit: (patch: PolicyPatch) => void; onRemove: () => void }) {
     const [editing, setEditing] = useState(false);
+    // A broken-policy card's "Edit policy" lands here with the dialog already open.
+    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; setEditing(true); } }, [policyToEdit.value, policy.id]);
     // A `files` row is drawn by FilesRuleRow, so the effect here is always one of the three.
-    const [effect, setEffect] = useState(policyEffectOf(policy.effect));
-    const [label, setLabel] = useState(policy.label);
-    const [source, setSource] = useState(policy.source);
-    const open = (): void => { setEffect(policyEffectOf(policy.effect)); setLabel(policy.label); setSource(policy.source); setEditing(true); };
-    // A broken-policy card's "Edit policy" lands here with the editor already open.
-    useEffect(() => { if (policyToEdit.value === policy.id) { policyToEdit.value = undefined; open(); } }, [policyToEdit.value, policy.id]);
-    const save = (): void => {
+    const save = (v: PolicyValues): void => {
         const patch: PolicyPatch = {};
-        if (effect !== policy.effect) patch.effect = effect;
-        if (label !== policy.label) patch.label = label;
-        if (source !== policy.source) patch.source = source;
+        if (v.effect !== policy.effect) patch.effect = v.effect;
+        if (v.label !== policy.label) patch.label = v.label;
+        if (v.source !== policy.source) patch.source = v.source;
         setEditing(false);
         if (Object.keys(patch).length) onEdit(patch);
     };
     return (
         <div class="pol-row" data-policy-id={policy.id}>
             <RowHead name={<VisibleText text={policy.label} line />} actions={<>
-                {editing ? null : <button class="test-btn" onClick={open}>Edit</button>}
+                <button class="test-btn" onClick={() => setEditing(true)}>Edit</button>
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </>} chips={[
                 <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>,
@@ -1236,21 +1233,12 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
             {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
+            <Code text={policy.source} lang="javascript" visible="prose" noLinks />
             {editing
-                ? <div class="pol-edit">
-                    <select aria-label="Effect" value={effect} onChange={(e: any) => setEffect(policyEffectOf(e.target.value))}>
-                        <option value="allow">allows</option>
-                        <option value="ask">asks</option>
-                        <option value="deny">refuses</option>
-                    </select>
-                    <input class="perm-input" type="text" aria-label="Label" value={label} onInput={(e: any) => setLabel(e.target.value)} />
-                    <textarea class="pol-source-input" aria-label="Source" rows={3} spellcheck={false} value={source} onInput={(e: any) => setSource(e.target.value)} />
-                    <div class="pol-actions">
-                        <button class="test-btn" onClick={save}>Save</button>
-                        <button class="test-btn" onClick={() => setEditing(false)}>Cancel</button>
-                    </div>
-                  </div>
-                : <Code text={policy.source} lang="javascript" visible="prose" noLinks />}
+                ? <PolicyDialog title="Edit policy" confirm="Save" errorTitle="" fixedConsumer
+                    initial={{ effect: policyEffectOf(policy.effect), consumer: policy.consumer, label: policy.label, source: policy.source }}
+                    onSubmit={save} onClose={() => setEditing(false)} />
+                : null}
         </div>
     );
 }
@@ -1287,27 +1275,31 @@ export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: 
 
 /** The source a new global policy starts from: the shape every policy has, naming one host. */
 const POLICY_STARTER = '(c) => c.kind === "fetch" && c.host === "example.com"';
+/** What the add dialog starts with when nothing filled it. */
+const PLAIN_POLICY: PolicyValues = { effect: "allow", consumer: "fetch", label: "", source: POLICY_STARTER };
 
 /**
- * The policy page (docs/spec/POLICIES.md): the global policies with an add form, the built-in default, and each run's
- * policies. Every edit goes through the worker (`POLICIES`), which stores it and answers with the new view; a source
+ * The policy page (docs/spec/POLICIES.md): the global policies, the built-in default and each run's
+ * policies. A policy is added in a dialog. Every edit goes through the worker (`POLICIES`), which stores it and answers with the new view; a source
  * that does not run is marked broken the next time a call is judged, and decides nothing until it is fixed.
  */
 function Policies() {
     const [view, setView] = usePolicies();
     const [err, setErr] = useState("");
-    const [effect, setEffect] = useState<PolicyRecord["effect"]>("allow");
-    const [consumer, setConsumer] = useState<"fetch" | "sh" | "setting" | "page">("fetch");
-    const [label, setLabel] = useState("");
-    const [source, setSource] = useState(POLICY_STARTER);
+    // The open add dialog: what it started with and why the last try was refused. `id` tells a new dialog from the
+    // one a late answer was for.
+    const [adding, setAdding] = useState<{ id: number; initial: PolicyValues; error?: string } | null>(null);
     const [hideEffect, setHideEffect] = useState<HideRuleEffect>("hide");
     const [pattern, setPattern] = useState("");
-    // A page-tool card's draft, taken once: the form shows the whole source, and the person's own Add saves it.
+    const opened = useRef(0);
+    const sending = useRef(false);
+    const openAdd = (initial: PolicyValues): void => setAdding({ id: ++opened.current, initial });
+    // A page-tool card's draft, taken once: the dialog shows the whole source, and the person's own Add saves it.
     const draft = policyDraft.value;
     useEffect(() => {
         if (!draft) return;
         policyDraft.value = undefined;
-        setConsumer(draft.consumer); setEffect(draft.effect); setLabel(""); setSource(draft.source);
+        openAdd(draft === "plain" ? PLAIN_POLICY : { ...draft, label: "" });
     }, [draft]);
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
@@ -1335,31 +1327,24 @@ function Policies() {
     const addFiles = (): void => {
         void send({ op: "addFiles", effect: hideEffect, source: pattern.trim() }).then((ok) => { if (ok) setPattern(""); });
     };
-    const add = (): void => {
-        void send({ op: "add", consumer, effect, label: label.trim(), source }).then((ok) => { if (ok) { setLabel(""); setSource(POLICY_STARTER); } });
+    // One add at a time: a second press while the worker has not answered sends nothing.
+    const addBy = <T extends { id: number; error?: string }>(payload: Record<string, unknown>, id: number, set: (f: (was: T | null) => T | null) => void): void => {
+        if (sending.current) return;
+        sending.current = true;
+        void askPolicies(payload).then((r) => {
+            sending.current = false;
+            if (r?.view) { setView(r.view); setErr(""); set((was) => (was?.id === id ? null : was)); return; }
+            set((was) => (was?.id === id ? { ...was, error: r?.error ?? "The extension could not be reached." } : was));
+        });
     };
+    const add = (v: PolicyValues): void => addBy({ op: "add", consumer: v.consumer, effect: v.effect, label: v.label.trim(), source: v.source }, adding!.id, setAdding);
     return (
         <Section id="policies" title="Policies">
             <div class="set-note">A policy is a short script over one call that allows it or refuses it without asking you, or makes sure you are asked. A refusal wins over a policy that asks, which wins over an allowance. A broken policy decides nothing. Run policies come from "remember" on an approval card and go when their session is deleted or archived.</div>
             {err ? <div class="set-err">{err}</div> : null}
             <div class="set-hint">Global: apply to every run.</div>
             {view.global.length ? <div class="pol-rows">{rows(view.global)}</div> : <div class="set-hint">No global policy.</div>}
-            <div class="pol-add">
-                <select aria-label="New policy effect" value={effect} onChange={(e: any) => setEffect(policyEffectOf(e.target.value))}>
-                    <option value="allow">allows</option>
-                    <option value="ask">asks</option>
-                    <option value="deny">refuses</option>
-                </select>
-                <select aria-label="New policy consumer" value={consumer} onChange={(e: any) => setConsumer(e.target.value === "sh" || e.target.value === "setting" || e.target.value === "page" ? e.target.value : "fetch")}>
-                    <option value="fetch">fetches</option>
-                    <option value="sh">shell calls</option>
-                    <option value="setting">setting changes</option>
-                    <option value="page">page tools</option>
-                </select>
-                <input class="perm-input" type="text" placeholder="Label" aria-label="New policy label" value={label} onInput={(e: any) => setLabel(e.target.value)} />
-                <textarea class="pol-source-input" aria-label="New policy source" rows={3} spellcheck={false} value={source} onInput={(e: any) => setSource(e.target.value)} />
-                <button class="test-btn" onClick={add}>Add</button>
-            </div>
+            <button class="test-btn pol-open" onClick={() => openAdd(PLAIN_POLICY)}>Add policy</button>
             <div class="set-hint">Hiding rules for every session: a hidden file's name stays listed, and no reader gets its content.</div>
             <div class="pol-add pol-add-files">
                 <select aria-label="New hiding rule effect" value={hideEffect} onChange={(e: any) => setHideEffect(e.target.value === "show" ? "show" : "hide")}>
@@ -1382,6 +1367,10 @@ function Policies() {
                     </div>
                   ))
                 : <div class="set-hint">No run has remembered a policy.</div>}
+            {adding
+                ? <PolicyDialog key={adding.id} title="Add policy" confirm="Add" errorTitle="Problem: this policy was not added"
+                    initial={adding.initial} error={adding.error} onSubmit={add} onClose={() => setAdding(null)} />
+                : null}
         </Section>
     );
 }

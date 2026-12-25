@@ -73,11 +73,16 @@ const policies = async ({ refuseRemove = false } = {}) => {
 };
 const op = (name, confirm) => sent("POLICIES", (p) => p.op === name && (confirm === undefined || p.confirm === confirm));
 pressRows([
-    { name: "a policy added (POLICIES add)", world: policies, control: (u) => u.button("Add", ".pol-add:not(.pol-add-files)"), msg: op("add") },
+    { name: "a policy added (POLICIES add)", world: async () => {
+        const u = await policies();
+        (await u.button("Add policy")).click();
+        await u.el(".chat-dialog");
+        return u;
+    }, control: (u) => u.button("Add", ".chat-dialog"), msg: op("add") },
     { name: "a policy's edit saved (POLICIES edit)", world: async () => {
         const u = await policies();
         (await u.button("Edit", ".pol-row")).click();
-        const effect = await u.el("select[aria-label='Effect']");
+        const effect = await u.el(".chat-dialog select");
         change(u.win, effect, "pointer", (el) => { el.value = "deny"; });
         await u.w.flush();
         return u;
@@ -104,8 +109,8 @@ for (const by of KINDS) {
         u.answer = (m) => (m.type === "POLICIES" ? policyView : undefined);
         const link = await u.el(".page-ask-link");
         press(u.win, link, by);
-        await until(() => u.$("select[aria-label='New policy consumer']")?.value === "page", "the add form to hold the ask's rule");
-        const add = await u.button("Add", ".pol-add:not(.pol-add-files)");
+        await until(() => u.$$(".chat-dialog select")[1]?.value === "page", "the add dialog to hold the ask's rule");
+        const add = await u.button("Add", ".chat-dialog");
         await turns();
         assert.equal(u.ofType("POLICIES").filter((m) => m.payload.op).length, 0, "the link changed a policy");
         assert.equal(u.toHost("approval").length, 0, "the link answered the ask");
