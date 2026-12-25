@@ -411,7 +411,6 @@
     "tests/text-pipe.test.mjs": 2675,
     "tests/tooltip-text.test.mjs": 8392,
     "tests/trusted-target.test.mjs": 23241,
-    "tests/trusted-window-ui-harness.mjs": 47959,
     "tests/trusted-window-ui-settings.test.mjs": 10699,
     "tests/trusted-window-ui.test.mjs": 28101,
     "tests/trusted-window.test.mjs": 6353,
