@@ -1206,7 +1206,7 @@ export function AgentRunView({ s }: { s: Session }) {
                 // `live` is the same answer `foldStreaks` is given, and it is what lets the streak tell a fold
                 // happening IN VIEW (collapse the rows you were reading) from one drawn into a transcript you just
                 // opened (already folded, no animation).
-                ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
+                ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} hash={s.hash} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
                 : { pos: g.step, ts: 0, el: <AgentTurn key={`t${g.step}${g.half ?? ""}`} turn={g} max={s.maxSteps} hash={s.hash} /> }),
         // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.

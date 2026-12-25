@@ -9,6 +9,7 @@ import { hostServices } from "../chat/host-services";
 import { webPlatform } from "../chat/platform";
 import { fixtureTaskService } from "../chat/task-fixture";
 import { ToolStep } from "./transcript/agent-detail";
+import { StepStreak } from "./transcript/step-streak";
 import { sessionMap } from "./store";
 import { taskHost } from "./step-tasks";
 import type { TaskRow } from "../contract/contract-debug";
@@ -16,8 +17,8 @@ import type { TaskRow } from "../contract/contract-debug";
 const NOW = 1_795_100_000_000;
 const KEY = "laptop:6a110001";
 
-type Variant = "running with a limit" | "running" | "queued" | "finished" | "failed" | "cancelled" | "two tasks" | "beside an ordinary step";
-const VARIANTS: Variant[] = ["running with a limit", "running", "queued", "finished", "failed", "cancelled", "two tasks", "beside an ordinary step"];
+type Variant = "running with a limit" | "running" | "queued" | "finished" | "failed" | "cancelled" | "two tasks" | "beside an ordinary step" | "folded run";
+const VARIANTS: Variant[] = ["running with a limit", "running", "queued", "finished", "failed", "cancelled", "two tasks", "beside an ordinary step", "folded run"];
 
 const row = (id: string, over: Partial<TaskRow> = {}): TaskRow => ({
     id, kind: "python", lifetime: "overran", summary: "train the fare model", status: "running", startedMs: NOW - 95_000,
@@ -28,7 +29,7 @@ const end = (status: TaskRow["status"], id = "t1") => row(id, { status, end: { m
 function rowsFor(v: Variant): TaskRow[] {
     switch (v) {
         case "running with a limit": return [];
-        case "running": return [row("t1")];
+        case "running": case "folded run": return [row("t1")];
         case "queued": return [row("t2", { queuedBehind: "t1" })];
         case "finished": case "beside an ordinary step": return [end("done")];
         case "failed": return [end("failed")];
@@ -47,7 +48,7 @@ export const gallery: GalleryEntry[] = [{
     groups: ["sidebar/transcript"],
     props: { variant: "running" },
     variants: Object.fromEntries(VARIANTS.map((v) => [v, { variant: v }])),
-    notes: "The rows are a fixture feed. Hover or focus the dot for its tooltip.",
+    notes: "The rows are a fixture feed; 'folded run' is the reading view's row over two calls. Hover or focus the dot for its tooltip.",
     mount(el, props): MountedEntry {
         const before = services(), host = taskHost.value;
         const draw = (p: unknown) => {
@@ -62,6 +63,12 @@ export const gallery: GalleryEntry[] = [{
             sessionMap.set(KEY, { hash: KEY, kind: "agent", status: "ok", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {} as never, turns: [], steps,
                 agentConfig: { tools: [{ name: "python_exec", parameters: { type: "object", properties: { expect_ms: {} } } }] } as never });
             const shown = v === "beside an ordinary step" ? steps : steps.slice(0, 1);
+            if (v === "folded run") {
+                const streak = { kind: "streak" as const, tool: "python_exec", tools: ["python_exec"], step: 1, turns: steps.map((st) => ({ step: st.step, localStep: st.step, tools: [st] })) };
+                // Inset, as the panel's transcript is: the dot hangs left of the row.
+                render(<div style="padding-left: 22px"><StepStreak s={streak} hash={KEY} render={(t) => <ToolStep key={t.step} st={t.tools[0]} hash={KEY} />} /></div>, el);
+                return;
+            }
             render(<div>{shown.map((st) => <ToolStep key={`${v}${st.seq}`} st={st} hash={KEY} />)}</div>, el);
         };
         draw(props);

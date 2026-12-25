@@ -111,15 +111,10 @@ function heardChange(session: string, change: string): void {
     readTasks();
 }
 
-/**
- * The background tasks of one step, and the way to the Tasks tab where this surface has one. Rows are empty while the
- * step is pending, on a surface with no task feed, and for a session with no sign of a detached call.
- * @param s the step's session
- * @param seq the step's `seq`
- * @param pending the step has not answered: its own dot says what is going on
- */
-export function useStepTasks(s: Session | undefined, seq: number | undefined, pending: boolean): { rows: TaskRow[]; open: (() => void) | null; sign: boolean; run: TaskRow[] | null } {
-    const live = !!services().tasks && !!s && seq != null;
+/** The feed as one session's rows of the transcript read it: asked for where the session shows a sign of a detached
+ *  call, once per change of that sign. */
+function useTaskFeed(s: Session | undefined, wanted: boolean): { feed: TaskFeed | null; there: ReturnType<TaskHost["session"]>; sign: boolean } {
+    const live = wanted && !!services().tasks && !!s;
     const there = live ? taskHost.value?.session(s.hash) ?? null : null;
     const bg = there?.background ?? s?.background;
     const results = live ? s.says?.filter((m) => m.task).length ?? 0 : 0;
@@ -128,8 +123,39 @@ export function useStepTasks(s: Session | undefined, seq: number | undefined, pe
     useEffect(() => { if (change !== null) heardChange(s!.hash, change); }, [s?.hash, change]);
     // Read before `source` is checked, so the first draw is subscribed to the answer.
     const last = heard.value;
-    const feed = sign && source === services().tasks ? last : null;
+    return { feed: sign && source === services().tasks ? last : null, there, sign: live ? sign : !!(s?.background || s?.says?.some((m) => m.task)) };
+}
+
+/**
+ * The background tasks of one step, and the way to the Tasks tab where this surface has one. Rows are empty while the
+ * step is pending, on a surface with no task feed, and for a session with no sign of a detached call.
+ * @param s the step's session
+ * @param seq the step's `seq`
+ * @param pending the step has not answered: its own dot says what is going on
+ */
+export function useStepTasks(s: Session | undefined, seq: number | undefined, pending: boolean): { rows: TaskRow[]; open: (() => void) | null; sign: boolean; run: TaskRow[] | null } {
+    const { feed, there, sign } = useTaskFeed(s, seq != null);
     const rows = feed && !pending ? rowsOfStep(feed.rows, s!.hash, seq!) : [];
     const run = feed ? feed.rows.filter((r) => r.owner.run === s!.hash.slice(s!.hash.lastIndexOf(":") + 1)) : null;
-    return { rows, open: there ? () => there.open() : null, sign: live ? sign : !!(s?.background || s?.says?.some((m) => m.task)), run };
+    return { rows, open: there ? () => there.open() : null, sign, run };
+}
+
+/**
+ * What a folded run of calls says of the tasks its calls left: the sentence for those not ended (null when none), and
+ * the `seq` of each call with a task that failed or was stopped. The match is {@link rowsOfStep}'s.
+ * @param s the calls' session
+ * @param steps the folded calls
+ */
+export function useGroupTasks(s: Session | undefined, steps: readonly { seq?: number; pending?: boolean }[]): { running: string | null; failed: ReadonlySet<number> } {
+    const { feed } = useTaskFeed(s, true);
+    const rows: TaskRow[] = [];
+    const failed = new Set<number>();
+    for (const st of feed ? steps : []) {
+        if (st.pending || st.seq == null) continue;
+        const own = rowsOfStep(feed!.rows, s!.hash, st.seq);
+        rows.push(...own);
+        if (own.some((r) => r.status === "failed" || r.status === "cancelled")) failed.add(st.seq);
+    }
+    const dot = stepTaskDot(rows, { canOpen: false });
+    return { running: dot?.status === "pending" ? dot.tip : null, failed };
 }

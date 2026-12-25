@@ -71,3 +71,75 @@ test("a detached step's dot pulses, opens the Tasks tab without folding the step
     expect(errors).toEqual([]);
     await page.close();
 });
+
+test("a folded run shows that a call in it still runs, without moving the row", async () => {
+    for (const viewport of [{ width: 390, height: 780 }, { width: 1280, height: 800 }]) {
+        const page = await browser.newPage({ viewport });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(server.url);
+        await page.locator(`.chat-row[data-session="${SESSION}"]`).click();
+        const head = page.locator(".astreak-head");
+        await expect(head).toHaveCount(1);
+        await expect(page.locator(".astreak.refolding")).toHaveCount(0);
+        const shape = () => head.evaluate((el) => {
+            const box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(" "); };
+            return `${box(el)} | ${box(el.querySelector(".astreak-calls"))}`;
+        });
+        const before = await shape();
+        const label = await head.getAttribute("aria-label");
+        await page.evaluate((session) => {
+            globalThis.__chatTasks.rows.push({ id: "t41", kind: "python", lifetime: "overran", summary: "train()", status: "running", startedMs: Date.now(), owner: { session, run: "5e6f7a80", step: 2, gone: false, title: null }, waiting: false, stopCost: "may-reset-python" });
+            globalThis.__chatFake.updateSummary(session, { background: { running: 1, waiting: 0 } });
+        }, SESSION);
+        const dot = head.locator(".astreak-run .dot.pending");
+        await expect(dot).toHaveCount(1);
+        await expect(head).toHaveAttribute("aria-label", `${label}. Running in the background as task t41.`);
+        expect(await shape()).toBe(before);
+        expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+        // On screen, left of the count.
+        const x = await dot.evaluate((el) => [el.getBoundingClientRect().left, el.getBoundingClientRect().right]);
+        expect(x[0]).toBeGreaterThanOrEqual(0);
+        expect(x[1]).toBeLessThanOrEqual((await head.locator(".astreak-calls").boundingBox()).x);
+        await head.click();
+        await expect(page.locator(".astreak-head .astreak-run")).toHaveCount(0);
+        await expect(page.locator("button.dot-btn")).toHaveCount(1);
+        await page.close();
+    }
+});
+
+test("on a touch screen a tap on the step's arrow or name still opens it beside the Tasks dot", async () => {
+    for (const calm of [false, true]) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+        const page = await context.newPage();
+        await page.addInitScript((c) => localStorage.setItem("wml-chat:view.calm", String(c)), calm);
+        await page.goto(server.url);
+        await page.locator(`.chat-row[data-session="${SESSION}"]`).tap();
+        await page.evaluate((session) => {
+            globalThis.__chatTasks.rows.push({ id: "t41", kind: "python", lifetime: "overran", summary: "train()", status: "running", startedMs: Date.now(), owner: { session, run: "5e6f7a80", step: 2, gone: false, title: null }, waiting: false, stopCost: "may-reset-python" });
+            globalThis.__chatFake.updateSummary(session, { background: { running: 1, waiting: 0 } });
+        }, SESSION);
+        if (calm) await page.locator(".astreak-head").tap();
+        const step = page.locator(".astep.tool", { has: page.locator("button.dot-btn") });
+        await expect(step).toHaveCount(1);
+        // Every point of the arrow's and the name's own edge nearest the dot belongs to the head, not the button.
+        const owners = () => step.evaluate((el) => {
+            el.scrollIntoView({ block: "center" });
+            const at = (x, y) => document.elementFromPoint(x, y)?.closest("button")?.className ?? "none";
+            return [".tri", ".tool-name"].map((sel) => {
+                const e = el.querySelector(sel), r = e.getBoundingClientRect();
+                if (!r.width) return "hidden";
+                const y = r.top + r.height / 2;
+                return [r.left + 1, r.left + r.width / 2, r.right - 1].map((x) => at(x, y)).join(",");
+            });
+        });
+        await expect.poll(owners).toEqual(calm ? ["hidden", "astep-head,astep-head,astep-head"] : ["astep-head,astep-head,astep-head", "astep-head,astep-head,astep-head"]);
+        for (const sel of calm ? [".tool-name"] : [".tri", ".tool-name"]) {
+            await step.locator(sel).first().tap();
+            await expect(step).toHaveClass(/\bopen\b/);
+            await step.locator(sel).first().tap();
+            await expect(step).not.toHaveClass(/\bopen\b/);
+        }
+        await expect(page.locator("#sum-tab-tasks")).toHaveCount(0);
+        await context.close();
+    }
+});

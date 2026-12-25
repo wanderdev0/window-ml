@@ -23,6 +23,7 @@ const { signal } = require("@preact/signals");
 const services = await import("../src/sidebar/services.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
 const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
+const { StepStreak } = await import("../src/sidebar/transcript/step-streak.tsx");
 const { rowsOfStep, stepTaskDot, taskHost } = await import("../src/sidebar/step-tasks.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
 const { webPlatform } = await import("../src/chat/platform.ts");
@@ -242,4 +243,70 @@ test("a task id is drawn as text", async () => {
     assert.ok(await waitFor(() => !!button()));
     sameNode(root().querySelector(".astep img, .astep .dot-tip-line strong"), null);
     assert.ok(tipText().includes("**t1**<img src=x>"));
+});
+
+// --- a folded run of calls -----------------------------------------------------------------------------------------
+
+/** A folded streak of python_exec calls at seqs 2 and 3, over the same services as {@link show}. */
+function folded({ rows = [], background = { running: 1, waiting: 0 }, tasks = true } = {}) {
+    render(null, root());
+    sessionMap.clear();
+    const summary = { id: { runtime: "laptop", hash: "aaaa0001" }, kind: "agent", status: "done", ...(background ? { background } : {}) };
+    const store = { index: signal(new Map([[KEY, summary]])) };
+    const feed = fixtureTaskService("laptop", rows);
+    services.installServices(hostServices(store, webPlatform, tasks ? { tasks: { runtime: "laptop", list: feed.list, cancel: feed.cancel } } : {}));
+    const steps = [step(), step({ step: 2, seq: 3 })];
+    sessionMap.set(KEY, { hash: KEY, kind: "agent", status: "ok", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [], steps });
+    const streak = { kind: "streak", tool: "python_exec", tools: ["python_exec"], step: 1, turns: steps.map((st) => ({ step: st.step, localStep: st.step, tools: [st] })) };
+    render(h(StepStreak, { s: streak, hash: KEY, render: () => h("i", { class: "member" }) }), root());
+    const background_ = (b) => store.index.value = new Map([[KEY, { ...summary, background: b }]]);
+    return { feed, background: background_ };
+}
+const streakHead = () => root().querySelector(".astreak-head");
+const streakDot = () => root().querySelector(".astreak-head .astreak-run .dot.pending");
+const streakTip = () => root().querySelector(".astreak-run .dot-tip-line")?.textContent;
+
+test("a folded run with a call still running draws the pulsing dot, its sentence in the tip and the row's name", async () => {
+    folded({ rows: [row()] });
+    assert.ok(await waitFor(() => !!streakDot()), root().innerHTML);
+    assert.equal(streakTip(), "Running in the background as task t1.");
+    assert.equal(streakHead().getAttribute("aria-label"), "2 python_exec calls. Running in the background as task t1.");
+    assert.equal(streakHead().querySelectorAll("button").length, 0);
+});
+
+test("two running tasks across the run's calls are counted together", async () => {
+    folded({ rows: [row(), row({ id: "t2", owner: { ...row().owner, step: 3 } })] });
+    assert.ok(await waitFor(() => !!streakDot()));
+    assert.equal(streakTip(), "Running in the background as 2 tasks.");
+});
+
+test("the group's dot goes by itself when the task ends, and a failed or stopped one is counted as a failed call is", async () => {
+    for (const status of ["done", "failed", "cancelled"]) {
+        const at = folded({ rows: [row()] });
+        assert.ok(await waitFor(() => !!streakDot()));
+        at.feed.rows.splice(0, 1, ended(status));
+        at.background({ running: 0, waiting: 1 });
+        assert.ok(await waitFor(() => !streakDot()), status);
+        assert.equal(streakHead().getAttribute("aria-label"), "2 python_exec calls", status);
+        assert.equal(root().querySelector(".astreak-bad")?.textContent ?? "", status === "done" ? "" : "1 failed", status);
+    }
+});
+
+test("an open group's row draws no dot", async () => {
+    folded({ rows: [row()] });
+    assert.ok(await waitFor(() => !!streakDot()));
+    streakHead().click();
+    assert.ok(await waitFor(() => !!root().querySelector(".member")));
+    assert.ok(!root().querySelector(".astreak-run"));
+    assert.equal(streakHead().getAttribute("aria-label"), "2 python_exec calls");
+});
+
+test("a run with no tasks, or a surface with no task feed, draws the row as before", async () => {
+    folded({ background: null });
+    await settle(50);
+    const plain = streakHead().outerHTML;
+    assert.ok(!plain.includes("astreak-run"));
+    folded({ rows: [row()], tasks: false });
+    await settle(50);
+    assert.equal(streakHead().outerHTML, plain);
 });
