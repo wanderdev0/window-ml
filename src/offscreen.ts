@@ -163,7 +163,7 @@ const filesManage = filesManageServer({
     onCommit: committed,
 });
 // files.read (files-read-serve.ts): one range of one file for the person's Download, through the model's reader.
-const filesRead = filesReadServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
+const filesRead = filesReadServer({ open: (onMasked) => filesReader.openChannel("files", { formsOnce: true, onMasked }) });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
