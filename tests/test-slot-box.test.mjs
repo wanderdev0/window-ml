@@ -1223,6 +1223,36 @@ test("a failed run with either timeout marker with counts is a time stop; both m
     }
 });
 
+test("a box result that passed and whose log carries either stop marker stays passed, with its summary and exit 0", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const markers = [
+        "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n",
+        "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
+        "exit status 80\n" + "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n",
+        "exit status 124\n" + "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
+    ];
+    for (const job of ["unit", "build"]) {
+        for (const marker of markers) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+                else if (r.path.endsWith("/log/download")) res.end(marker + (job === "unit" ? counts : ""));
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+            });
+            try {
+                const r = await attempt(box, { job, requestTimeoutMs: 2000 });
+                const what = `${job}: ${JSON.stringify(marker)}`;
+                assert.equal(r.ok, true, what);
+                assert.equal(r.state, "succeeded", what);
+                assert.equal(r.exit, 0, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+                const want = job === "unit" ? `${boxLabel("unit", SHA)}: succeeded; tests 7, pass 7, fail 0, skipped 0` : `${boxLabel("build", SHA)}: succeeded`;
+                assert.equal(r.summary, want, what);
+            } finally { await box.close(); }
+        }
+    }
+});
+
 test("a failed unit run with only some counts is bad reply; an aborted one with none stays a box result", async () => {
     for (const [state, log, want] of [["failed", "ℹ tests 7\nℹ pass 7\n", "bad reply"], ["aborted", "nothing", undefined]]) {
         const box = await fakeBox((r, res) => {

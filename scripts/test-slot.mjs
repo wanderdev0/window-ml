@@ -70,9 +70,18 @@
 // no `pgid` (written before this field existed) is read as `pgid = pid` for a detached job while live (the base code
 // spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled
 // by its recorded leader pid alone. A descendant that starts its own process
-// group or session is outside the recorded group and is not reached. A running ticket stays running while its
+// group or session is tracked by pid and start identity from the job's tree when a stop begins and at each memory
+// sample, so it counts toward the job's footprint and is stopped too. A running ticket stays running while its
 // recorded group has members: a leader alive at its recorded start keeps it, and a dead leader with living members
 // does not free the slot until they are stopped.
+//
+// A memory cap (the rule of 2026-12-25): each job's grant records min(ceiling, 2 x its admitted price + 4 GB), the
+// ceiling min(16 GB, two thirds of physical memory read at start), sampled from the real footprint (`footprint -f
+// bytes`, compressed and swapped pages included) with one call for the job's whole tree every 2 s while it is under
+// half its cap and grew less than 1 GB since the last sample, else every 500 ms. Over it, the job's own tracked tree
+// gets SIGKILL at once; the ticket ends failed at exit 137, is never requeued, writes no footprint, and prints one
+// `stopped: used <peak>, cap <cap> (<ticket>, memory cap)` line. Its record carries `queuePeakRss`: the sum of all
+// queue trees at its peak.
 //
 // Two kinds of job share the slots. An ATTACHED job is a runner waiting in its own process (`npm test`, a genre,
 // Playwright's main process): it keeps its terminal and exit code, and holds the slot until its supervised command's
@@ -95,7 +104,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha } from "./test-slot-box.mjs";
-import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
+import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO = path.resolve(path.dirname(SELF), "..");
@@ -138,16 +147,24 @@ export const TIME_CAP_FACTOR = 5;
 export const SLOW_FACTOR = 3;
 /** How long a job sent SIGTERM at its cap has to end before what is left of it gets SIGKILL. */
 export const KILL_GRACE_MS = 30_000;
-/** How often a running job's whole process tree is measured against its memory cap. */
-export const MEMORY_SAMPLE_MS = 1_000;
 /** A job's memory cap is this many times the price it was granted with (base + slope x workers). */
 export const MEMORY_CAP_FACTOR = 2;
 /** Added to a job's priced memory to give its cap: room for a run that peaks above its usual figure. */
 export const MEMORY_CAP_HEADROOM = 4 * GB;
-/** The fixed machine ceiling no job's memory cap may pass: below this laptop's 24 GiB, above the largest recorded run (12.28 GiB). */
-export const MEMORY_CAP_CEILING = 16 * GB;
-/** How long a tree over its memory cap gets after SIGTERM before what is left of it gets SIGKILL. */
-export const MEMORY_KILL_GRACE_MS = 1_000;
+/** The hard ceiling no job's memory cap may pass; a smaller machine lowers it to two thirds of physical memory. */
+export const MEMORY_CEILING_MAX = 16 * GB;
+/** A job's cap may not exceed this fraction of the machine's physical memory. */
+export const MEMORY_CEILING_FRACTION = 2 / 3;
+/** The machine's physical memory read once at start, so every cap uses the same ceiling. */
+const PHYSICAL_MEMORY_AT_START = os.totalmem();
+/** The machine ceiling for a memory cap: min(16 GB, two thirds of physical memory), read at start. */
+export const memoryCeiling = (total = PHYSICAL_MEMORY_AT_START) => Math.min(MEMORY_CEILING_MAX, Math.floor(total * MEMORY_CEILING_FRACTION));
+/** How often a job's whole tree is measured while it is under half its cap and grew less than MEMORY_GROWTH_NEAR. */
+export const MEMORY_SAMPLE_FAR_MS = 2_000;
+/** How often a job's whole tree is measured when it is at or over half its cap, or grew at least MEMORY_GROWTH_NEAR. */
+export const MEMORY_SAMPLE_NEAR_MS = 500;
+/** Growth since the last sample that switches sampling from MEMORY_SAMPLE_FAR_MS to MEMORY_SAMPLE_NEAR_MS. */
+export const MEMORY_GROWTH_NEAR = 1 * GB;
 /** After a run dies by a signal (no exit code, `lost` or `done`), how long admission starts one run at a time: a wave of
  *  kills must not become a wave of starts. A `cancelled` or `timedout` run was stopped by us and does not count. */
 export const SIGNAL_COOLOFF_MS = 30_000;
@@ -181,7 +198,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 5;
+export const SCRIPT_VERSION = 6;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -313,8 +330,8 @@ export function priceOfSizing(sizing) {
 }
 
 /** A job's memory cap from the price and workers it was admitted with: FACTOR x (base + slope x workers) + HEADROOM,
- *  under the fixed machine ceiling. */
-export const memoryCapFor = (price, workers) => Math.min(MEMORY_CAP_CEILING, MEMORY_CAP_FACTOR * priceAt(price, Math.max(1, workers)) + MEMORY_CAP_HEADROOM);
+ *  under the machine ceiling (min of 16 GB and two thirds of physical memory, read at start). */
+export const memoryCapFor = (price, workers, ceiling = memoryCeiling()) => Math.min(ceiling, MEMORY_CAP_FACTOR * priceAt(price, Math.max(1, workers)) + MEMORY_CAP_HEADROOM);
 
 /** A job's recorded memory cap, else the cap its grant's sizing and workers give it. */
 export function memoryCapOf(job) {
@@ -846,14 +863,40 @@ function ownTreeMembers({ root = process.pid, pgid = process.pid, known = null, 
     return [...out];
 }
 
-/** Ask the processes this job started (its group, the tree from this pid, and `known` descendants) to end: SIGTERM,
- *  then SIGKILL after `graceMs`. The group's own leader must not signal `-pgid` (the same guard stopGroup uses refuses
- *  own-group targets), so it names the member pids instead. Returns whether any member was still there to stop. */
-async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitMs = 2_000, root = process.pid, known = null, probe = defaultProbe } = {}) {
+/** Pin the live descendants of `root` into `known` with their start identities, so one that detaches after its
+ *  parent dies is still found by pid when the stop rechecks the tree. */
+function rememberTree(root = process.pid, known = null, deps = {}) {
+    if (!known) return;
+    let table;
+    try { table = (deps.processTable ?? processTable)(); } catch { return; }
+    for (const pid of treePids(table, root)) {
+        if (pid === root || pid <= 1 || known.has(pid) || !alive(pid)) continue;
+        let st = null;
+        try { st = (deps.startTime ?? startTime)(pid); } catch { st = null; }
+        if (st) known.set(pid, { started: st, startedKey: startKey(st), startedUtcKey: startKey(st) });
+    }
+}
+
+/** End the processes this job started (its group, the tree from this pid, and `known` descendants): SIGTERM, then
+ *  SIGKILL after `graceMs`, or SIGKILL at once when `sig` is "SIGKILL" (a memory stop, where a leaking tree must not
+ *  get a grace second to grow further). The group's own leader must not signal `-pgid` (the same guard stopGroup uses
+ *  refuses own-group targets), so it names the member pids instead. Returns whether any member was still there to stop. */
+async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitMs = 2_000, root = process.pid, known = null, probe = defaultProbe, sig = "SIGTERM" } = {}) {
+    rememberTree(root, known);
     const list = () => ownTreeMembers({ root, pgid, known, probe });
     let members = list();
     if (!members.length) return false;
-    for (const pid of members) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+    for (const pid of members) { try { process.kill(pid, sig); } catch { /* gone */ } }
+    if (sig === "SIGKILL") {
+        const end = Date.now() + waitMs;
+        while (Date.now() < end) {
+            await sleep(25);
+            members = list();
+            if (!members.length) return true;
+            for (const pid of members) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+        }
+        return true;
+    }
     const until = Date.now() + graceMs;
     while (Date.now() < until) {
         await sleep(25);
@@ -892,12 +935,13 @@ function recordGroupOk(j, probe = defaultProbe, pgid = j.pgid) {
 
 /** Snapshot the descendants of a live job's leader pid into the record's `tree`, each with its start identity, so a
  *  tree that outlives its job (timeout, cancel, cap stop) is still known by pid after its parent dies or it changes
- *  process group. Never touches a pid this record did not start. */
+ *  process group. Never touches a pid this record did not start. `deps.alive` stands in for the liveness probe. */
 export function trackTree(j, deps = {}) {
     if (isEnded(j) || !Number.isInteger(j.pid) || j.pid <= 1 || j.pid === process.pid) return j.tree ?? [];
     let table;
     try { table = (deps.processTable ?? processTable)(); } catch { return j.tree ?? []; }
-    const pids = treePids(table, j.pid).filter((p) => p !== j.pid && p > 1 && p !== process.pid && alive(p));
+    const live = deps.alive ?? alive;
+    const pids = treePids(table, j.pid).filter((p) => p !== j.pid && p > 1 && p !== process.pid && live(p));
     const known = new Map((j.tree ?? []).map((e) => [e.pid, e]));
     for (const pid of pids) {
         if (known.has(pid)) continue;
@@ -1255,7 +1299,7 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
  *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, state = null } = {}) {
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, state = null } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -1263,7 +1307,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}), ...(peak && queuePeakRss != null ? { queuePeakRss } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
@@ -1312,15 +1356,32 @@ const maxTimeFromEnv = (env = process.env) => (env.TEST_SLOT_MAX_TIME ? parseMax
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Sample this process tree's real footprint (compressed and swapped pages included) every MEMORY_SAMPLE_MS, recording
- *  descendants it sees into `track` (once each, with start identity); returns a function giving `{ peakRss, peakAtMs }`,
- *  the peak so far and the offset from `since` of the sample that set it. When `cap` is set, `onCap` is called once
- *  with `{ peak, cap, atMs }` the first sample at or above it. The price reads `peakRss`. */
-function samplePeak(pid = process.pid, since = Date.now(), { cap = null, onCap = null, everyMs = MEMORY_SAMPLE_MS, track = null, read = null } = {}) {
-    let peak = 0, peakAt = null, hit = null, timer = null, stopped = false;
+/** Interval before the next sample: MEMORY_SAMPLE_FAR_MS while the tree is under half its cap and grew less than
+ *  MEMORY_GROWTH_NEAR since the previous sample; otherwise MEMORY_SAMPLE_NEAR_MS. */
+export function memorySampleMs(previous, current, cap) {
+    const half = Number.isFinite(cap) ? cap / 2 : Infinity;
+    const grew = previous == null ? 0 : current - previous;
+    return current < half && grew < MEMORY_GROWTH_NEAR ? MEMORY_SAMPLE_FAR_MS : MEMORY_SAMPLE_NEAR_MS;
+}
+
+/** Sample this process tree's real footprint (compressed and swapped pages included) with one footprint call for the
+ *  whole tree, on `memorySampleMs`'s adaptive interval, recording descendants it sees into `track` (once each, with
+ *  start identity) and, when `queueDir` is given, also summing every running queue job's tree from the same call.
+ *  Returns a function giving `{ peakRss, peakAtMs, queuePeakRss }`, the peak so far, the offset from `since` of the
+ *  sample that set it, and the sum of all running queue trees at that sample. When `cap` is set, `onCap` is called
+ *  once with `{ peak, cap, atMs, queuePeakRss }` the first sample at or above it. The price reads `peakRss`. */
+export function samplePeak(pid = process.pid, since = Date.now(), {
+    cap = null, onCap = null, track = null, read = null, readQueue = null, queueDir = null,
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+} = {}) {
+    let peak = 0, peakAt = null, peakQueue = null, hit = null, timer = null, stopped = false, lastOwn = null, nextMs = MEMORY_SAMPLE_FAR_MS;
     const measure = () => {
         try {
-            if (read) return read(pid);
+            if (read) {
+                const r = read(pid);
+                if (typeof r === "number") return { own: r, queue: readQueue ? readQueue(pid) : null };
+                return { own: r?.own ?? 0, queue: r?.queue ?? null };
+            }
             const table = processTable();
             if (track) {
                 for (const p of treePids(table, pid)) {
@@ -1330,27 +1391,55 @@ function samplePeak(pid = process.pid, since = Date.now(), { cap = null, onCap =
                     if (st) track.set(p, { started: st, startedKey: startKey(st), startedUtcKey: startKey(st) });
                 }
             }
-            return treeFootprint(table, pid);
-        } catch { return 0; }
+            let roots = [pid];
+            if (queueDir) {
+                try {
+                    const running = readState(queueDir).jobs.filter((j) => j.state === "running" && Number.isInteger(j.pid) && j.pid > 1);
+                    roots = [...new Set([pid, ...running.map((j) => j.pid)])];
+                } catch { roots = [pid]; }
+            }
+            const trees = roots.map((root) => treePids(table, root).filter(alive));
+            // A descendant seen earlier that has left the tree (reparented or its own session) still counts while
+            // it is alive at the identity recorded for it.
+            const tracked = [], inOwn = new Set(trees[0]);
+            if (track) for (const [p, id] of track) if (p !== pid && id && !inOwn.has(p) && procLive(p, id.started, undefined, id.startedKey, id.startedUtcKey)) tracked.push(p);
+            const ownPids = [...new Set([...trees[0], ...tracked])];
+            const all = [...new Set([...ownPids, ...trees.slice(1).flat()])];
+            if (!all.length) return { own: 0, queue: 0 };
+            const fp = footprintTable(all);
+            if (fp) {
+                const sum = (pids) => pids.reduce((a, p) => a + (fp.get(p) ?? 0), 0);
+                return { own: sum(ownPids), queue: sum(all) };
+            }
+            const rss = (pids) => pids.reduce((a, p) => a + (table.get(p)?.rss ?? 0), 0);
+            return { own: rss(ownPids), queue: rss(all) };
+        } catch { return { own: 0, queue: 0 }; }
     };
     const sample = () => {
-        const v = measure();
-        if (v > peak) { peak = v; peakAt = Math.max(0, Date.now() - since); }
-        if (cap != null && Number.isFinite(cap) && v >= cap && !hit) {
-            hit = { peak: v, cap, atMs: Math.max(0, Date.now() - since) };
+        const { own, queue } = measure();
+        const prev = lastOwn;
+        lastOwn = own;
+        if (own > peak) { peak = own; peakAt = Math.max(0, now() - since); peakQueue = queue; }
+        if (cap != null && Number.isFinite(cap) && own >= cap && !hit) {
+            hit = { peak: own, cap, atMs: Math.max(0, now() - since), queuePeakRss: queue };
             if (onCap) { try { onCap(hit); } catch { /* the caller stops itself */ } }
         }
-        return v;
+        nextMs = memorySampleMs(prev, own, cap);
+        return own;
+    };
+    const schedule = () => {
+        if (stopped) return;
+        timer = setTimer(() => { if (stopped) return; sample(); schedule(); }, nextMs);
+        if (timer && typeof timer.unref === "function") timer.unref();
     };
     const done = () => {
         sample();
         stopped = true;
-        if (timer) clearInterval(timer);
-        return { peakRss: peak, peakAtMs: peakAt };
+        if (timer) clearTimer(timer);
+        return { peakRss: peak, peakAtMs: peakAt, queuePeakRss: peakQueue ?? hit?.queuePeakRss ?? null };
     };
     sample();
-    timer = setInterval(() => { if (!stopped) sample(); }, everyMs);
-    timer.unref();
+    schedule();
     done.sample = sample;
     done.hit = () => hit;
     return done;
@@ -1543,11 +1632,11 @@ async function runSupervise() {
         memoryHit = hit;
         ended = true;
         void (async () => {
-            await stopOwnGroup({ root: process.pid, pgid: process.pid, known, graceMs: MEMORY_KILL_GRACE_MS, waitMs: 5_000 });
+            await stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
             const p = peak ? peak() : null;
             const used = Math.max(hit?.peak ?? 0, p?.peakRss ?? 0);
             const cap = hit?.cap ?? go?.memoryCap ?? null;
-            if (go) finish(go.ticket, 137, { dir: go.dir, peak: used, peakAtMs: p?.peakAtMs ?? hit?.atMs ?? null, state: "failed" });
+            if (go) finish(go.ticket, 137, { dir: go.dir, peak: used, peakAtMs: p?.peakAtMs ?? hit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? hit?.queuePeakRss ?? null, state: "failed" });
             console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${go?.ticket ?? "?"}, memory cap)`);
             process.exit(137);
         })();
@@ -1557,7 +1646,7 @@ async function runSupervise() {
         ended = true;
         await stopped();
         const p = peak ? peak() : null;
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, queuePeakRss: p?.queuePeakRss ?? null, state }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
         else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
         let out = code;
@@ -1583,7 +1672,7 @@ async function runSupervise() {
             if (!Number.isFinite(m.memoryCap) && m.dir) { try { rec = look(m.ticket, { dir: m.dir }).job; } catch { rec = null; } }
             const cap = Number.isFinite(m.memoryCap) ? m.memoryCap : rec ? memoryCapOf(rec) : null;
             go = { ticket: m.ticket, dir: m.dir, memoryCap: cap };
-            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now(), { cap, onCap: stopMemory, track: known });
+            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now(), { cap, onCap: stopMemory, track: known, queueDir: m.dir });
             // The first sample can be over the cap (in tests with a small one): stop without spawning the command.
             if (memoryHit) return;
             // A signal that arrived before go is remembered: never start a command already cancelled.
@@ -1662,16 +1751,16 @@ async function runJob(ticket) {
     const cap = memoryCapOf(job);
     let capHit = null, capResolve = null;
     const capP = new Promise((r) => { capResolve = r; });
-    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => { if (!capHit) { capHit = hit; capResolve?.(hit); } }, track: known });
+    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => { if (!capHit) { capHit = hit; capResolve?.(hit); } }, track: known, queueDir: dir });
     const exitP = new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
     const end = await Promise.race([exitP, capP]);
     if (capHit) {
-        await stopOwnGroup({ root: process.pid, pgid: process.pid, known, graceMs: MEMORY_KILL_GRACE_MS, waitMs: 5_000 });
+        await stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
         const p = peak();
         const used = Math.max(capHit.peak, p.peakRss);
         fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
         try { fs.closeSync(fd); } catch { /* closed */ }
-        finish(ticket, 137, { dir, peak: used, peakAtMs: p.peakAtMs ?? capHit.atMs, state: "failed" });
+        finish(ticket, 137, { dir, peak: used, peakAtMs: p.peakAtMs ?? capHit.atMs, queuePeakRss: p.queuePeakRss ?? capHit.queuePeakRss ?? null, state: "failed" });
         return;
     }
     // The direct child is gone; stop whatever it left in this job's group or tree before the ticket ends and its slot is freed.
@@ -1679,7 +1768,7 @@ async function runJob(ticket) {
     fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
     const p = peak();
-    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs });
+    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs, queuePeakRss: p.queuePeakRss });
 }
 
 function printStatus(dir = slotDir()) {

@@ -547,7 +547,7 @@ export async function attemptBoxJob({
         return { ok: false, fallback: true, reason };
     };
     if (signal?.aborted) return cancelled();
-    let state = "unknown";
+    let state = "unknown", lastReply = null;
     let transportFailures = 0, queuedPolls = 0;
     for (let polls = 1; ; polls++) {
         if (signal?.aborted) return cancelled();
@@ -566,6 +566,7 @@ export async function attemptBoxJob({
         transportFailures = 0;
         const json = parseJsonObject(st.text);
         if (!json) return abandon("bad reply");
+        lastReply = json;
         state = boxStatus(json).state;
         if (state === "unknown") return abandon("unknown state");
         if (state === "succeeded" || state === "failed" || state === "aborted") break;
@@ -588,7 +589,7 @@ export async function attemptBoxJob({
         return { ok: false, fallback: true, reason: "bad reply" };
     }
     if (state === "failed") {
-        const code = boxExitCode(json, logRes.text);
+        const code = boxExitCode(lastReply, logRes.text);
         if (code === 80 || boxMemoryStopped(logRes.text)) {
             return { ok: true, state, exit: 1, summary: boxMemoryStopLine(job, full), rawLogPath, label: boxLabel(job, full), memoryStopped: true };
         }

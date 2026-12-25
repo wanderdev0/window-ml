@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister, fmtBytes, processTable } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, MEMORY_SAMPLE_MS, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CAP_CEILING, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -993,7 +993,7 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
 });
 
 test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
-    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 5]);
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 6]);
     const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
@@ -2950,13 +2950,17 @@ const treeOutliving = (dir, grandTail = "setInterval(()=>{},1000)") => {
 };
 const allocator = (mb = 64) => `const hold=[];setInterval(()=>{const b=new Uint8Array(${mb}*1024*1024);b.fill(1);hold.push(b)},40)`;
 
-test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under a fixed 16 GiB ceiling; memoryCapOf reads the record's grant", () => {
-    assert.deepEqual([MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM / GB, MEMORY_CAP_CEILING / GB, MEMORY_SAMPLE_MS], [2, 4, 16, 1000]);
+test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under min(16 GiB, two thirds of physical memory); memoryCapOf reads the record's grant", () => {
+    assert.deepEqual([MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM / GB, MEMORY_CEILING_MAX / GB, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR / GB], [2, 4, 16, 2 / 3, 2000, 500, 1]);
+    assert.equal(memoryCeiling(24 * GB), 16 * GB, "on 24 GB physical the ceiling is still 16 GB");
+    assert.equal(memoryCeiling(12 * GB), 8 * GB, "a smaller machine lowers the ceiling to two thirds of physical memory");
+    assert.equal(memoryCeiling(30 * GB), 16 * GB, "the hard ceiling is 16 GB whatever the machine");
     const p = (base, slope) => ({ base: base * GB, slope: slope * GB });
     assert.equal(memoryCapFor(p(1, 0.5), 1), 2 * 1.5 * GB + 4 * GB);
     assert.equal(memoryCapFor(p(1, 0.5), 8), 2 * 5 * GB + 4 * GB, "8 workers at 1 + 0.5 each: 2 x 5 + 4 GB");
     assert.equal(memoryCapFor(p(0, 7 * GB / 8), 8), 16 * GB, "a full suite admitted at 7 GB would be 18 GB, under the ceiling");
     assert.equal(memoryCapFor(p(10, 2), 8), 16 * GB, "the fixed ceiling no job passes");
+    assert.equal(memoryCapFor(p(1, 0.5), 8, memoryCeiling(12 * GB)), 8 * GB, "a faked 12 GB machine caps the same 14 GB job at 8 GB");
     assert.equal(memoryCapFor(p(0, 0), 0), 4 * GB, "workers count at least 1");
     const sizing = { base: 1 * GB, slope: 0.5 * GB };
     assert.equal(memoryCapOf({ jobs: 2, sizing }), memoryCapFor(p(1, 0.5), 2), "from the recorded sizing and workers");
@@ -2965,18 +2969,62 @@ test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under a fixed 16 
     assert.equal(memoryCapOf({ memoryCap: 123456, jobs: 8, sizing }), 123456, "a recorded cap wins");
 });
 
+test("memorySampleMs: one interval switches on the half-cap side and on the growth side; samplePeak follows it with a fake clock and records the queue sum at its peak", () => {
+    const cap = 10 * GB;
+    const rows = [
+        [null, 2 * GB, cap, MEMORY_SAMPLE_FAR_MS, "first sample, under half"],
+        [2 * GB, 2.5 * GB, cap, MEMORY_SAMPLE_FAR_MS, "under half, grew 0.5 GB"],
+        [2 * GB, 3 * GB, cap, MEMORY_SAMPLE_NEAR_MS, "under half, grew 1 GB: near"],
+        [4.5 * GB, 4.9 * GB, cap, MEMORY_SAMPLE_FAR_MS, "under half, slow again"],
+        [4.9 * GB, 5 * GB, cap, MEMORY_SAMPLE_NEAR_MS, "at half the cap: near"],
+        [5 * GB, 5 * GB, cap, MEMORY_SAMPLE_NEAR_MS, "over half, even with no growth"],
+        [4 * GB, 4 * GB, cap, MEMORY_SAMPLE_FAR_MS, "far and flat"],
+        [1 * GB, 1 * GB, null, MEMORY_SAMPLE_FAR_MS, "no cap: far"],
+    ];
+    for (const [previous, current, c, want, what] of rows) assert.equal(memorySampleMs(previous, current, c), want, what);
+
+    let clock = 0, reads = 0;
+    let fig = { own: 2 * GB, queue: 9 * GB };
+    const timers = [];
+    let cleared = 0, hits = [];
+    const done = samplePeak(123, 0, {
+        cap, now: () => clock, read: () => { reads++; return fig.own; }, readQueue: () => fig.queue,
+        setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
+        clearTimer: () => { cleared++; },
+        onCap: (h) => hits.push(h),
+    });
+    const step = (own, queue, by = 500) => { clock += by; fig = { own, queue }; timers.at(-1).fn(); return timers.at(-1).ms; };
+    assert.equal(timers.at(-1).ms, MEMORY_SAMPLE_FAR_MS, "initial sample under half its cap schedules far");
+    assert.equal(step(2.5 * GB, 8.8 * GB), MEMORY_SAMPLE_FAR_MS, "slow growth stays far");
+    assert.equal(step(3.5 * GB, 8 * GB), MEMORY_SAMPLE_NEAR_MS, "grew 1 GB since the last sample: near");
+    assert.equal(step(5.5 * GB, 7 * GB), MEMORY_SAMPLE_NEAR_MS, "at half its cap: near");
+    assert.equal(step(4 * GB, 6 * GB), MEMORY_SAMPLE_FAR_MS, "back under half and slow: far");
+    assert.equal(step(10 * GB, 20 * GB), MEMORY_SAMPLE_NEAR_MS, "at its cap: near, and onCap fires");
+    assert.equal(hits.length, 1, "onCap once");
+    const peakAt = clock;
+    assert.deepEqual([hits[0].peak, hits[0].cap, hits[0].atMs, hits[0].queuePeakRss], [10 * GB, cap, peakAt, 20 * GB]);
+    step(10 * GB, 25 * GB);
+    assert.equal(hits.length, 1, "still one onCap after a second over-cap sample");
+    const result = done();
+    assert.equal(cleared, 1, "done clears the timer");
+    assert.deepEqual([result.peakRss, result.peakAtMs, result.queuePeakRss], [10 * GB, peakAt, 20 * GB], "peak and queue sum at the sample that set it");
+    const before = reads;
+    timers.at(-1).fn();
+    assert.equal(reads, before, "a stale timer callback after done does not sample");
+});
+
 test("trackTree snapshots only the job's descendants with their start identities; treeLive ignores a pid reused at another start", () => {
     const old = "Mon Jan  1 00:00:00 2001", now = "Tue Jan  2 00:00:00 2001";
     const table = processTable(" 10 1 1000\n 11 10 2000\n 12 11 3000\n 20 1 4000\n");
     const starts = new Map([[11, now], [12, now], [20, now]]);
     const j = { ticket: "t", mode: "detached", state: "running", pid: 10, started: now };
-    trackTree(j, { processTable: () => table, startTime: (pid) => starts.get(pid) });
+    trackTree(j, { processTable: () => table, startTime: (pid) => starts.get(pid), alive: () => true });
     assert.deepEqual(j.tree.map((e) => e.pid).sort((a, b) => a - b), [11, 12], "the tree's pids, never the leader or a foreign tree");
     assert.equal(j.tree.find((e) => e.pid === 11).startedKey, startKey(now));
     assert.equal(treeLive(j, { alive: (pid) => starts.has(pid), startTime: (pid) => now }), true);
     assert.equal(treeLive(j, { alive: (pid) => starts.has(pid), startTime: (pid) => old }), false, "another start at the same pid is not the tracked process");
     const ended = { ...j, state: "done", tree: undefined };
-    trackTree(ended, { processTable: () => table, startTime: () => now });
+    trackTree(ended, { processTable: () => table, startTime: () => now, alive: () => true });
     assert.equal(ended.tree, undefined, "an ended job is never tracked again");
 });
 
@@ -2992,7 +3040,8 @@ test("an endless allocator is stopped at its small memory cap within a few sampl
         assert.deepEqual([job.state, job.exit], ["failed", 137], "a memory stop is failed, never done");
         assert.equal(job.termAt, undefined, "not a time cap stop");
         assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
-        assert.ok(job.durationMs <= 6 * MEMORY_SAMPLE_MS + 5000, `stopped in ${job.durationMs} ms, a few samples`);
+        assert.ok(Number.isFinite(job.queuePeakRss) && job.queuePeakRss >= job.peakRss, `queue peak ${job.queuePeakRss} recorded at the job's peak ${job.peakRss}`);
+        assert.ok(job.durationMs <= 6 * MEMORY_SAMPLE_FAR_MS + 5000, `stopped in ${job.durationMs} ms, a few samples`);
         const log = fs.readFileSync(job.log, "utf8");
         const stopped = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
         assert.equal(stopped.length, 1, log);
