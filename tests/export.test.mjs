@@ -3,6 +3,7 @@
 // come out as PNG sidecars in the zip, referenced from run.md — the same treatment as look/step images.
 import { test } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme) — stub it (both loader paths) BEFORE the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
@@ -600,6 +601,23 @@ for (const effect of ["ask", "deny", "allow"]) {
         assertWholeBox(renderIn.rules[0].card, out);
     });
 }
+
+const { API_WRITES, API_WRITES_RULE } = await import("./fixtures/api-writes-manifest.mjs");
+const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+
+test("an option that writes to an API is named so in every export, and a card stored before the phrase keeps the words it was shown with", () => {
+    const { tree } = liftPolicy(API_WRITES_RULE, "sh"), p = { consumer: "sh", effect: "allow", source: API_WRITES_RULE, label: "Use hubber", sh: { tree, source: API_WRITES_RULE, breadth: deriveBreadth(tree, API_WRITES) } };
+    const now = CARD.proposalRender([p], (q) => CARD.shCardNote(q, NO_CALLS), (q) => CARD.shRuleCard(q, NO_CALLS));
+    const before = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8")).renderIn;
+    for (const [renderIn, said, absent] of [[now, "`hubber --merge`: changes data online", "`hubber --merge`: writes a file"], [before, "`hubber --merge`: writes a file", "changes data online"]]) {
+        const out = exported(renderIn);
+        for (const [fmt, text] of [["markdown", out.md], ["pdf/html", out.html.body.textContent], ["json", JSON.stringify(out.json)]]) {
+            assert.ok(text.includes(said), `${fmt}: ${said}`);
+            assert.ok(!text.includes(absent), `${fmt}: ${absent}`);
+        }
+    }
+});
 
 const one = (consumer, effect, when) => {
     const r = PP.checkProposal({ consumer, effect, when, label: "A label" });
