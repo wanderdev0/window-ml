@@ -7327,10 +7327,6 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
     const link = reply.locator("span.md-file"), opened = page.getByRole("dialog", { name: "File out.json" });
     // A new reply holds the transcript at its end, where no key can scroll it further: wheel up to let go of the end first.
     const body = page.locator(".chat-transcript"), room = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-    await body.hover();
-    await page.mouse.wheel(0, -10_000);
-    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
-    await link.scrollIntoViewIfNeeded();
     /** Where the link is once it has not moved for 15 frames running; rejects if it is still moving after 600. A scroll a
      *  key starts is under way by the next frame. */
     const settled = () => link.evaluate((el) => new Promise((done, fail) => {
@@ -7345,6 +7341,12 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
         };
         look();
     }));
+    // The page glides down to a new reply. A wheel turned during the glide stops short of the top by the glide's last step.
+    await settled();
+    await body.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await link.scrollIntoViewIfNeeded();
     // control: with the focus on plain text of the same reply, Space does scroll, and `settled` sees it
     let was = await settled();
     await reply.locator("p").first().evaluate((el) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
