@@ -608,27 +608,26 @@ test("a lost enqueue reply whose own-id state query times out or cannot reach th
     }
 });
 
+/** The status fields of a failed run as the box sends them: the exit code starts the step's error text, its stderr tail follows. */
+const failedStep = (code, tail = "...") => ({ nodes: [{ statusLabel: "failed", error: `exit status ${code}\nrecent stderr (tail):\n${tail}` }] });
+
 test("a failed run the box stopped for memory with structured exit 80 keeps readable counts and adds the clause, or prints the fixed line without counts", async () => {
     const counts = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const stop = "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n";
     const rows = [
-        ["dagRunDetails.exitCode 80 with all-pass counts", counts, { exitCode: 80 }, "unit", true],
-        ["dagRunDetails.exit_code string 80 with a failure count and the stop line", `exit status 80\n${stop}ℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n`, { exit_code: "80" }, "unit", true],
-        ["top-level exit 80 with counts", counts, { top: { exit: 80 } }, "unit", true],
-        ["dagRunDetails.exitCode 80 without counts or stop line", "nothing else\n", { exitCode: 80 }, "unit", false],
-        ["top-level exitCode 80 without counts", "exit status 80\n", { top: { exitCode: 80 } }, "unit", false],
-        ["a build job with structured exit 80", counts, { exitCode: 80 }, "build", false],
+        ["step code 80 with all-pass counts", counts, failedStep(80), "unit", true],
+        ["step code 80 with a failure count and the stop line", `exit status 80\n${stop}ℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n`, failedStep(80), "unit", true],
+        ["step code 80 whose stderr tail names other codes, with counts", counts, failedStep(80, "exit status 1\nexit status 124\nout of time"), "unit", true],
+        ["step code 80 without counts or stop line", "nothing else\n", failedStep(80), "unit", false],
+        ["step code 80 with no stderr tail, without counts", "exit status 80\n", { nodes: [{ error: "exit status 80" }] }, "unit", false],
+        ["a build job with structured exit 80", counts, failedStep(80), "build", false],
     ];
     for (const [what, log, detail, job, hasCounts] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
-            else {
-                const { top = {}, ...inner } = detail;
-                const reply = { ...top, dagRunDetails: { statusLabel: "failed", ...inner } };
-                res.end(JSON.stringify(reply));
-            }
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
         });
         try {
             const logDir = TMP();
@@ -669,24 +668,20 @@ test("a failed run the box stopped out of time with structured exit 124 keeps re
     const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const stop = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
     const rows = [
-        ["dagRunDetails.exitCode 124 with failing counts", counts, { exitCode: 124 }, "unit", true],
-        ["dagRunDetails.exit_code string 124 with all-pass counts", allPass, { exit_code: "124" }, "unit", true],
-        ["top-level exit 124 with counts", allPass, { top: { exit: 124 } }, "unit", true],
-        ["exitCode 124 with counts and the stop line", `exit status 124\n${stop}${allPass}`, { exitCode: 124 }, "unit", true],
-        ["dagRunDetails.exitCode 124 without counts", "nothing else\n", { exitCode: 124 }, "unit", false],
-        ["top-level exit 124 without counts", "exit status 124\n", { top: { exit: 124 } }, "unit", false],
-        ["a build job with structured exit 124", allPass, { exitCode: 124 }, "build", false],
+        ["step code 124 with failing counts", counts, failedStep(124), "unit", true],
+        ["step code 124 with all-pass counts", allPass, failedStep(124), "unit", true],
+        ["step code 124 whose stderr tail names other codes, with counts", allPass, failedStep(124, "exit status 1\nexit status 80\nstopped: out of memory"), "unit", true],
+        ["step code 124 with counts and the stop line", `exit status 124\n${stop}${allPass}`, failedStep(124), "unit", true],
+        ["step code 124 without counts", "nothing else\n", failedStep(124), "unit", false],
+        ["step code 124 with no stderr tail, without counts", "exit status 124\n", { nodes: [{ error: "exit status 124" }] }, "unit", false],
+        ["a build job with structured exit 124", allPass, failedStep(124), "build", false],
     ];
     for (const [what, log, detail, job, hasCounts] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
-            else {
-                const { top = {}, ...inner } = detail;
-                const reply = { ...top, dagRunDetails: { statusLabel: "failed", ...inner } };
-                res.end(JSON.stringify(reply));
-            }
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
         });
         try {
             const logDir = TMP();
@@ -728,10 +723,10 @@ test("the failed-run cells a to d for memory and time follow structured code fir
     const timeLine = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
     const rows = [
         // cell a: structured 80 or 124
-        ["memory a structured 80 no counts", "nothing\n", { exitCode: 80 }, "memory-line"],
-        ["memory a structured 80 with counts", allPass, { exitCode: 80 }, "memory-counts"],
-        ["time a structured 124 no counts", "nothing\n", { exitCode: 124 }, "time-line"],
-        ["time a structured 124 with all-pass counts", allPass, { exitCode: 124 }, "time-counts"],
+        ["memory a structured 80 no counts", "nothing\n", failedStep(80), "memory-line"],
+        ["memory a structured 80 with counts", allPass, failedStep(80), "memory-counts"],
+        ["time a structured 124 no counts", "nothing\n", failedStep(124), "time-line"],
+        ["time a structured 124 with all-pass counts", allPass, failedStep(124), "time-counts"],
         // cell b: no structured stop code, counts readable; markers are test text
         ["memory b counts with box line", memLine + counts, null, "counts"],
         ["memory b counts with worker phrase", "worker stopped: out of memory" + counts, null, "counts"],
@@ -826,9 +821,9 @@ test("a failed run with readable counts keeps them and adds no clause whatever s
 test("a structured non-stop reply code makes no marker a stop: counts are normal, and unit without counts stays bad reply", async () => {
     const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
     const rows = [
-        ["structured exit 1 with counts and both stop lines", "stopped: out of memory\nstopped: out of time\nexit status 124\nout of time\n" + counts, { exitCode: 1 }, "counts"],
-        ["structured exit 1 without counts and a memory stop line", "stopped: out of memory\n", { exitCode: 1 }, "bad-reply"],
-        ["structured exit 124 is a time stop even with another stop-like line", "stopped: out of memory\n", { exitCode: 124 }, "time-line"],
+        ["structured exit 1 with counts and both stop lines", "stopped: out of memory\nstopped: out of time\nexit status 124\nout of time\n" + counts, failedStep(1), "counts"],
+        ["structured exit 1 without counts and a memory stop line", "stopped: out of memory\n", failedStep(1), "bad-reply"],
+        ["structured exit 124 is a time stop even with another stop-like line", "stopped: out of memory\n", failedStep(124), "time-line"],
     ];
     for (const [what, log, detail, want] of rows) {
         const box = await fakeBox((r, res) => {
@@ -854,7 +849,7 @@ test("a structured non-stop reply code makes no marker a stop: counts are normal
     }
 });
 
-test("the stop markers are read as the box writes them, and boxExitCode prefers a reply's structured code to the log's marker", () => {
+test("the stop markers are read as the box writes them, and boxExitCode prefers the code in a reply's step error to the log's marker", () => {
     assert.equal(capTimedOut("the job ran out of time\n"), false, "bare words in a test message are not a stop");
     assert.equal(capTimedOut("out of time\n"), false, "bare out of time is not a stop");
     assert.equal(capTimedOut("exit status 124\n"), false, "a code alone is not a time stop");
@@ -865,14 +860,17 @@ test("the stop markers are read as the box writes them, and boxExitCode prefers 
     assert.equal(boxMemoryStopped("stopped: out of memory, cap 12 GB. Not a test result\n"), true);
     assert.equal(boxMemoryStopped("stopped: out of memory, cap 8 GB. Not a test result\n"), true, "the cap figure may change");
     assert.equal(boxMemoryStopped("out of memory\n"), false, "the whole phrase names a stop, not an OOM message from a test");
-    assert.equal(boxReplyExitCode({ dagRunDetails: { exitCode: 124 } }), 124);
-    assert.equal(boxReplyExitCode({ dagRunDetails: { statusLabel: "failed" } }), null);
-    assert.equal(boxReplyExitCode({ dagRunDetails: { exitCode: "80" } }), 80);
-    assert.equal(boxReplyExitCode({ exit_code: 124 }), 124);
-    assert.equal(boxReplyExitCode({ dagRunDetails: { statusLabel: "failed" } }), null, "a reply with only statusLabel carries no structured code");
-    assert.equal(boxExitCode({ dagRunDetails: { exitCode: 80 } }, "exit status 124\n"), 80);
-    assert.equal(boxExitCode({ dagRunDetails: { exit_code: "124" } }, "out of time\n"), 124);
-    assert.equal(boxExitCode({ exit: 80 }, "nothing\n"), 80);
+    const reply = (error) => ({ dagRunDetails: { statusLabel: "failed", nodes: [{ statusLabel: "failed", error }] } });
+    for (const [error, code] of [["exit status 124", 124], ["exit status 80\nrecent stderr (tail):\nexit status 1\n", 80], ["exit status 1\nrecent stderr (tail):\nexit status 124\nout of time\n", 1]]) {
+        assert.equal(boxReplyExitCode(reply(error)), code, `${error}: only the number that starts the text`);
+    }
+    for (const error of ["context canceled", "recent stderr (tail):\nexit status 80\n", "the test said exit status 124", "\nexit status 80", "exit status 80x", "exit status ", "", null, 80]) {
+        assert.equal(boxReplyExitCode(reply(error)), null, `${JSON.stringify(error)}: no code known`);
+    }
+    for (const none of [null, [], {}, { dagRunDetails: { statusLabel: "failed" } }, { dagRunDetails: { nodes: [] } }, { dagRunDetails: { exitCode: 80 } }, { exit_code: 124 }]) {
+        assert.equal(boxReplyExitCode(none), null, `${JSON.stringify(none)}: the box sends no field for the code`);
+    }
+    assert.equal(boxExitCode(reply("exit status 80\n"), "exit status 124\n"), 80);
     assert.equal(boxExitCode({ dagRunDetails: { statusLabel: "failed" } }, "exit status 1\nexit status 124\n"), 124, "the last marker is the run's exit");
     assert.equal(boxExitCode({ dagRunDetails: { statusLabel: "failed" } }, "nothing\n"), null);
 });

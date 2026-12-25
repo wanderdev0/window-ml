@@ -434,15 +434,11 @@ export function boxMemoryStopped(logText) {
     return String(logText ?? "").includes("stopped: out of memory");
 }
 
-/** The exit code from a status reply's own structured field, else null; never reads the raw log. */
+/** The job's exit code from a status reply: the number that starts the step's error text (`exit status 80`), else null.
+ *  The box has no field for it. The rest of that text is the end of the job's stderr, so only its start is read. */
 export function boxReplyExitCode(reply) {
-    const d = reply && typeof reply === "object" && !Array.isArray(reply) ? reply.dagRunDetails : null;
-    const fields = [d?.exitCode, d?.exit_code, d?.exit, reply?.exitCode, reply?.exit_code, reply?.exit];
-    for (const v of fields) {
-        if (Number.isInteger(v)) return v;
-        if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
-    }
-    return null;
+    const m = /^exit status (\d+)(?=\s|$)/.exec(boxStatus(reply).error ?? "");
+    return m ? Number(m[1]) : null;
 }
 
 /** The box's exit code from a status reply when it carries one, else from the raw log's `exit status N` /
@@ -628,9 +624,9 @@ export async function attemptBoxJob({
             const summary = stop === "memory" ? boxMemoryStopLine(job, full) : boxTimeStopLine(job, full);
             return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(job, full), ...flag };
         }
-        // Counts readable with no structured stop code: the run printed a real result, so marker-like text in the log
+        // Counts readable with no stop code in the reply: the run printed a real result, so marker-like text in the log
         // is a test message, not a stop. Without readable counts, markers are judged only when the reply has no
-        // structured exit code at all.
+        // exit code at all.
         if (!counts && replyCode == null) {
             if (boxMemoryStopped(logRes.text)) {
                 return { ok: true, state, exit: 1, summary: boxMemoryStopLine(job, full), rawLogPath, label: boxLabel(job, full), memoryStopped: true };
