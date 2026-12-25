@@ -706,6 +706,21 @@ The build starts after this section and #2082 merge.
   after 12 s: the person stopped it from the task list]", or "[task t3 orphaned after 12 s: the person stopped it from
   the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
   person stopped it from the task list".
+
+  A stop that ended the Python sandbox also says what is left of the run's names (RULED 2026-12-25), at every site that
+  reports one:
+
+  | The stopped cell | The clause |
+  | --- | --- |
+  | the stop ended the sandbox | `this run's names are lost.` |
+
+  | Where the model reads it | The text |
+  | --- | --- |
+  | the person's Stop: the inbox item, or an await's answer | `the person stopped it from the task list; <clause>` |
+  | the site lost the agent level | `this site may no longer start agents; <clause>` |
+
+  A queued cell that had not started has no clause, nor has a cancel its executor did not confirm, a stop whose interrupt
+  landed and left the sandbox running, or a task that is not Python.
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
@@ -1239,8 +1254,8 @@ the coordinator first:
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
      | Privacy mode covers the run at its start | `Not run: ` and privacy mode's own refusal |
      | The model cancels it while it waits | `it had not started; nothing of it ran.` (`cancelled`) |
-     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`) |
-     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`) |
+     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`); once it has started, a stop that ended the sandbox adds `; this run's names are lost.` (ruling (b)) |
+     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`); once it has started, a stop that ended the sandbox reads `this site may no longer start agents; this run's names are lost.` (ruling (b)) |
      | Its turn is stopped while it waits attached | `not run: its turn was stopped` |
 
      None of these raises a card. An approval that ended, or that belongs to another cell, has no text of its own: the

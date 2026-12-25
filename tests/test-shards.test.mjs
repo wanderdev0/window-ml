@@ -136,6 +136,11 @@ test("fileSums and buildWeights: sums per file per artifact, p90 across artifact
     assert.equal(buildWeights([t1, t2]).files["tests/a.test.mjs"], undefined);
 });
 
+test("buildWeights leaves out a harness that defines its importers' tests: it is no test file", () => {
+    const rows = ["tests/some-ui-harness.mjs", "tests/a.test.mjs", "tests/b.test.js"].map((file) => JSON.stringify({ file, name: "a row", ms: 9000 }));
+    assert.deepEqual(buildWeights([rows.join("\n")]).files, { "tests/a.test.mjs": 9000, "tests/b.test.js": 9000 });
+});
+
 // --- tests.yml: the shards, the one typecheck, and the gate under the required name ---
 
 test("the workflow is still named tests (merge-when-green gates on that name)", () => {
