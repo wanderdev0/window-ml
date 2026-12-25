@@ -1700,3 +1700,35 @@ test("the chat page's console has ml with window.ml's chat and model members, an
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });
+
+// --- the extension's settings on the chat page, measured: the model fields and the switch rows ---
+
+// The model fields (`.model-pick`): the caret button lies inside the text box, and the box fills its wrapper.
+test("the extension's settings on the chat page: every model field's caret lies inside the field, at its right edge", async () => {
+    const ext = await launchExtension();
+    try {
+        for (const width of [390, 1280]) {
+            const page = await ext.context.newPage();
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/extension`);
+            await page.locator(".settings .set-search").waitFor();
+            if (width > 390) await page.locator(".set-pills [role=tab]", { hasText: "Models" }).click();
+            await page.locator(".model-pick").first().waitFor();
+            await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+            await expect(page.locator(".model-pick:visible")).toHaveCount(5);
+            const fields = await page.locator(".model-pick").evaluateAll((wraps) => wraps.map((w) => {
+                const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+                return { key: w.closest("[data-setting]")?.getAttribute("data-setting"), wrap: box(w), input: box(w.querySelector("input")), caret: box(w.querySelector(".model-pick-caret")) };
+            }));
+            for (const { key, wrap, input, caret } of fields) {
+                const at = `${key} at ${width}: ${JSON.stringify({ wrap, input, caret })}`;
+                expect(Math.abs(input.right - wrap.right), at).toBeLessThanOrEqual(1);
+                expect(caret.left, at).toBeGreaterThanOrEqual(input.left);
+                expect(caret.right, at).toBeLessThanOrEqual(input.right);
+                expect(caret.top, at).toBeGreaterThanOrEqual(input.top);
+                expect(caret.bottom, at).toBeLessThanOrEqual(input.bottom);
+            }
+            await page.close();
+        }
+    } finally { await ext.close(); }
+});
