@@ -81,6 +81,8 @@ const normalRoot = (p: string): string => "/" + p.split("/").filter((c) => c && 
  * @returns the reason, for the person
  */
 export function storeRefusal(r: ManifestRequest, stored: readonly StoredManifest[], shipped: Readonly<Record<string, ProgramManifest>>): string | undefined {
+    // Before the validator, which compiles the regexes a manifest's `resources` holds; the other shipped-only fields are asked below.
+    if (r.manifest?.resources !== undefined) return shippedOnlyRefusal({ resources: r.manifest.resources });
     const problems = validateManifest(r.manifest);
     if (problems.length) return `not a valid program manifest: ${problems.slice(0, 3).join("; ")}`;
     if (r.origin !== "person" && r.origin !== "proposed") return "origin is person or proposed";

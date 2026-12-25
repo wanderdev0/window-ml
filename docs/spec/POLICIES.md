@@ -631,8 +631,14 @@ the predicate stands in the place of the rest, as it will be stored and run. Whe
 characters, two buttons over the code choose between "What runs", which is always first, and "As the model wrote it",
 which draws the model's own text in the same block. That text is coloured as code, comments included, and is text only: no
 link and no tool, and a hidden or direction character is drawn as a mark. A card always opens on its first side, and
-Accept does not ask for the code side to be seen. Five rules hold for how it is drawn:
+Accept does not ask for the code side to be seen. Six rules hold for how it is drawn:
 
+- What else a rule covers, in its box, is closed on every card. The closed line names every kind of effect in the box with
+  how many options have it ("This also covers: names a path (12), runs a program (14), writes a file (5)"), in the
+  extension's own words and with no text of the rule. One click opens the full list. A program no manifest describes is
+  always said outside the closed part. On an ask or a deny the other warnings are named on the closed line in full; on an
+  allow, which is what lets a call run, they stay outside it too. A box with no option in it is not closed, and one with
+  nothing in it is not drawn. The Markdown, PDF and JSON exports keep the full list.
 - A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
   one, the row is on the side the card opens on, visible without a click or on a card of the deck that must be shown
   before Accept works, and a folder named by its path does not say that it is outside the workspace, so that warning
@@ -649,8 +655,9 @@ Accept does not ask for the code side to be seen. Five rules hold for how it is 
   condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
 - An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
   of its own.
-- The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
-  and a client that does not know the fields show. The order above is the drawn card's. The prose has the count before what
+- The worker sends the card as fields and as prose. The prose says every option and every line of the fields; the closed
+  line of the box, which only counts them, is not in it. The Markdown and PDF exports and a client that does not know the
+  fields show the prose, each rule's beside its own code, and the JSON export has both. The order above is the drawn card's. The prose has the count before what
   else the rule covers, and leaves out the predicate, which is sent beside it, and the model's own text, which is in the
   call's arguments.
 
@@ -1220,15 +1227,25 @@ layers, not a store of its own.
 A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
 on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
 ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
-are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+are by Shane, in the coordinator's session, on 2026-12-20. Built: `judgeCall` (`src/sw/sw-policies.ts`), with the rows
+in `tests/sh-credential-policy.test.mjs`.
 
-- **An allow may answer a credentialed call, under three conditions.**
-  - The call is described.
-  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
-    "Resources").
-  - The allow's evaluation READ the `credential` fact (below).
+- **An allow may answer a credentialed call, under four conditions.**
+  1. The call is described.
+  2. Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+     "Resources").
+  3. A call that writes to the network also carries an `api` write (coordinator, 2026-12-24): a call with no `api` term
+     names no target to scope.
+  4. The allow's evaluation READ the `credential` fact (below).
 
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **What the four conditions leave to the policy.**
+  - The gate does not scope file writes of a credentialed call; the sandbox's write roots do.
+  - A credentialed call that writes only outside the network (a file, say) needs no `api` write. The allow reads that
+    write in `c.effects.writes`. Under today's gh.json these calls are `run download`, `release download`, `repo clone`
+    and `gist clone`. None writes the token: the commands that print or store it (`auth token`, `auth status --show-token`, `auth login`, `auth refresh`, `auth setup-git`) are not described.
+  - A credentialed read needs no `api` resource at all.
+  - gh's manifest declares no resources yet, so a saved allow can answer gh's reads, and its network writes ask.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
   `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
   - `propose_policy` refuses an `sh` proposal its lifter cannot lift (#2512). That lift grammar has no `credential` and no `api` atom.
@@ -1240,12 +1257,16 @@ are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
 - **A credentialed read is free only through an allow that reads the credential, never through the built-in free
   tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
 
+A declined call whose removed or expired allow used to cover it tells the model that policy's label. A registered
+value in the label is masked there without the value's name (`[REDACTED]`), since an `ml.sh` error reaches the script
+through `forPage` (`src/sw/sw-scrub.ts`).
+
 **Reading the credential is what gives a policy an opinion.**
 - The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
   fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
 - These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
-  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
-  answer.
+  `"credential" in c`. A miss there asks, never allows. Destructuring the call by name (`({ credential }) => …`) counts,
+  since it is read as a member read is.
 - The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
 - There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
   asking with no migration.
@@ -1263,7 +1284,8 @@ The reads case and the one scoped write look like this:
     : r.kind === "fs" && r.inRoot === true)
 ```
 
-A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+The second allow holds for a network write that carries no `api` element, and the gate does not let it answer one
+(condition 3). A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
 breaks the allow; a broken allow is no opinion. Either way the call asks.
 
 **Decided, not enforced: what the card and the policies page say.**

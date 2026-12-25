@@ -941,6 +941,28 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-sub { margin: 8px 4px 10px 12px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border); }
 .set-sub-title { color: var(--fg-dim); font-size: .9em; font-weight: 600; margin: 0 4px 2px; }
 .set-check input { width: auto; }
+/* THE ON/OFF SWITCH (switch.tsx): a native checkbox drawn as a 32x18 track with a 14px knob. Nothing but CSS on
+   `input.switch`, so a page without Preact can wear it too. */
+input[type="checkbox"].switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: 32px; height: 18px; margin: 0; padding: 0; border: none; border-radius: 999px; background: var(--fg-faint); cursor: pointer; transition: background .2s; }
+input[type="checkbox"].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+input[type="checkbox"].switch:checked { background: var(--accent); }
+input[type="checkbox"].switch:checked::before { transform: translateX(14px); }
+input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: 2px; }
+input[type="checkbox"].switch:disabled { opacity: .45; cursor: default; }
+/* A row that is dimmed as a whole (`.set-check.off`) already dims its switch: dimming it twice would lose it. */
+.set-check.off input[type="checkbox"].switch:disabled { opacity: .9; }
+@media (prefers-reduced-motion: reduce) { input[type="checkbox"].switch, input[type="checkbox"].switch::before { transition: none; } }
+/* Forced colours drop backgrounds and shadows: the track is outlined, and on is a filled track with a contrasting knob. */
+@media (forced-colors: active) {
+    input[type="checkbox"].switch { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
+    input[type="checkbox"].switch::before { top: 1px; left: 1px; background: CanvasText; box-shadow: none; }
+    input[type="checkbox"].switch:checked { background: Highlight; border-color: Highlight; }
+    input[type="checkbox"].switch:checked::before { background: HighlightText; }
+    input[type="checkbox"].switch:disabled { opacity: 1; border-color: GrayText; }
+    input[type="checkbox"].switch:disabled::before { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled::before { background: Canvas; }
+}
 .stepper { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .stepper button {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 4px;
@@ -3432,6 +3454,8 @@ html[data-focus] .action-verb { font-weight: 500; }
     .secrets-bad .row-name { flex: 0 1 auto; }
     .secrets-bad .row-actions { order: 1; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 }
+/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
+.pol-row > .pol-unenforced { color: var(--fg-dim); }
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
@@ -5369,6 +5393,11 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .rulec-flags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 /* One option as a chip; a long one breaks inside it. */
 .rulec-flag { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; max-width: 100%; }
+/* The box closed: its line is the box's title, wraps, and keeps the chevron on its first line. */
+.rulec-also .disc-head { align-items: flex-start; padding: 0; text-align: left; font: inherit; color: inherit; }
+.rulec-also .disc-head .tri { flex: none; line-height: inherit; height: 1lh; align-items: center; }
+.rulec-also .disc-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rulec-folded { display: flex; flex-direction: column; gap: 5px; padding-top: 5px; }
 /* The rule's code. */
 .rulec-code { min-width: 0; }
 .rulec-code .code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

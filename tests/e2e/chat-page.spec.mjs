@@ -1414,7 +1414,7 @@ test("the attention list proposes the archive: Keep them turns it on from the cl
         await chat.getByRole("tab", { name: "Appearance" }).click();
         const group = chat.getByRole("group", { name: "Archive folder" });
         await expect(group).toBeVisible();
-        await chat.getByRole("checkbox", { name: "Archive sessions instead of deleting them" }).uncheck();
+        await chat.getByRole("switch", { name: "Archive sessions instead of deleting them" }).uncheck();
         await expect(group).toHaveCount(0);
         await expect(chat.getByText("(above)")).toHaveCount(0);
         expect(errors).toEqual([]);
