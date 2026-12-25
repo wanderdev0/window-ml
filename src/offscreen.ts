@@ -58,6 +58,7 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
+import { mountBookServer } from "./session/mount-book-serve";
 import { createXlsxHost } from "./session/xlsx-host";
 import { filesManageServer } from "./session/files-manage-serve";
 import { filesReadServer } from "./session/files-read-serve";
@@ -162,6 +163,12 @@ const filesPreview = filesPreviewServer({
     parse: xlsxHost.parse,
     forms: (session) => filesSource.secretForms(session),
 });
+// The same for a workbook in a folder on disk (mount-book-serve.ts): its bytes are pulled from the worker by a ticket.
+const mountBooks = mountBookServer({
+    parse: xlsxHost.parse,
+    forms: (session) => filesSource.secretForms(session),
+    pull: (ticket, offset) => chrome.runtime.sendMessage({ type: "FILES_BOOK_CHUNK", ticket, offset }),
+});
 // files.delete and files.rename (files-manage-serve.ts): the person's own change, one transaction on a fresh channel, the
 // session the worker's word; the names it is told by are masked as a listing masks them.
 const filesManage = filesManageServer({
@@ -181,6 +188,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }
+    if (msg?.type === "FILES_BOOK") { void mountBooks.book(msg).then(sendResponse); return true; }
     if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max, msg.sheet).then(sendResponse); return true; }
     return undefined;
 });
