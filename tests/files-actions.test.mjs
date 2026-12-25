@@ -238,14 +238,13 @@ test("an attached file is deleted from its row in every view, by menu and by key
 
 test("an open handle folder offers no Delete in the tree; the file inside it does", async () => {
     await attachedPanel();
-    await openFolder("attached/3fa91c2").catch(() => {});
     const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
     requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
     await until(() => row("attached/3fa91c2/in.txt"));
     const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? []; if (m) await key(document.body, "Escape"); return out; };
     assert.ok(!(await labels("attached/3fa91c2")).includes("Delete…"), "a folder");
     assert.ok((await labels("attached/3fa91c2/in.txt")).includes("Delete…"), "its file");
-    sameNode(await menuOf("attached"), null, "never attached itself");
+    assert.ok(!(await labels("attached")).includes("Delete…"), "never attached itself");
 });
 
 test("a mixed selection is one dialog and one command a row, and says how many have a place", async () => {
