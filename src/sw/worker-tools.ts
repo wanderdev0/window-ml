@@ -371,8 +371,9 @@ export function retabWorkerRun(runId: string, to: number): void {
  * @returns the reply's text
  */
 async function meteredChat(ctx: RunCtx, payload: FetchLlmPayload, signal?: AbortSignal): Promise<string> {
-    // The utility reader (fetch_url's ASK mode, python's `ml.chat(.., {extend:"utility"})`) is handed text the run read: no registered value goes with it.
-    if (payload.extend === "utility" && Array.isArray(payload.messages)) payload = { ...payload, messages: await forModelMessages(payload.messages) };
+    // The utility reader (fetch_url's ASK mode, python's `ml.chat(.., {extend:"utility"})`) is handed text the run read,
+    // and a model that reads an image is handed the run's words beside it: no registered value goes with either.
+    if (Array.isArray(payload.messages) && (payload.extend === "utility" || payload.messages.some((m) => m.images?.length))) payload = { ...payload, messages: await forModelMessages(payload.messages) };
     const r = await fetchLLM(payload, signal) as { content?: string | null; model?: string | null; usage?: TokenUsage | null };
     const p = r.usage?.promptTokens || 0, c = r.usage?.completionTokens || 0;
     const s = ctx.spent;

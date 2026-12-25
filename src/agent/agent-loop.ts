@@ -968,7 +968,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         const images: { image: string; label: string }[] = [], failed: string[] = [];
         drawn.forEach((d, i) => { if ("image" in d) images.push({ image: d.image, label: `${fileRef(f)} page ${ns[i]}` }); else failed.push(`page ${ns[i]}: ${d.failed}`); });
         if (!images.length) return { error: `${fileRef(f)} ${quoteName(f.name)}: no page would draw (${failed.join("; ")}).` };
-        const said = `${images.length === 1 ? "page" : "pages"} ${images.map((m) => m.label.slice(m.label.lastIndexOf(" ") + 1)).join(", ")} of ${fileRef(f)} ${quoteName(f.name)}, attached by the person`;
+        // This goes into the vision reader's prompt as well as the result: the name as shown, or the id alone.
+        const shown = tokenStore.files.nameShown(f.name);
+        const said = `${images.length === 1 ? "page" : "pages"} ${images.map((m) => m.label.slice(m.label.lastIndexOf(" ") + 1)).join(", ")} of ${fileRef(f)}${shown === undefined ? "" : ` ${quoteName(shown)}`}, attached by the person`;
         return { args: { question: args.question, _images: images, _imageLabel: said, ...(failed.length ? { _imagesFailed: failed.join("; ") } : {}) } };
     };
     /** Rewrite a `look` at an image pointer into a look at that image, and a `python_exec` table pointer into the table;
