@@ -383,7 +383,7 @@ function giveFocusBack(stay: boolean): void {
     const was = cardBorrowedFocus;
     cardBorrowedFocus = null;
     if (!was || stay || cardFocus.held() || !cardHasFocus()) return;
-    try { if (was.el.isConnected) was.el.focus(); } catch { /* unfocusable */ }
+    try { was.el.focus(); } catch { /* unfocusable */ }   // one that left the page takes no focus
 }
 // The cursor's live page position + the fraction of the card it grabbed, tracked so a mid-drag SIZE change
 // (the pill collapsing to the orb) keeps that grabbed point under the cursor — instead of pinning the old
