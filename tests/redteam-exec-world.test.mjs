@@ -200,7 +200,7 @@ test("a page-built run's ml.current.env reads the sentence and no env fields; a 
     const execDesc = { name: "exec", description: "run js", parameters: { type: "object", properties: { js: { type: "string" } }, required: ["js"] }, requiresApproval: true, capabilities: [], precheck: true };
     const page = await envSurvey((bg) => bg.send({ type: "START_RUN", payload: { runId: "page-env", task: "t", systemPrompt: "s", tools: [execDesc], model: "default-model", think: null, maxSteps: 3, autoApproveReadonly: true, autoApprovePython: false, surface: "off" } },
         { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", documentId: "doc-7", frameId: 0 }));
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     assert.equal(page.split("\n")[0], "Error: ml.current is not available in this run.", `the survey read env: ${page}`);
     assert.doesNotMatch(page, /readsNeither|isolation|readonlyAutoApprove/, `env fields reached the page's run: ${page}`);
 });
