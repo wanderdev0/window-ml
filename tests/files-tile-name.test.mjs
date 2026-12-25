@@ -1,4 +1,4 @@
-// files-tile-name.test.mjs — a grid tile's name (src/chat/files-tile-name.tsx): which part of a long name its second line keeps, and the steps from two wrapped lines to a cut name, by given measurements.
+// files-tile-name.test.mjs — a grid tile's name (src/chat/files-tile-name.tsx): the steps from two wrapped lines to a cut name, what a cut leaves on each line, and that no marker is halved or taken away, by given measurements.
 import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert";
 import { sameNode } from "./same-node.mjs";
@@ -28,36 +28,26 @@ before(async () => {
 afterEach(() => { render(null, root); size = () => ({}); });
 after(() => { doc.defaultView.close(); delete globalThis.ResizeObserver; });
 
-const settle = () => new Promise((r) => setTimeout(r, 30));
-/** A tile `chars` characters wide in a font of one width: words wrap badly (`slack` characters lost), anywhere loses none. */
-const tile = (chars, slack = 0) => (el) => {
-    const lines = (n) => Math.ceil(n / chars);
+const settle = () => new Promise((r) => setTimeout(r, 40));
+/** A tile `chars` characters wide in a font of one width: words wrap badly (`slack` characters lost), anywhere loses none, and `mark` is what a marker overflows by. */
+const tile = (chars, slack = 0, mark = 0) => (el) => {
     if (el.classList.contains("fp-name-end")) return { clientWidth: chars, scrollWidth: Math.max(chars, el.textContent.length) };
     if (!el.classList.contains("fp-name")) return {};
-    const need = lines(el.textContent.length + (el.dataset.fit === "words" ? slack : 0));
-    return { clientWidth: chars, clientHeight: Math.min(2, need), scrollHeight: el.dataset.fit === "cut" ? 2 : need };
+    if (el.dataset.fit === "cut") return { clientWidth: chars, scrollWidth: chars, clientHeight: 2, scrollHeight: 2 };
+    const need = Math.ceil((el.textContent.length + (el.dataset.fit === "words" ? slack : 0)) / chars);
+    return { clientWidth: chars, scrollWidth: chars + mark, clientHeight: Math.min(2, need), scrollHeight: need };
 };
-const draw = async (text, layout) => { size = layout; render(h(T.TileName, { key: text, text, tip: text }), root); await settle(); return root.querySelector(".fp-name"); };
-
-// --- the ending: which characters the second line keeps ---
-
-test("the ending is the last characters as drawn, and never half of a character or of a marker", () => {
-    const end = (text, keep) => { render(h(T.NameEnd, { text, keep }), root); return root.textContent; };
-    assert.equal(end("report-final.xlsx", 5), ".xlsx");
-    assert.equal(end("ab", 9), "ab", "a name shorter than the ending is whole");
-    assert.equal(end("a👩‍👩‍👧‍👦.png", 5), "👩‍👩‍👧‍👦.png");
-    assert.equal(end("ae\u0301x", 2), "e\u0301x", "a combining accent stays on its letter");
-    assert.equal(end("txt\u202e.exe", 4), ".exe");
-    assert.equal(end("txt\u202e.exe", 5), "⟨U+202E⟩.exe");
-    assert.deepEqual([...root.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["⟨U+202E⟩"], "the marker is still an element of its own");
-});
+/** The two drawn lines of a cut name, and the name a screen reader reads. */
+const lines = (n) => ({ start: n.querySelector(".fp-name-start"), end: n.querySelector(".fp-name-end"), whole: n.querySelector(".fp-name-whole") });
+const draw = async (text, layout) => { size = layout; render(null, root); render(h(T.TileName, { key: text, text, tip: text }), root); await settle(); return root.querySelector(".fp-name"); };
 
 // --- the steps: words, then anywhere, then cut ---
 
-test("a name that fits two lines is drawn whole, broken between words", async () => {
-    const n = await draw("Quarterly report.pdf", tile(12));
+test("a name that fits two lines is drawn whole, and may break after _ and -, before a dot and around a marker, with no character added", async () => {
+    const n = await draw("north_sales-draft\u202e.csv", tile(20));
     assert.equal(n.dataset.fit, "words");
-    assert.equal(n.textContent, "Quarterly report.pdf");
+    assert.equal(n.textContent, "north_sales-draft⟨U+202E⟩.csv");
+    assert.equal(n.querySelector("bdi").innerHTML, 'north_<wbr>sales-<wbr>draft<wbr><span class="ctl-mark">⟨U+202E⟩</span><wbr>.csv');
 });
 
 test("a name that fits two lines only when broken anywhere is drawn whole", async () => {
@@ -66,18 +56,52 @@ test("a name that fits two lines only when broken anywhere is drawn whole", asyn
     assert.equal(n.textContent, "Quarterly report draft");
 });
 
-test("a name too long for two lines keeps its whole text on the first and its ending, as much as fits, on the second", async () => {
+test("a name too long for two lines keeps its start on the first and its ending, as much as fits, on the second", async () => {
     const name = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx";
     const n = await draw(name, tile(12));
+    const { start, end, whole } = lines(n);
     assert.equal(n.dataset.fit, "cut");
-    assert.equal(n.querySelector(".fp-name-start").textContent, name);
-    assert.equal(n.querySelector(".fp-name-end").textContent, name.slice(-12));
-    assert.equal(n.querySelector(".fp-name-end").getAttribute("aria-hidden"), "true", "a screen reader reads the name once");
+    assert.equal(end.textContent, name.slice(-12));
+    assert.equal(start.textContent, name.slice(0, -12), "the lines share no character");
+    assert.equal(whole.textContent, name);
+    for (const line of [start, end]) assert.ok(line.closest("[aria-hidden=true]"), "a screen reader reads the whole name once");
+});
+
+test("a marker wider than the tile, which makes no third line, cuts the name too", async () => {
+    const n = await draw("a\u202eb", tile(9, 0, 3));
+    assert.equal(n.dataset.fit, "cut");
+});
+
+// --- the cut: no half character, no half marker, no marker taken away ---
+
+test("the ending never starts inside a character or a marker", async () => {
+    const end = async (name, chars) => lines(await draw(name, tile(chars))).end;
+    const FAMILY = "👩‍👩‍👧‍👦";
+    assert.equal((await end(`${"a".repeat(40)}${FAMILY}.png`, FAMILY.length + 3)).textContent, ".png", "a picture that does not fit is left out whole");
+    assert.equal((await end(`${"a".repeat(40)}e\u0301x`, 2)).textContent, "x", "an accent is not parted from its letter");
+    assert.equal((await end(`${"a".repeat(40)}\u202e.exe`, 10)).textContent, ".exe", "nor is a marker halved");
+    const marked = await end(`${"a".repeat(40)}\u202e.exe`, 13);
+    assert.equal(marked.textContent, "a⟨U+202E⟩.exe".slice(-13));
+    assert.deepEqual([...marked.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["⟨U+202E⟩"], "and it is an element of its own");
+});
+
+test("a marker in the middle of a cut name stays on the first line, whole, with what follows it left out", async () => {
+    const n = await draw(`quarterly_\u202e${"revenue_".repeat(6)}.xlsx`, tile(12));
+    const { start, end } = lines(n);
+    assert.equal(start.textContent, "quarterly_⟨U+202E⟩…");
+    assert.deepEqual([...start.children].map((c) => c.className), ["fp-name-cut", "ctl-mark", "fp-name-gap"], "the text before it is the part that gives way");
+    assert.equal(end.textContent, "evenue_.xlsx");
+});
+
+test("a marker right before the ending is followed by no ellipsis", async () => {
+    const n = await draw("invoice_of_the_year\u202etxt.exe", tile(9));
+    assert.equal(lines(n).start.textContent, "invoice_of_the_year⟨U+202E⟩");
+    assert.equal(lines(n).end.textContent, "txt.exe");
 });
 
 test("the first line of a cut name takes its direction from the name, so a right-to-left one shows its start", async () => {
     const n = await draw("דוח רבעוני על ההכנסות לפי אזור ומוצר.pdf", tile(12));
-    const start = n.querySelector(".fp-name-start");
+    const { start } = lines(n);
     assert.equal(start.getAttribute("dir"), "auto");
     sameNode(start.querySelector("bdi, [dir]"), null, "dir=auto does not read the text of a <bdi>");
 });

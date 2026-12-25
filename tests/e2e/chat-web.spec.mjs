@@ -4805,8 +4805,8 @@ test("files panel, grid: every tile's icon box is the same height and every name
 
 for (const [where, size] of [["desktop", DESKTOP], ["phone", PHONE]]) test(`files panel, grid, ${where} width: a name takes up to two lines, and one too long for two shows its start and its ending`, async () => {
     const { page, errors } = await open(size, `#/s/${encodeURIComponent(CHAT)}`);
-    const LONG = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx", MARKED = "invoice\u202Etxt.exe", HEBREW = "\u05d3\u05d5\u05d7 \u05e8\u05d1\u05e2\u05d5\u05e0\u05d9 \u05e2\u05dc \u05d4\u05d4\u05db\u05e0\u05e1\u05d5\u05ea \u05dc\u05e4\u05d9 \u05d0\u05d6\u05d5\u05e8 \u05d5\u05de\u05d5\u05e6\u05e8.pdf";
-    const children = ["a.md", MARKED, LONG, HEBREW].map((name, i) => ({ name, size: 900 + i, mtimeMs: 1795100000000 }));
+    const LONG = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx", MARKED = "invoice\u202Etxt.exe", MIDDLE = "quarterly_\u202Erevenue_by_region_and_product.xlsx", MIDDLE_SHOWN = "quarterly_\u27e8U+202E\u27e9revenue", HEBREW = "\u05d3\u05d5\u05d7 \u05e8\u05d1\u05e2\u05d5\u05e0\u05d9 \u05e2\u05dc \u05d4\u05d4\u05db\u05e0\u05e1\u05d5\u05ea \u05dc\u05e4\u05d9 \u05d0\u05d6\u05d5\u05e8 \u05d5\u05de\u05d5\u05e6\u05e8.pdf";
+    const children = ["a.md", MARKED, LONG, MIDDLE, HEBREW].map((name, i) => ({ name, size: 900 + i, mtimeMs: 1795100000000 }));
     await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
     await openFilesPanel(page);
     await page.getByRole("radio", { name: "Grid view" }).click();
@@ -4815,10 +4815,17 @@ for (const [where, size] of [["desktop", DESKTOP], ["phone", PHONE]]) test(`file
     await expect(name(LONG)).toHaveAttribute("data-fit", "cut");
     const lines = (l) => l.evaluate((n) => Math.round(n.clientHeight / parseFloat(getComputedStyle(n).lineHeight)));
     expect(await lines(name("a.md"))).toBe(1);
-    // Whole on two lines, its marker broken across them if need be.
+    // Whole on two lines, broken before its marker.
+    await expect(name("invoice")).toHaveAttribute("data-fit", "words");
     await expect(name("invoice")).toHaveText("invoice\u27e8U+202E\u27e9txt.exe");
     expect(await lines(name("invoice"))).toBe(2);
-    expect(await name("invoice").evaluate((n) => n.scrollHeight <= n.clientHeight)).toBe(true);
+    expect(await name("invoice").evaluate((n) => n.scrollHeight <= n.clientHeight && n.scrollWidth <= n.clientWidth)).toBe(true);
+    // Every marker is one box inside its tile's name: in a name that fits, and in the middle of one that is cut.
+    await expect(name(MIDDLE_SHOWN)).toHaveAttribute("data-fit", "cut");
+    for (const who of [name("invoice"), name(MIDDLE_SHOWN)]) expect(await who.evaluate((n) => {
+        const box = n.getBoundingClientRect(), rs = [...n.querySelector("[aria-hidden] .ctl-mark, :scope > bdi .ctl-mark").getClientRects()];
+        return rs.length === 1 && rs[0].left >= box.left - 1 && rs[0].right <= box.right + 1;
+    })).toBe(true);
     expect(await lines(name(LONG))).toBe(2);
     const end = name(LONG).locator(".fp-name-end");
     expect((await end.textContent()).endsWith("_v3.xlsx")).toBe(true);
