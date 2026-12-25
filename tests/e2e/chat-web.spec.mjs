@@ -5446,6 +5446,53 @@ test("files panel preview: previous and next step through the folder by button a
     await phone.page.context().close();
 });
 
+test("files panel preview: a long name wraps and is shown whole with every marker in one piece, and no button moves or changes size", async ({}, testInfo) => {
+    const marked = "b in\u202Evoice\u200B for\u2066 the\u0007 north\u2069 office\u00AD and\u200F more\uFEFF.txt", LONG = `c${"x".repeat(200)}.txt`;
+    const tree = [{ name: "agent", children: ["a.txt", marked, LONG, `d${"\u202E".repeat(240)}.txt`].map((name) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: "body\n" } })) }];
+    for (const [size, touch] of [[DESKTOP, false], [PHONE, true]]) {
+        const { page, errors } = await open(size, `#/s/${encodeURIComponent(CHAT)}`, touch ? { "view.files": true } : undefined, touch);
+        await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+        if (!touch) await openFilesPanel(page);
+        await page.locator(".fp-row", { hasText: "agent" }).locator(".tri")[touch ? "tap" : "click"]();
+        await page.locator(".fp-row", { hasText: "a.txt" })[touch ? "tap" : "dblclick"]();
+        const bar = page.locator(".chat-overlay-bar"), pos = bar.locator(".chat-preview-pos");
+        const look = () => bar.evaluate((el) => {
+            const name = el.querySelector(".chat-overlay-name"), box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+            const marks = [...name.querySelectorAll(".ctl-mark")];
+            return {
+                lines: Math.round((name.getBoundingClientRect().height - parseFloat(getComputedStyle(name).paddingTop) * 2) / parseFloat(getComputedStyle(name).lineHeight)),
+                whole: name.scrollWidth <= name.clientWidth && name.scrollHeight <= name.clientHeight,
+                scrolls: name.scrollHeight > name.clientHeight && getComputedStyle(name).overflowY === "auto",
+                marks: marks.length, broken: marks.filter((m) => m.getClientRects().length !== 1).length,
+                buttons: [...el.querySelectorAll(".chat-preview-steps button, .chat-overlay-ctl > button")].map((b) => [b.getAttribute("aria-label"), ...box(b)]),
+                body: Math.round(document.querySelector(".chat-overlay-body").getBoundingClientRect().height),
+            };
+        });
+        const next = async (n) => { await bar.getByRole("button", { name: "Next file" })[touch ? "tap" : "click"](); await expect(pos).toHaveText(`${n} of 4`); };
+        await expect(pos).toHaveText("1 of 4");
+        const one = await look();
+        expect(one).toMatchObject({ lines: 1, whole: true });
+        expect(one.buttons.map((b) => b[0])).toEqual(["Previous file", "Next file", "Close"]);
+        await next(2);
+        const two = await look();
+        expect(two).toMatchObject({ whole: true, marks: 8, broken: 0, buttons: one.buttons });
+        if (touch) expect(two.lines).toBeGreaterThan(1);
+        await page.screenshot({ path: testInfo.outputPath(`preview-name-${size.width}.png`) });
+        await next(3);
+        const three = await look();
+        expect(three).toMatchObject({ whole: true, buttons: one.buttons });
+        expect(three.lines).toBeGreaterThan(1);
+        await next(4);
+        // A name that would fill the screen scrolls in the bar, and the file's body stays on screen.
+        const four = await look();
+        expect(four).toMatchObject({ scrolls: true, marks: 240, broken: 0, buttons: one.buttons });
+        expect(four.body).toBeGreaterThan(0);
+        expect(await bar.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(size.height * .6);
+        expect(errors).toEqual([]);
+        await page.context().close();
+    }
+});
+
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
 
 const SPLIT = { width: 460, height: 900 };
