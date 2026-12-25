@@ -391,6 +391,15 @@ test("an approval that asks while no field has the focus gives nothing back, wha
     s.close();
 });
 
+test("a second approval that asks while the card has the focus gives it back to the field the first took it from", T, async () => {
+    const s = await borrowed();
+    s.press();
+    await s.ask();
+    await s.answer();
+    assert.equal(s.at(), "f");
+    s.close();
+});
+
 test("a card a person went to by Steer keeps the focus when an approval ends elsewhere, and gives it back after its own answer", T, async () => {
     for (const [end, at] of [["ended", CARD], ["answer", "f"]]) {
         const s = await shell();
@@ -485,6 +494,58 @@ for (const [what, type] of [["a key", "keydown"], ["a press", "pointerdown"], ["
         assert.deepEqual(dones(u), [{ used: false }]);
         u.win.close();
     });
+
+/** The card of two runs a person started, `g1` and `g2`, each waiting at step number `seqs`; `show(n)` presses the tab of the n-th. */
+async function twoWaiting(seqs, { person2 = true } = {}) {
+    const u = await ui({ card: true });
+    for (const [i, h] of ["g1", "g2"].entries()) {
+        await u.w.dispatch(agentStart(h, `task ${h}`));
+        if (i === 0 || person2) await u.w.dispatch({ kind: "agent-person", id: h, ts: Date.now(), save: false, session: { hash: h, turn: 0 } });
+        await u.w.dispatch(agentStep(h, 1, { ...STEP, seq: seqs[i] }));
+    }
+    await u.w.flush();
+    const show = async (n) => {
+        const tab = u.doc.querySelectorAll(".card-tabs .card-tab")[n];
+        tab.dispatchEvent(new u.win.Event("pointerdown", { bubbles: true }));
+        tab.click();
+        await u.w.flush();
+        assert.ok(u.doc.querySelectorAll(".card-tabs .card-tab")[n].classList.contains("on"), "control: the tab shows its run");
+    };
+    const over = async (h, seq) => { await u.w.dispatch(agentStep(h, 1, { ...OVER, seq })); await u.w.flush(); };
+    await show(0);
+    u.posted.length = 0;
+    return { u, show, over };
+}
+
+for (const [what, seqs] of [["at the same step number", [0, 0]], ["at different step numbers", [0, 3]]]) {
+    test(`a person who goes from one waiting approval to another ends neither, ${what}; the end of the one shown counts them as at the card`, T, async () => {
+        const { u, show, over } = await twoWaiting(seqs);
+        await show(1);
+        assert.deepEqual(dones(u), [], "it said an approval is over that still waits");
+        await over("g2", seqs[1]);
+        assert.deepEqual(dones(u), [{ used: true }]);
+        u.win.close();
+    });
+
+    test(`Enter and Escape answer the approval that is shown, after a switch between two runs ${what}`, T, async () => {
+        for (const [key, decision] of [["Enter", true], ["Escape", false]]) {
+            const { u, show } = await twoWaiting(seqs);
+            await show(1);
+            u.doc.activeElement?.blur?.();
+            keydown(u.win, u.doc.body, key);
+            await until(() => approval(u), "the answer");
+            assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [["g2", seqs[1], decision]]);
+            u.win.close();
+        }
+    });
+}
+
+test("the card says that an approval is over when it goes to a run a site started, whose approval takes no focus", T, async () => {
+    const { u, show } = await twoWaiting([0, 0], { person2: false });
+    await show(1);
+    assert.deepEqual(dones(u), [{ used: true }]);
+    u.win.close();
+});
 
 test("the card of a run a site started says nothing of its approval's end", T, async () => {
     const u = await gated({ card: true });
