@@ -346,6 +346,8 @@ if _ml_send_fn is not None:
     globals().pop("_ml_send", None)
 else:
     globals().pop("_ml_make", None)
+# The module that knows a returned ml.Point, for the wrapper below (_ml_hold_points).
+_ml_pts = _ml_point_types()
 for _k in ("_ml_table_frame", "_ml_table_charge", "_ml_table_asks", "_ml_table_inside", "_ml_run_sync", "_ml_point_types"):
     globals().pop(_k, None)
 `;
@@ -520,6 +522,9 @@ const FULL_CELL = /* python */ `
             _ret = _ml_user_ret
 `;
 
+/** Python source one block deeper. For source with no string over several lines. */
+const indented = (src: string): string => src.replace(/^(?=.)/gm, "    ");
+
 /**
  * The user's cell and the wrapper that captures its stdout, its `return`/trailing expression and its traceback.
  * Runs AFTER `wrapUserSetup` in the same namespace (the `_ml_*` refs and the prelude names it needs are already
@@ -552,7 +557,17 @@ def _ml_keep_loop():
         def __exit__(self, *_x):
             if self.loop is not None: self.back(self.loop)
     return _Keep()
-` : ""}# stdout capture that tees each write to the REAL stdout (Pyodide's \`setStdout\` wraps it on the JS side for
+` : ""}# What finds the cell's points once it has run, back in place when the cell ends. As with the loop, a \`with\` holds it and
+# never a name; its exit stores through \`global\`, which looks nothing up.
+def _ml_hold_points(_pts):
+    class _Hold:
+        def __enter__(self): pass
+        def __exit__(self, *_x):
+            global _ml_pts, _ml_held
+            _ml_pts, _ml_held = _pts, self
+    return _Hold()
+_ml_held = _ml_hold_points(_ml_pts)
+# stdout capture that tees each write to the REAL stdout (Pyodide's \`setStdout\` wraps it on the JS side for
 # live streaming) — no JS callback in the namespace, so the namespace holds no JsProxy at all.
 class _MlTee(_ml_stringio):
     # Bounded (output-clip.ts OUTPUT_CEILING): past it a write is counted, not kept and not teed, so a print in a loop
@@ -572,7 +587,7 @@ class _MlTee(_ml_stringio):
 _out = _MlTee()
 _err = None
 _ml_ret_latex = False
-with ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
+with _ml_held, ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
     try:
         _ml_ctx_heal()
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
@@ -600,7 +615,9 @@ ${cancel === "wrapper" ? `# THE FULL WORKER'S CANCEL. The readonly worker's is t
 #    wakeups are once-callables the cell made, and a task's step revoked first never runs to take its cancel.
 # HERE, not at the end of the wrapper: the epilogue below serialises the result, and a BaseException from that
 # serialisation (a __str__ that raises one) used to end the wrapper before the cancel (P2-escape).
-_ml_SPEND_ROUNDS = 8
+# Held over all of it: a task the cell left takes its turns here, and can bind any name.
+with _ml_held:
+${indented(`_ml_SPEND_ROUNDS = 8
 _ml_unspent = []
 try:
     import asyncio as _ml_aio
@@ -634,21 +651,20 @@ if _ml_unspent:
         _ml_names = str(len(_ml_unspent)) + " task(s)"
     _err = (_err or "") + "RuntimeError: this cell left a task running that would not stop: " + _ml_names + ". It was cancelled " + str(_ml_SPEND_ROUNDS) + " times and caught the cancel each time, so the cell's result is refused rather than returned beside it.\\n"
     result = None
-` : ""}_stdout = _out.getvalue()${inside ? `
+`)}` : ""}_stdout = _out.getvalue()${inside ? `
 if _ml_not_in_dialect is not None:
     _stdout = ""` : ""}
 _ml_stdout_dropped = _out._ml_dropped
 # THE CELL'S POINTS (ml-points.ts): each ml.Point and ml.Box it returned, listed for the tool that mints them. In the value
 # itself one is a plain dict of its numbers.
 _json_points = None
-_ml_pts = __import__('sys').modules.get('_ml_point_types')
 try:
-    if _ml_pts is not None and _ml_pts.made and result is not None:
+    if _ml_pts.made and result is not None:
         _json_points = _ml_pts.found(result, _ml_dumps)
 except BaseException:
     _json_points = None
-def _ml_default(o):
-    _p = _ml_pts.plain(o) if _ml_pts is not None else None
+def _ml_default(o, _pts=_ml_pts):
+    _p = _pts.plain(o)
     return _p if _p is not None else o.item() if hasattr(o, 'item') else str(o)
 try:
     _json_result = _ml_dumps(result, default=_ml_default)

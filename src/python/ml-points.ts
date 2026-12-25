@@ -182,10 +182,12 @@ def admit(rx):
  */
 export const ML_POINT_TYPES = /* python */ `
 def _ml_point_types():
-    import sys, types
+    import sys
+    # A module's class, from a module: a name in \`types\` is what an earlier full cell last put there.
+    _module = type(sys)
     _m = sys.modules.get("_ml_point_types")
-    if type(_m) is not types.ModuleType:
-        _m = types.ModuleType("_ml_point_types")
+    if type(_m) is not _module:
+        _m = _module("_ml_point_types")
         exec(${JSON.stringify(POINTS_MODULE)}, _m.__dict__)
         sys.modules["_ml_point_types"] = _m
     return _m

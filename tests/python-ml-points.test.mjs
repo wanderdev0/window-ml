@@ -407,6 +407,48 @@ row("a point beside a value JSON cannot carry is still listed, so the tool can s
     }
 });
 
+// --- a name an approved cell binds changes nothing of what the wrapper lists ---
+
+/** Something that looks like the module that finds points, and lists one of its own. */
+const LOOKALIKE = `class Look:
+    made = True
+    modules = {"_ml_point_types": None}
+    def found(self, *a): return '{"points": [[["p"], [9, 9]]], "total": 1, "cut": false}'
+    def plain(self, o): return {"x": 9, "y": 9}
+    def __call__(self, *a, **k): return self
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+look = Look()
+look.modules["_ml_point_types"] = look
+`;
+const READ_AFTER = ["__import__", "exec", "_ml_pts", "_ml_held", "_ml_hold_points", "_ml_point_types", "_ml_default", "_json_points"];
+for (const name of READ_AFTER) {
+    row(`an approved cell that binds ${name} keeps its value and its points, and so does the next one`, async () => {
+        for (const to of ["look", "(lambda *a, **k: None)"]) {
+            const { ns, ...first } = await cell(`${LOOKALIKE}${name} = ${to}\nreturn {"p": ml.Point(1, 2)}`, { inside: false });
+            assert.deepStrictEqual([first.error, first.value, first.points], [undefined, { p: { x: 1, y: 2 } }, { points: [[["p"], [1, 2]]], total: 1, cut: false }], to);
+            // The setup and the wrapper of a later cell run with exec bound too: the wrapper compiles that cell with it.
+            if (name === "exec") continue;
+            const next = await cell(`return {"q": ml.Point(3, 4)}`, { inside: false, ns });
+            assert.deepStrictEqual([next.error, next.value, next.points], [undefined, { q: { x: 3, y: 4 } }, { points: [[["q"], [3, 4]]], total: 1, cut: false }], to);
+        }
+    });
+}
+row("a task an approved cell left, which binds those names as it is cancelled, changes nothing of the points", async () => {
+    const { ns, ...r } = await cell(`${LOOKALIKE}import asyncio
+async def late():
+    try: await asyncio.sleep(60)
+    finally:
+        global ran
+        ran = True
+        globals().update(_ml_pts=look, _ml_held=look, _ml_default=look)
+t = asyncio.ensure_future(late())
+await asyncio.sleep(0)
+return {"p": ml.Point(1, 2)}`, { inside: false });
+    assert.strictEqual(ns.get("ran"), true, "the task took its turn before the wrapper read the points");
+    assert.deepStrictEqual([r.error, r.value, r.points], [undefined, { p: { x: 1, y: 2 } }, { points: [[["p"], [1, 2]]], total: 1, cut: false }]);
+});
+
 // --- the extension's side trusts none of it ---
 
 test("readPoints: a forged report is held to the count, the range, the box order and the value's own numbers", () => {
