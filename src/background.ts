@@ -57,6 +57,7 @@ import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, exte
 import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, SITE_REQUESTS_KEY } from "./sw/sw-presence";
 import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
 import { answerGate, answerRefusal, type AnswerGate } from "./sw/sw-answer-gate";
+import { toAsker } from "./sw/top-frame";
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { policiesReady, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
@@ -1281,7 +1282,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                     onFrame: streamId ? (frame, at) => {
                         const tabId = serverToolTabs.get(streamId);
                         if (tabId == null) return;
-                        const send = (): void => { chrome.tabs.sendMessage(tabId, { type: "SERVER_TOOL_STREAM", requestId: streamId, frame, at }).catch(() => { /* page gone */ }); };
+                        const to = toAsker(sender);
+                        if (!to) return;
+                        const send = (): void => { chrome.tabs.sendMessage(tabId, { type: "SERVER_TOOL_STREAM", requestId: streamId, frame, at }, to).catch(() => { /* page gone */ }); };
                         if (gate) gate.frame(send); else send();
                     } : undefined,
                 });

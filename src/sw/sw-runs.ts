@@ -878,6 +878,10 @@ export const endsKnown = (): boolean => endsRead !== "waiting";
  */
 export const endWithheld = (runId: string): boolean => endsRead !== "read" || endsWithheld.has(runId);
 
+/** Whether a page is known to have been refused an end of this run: what our own surfaces are told, on each start and
+ *  end the worker writes of it (`workerEnds`), so one that loads later learns it too. */
+export const workerTellsEnds = (runId: string): boolean => endsWithheld.has(runId);
+
 /**
  * Record that a page was refused an end of a run, for as long as the browser runs.
  * @param runId the run

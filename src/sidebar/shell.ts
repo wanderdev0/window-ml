@@ -977,7 +977,7 @@ function feedDebug(ev: any, fromWorker: boolean): void {
             if (ev.kind === "agent" && workerSessions.page.has(h)) dropPageSession(h);
             workerSessions.spoken.add(h);
             if (ev.kind === "agent") workerSessions.started.add(h);
-            if (ev.kind === "agent-result" && ev.withheld) workerSessions.withheld.add(h);
+            if (ev.workerEnds === true) workerSessions.withheld.add(h);
         }
     } else {
         if (!pageMayWrite(ev.kind, workerClaim(ev), !!h && workerSessions.withheld.has(h))) return;

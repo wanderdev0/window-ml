@@ -4,6 +4,7 @@
 
 import { senderTrust, tabGrants } from "./sw-consent";
 import type { AnswerGate } from "./sw-answer-gate";
+import { toAsker } from "./top-frame";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
@@ -257,7 +258,7 @@ export function pythonExec(message: any, sender: chrome.runtime.MessageSender, s
         // iframe INSIDE a tab, and relaying its chunks through that tab's content script would post them to the page
         // instead of to the bench that asked. `sender.url` is set by Chrome and a page cannot forge it.
         stream: ownSurface ? null : gate && tabId != null
-            ? (chunk, ts) => gate.frame(() => { chrome.tabs.sendMessage(tabId, { type: "PYTHON_STREAM", requestId: message.requestId, chunk, ts }).catch(() => { /* page gone */ }); })
+            ? (chunk, ts) => gate.frame(() => { const to = toAsker(sender); if (to) chrome.tabs.sendMessage(tabId, { type: "PYTHON_STREAM", requestId: message.requestId, chunk, ts }, to).catch(() => { /* page gone */ }); })
             : undefined, disclose: true, tabUrl: () => sender.tab?.url ?? "",
     }).then(sendResponse);
 }

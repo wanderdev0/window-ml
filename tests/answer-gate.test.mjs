@@ -117,7 +117,7 @@ const bodyOf = (parts, onDone) => ({ getReader: () => ({ cancel: async () => {},
 
 /** Each stream a page can open: play it with a frame BEFORE the change and one AFTER it, and give what the page got. */
 const STREAMS = {
-    PYTHON_STREAM: async (change) => {
+    PYTHON_STREAM: async (change, from = sender()) => {
         let produced = 0, bg;
         const chunk = async (m, text) => { produced++; await bg.send({ type: "PY_STDOUT", streamId: m.streamId, chunk: text, ts: produced }, { url: "chrome-extension://test/offscreen.html" }); };
         bg = worker({ onPyRun: async (m) => {
@@ -127,23 +127,23 @@ const STREAMS = {
             void chunk(m, "AFTER"); void chunk(m, "LAST");
             return { ok: true, value: "THE-VALUE", stdout: "BEFOREAFTERLAST" };
         } });
-        const reply = plain(await bg.send({ type: "PYTHON_EXEC", requestId: "req-py", payload: { code: "print(1)", hardened: true, stream: true } }, sender()));
+        const reply = plain(await bg.send({ type: "PYTHON_EXEC", requestId: "req-py", payload: { code: "print(1)", hardened: true, stream: true } }, from));
         const atReply = bg.tabMessages.filter(([, m]) => m.type === "PYTHON_STREAM").length;
         await sleep(20);
-        const frames = bg.tabMessages.filter(([, m]) => m.type === "PYTHON_STREAM").map(([, m]) => m.chunk);
-        return { frames, atReply, end: reply, after: produced - 1, ranToItsEnd: true };
+        const sends = bg.tabMessages.filter(([, m]) => m.type === "PYTHON_STREAM"), frames = sends.map(([, m]) => m.chunk);
+        return { frames, atReply, end: reply, after: produced - 1, ranToItsEnd: true, to: sends.map((a) => plain(a[2] ?? {})) };
     },
-    SERVER_TOOL_STREAM: async (change) => {
+    SERVER_TOOL_STREAM: async (change, from = sender()) => {
         let bg, ended = false;
         const line = (o) => `${JSON.stringify(o)}\n`;
         const out = (text, atMs) => line({ type: "output", text, atMs });
         const parts = [out("BEFORE", 1), () => { if (change) bg.setLocal(change); }, out("AFTER", 2), out("LAST", 3), line({ type: "result", result: "THE-VALUE", name: "x", durationMs: 1, queuedMs: 0 })];
         bg = worker({ onFetch: async (call) => (/tools|execute/.test(call.url) ? { ok: true, status: 200, headers: { get: () => "application/x-ndjson" }, text: async () => "", body: bodyOf(parts, () => { ended = true; }) } : jsonResponse({ data: [{ id: "m-1" }] })) });
-        const reply = plain(await bg.send({ type: "SERVER_TOOL_EXEC", requestId: "req-st", payload: { toolId: "srv1", name: "x", args: {}, stream: true } }, sender()));
+        const reply = plain(await bg.send({ type: "SERVER_TOOL_EXEC", requestId: "req-st", payload: { toolId: "srv1", name: "x", args: {}, stream: true } }, from));
         const got = () => bg.tabMessages.filter(([, m]) => m.type === "SERVER_TOOL_STREAM").map(([, m]) => m.frame.text).filter(Boolean);
         const atReply = got().length;
         await sleep(20);
-        return { frames: got(), atReply, end: reply, after: 3 - parts.length, ranToItsEnd: ended };
+        return { frames: got(), atReply, end: reply, after: 3 - parts.length, ranToItsEnd: ended, to: bg.tabMessages.filter(([, m]) => m.type === "SERVER_TOOL_STREAM").map((a) => plain(a[2] ?? {})) };
     },
     LLM_STREAM: async (change) => {
         let bg, ended = false;
@@ -165,6 +165,19 @@ const STREAMS = {
     },
 };
 
+for (const name of ["PYTHON_STREAM", "SERVER_TOOL_STREAM"]) test(`${name}: every frame is sent to the document that asked, whatever the tab shows by then`, T, async () => {
+    const { to, frames } = await STREAMS[name](null);
+    assert.ok(to.length >= frames.length && frames.length === 3, "control: the frames went out");
+    for (const options of to) assert.deepEqual(options, { documentId: "doc-7" });
+});
+for (const name of ["PYTHON_STREAM", "SERVER_TOOL_STREAM"]) test(`${name}: a sender the browser names no document for gets its answer and no frame`, T, async () => {
+    const { documentId, ...from } = sender();
+    assert.equal(typeof documentId, "string", "control: the sender names one otherwise");
+    const got = await STREAMS[name](null, from);
+    assert.ok(JSON.stringify(got.end).includes("THE-VALUE"), "the call ran and was answered");
+    assert.ok(got.after >= 1, "control: frames were produced");
+    assert.deepEqual(got.to, []);
+});
 for (const [name, play] of Object.entries(STREAMS)) test(`${name}: a page that loses window.ml between two frames gets no later frame, and the refusal for the answer`, T, async () => {
     const control = await play(null);
     assert.deepEqual(control.frames, ["BEFORE", "AFTER", "LAST"], "the control: every frame, in order");

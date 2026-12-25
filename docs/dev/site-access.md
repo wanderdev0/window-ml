@@ -214,8 +214,9 @@ nothing of the answer.
   not `pageMayClaim`: a steer naming another site's run is answered `{ data: false }`, as one naming no run is, and a
   refusal would tell the two apart. A steer the run took before the change stays in the run.
 - **Streams.** `PYTHON_STREAM`, `SERVER_TOOL_STREAM` and the `LLM_STREAM` port ask at every frame. Frames go in order,
-  and the answer waits for them. A question costs one read of `storage.local` and one of `storage.session`; privacy
-  mode is read from memory.
+  and the answer waits for them. The first two are sent by tab, to the one document that asked (`toAsker`): a document
+  the tab loads later gets no frame, on the same site too, and a sender the browser names no document for gets none.
+  A question costs one read of `storage.local` and one of `storage.session`; privacy mode is read from memory.
 
 What it does not do: work already done is not undone, only its answer is withheld. What becomes of work still going on:
 
@@ -229,7 +230,8 @@ What it does not do: work already done is not undone, only its answer is withhel
 The turn itself stays the person's: its history is stored, the run's next turn continues it, and our surfaces show how
 it really ended. The page normally announces that end, so the worker does it when the page is refused. The event
 carries `withheld`, the text the page got. From then on the worker tells every end of that run and a page's is refused
-(`pageMayAdd` in the worker, `workerSessions.withheld` in the page's shell), in its later turns too: an end names no
+(`pageMayAdd` in the worker, `workerSessions.withheld` in the page's shell, which reads it off `workerEnds` on each
+start and end the worker writes of the run, so a shell loaded later has it too), in its later turns too: an end names no
 turn, so one for a later turn could pass for the refused one's. The record outlives an eviction (`run.endWithheld`), and
 while it cannot be read every page's end is refused. What else the page may write is judged as before. The limit: when a
 later start of that run is refused before the worker hosts it, no turn opens on our surfaces and they show no error; the

@@ -89,7 +89,7 @@ import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { hostPageTools, promptWithPageTools } from "./page-tool-route";
 import { answerCuts } from "./page-tool-text";
-import { endWithheld, withholdEnds, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { endWithheld, withholdEnds, workerTellsEnds, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -941,8 +941,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             handedSince();
             await arrivalSettled(tabId);
             if (arrivalHold(runId)) throw new Error("the tab arrived on a page this run is held on");
-            // A site's run is held to its agent level as it is stored now, as it is when the lists' own event is heard.
-            if (site && !byWorker()) { await dropRevoked(); if (turnStopped()) throw new Error("the run was stopped"); }
+            // A site's run is held to its agent level as it is stored now, as it is when the lists' own event is heard: that
+            // stops it, and `delegateSend` asks whether it was stopped right after this.
+            if (site && !byWorker()) await dropRevoked();
         };
         // A run that may not cross origins is let cross by the person's word: THIS navigate's destination is allowed by an
         // approved policy (origin `proposed` or `person`, never a builtin), judged now, at the send (POLICIES.md, "The person's word").
@@ -1436,12 +1437,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // OFF we emit the run's lifecycle (start + result) here too; overlay gets them from the page's bus
         // and devtools from the panel forward, so emitting them here as well would double up — off only.
         /**
-         * @param event the lifecycle event
+         * @param told the lifecycle event
          * @param o.callerGone a page crash was latched this turn, so the page-side caller of a turn it started may be dead
          *        with its renderer and never emit this result: the worker fans it too, as it does for a run that navigated.
          *        When the caller lived after all, both copies arrive and each surface admits one (result-key.ts) (#2527)
          */
-        const emitLifecycle = (event: Record<string, unknown>, o: { callerGone?: boolean } = {}): boolean => {
+        const emitLifecycle = (told: Record<string, unknown>, o: { callerGone?: boolean } = {}): boolean => {
+            const event = workerTellsEnds(runId) ? { ...told, workerEnds: true } : told;
             // Buffer FIRST (before any fan decision) so the replay stream includes the `agent` start + result
             // even on an overlay run where the page-side caller — not this — is what fans them live. Without
             // the start event a re-adopted card can't rebuild the session.

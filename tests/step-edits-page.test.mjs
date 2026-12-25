@@ -240,7 +240,7 @@ for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESS
         world.worker(ev(h, "agent-step", { step: 1, seq: 1, tool: "exec", result: "R" }));
         world.post({ __mlDebug: end("first") }); await flush(20);
         assert.deepEqual(ends(), ["first"], "control: a page ends a run the worker only hosts");
-        world.worker(end("the real end", { withheld: "Refused: no." }));
+        world.worker(end("the real end", { withheld: "Refused: no.", workerEnds: true }));
         world.post({ __mlDebug: end("forged") });
         world.worker(ev(h, "agent-step", { step: 2, seq: 2, tool: "exec", result: "late" }));
         world.post({ __mlDebug: end("forged after a late step") }); await flush(20);
@@ -251,6 +251,24 @@ for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESS
         world.post({ __mlDebug: { ...end("another run's"), id: "bbbb0006", session: { hash: "bbbb0006", turn: 1 } } }); await flush(20);
         assert.deepEqual(ends(), ["first", "another run's"], "control: another run of the page's is untouched");
         world.close();
+    });
+}
+
+for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) for (const kind of ["agent", "agent-result"]) {
+    test(`the sidebar shell (${mode} mode), loaded after the refused turn, learns from the worker's next ${kind === "agent" ? "start" : "end"} that the page tells no end of the run`, T, async () => {
+        const said = kind === "agent" ? { task: "T", model: "m", maxSteps: 3, config: null } : { summary: "a later turn's end", steps: 1, hitCap: false };
+        const forged = async (mark) => {
+            const world = shellWorld(mode), h = "bbbb0007";
+            await flush(10);
+            world.worker(ev(h, kind, { ...said, ...mark }));
+            world.post({ __mlDebug: ev(h, "agent-result", { summary: "the page's", steps: 1, hitCap: false }) }); await flush(20);
+            const got = world.sent.filter((m) => m?.type === type && m.event.kind === "agent-result").length;
+            world.close();
+            return got;
+        };
+        assert.equal(await forged({ workerEnds: true }), 0);
+        // A run whose start the worker told is the worker's to end, marked or not; after an unmarked end the page still may.
+        if (kind === "agent-result") assert.equal(await forged({}), 1, "control: without the mark the page's end is taken");
     });
 }
 

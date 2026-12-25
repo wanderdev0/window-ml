@@ -69,6 +69,9 @@ interface DebugBase {
      *  field's name for that field, or `"all"` for the stub that keeps only which event it is. Set on the WIRE to a
      *  remote device only; never in the store, an export or what the model reads. Absent: the event is whole. */
     omitted?: string[] | "all";
+    /** On a run's start and its ends as the worker writes them: a page was refused an end of this run once, so the worker
+     *  tells every end of it and a page's is dropped (sw-answer-gate.ts). Read only off the worker's own events. */
+    workerEnds?: true;
 }
 
 /** A chat turn STARTED. Emitted before the request goes out, so a turn is visible while it is still running
