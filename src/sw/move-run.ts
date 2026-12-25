@@ -199,10 +199,11 @@ function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.ge
  * @param runId the run
  * @param toTabId the tab the person chose
  * @param opts `site`: the origin the person asked for it on ({@link onAskedSite}); `nav`: the run's own navigate opened the tab;
- *   `documentId`: the document that took its tools already, which the tab must still show
+ *   `documentId`: the document that took its tools already, which the tab must still show; `over`: whether a later placement
+ *   of the run ended the one this move completes, asked after the last wait
  * @returns moved, or why not
  */
-export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavMove; site?: string; documentId?: string } = {}): Promise<MoveOutcome> {
+export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavMove; site?: string; documentId?: string; over?: () => boolean } = {}): Promise<MoveOutcome> {
     // Privacy mode (gate 7): a run is not moved onto a covered tab, now or at its next step.
     const covered = await placementRefusal(toTabId);
     if (covered) return { refused: covered };
@@ -218,7 +219,11 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
-    if (placed === "elsewhere" || !onAskedSite(opts.site, url)) { noteOtherSite(runId, from, toTabId); return { refused: MOVE_OTHER_SITE }; }
+    // The document the card's events go to is judged too: the tab may have gone on between the read of it and of the document.
+    // With no site named, the two must agree. A tab a navigate opened is judged as an arrival below.
+    const crossed = !opts.nav && frame?.url !== undefined && !onAskedSite(opts.site ?? new URL(url).origin, frame.url);
+    if (placed === "elsewhere" || crossed || !onAskedSite(opts.site, url)) { noteOtherSite(runId, from, toTabId); return { refused: MOVE_OTHER_SITE }; }
+    if (opts.over?.()) return { refused: RUNNING };   // `adoptSession` says why; no surface shows this one
     if (placed === "reloaded") return { refused: "The page reloaded before the session arrived. Bring it here again." };
     // A turn may have started during the await: it takes the move at its first step boundary instead.
     if (startingControllers.has(runId)) return { refused: RUNNING };

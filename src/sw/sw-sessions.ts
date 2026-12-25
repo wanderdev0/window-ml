@@ -38,7 +38,7 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -540,34 +540,44 @@ export function configureSessionCommands(run: RunDeps): void {
             // A run this worker holds on ANOTHER tab is MOVED there (MOVE_RUN.md), with the same checks and record as the HUD's
             // move, never hosted a second time: its memory is fresher than the saved history, so that is not read back.
             // On its own tab it is resumed as before.
+            // Asked before the page is sent anything of the run, and again below once it has answered.
+            if (site !== undefined && !onAskedSite(site, (await tabNow(tabId))?.url)) { noteOtherSite(hash, bgRuns.get(hash)?.tabId, tabId); return "other-site"; }
+            // Read after the last wait before the run is filed: a turn that started, or a move made, during it is seen.
             const held = bgRuns.get(hash);
             // A turn running is not resumed: it is moved, from a surface that says it waits for the step (`moveRun`).
-            if (runControllers.has(hash) || runInboxes.has(hash)) return "busy";
-            // Asked before the page is sent anything of the run, and again below once it has answered.
-            const elsewhere = async (): Promise<boolean> => {
-                if (site === undefined || onAskedSite(site, (await tabNow(tabId))?.url)) return false;
-                noteOtherSite(hash, bgRuns.get(hash)?.tabId, tabId);
-                return true;
-            };
-            if (await elsewhere()) return "other-site";
+            const turnLive = (): boolean => runControllers.has(hash) || runInboxes.has(hash) || startingControllers.has(hash);
+            if (turnLive()) return "busy";
+            const placing = beginPlacement(hash, tabId);
             if (held && held.tabId !== tabId) {
-                const rebuild = held.p.rebuild;
-                if (!rebuild) return "none";
+                const rebuild = held.p.rebuild, from = held.tabId;
+                if (!rebuild) { placing.end(); return "none"; }
                 trackRun(tabId, hash, rebuild);
                 const arrived = markArriving(tabId, hash);
+                const onTab = (): number | undefined => bgRuns.get(hash)?.tabId;
+                // This tab is the run's by another placement: one still being made on it, or one that ended on it.
+                const othersTab = (): boolean => placing.shared() || onTab() === tabId;
+                // Resumed or moved onto another tab, or deleted, while the page was asked.
+                const ended = (): boolean => placing.over() || (bgRuns.has(hash) ? onTab() !== from && onTab() !== tabId : !turnLive());
+                // This tab lets go. The run's own rebuild and turn state are dropped only when no one else has it.
+                const unplace = (documentId?: string): void => {
+                    if (othersTab()) return;
+                    if (documentId !== undefined) letGo(tabId, hash, documentId);
+                    if (placing.over() || turnLive() || (bgRuns.has(hash) && onTab() !== from)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
+                };
                 try {
                 // The person's resume onto another tab moves the run: judged by that tab, as a move is.
                 // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
-                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
-                if (reply.elsewhere) { untrackRun(tabId, hash); noteOtherSite(hash, held.tabId, tabId); return "other-site"; }
-                if (reply.error) { untrackRun(tabId, hash); return reply.unanswered ? "no-answer" : "none"; }
-                const moved = await moveRun(hash, tabId, { site, documentId: reply.documentId });
-                if ("refused" in moved) { untrackRun(tabId, hash); letGo(tabId, hash, reply.documentId); return moved.refused === MOVE_OTHER_SITE ? "other-site" : "none"; }
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { unplace(); throw e; });
+                if (reply.elsewhere) { unplace(); noteOtherSite(hash, from, tabId); return "other-site"; }
+                if (reply.error) { unplace(); return reply.unanswered ? "no-answer" : "none"; }
+                if (ended()) { unplace(reply.documentId); return "none"; }
+                const moved = await moveRun(hash, tabId, { site, documentId: reply.documentId, over: placing.over });
+                if ("refused" in moved) { unplace(reply.documentId); return moved.refused === MOVE_OTHER_SITE ? "other-site" : "none"; }
                 void refreshTaskRow(hash);
                 // The budget a resume names rides on the payload, as for a saved session below.
                 if (history.payload.maxSteps !== held.p.maxSteps) held.p = { ...held.p, maxSteps: history.payload.maxSteps };
                 return "adopted";
-                } finally { arrived(); }
+                } finally { arrived(); placing.end(); }
             }
             // Put the run back where a resume looks for it. `RESUME_RUN` reads `bgRuns` and nothing else, and it is
             // worker MEMORY: a run that settled yesterday is not in it, which is the whole reason a saved session
@@ -579,23 +589,26 @@ export function configureSessionCommands(run: RunDeps): void {
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
             const arrived = markArriving(tabId, hash);
+            // Resumed onto another tab, or deleted, while this one was asked: it lets go and writes nothing of the run.
+            const elsewhereNow = (documentId?: string): boolean => {
+                if (bgRuns.get(hash)?.tabId === tabId) return false;
+                if (documentId !== undefined) letGo(tabId, hash, documentId);
+                if (bgRuns.has(hash)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
+                return true;
+            };
             try {
             // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
             // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
-            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
+            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { if (!elsewhereNow()) { bgRuns.delete(hash); untrackRun(tabId, hash); } throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : reply.unanswered ? "no-answer" : "none";
-            // Resumed onto another tab, or deleted, while the page was asked: this one lets go and writes nothing of it.
-            if (bgRuns.get(hash)?.tabId !== tabId) {
-                letGo(tabId, hash, reply.documentId);
-                if (bgRuns.has(hash)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
-                return "none";
-            }
+            if (elsewhereNow(reply.documentId)) return "none";
             const unfile = (): void => { if (held) bgRuns.set(hash, held); else bgRuns.delete(hash); untrackRun(tabId, hash); };
             if (reply.elsewhere) { unfile(); noteOtherSite(hash, undefined, tabId); return "other-site"; }
             // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
             // recorded for it, so a cover on that page does not follow it here.
             if (!reply.error) {
                 const [live, placed] = await Promise.all([tabNow(tabId), placedDocument(tabId, reply.documentId, site)]);
+                if (elsewhereNow(reply.documentId)) return "none";
                 if (placed !== "here") {
                     letGo(tabId, hash, reply.documentId);
                     unfile();
@@ -613,7 +626,7 @@ export function configureSessionCommands(run: RunDeps): void {
             if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
             else void refreshTaskRow(hash);
             return outcome;
-            } finally { arrived(); }
+            } finally { arrived(); placing.end(); }
         },
         // NO TAB (TABLESS_RUN.md, "Resuming with no page"): held as a closed tab leaves a run, filed under the sentinel, its
         // next message a turn with no page. Nothing is opened or adopted. Its next turn is told the tab is not open and,

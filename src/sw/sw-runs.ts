@@ -646,6 +646,29 @@ export function markArriving(tabId: number, runId: string): () => void {
 /** Whether a run is still being placed on a tab ({@link markArriving}). */
 export const isArriving = (tabId: number, runId: string): boolean => !!arriving.get(tabId)?.has(runId);
 
+/** One placement of a run on a tab by a resume, while it is being made ({@link beginPlacement}). */
+interface Placement { tabId: number; over?: true }
+/** The placements being made, by run. */
+const placements = new Map<string, Set<Placement>>();   // state: plumbing — held for the length of one placement
+/**
+ * Begin placing a run on a tab: it ends every placement of that run still being made on another tab, whichever page
+ * answers first, so the run is where the person asked for it last.
+ * @param runId the run
+ * @param tabId the tab
+ * @returns `over`: whether a later one ended this one; `shared`: whether another one on this same tab is still being
+ *   made; `end`: call it when this one is done, made or not
+ */
+export function beginPlacement(runId: string, tabId: number): { over: () => boolean; shared: () => boolean; end: () => void } {
+    const all = placements.get(runId) ?? new Set<Placement>(), mine: Placement = { tabId };
+    for (const p of all) if (p.tabId !== tabId) p.over = true;
+    all.add(mine); placements.set(runId, all);
+    return {
+        over: () => !!mine.over,
+        shared: () => [...all].some((p) => p !== mine && !p.over && p.tabId === tabId),
+        end: () => { all.delete(mine); if (!all.size && placements.get(runId) === all) placements.delete(runId); },
+    };
+}
+
 /** Register a run against its tab so the navigation sensor watches it, and decide what that tab's replay buffer
  *  keeps: a fresh run wipes it, a RESUME of the same run must not (a resume never re-emits the `agent` start). */
 export const trackRun = (tabId: number, runId: string, rebuild?: import("../contract").RebuildConfig): void => {
