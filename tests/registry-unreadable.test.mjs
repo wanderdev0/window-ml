@@ -49,9 +49,10 @@ function change(v) {
     store.data = v === undefined ? {} : { [KEY]: structuredClone(v) };
     for (const f of store.listeners) f({ [KEY]: { newValue: structuredClone(v) } }, "local");
 }
-/** Yields until `done()`, at most `cap` macrotasks; throws `what` when it never holds. */
-async function until(done, what, cap = 500) {
-    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => setImmediate(r)); }
+/** Yields until `done()`, at most `cap` times; throws `what` when it never holds. */
+async function until(done, what, cap = 2500) {
+    // The first turns are free; after them each is 5 ms, since real encryption runs on other threads and takes no turn.
+    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => i < 500 ? setImmediate(r) : setTimeout(r, 5)); }
     throw new Error(`never reached: ${what}`);
 }
 /** A gate: `at` counts who waits, `open()` lets them on. */

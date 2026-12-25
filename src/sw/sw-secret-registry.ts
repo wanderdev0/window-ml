@@ -302,8 +302,11 @@ export function _setRegistryForTest(next: RegistryEntry[]): void {
 /** For tests: the upgrade a worker runs after its first read, in its place among the changes. */
 export const _upgradeForTest = (): Promise<void> => queued(upgrade);
 
-/** For tests: the registry as a cold worker has it, nothing read yet. */
+/** For tests: the registry as a cold worker has it: nothing read yet, no change waiting, and a read or an opening the worker
+ *  before it left unfinished is not taken in. */
 export function _coldRegistryForTest(): void {
+    writes = Promise.resolve();
+    changes++;
     loaded = null;
     ready = false;
     unreadable = null;

@@ -216,6 +216,9 @@ test("the others of an older list are said to be not encrypted yet, only while o
     const NOT_YET = "Your other secrets are not encrypted yet. They will be once you enter again or remove each one that cannot be read.";
     assert.equal((await showView(t, { ...mixed(), plain: true })).querySelector(".secrets-why").textContent, NOT_YET);
     assert.equal((await showView(t, mixed())).querySelector(".secrets-why"), null);
+    const whole = await showView(t, { ...mixed(), plain: true, unreadable: { names: [], unnamed: 0, whole: true } });
+    assert.ok(whole.querySelector(".secrets-unreadable"), "control: the card is drawn");
+    assert.ok(!whole.textContent.includes("not encrypted yet"), "a list that cannot be read as a whole has no others");
 });
 
 test("the note says encrypted, and what that does not protect from, only when the stored list is", async (t) => {
@@ -326,12 +329,12 @@ test("a refused add is told in the form, a refused remove above the list, each i
     const card = () => { const all = host.querySelectorAll(".secrets-err"); assert.equal(all.length, 1); return all[0]; };
     await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
     await click(host, "Add");
-    assert.equal(card().parentElement, host.querySelector(".secrets-add"));
+    assert.ok(card().parentElement === host.querySelector(".secrets-add"), "the card is not in the add form");
     assert.equal(card().querySelector(".warn-title").textContent, "Problem: adding failed");
     assert.equal(card().querySelector(".warn-body").textContent, "no room");
     assert.ok(card().matches('.warn-card-red[role="alert"]'));
     await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
-    assert.equal(card().parentElement, host);
+    assert.ok(card().parentElement === host, "the card is not at the top of the section");
     assert.equal(card().querySelector(".warn-title").textContent, "Problem: removing failed");
     assert.ok(card().matches('.warn-card-red[role="alert"]'));
 });

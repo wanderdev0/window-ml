@@ -49,7 +49,20 @@ const text = () => JSON.stringify(stored() ?? null);
 const op = (o, name, value) => R.secretRegistryOp({ op: o, name, value });
 const crossed = async (...es) => (await S.forModel(es.map((e) => `<${e.value}>`).join(" "))).text;
 const marks = (...es) => es.map((e) => `<[REDACTED:${e.name}]>`).join(" ");
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+/** How many encryptions, openings and new keys are going on: they run on other threads, so no count of turns covers them. */
+let going = 0;
+for (const k of ["encrypt", "decrypt", "generateKey"]) {
+    const proto = Object.getPrototypeOf(crypto.subtle), real = proto[k];
+    proto[k] = async function (...a) { going++; try { return await real.apply(this, a); } finally { going--; } };
+}
+/** Until nothing has been going on for 20 turns in a row; throws after 5,000 tries. */
+async function settle() {
+    for (let i = 0, quiet = 0; quiet < 20; i++) {
+        if (i === 5000) throw new Error("never settled");
+        quiet = going ? 0 : quiet + 1;
+        await new Promise((r) => (going ? setTimeout(r, 1) : setImmediate(r)));
+    }
+}
 /** A worker started over `v`: nothing in memory, the first read made, the upgrade not. */
 async function start(v) {
     if (v !== undefined) store.data = { [KEY]: sorted(v) };
@@ -58,6 +71,8 @@ async function start(v) {
 }
 /** The key's store fails every open, as a browser that does not give the key. */
 const noKeyStore = () => { globalThis.indexedDB = { open() { throw new Error("no database"); } }; };
+/** The change event of what is stored now, as Chrome sends it. */
+const announce = () => { for (const f of store.listeners) f({ [KEY]: { newValue: stored() } }, "local"); };
 /** Puts a record straight into the key's database. */
 async function putKey(record) {
     await V.makeVaultKey("registry");
@@ -155,13 +170,15 @@ test("upgrade: an add, an enter-again and a remove sent while it runs land after
     assert.equal(await crossed(C), marks(C));
 });
 
-test("upgrade: a list with an entry that cannot be read is not touched", async () => {
+test("upgrade: a list with an entry that cannot be read is not touched, and nothing is recorded", async () => {
     const list = [A, BAD("LATER")];
     await start(list);
     const n = store.sets;
+    records.length = 0;
     await R._upgradeForTest();
     assert.equal(store.sets, n);
     assert.deepEqual(stored(), sorted(list));
+    assert.deepEqual(records, [], "the entry's own record was made by the read");
 });
 
 test("the encrypted form an earlier build wrote still opens under its key, and its records stay as they are", async () => {
@@ -191,7 +208,47 @@ test("every admitted value makes a record of one size", async () => {
     assert.equal(a.data.length, b.data.length);
 });
 
-test("a change event an own later change has overtaken is not taken in over it", async () => {
+test("a change event still opening the list when an own later change lands is dropped", async () => {
+    await op("add", A.name, A.value);
+    await settle();
+    const listeners = store.listeners.splice(0), real = crypto.subtle.decrypt;   // the own change sends no event of its own
+    let open;
+    const held = new Promise((r) => { open = r; });
+    let waiting = 0;
+    crypto.subtle.decrypt = async (...a) => { if (!waiting++) await held; return real.apply(crypto.subtle, a); };
+    try {
+        for (const f of listeners) f({ [KEY]: { newValue: stored() } }, "local");
+        await settle();
+        assert.equal(waiting, 1, "the event is not opening the list");
+        await op("add", B.name, B.value);
+        open();
+        await settle();
+        assert.equal(await crossed(A, B), marks(A, B));
+    } finally { crypto.subtle.decrypt = real; store.listeners.push(...listeners); }
+});
+
+test("a change event whose store read fails leaves the crossings closed until the next read", async () => {
+    await op("add", A.name, A.value);
+    await settle();
+    assert.equal(R.registryIsReady(), true);
+    const real = chrome.storage.local.get;
+    chrome.storage.local.get = async () => { throw new Error("no read"); };
+    try { announce(); await settle(); } finally { chrome.storage.local.get = real; }
+    assert.equal(R.registryIsReady(), false);
+    assert.equal(await crossed(A), marks(A), "the next crossing reads again");
+});
+
+test("a listener hears a change to an encrypted list, once", async () => {
+    await op("add", A.name, A.value);
+    await settle();
+    let heard = 0;
+    R.onRegistryChanged(() => { heard++; });
+    announce();
+    await settle();
+    assert.equal(heard, 1);
+});
+
+test("own changes sent together are in force in their order, and stay so after their events", async () => {
     await op("add", A.name, A.value);
     await op("add", B.name, B.value);
     await settle();
@@ -214,6 +271,30 @@ test("no key: an add is refused and nothing is stored, over every form; a remove
         assert.ok(!(await crossed(C)).includes("REDACTED"), "a value that was not saved is not registered");
         if (v) { assert.deepEqual(await op("remove", A.name), { data: { names: [B.name], count: 1 } }); assert.deepEqual(stored(), sorted([B])); }
     }
+});
+
+test("no key: a remove that leaves an older list old records that it is not encrypted", async () => {
+    await start([A, B]);
+    noKeyStore();
+    records.length = 0;
+    await op("remove", B.name);
+    assert.deepEqual(stored(), sorted([A]));
+    assert.deepEqual(records.map((r) => r.kind), ["registry-not-encrypted"]);
+});
+
+test("a key read that fails once refuses the add and leaves the stored key as it was", async () => {
+    await op("add", A.name, A.value);
+    await settle();
+    const { keyId } = stored().entries[0];
+    await start([B]);
+    const real = globalThis.indexedDB, was = text();
+    let opens = 0;
+    globalThis.indexedDB = { open: (...a) => { if (!opens++) throw new Error("no database"); return real.open(...a); } };
+    let r;
+    try { r = await op("add", C.name, C.value); } finally { globalThis.indexedDB = real; }
+    assert.ok("error" in r);
+    assert.equal(text(), was);
+    assert.equal((await V.loadVaultKey("registry")).keyId, keyId);
 });
 
 test("an older list with an entry to repair: a new name is refused by name, and no new value is ever stored in the old form", async () => {
@@ -383,6 +464,39 @@ test("an entry whose name the registry would not admit cannot be read, is counte
     assert.deepEqual(await why(), { names: [A.name], count: 2, plain: true, unreadable: { names: [], unnamed: 1, whole: false } });
     await op("drop-unreadable");
     await encrypted([A]);
+});
+
+test("a list under a key of a form this version does not know: an entry in the clear beside it is listed and scrubbed, and is not removed alone", async () => {
+    await op("add", B.name, B.value);
+    await settle();
+    const [sealed] = structuredClone(stored().entries);
+    await putKey({ keyId: "later-key-id", key: { form: "later" } });
+    await start([A, sealed]);
+    const was = text();
+    assert.deepEqual((await op("list")).data.names, [A.name]);
+    assert.ok(R.registrySubsNow().some((s) => s.name === A.name), "its value is not scrubbed");
+    assert.ok("error" in await op("remove", A.name));
+    assert.equal(text(), was);
+});
+
+test("an encrypted list with one damaged record: nothing is said to be in the clear, and a new name is stored", async () => {
+    await op("add", A.name, A.value);
+    await op("add", B.name, B.value);
+    await settle();
+    const v = structuredClone(stored());
+    v.entries[1].data = (v.entries[1].data[0] === "A" ? "B" : "A") + v.entries[1].data.slice(1);
+    await start(v);
+    const { data } = await op("list");
+    assert.deepEqual(data.unreadable, { names: [B.name], unnamed: 0, whole: false, why: ["damaged"] });
+    assert.ok(!("plain" in data));
+    assert.ok("data" in await op("add", C.name, C.value));
+    assert.deepEqual(stored().entries.map((e) => e.name), [A.name, B.name, C.name]);
+});
+
+test("a sealed value the registry would not admit is damaged", async () => {
+    const record = await V.sealSecret(await V.makeVaultKey("registry"), "registry", A.name, "half-\ud800-character");
+    await start({ v: 2, entries: [{ name: A.name, ...record }] });
+    assert.deepEqual((await op("list")).data.unreadable, { names: [A.name], unnamed: 0, whole: false, why: ["damaged"] });
 });
 
 // --- what leaves the worker ---
