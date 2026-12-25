@@ -145,6 +145,24 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** `ml.tasks`: this run's detached calls, from its own code (MlApi `tasks`). `id` is the task's, from `e.task` of a
+ *  `Detached` error or a row of `ml.current.tasks`. */
+export interface MlTasks {
+    /** Wait for a task to end, and get its result: `text`, and `value`, a `@tool:` pointer to the whole when it was stored.
+     *  Any end is an answer (`status` `done`, `failed`, `cancelled` or `orphaned`), not a throw. Past `timeoutMs` it throws
+     *  `StillRunning` with `e.task`; the task runs on.
+     * @param id the task
+     * @param opts `timeoutMs`: the longest wait (default: until the task ends) */
+    wait(id: string, opts?: { timeoutMs?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string; value?: string }>;
+    /** End a task. `cancelled` is true only when this call ended it and whatever ran it confirmed that.
+     * @param id the task */
+    cancel(id: string): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; cancelled: boolean }>;
+    /** A running task's last lines of output (`text` null: its output cannot be read while it runs; "": it printed nothing yet), or an ended one's text.
+     * @param id the task
+     * @param opts `lines`: how many (default 20) */
+    tail(id: string, opts?: { lines?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string | null; queuedBehind?: string }>;
+}
+
 /** The full `window.ml` surface — the fixed signature every caller (page
  *  scripts, userscripts, the devtools console) type-checks against, and the
  *  contract the object literal in injected.ts is verified against on build.
@@ -178,6 +196,10 @@ export interface MlApi {
      *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
      *  the same files at `/files`. */
     readonly fs?: MlFs;
+    /** Wait for, cancel or read the output of THIS RUN's detached calls: `const r = await ml.tasks.wait(e.task)`. There
+     *  only inside an `exec` or Python cell of a run the extension hosts, on that run's own tasks; a page's `window.ml`
+     *  has none. The list of tasks is `ml.current.tasks`. */
+    readonly tasks?: MlTasks;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
      *  `exec` (no approval — curating your own answer is a safe operation). Keep it MINIMAL and matched to the

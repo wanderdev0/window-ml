@@ -1,4 +1,4 @@
-// task-waits.ts — a wait on a detached task made from CODE (`ml.tasks.await`): which waits could never end, and what a cell that read a result says about it.
+// task-waits.ts — a wait on a detached task made from CODE (`ml.tasks.wait`): which waits could never end, and what a cell that read a result says about it.
 
 // docs/spec/ASYNC_CALLS.md "(b)", item 2. Pure: the task table (sw-tasks.ts) owns the rows and passes in what it holds.
 // The nodes of the graph are the run's cells and tasks. A cell that is still attached has no task id, so its waits are
@@ -25,8 +25,8 @@ export class TaskCallError extends Error {
     constructor(readonly code: "UnknownTask" | "StillRunning" | "BadRequest" | "Aborted", message: string, readonly task?: string) { super(message); }
 }
 
-/** The refusal of a cell that awaits its own task. */
-export const AWAITS_ITSELF = "a cell cannot await itself.";
+/** The refusal of a cell that waits for its own task. */
+export const AWAITS_ITSELF = "a cell cannot wait for itself.";
 
 /** The refusal of a cell that cancels its own task. */
 export const CANCELS_ITSELF = "a cell cannot cancel itself. Return instead.";

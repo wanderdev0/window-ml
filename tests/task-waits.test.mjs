@@ -13,7 +13,7 @@ const QUEUED = (id) => `task ${id} is queued behind this cell and starts when th
 // --- a wait that could never end is refused, with its sentence ---
 
 test("a cell awaiting its own task is refused", () => {
-    assert.equal(ask(cell("a"), "a"), "a cell cannot await itself.");
+    assert.equal(ask(cell("a"), "a"), "a cell cannot wait for itself.");
 });
 
 test("the refusal of a cell cancelling its own task reads as ruled", () => {
