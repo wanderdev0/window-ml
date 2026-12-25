@@ -210,7 +210,11 @@ function sealedCdp() {
         }
         if (method === "DOM.describeNode") return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : params.nodeId === 12 ? { shadowRoots: [{ nodeId: 13 }] } : params.nodeId === 20 ? { shadowRoots: [{ nodeId: 21 }] } : params.nodeId === 22 ? { shadowRoots: [{ nodeId: 23 }] } : {} };
         if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+        // The worker's own aim reads (trusted-aim.ts): the page's own document holds the focus; the call's selector names a canvas at CANVAS_PT.
         if (method === "Page.createIsolatedWorld") return { executionContextId: 77 };
+        if (method === "Runtime.evaluate" && params?.contextId === 77) return { result: { objectId: "aim:document" } };
+        if (method === "Runtime.callFunctionOn" && params?.objectId === "aim:document") return { result: { subtype: "null" } };
+        if (method === "Runtime.callFunctionOn" && params?.executionContextId === 77) return { result: { value: { ...CANVAS_PT, hit: true } } };
         if (method === "DOM.resolveNode") return { object: { objectId: `o${params.nodeId}` } };
         if (method === "Runtime.callFunctionOn") return { result: { value: BOX[params.objectId] } };
         return {};
@@ -218,6 +222,8 @@ function sealedCdp() {
     return { seen, cmd };
 }
 const SEL = "x-host >>> button";
+const CANVAS_SEL = "canvas#board";
+const CANVAS_PT = { x: 111, y: 222 };
 const LINE = "button «Sealed-7d2c»";
 
 /** One run built by `by` ("person" or "page") whose driver calls `call` once and then answers; `reply` is the page's
@@ -268,16 +274,27 @@ for (const [name, call, reply] of [
     assert.ok(r.answer.includes("done"), "control: this is what the page's own script is handed for its run");
 });
 
-test("control: a run a page built still clicks and types at a point through the debugger", T, async () => {
-    const c = await run("page", click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } });
-    assert.deepEqual(c.clicks[0], [7, 8]);
-    const t = await run("page", type({ selector: "@pt:1" }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } });
-    assert.deepEqual(t.clicks[0], [7, 8]);
+test("control: a run a page built still clicks and types through the debugger at the call's own canvas target", T, async () => {
+    const c = await run("page", click({ selector: CANVAS_SEL }), { result: "", cdpClick: { x: 7, y: 8 } });
+    assert.deepEqual(c.clicks[0], [CANVAS_PT.x, CANVAS_PT.y]);
+    const t = await run("page", type({ selector: CANVAS_SEL }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } });
+    assert.deepEqual(t.clicks[0], [CANVAS_PT.x, CANVAS_PT.y]);
     assert.ok(t.keys.length > 0);
 });
 
-// The zero key-call assertions below have two controls: the page-built point control just above (this route can send
-// keys at all) and, for a valid sealed selector, the person's-run control in the next section.
+test("a run a page built cannot click or type at an @pt through the debugger, whatever point the reply names", T, async () => {
+    for (const [call, reply] of [
+        [click({ selector: "@pt:1" }), { result: "", cdpClick: { x: 7, y: 8 } }],
+        [type({ selector: "@pt:1" }), { result: "", cdpType: { x: 7, y: 8, text: "hi" } }],
+    ]) {
+        const r = await run("page", call, reply);
+        assert.deepEqual({ clicks: r.clicks, keys: r.keys.length, debuggerCalls: r.debuggerCalls.length }, { clicks: [], keys: 0, debuggerCalls: 0 }, JSON.stringify({ clicks: r.clicks, keys: r.keys.length, debuggerCalls: r.debuggerCalls.length }));
+        assert.ok(r.result.includes("This run cannot click or type at a point with the debugger. Use a selector."), `the target is refused: ${r.result}`);
+    }
+});
+
+// The zero key-call assertions below have two controls: the page-built canvas-target control just above (this route can
+// send keys at all) and, for a valid sealed selector, the person's-run control in the next section.
 for (const [label, call, reply] of [
     ["a plain-selector click answered with a sealed target", click({ selector: "button" }), { result: "", cdpShadowClick: { selector: SEL, index: 0 } }],
     ["a plain-selector type answered with a sealed target", type({ selector: "button" }), { result: "", cdpType: { selector: SEL, index: 0, text: "hi" } }],

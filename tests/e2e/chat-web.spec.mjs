@@ -1143,16 +1143,16 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
         await page.getByRole("tab", { name: "This page" }).click();
     };
     await openGroupAllSettings();
-    const row = page.getByRole("radiogroup", { name: "Group all tool calls" });
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");   // ON by default in the reading view
+    const row = page.getByRole("switch", { name: "Group all tool calls" });
+    await expect(row).toBeChecked();   // ON by default in the reading view
 
     // TURNED OFF, the ordinary rule produces no MIXED group at all — it cannot, by construction — which is what
     // the toggle is for and what makes the assertions after it mean something.
-    await row.getByRole("radio", { name: "Off" }).click();
+    await row.uncheck();
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(page.locator(".astreak-calls")).toHaveCount(0);
     await openGroupAllSettings();
-    await row.getByRole("radio", { name: "On" }).click();
+    await row.check();
     await page.getByRole("button", { name: "Close settings" }).click();
 
     // The mixed run is one row now, counted in CALLS and naming every tool, because it can no longer name one.
@@ -1180,7 +1180,7 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
     // (The round trip through storage is `tests/chat-view-prefs.test.mjs`; a reload here would lose the steps
     // this test emitted, since the fake host's history lives in the page.)
     await openGroupAllSettings();
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    await expect(row).toBeChecked();
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -5190,6 +5190,88 @@ test("files panel actions: a row's menu opened near the window's bottom is lifte
     expect(m.height, "the menu is taller than the room under the pointer").toBeGreaterThan(height - r.y);
     expect(m.y).toBeGreaterThanOrEqual(0);
     expect(m.y + m.height).toBeLessThanOrEqual(height);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel: the saved note's card leaves by collapsing, and the row under it slides up to where it was", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+    // Playwright's clock, so the note's 10 s are not waited for. The browser's own frames are kept for the sampling: the
+    // CSS and Web Animations clock is not Playwright's, so the collapse runs while the page's timers are paused.
+    await page.evaluate(() => { globalThis.__frame = requestAnimationFrame.bind(window); });
+    await page.clock.install();
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: [{ name: "keys.json", size: 10, mtimeMs: 1795100000000, masked: true }] }]]);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    const file = page.locator(".fp-body [data-sel='agent/keys.json']");
+    await file.waitFor();
+    const first = page.locator(".fp-body [data-sel]").first();
+    const top = async () => (await first.boundingBox()).y;
+    const before = await top();
+    await file.click({ button: "right" });
+    await Promise.all([page.waitForEvent("download"), page.locator(".fp-menu .chat-menu-item", { hasText: "Download" }).click()]);
+    await page.mouse.move(2, 2);
+    // Fully open: the entrance has ended.
+    await expect.poll(() => page.evaluate(() => { const s = document.querySelector(".fp-card-slot"); return s && !s.getAnimations().length ? 1 : 0; })).toBe(1);
+    const open_ = await top();
+    expect(open_).toBeGreaterThan(before + 20);
+    // Paused, so that the removal is not run until it is asked for below.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    // The row's top in every frame from before the expiry until the card has left the DOM and a few frames after.
+    await page.evaluate(() => {
+        const el = document.querySelector(".fp-body [data-sel]");
+        const ys = globalThis.__ys = [];
+        let after = 0;
+        const sample = () => {
+            ys.push(el.getBoundingClientRect().y);
+            if (!document.querySelector(".fp-card-slot")) after++;
+            if (after < 5) globalThis.__frame(sample); else globalThis.__sampled = true;
+        };
+        sample();
+    });
+    await page.clock.fastForward(10_000);
+    await page.waitForFunction(() => document.querySelector(".fp-card-slot.leaving")?.getAnimations().every((a) => a.playState === "finished"));
+    // Collapsed all the way while still in the DOM: taking it out then moves nothing.
+    expect(await top()).toBeCloseTo(before, 1);
+    await expect(page.locator(".fp-card-slot")).toHaveCount(1);
+    await page.clock.runFor(1_000);
+    await page.waitForFunction(() => globalThis.__sampled === true);
+    const ys = await page.evaluate(() => globalThis.__ys);
+    for (let i = 1; i < ys.length; i++) expect(ys[i], `frame ${i} of ${ys.join(" ")}`).toBeLessThanOrEqual(ys[i - 1] + 0.01);
+    expect(new Set(ys.filter((y) => y < open_ - 1 && y > before + 1)).size, `it moves through the space: ${ys.join(" ")}`).toBeGreaterThanOrEqual(3);
+    expect(ys.at(-1)).toBeCloseTo(before, 1);
+    await expect(page.locator(".fp-act-note")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel: the saved note waits while the panel is behind another tab of the dock", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+    await page.clock.install();
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: [{ name: "keys.json", size: 10, mtimeMs: 1795100000000, masked: true }] }]]);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    await page.locator(".fp-body [data-sel='agent/keys.json']").click({ button: "right" });
+    await Promise.all([page.waitForEvent("download"), page.locator(".fp-menu .chat-menu-item", { hasText: "Download" }).click()]);
+    await page.mouse.move(2, 2);
+    const card = page.locator(".fp-card-slot");
+    await expect(card).toBeVisible();
+    // What the dock does to a panel whose tab is not the active one. An observer of the test's own on the same card is
+    // told in the same frame as the card's, so once it has reported, so has the card's.
+    const tab = (behind) => page.evaluate((h) => new Promise((done) => {
+        const el = document.querySelector(".fp-act-info");
+        el.closest(".dock-pane").hidden = h;
+        const io = new IntersectionObserver((e) => { if (e.at(-1).isIntersecting === !h) { io.disconnect(); done(); } });
+        io.observe(el);
+    }), behind);
+    await tab(true);
+    await page.clock.fastForward(60_000);
+    await expect(page.locator(".fp-card-slot.leaving")).toHaveCount(0);
+    await expect(card).toHaveCount(1);
+    await tab(false);
+    await expect(card).toBeVisible();
+    await page.clock.fastForward(11_000);
+    await expect(card).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

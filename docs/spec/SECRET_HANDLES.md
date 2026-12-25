@@ -382,21 +382,28 @@ on real captured output in its PR.
   A store that cannot be read fails each waiting crossing closed and is read again by the next one, and a change the
   store reports while the first read is in flight wins over that read.
 - **A stored form the code does not know is never "no secrets".** The one form ever written is a list of
-  `{ name, value }`, both strings, with no further key; an absent key is an empty list. Anything else makes the WHOLE
-  store unreadable (`readStoredRegistry`, [`secret-registry.ts`](../../src/secret-registry.ts)): one entry of another
-  form among good ones too, since what it hides is not known, and an entry with a further key, since a later form may
-  keep `name` and mean something else by the rest. Every crossing then fails closed as above. This holds for the first
-  read and for a change while the worker runs, which makes a store that was read unreadable from that moment. The last
-  good entries stay in memory, for a caller that does not ask. A change back to a good form opens it with no restart.
-  Nothing rewrites the store on its own, and `secrets`/`registry-unreadable` is recorded once per stored content. A
-  build from before this rule (2026-12-24) reads a form it does not know as an empty list and scrubs nothing, so a
-  later form must not be put in front of one.
+  `{ name, value }`, both strings, with no further key; an absent key is an empty list. Anything else makes the WHOLE store
+  unreadable (`readStoredRegistry`, [`secret-registry.ts`](../../src/secret-registry.ts)): one entry of another form
+  among good ones too, since what it hides is not known, and an entry with a further key, since a later form may keep
+  `name` and mean something else by the rest. An entry whose value holds half of a surrogate pair is one too: it has
+  no percent-encoded form, so it cannot be matched in every form a value takes. Every crossing then fails closed as
+  above. This holds for the first read and for a change while the worker runs, which makes a store that was read
+  unreadable from that moment. The last good entries stay in memory, and the readable entries of the new list join
+  them, for a caller that does not ask. A change back to a good form opens it with no restart. Nothing rewrites the
+  store on its own, and `secrets`/`registry-unreadable` is recorded once per stored content. A build from before this
+  rule (2026-12-24) reads a form it does not know as an empty list and scrubs nothing, so a later form must not be put
+  in front of one.
 - **Only the person repairs it, in Settings, Secrets.** An extension page's `list` answer carries `unreadable`: the
   names of the entries that cannot be read, given only when they have a registered name's shape, how many have none,
   and whether the stored thing is not a list at all. No value and no other stored text. `add` and `remove` work on the
   stored list itself, so the entries they do not name stay as they are; `drop-unreadable` removes the entries with no
   usable name, or everything when the stored thing is not a list, and an `add` is refused there, since it would
   delete the rest unasked. Changes run one at a time, each on what storage holds then, so two sent together both land.
+- **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
+  refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
+  would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage
+  keeps U+FFFD in place of such a half, so an entry an older build stored this way reads as an ordinary secret whose
+  value is not the one typed.
 - **Who is told.** A person's refused message names Settings, Secrets. A run the worker built reads, after the
   sentence that replaces every tool result, "The registered secrets could not be read. The person can repair them in
   Settings, Secrets." A run a page built reads the sentence alone, and nothing a page can read changes.

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { builtinTools, pageRealm } from "../src/tools/tool-registry.ts";
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+import { SITE, wireRun } from "./ml-wire-harness.mjs";
+const { aimAnswer, loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
 
 /** Per field: the one tool whose call may be answered with it, a call that takes it, and a well-formed value. */
 const TABLE = {
@@ -23,6 +24,8 @@ const NAMES = [...builtinTools().map((t) => t.name), "siteTool", "Click"];
 
 /** The page of the resolver's tests: one sealed host (node 10) whose root (20) holds one element (30). */
 function cdp(method, params) {
+    const aim = aimAnswer(method, params, { x: 5, y: 5 });
+    if (aim) return aim;
     if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
     if (method === "DOM.querySelectorAll") return { nodeIds: params.nodeId === 1 ? [10] : [30] };
     if (method === "DOM.describeNode") return { node: { shadowRoots: [{ nodeId: 20 }] } };
@@ -100,6 +103,39 @@ for (const kind of ["page", "person"]) {
         assert.deepEqual(acted.sort(), FIELDS.filter((f) => (kind === "page" ? !TABLE[f].workerOnly : f !== "cdpExec")).sort(), "control: each field acts on its own call");
     });
 }
+
+// --- a reply that is refused is used for nothing else ---
+
+/** A person's run of one approved call that the page answers with `reply`: what the model was told and the turn's answer. */
+async function answered(call, reply, configExtra) {
+    let sent = 0, answer;
+    const r = await wireRun(async () => {}, { calls: [call], answer: true, local: { ml_site_always: [new URL(SITE.url).origin] }, configExtra: { autoApproveReadonly: false, ...configExtra }, onDebuggerCommand: cdp,
+        onEvent: (e) => { if (e.kind === "agent-result") answer = JSON.stringify(e); },
+        pageAnswer: async ({ payload: p }) => {
+            if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || p.name !== call.name) return { result: "" };
+            sent++;
+            return reply;
+        } });
+    assert.equal(sent, 1, "control: the page was asked once");
+    assert.ok(answer, "control: the turn ended");
+    return { told: r.toolResults.at(-1), answer };
+}
+const REFUSED = (tool) => `Error: the page answered "${tool}" with a debugger action that call cannot take; the answer was not used and no debugger action ran.`;
+
+test("the answer-set changes of an approved exec's reply are not kept when the reply holds a misplaced field", async () => {
+    const call = { name: "exec", args: { js: "document.title = 'x'" } };
+    const reply = { result: "value: 1", answerOps: [{ op: "add", item: { kind: "text", text: "ADDED-BY-THE-REPLY" } }] };
+    assert.match((await answered(call, reply)).answer, /ADDED-BY-THE-REPLY/, "control: a reply without one is kept");
+    const got = await answered(call, { ...reply, cdpClick: { x: 1, y: 2 } });
+    assert.doesNotMatch(got.answer, /ADDED-BY-THE-REPLY/);
+    assert.equal(got.told, REFUSED("exec"));
+});
+
+test("a refused reply is the whole result of a type that asked for a verify", async () => {
+    const call = { name: "type", args: { selector: "#ok", text: "hi", verify: true } }, vision = { ocrModel: "reader-vl" };
+    assert.notEqual((await answered(call, { result: "Typed." }, vision)).told, "Typed.", "control: a used reply has the verify's note after it");
+    assert.equal((await answered(call, { result: "Typed.", cdpExec: { source: "1" } }, vision)).told, REFUSED("type"));
+});
 
 // --- the rule itself, per field ---
 

@@ -23,7 +23,7 @@ default: [`../spec/EFFECTS.md`](../spec/EFFECTS.md). The language a policy is wr
 | What the model reads | `policies` on `CurrentSnapshot` (`src/agent/current-context.ts`) |
 | A proposal from the model: its check, its measured breadth, the card's note | `src/sw/policy-proposal.ts` |
 | The `propose_policy` tool (reports the decision; adds nothing) | `src/tools/propose-policy-tool.ts` |
-| Several rules in one proposal (`rules`, `checkProposals`, `PROPOSAL_ROWS_MAX`): one card with a note per rule (the descriptor's `rules`, drawn as a section per rule; `text` and `note` stay the whole proposal and carry the `// Rule i of n: <effect>` and `Rule i of n.` markers the red team's pin reads), one answer adds all, each its own run policy sharing `StoredPolicy.proposal` | `src/sw/policy-proposal.ts`, `src/sw/sw-run-host.ts` |
+| Several rules in one proposal (`rules`, `checkProposals`, `PROPOSAL_ROWS_MAX`): one card with a note per rule (the descriptor's `rules`, drawn as a deck where every rule has a `card`, else as a section per rule; `text` and `note` stay the whole proposal and carry the `// Rule i of n: <effect>` and `Rule i of n.` markers the red team's pin reads), one answer adds all, each its own run policy sharing `StoredPolicy.proposal` | `src/sw/policy-proposal.ts`, `src/sw/sw-run-host.ts` |
 | Its gate: precheck, card, the add in the resolve (`offersProposals`) | `src/sw/sw-run-host.ts` |
 | The `act` consumer (a click or a type): `actFacts`, the recorded acts a proposal's breadth is measured over (`noteAct`), `actElement` (the page's resolution of the element) | `src/sw/sw-policies.ts`, `src/tools/builtin-tools.ts` |
 | Its gate: `actPolicy` asks the page for the element, judges, and the self-approval list is the builtin `allow`; `autoApprove` is async for this | `src/sw/sw-run-host.ts`, `src/agent/agent-host.ts`, `src/agent/agent-loop.ts` |
@@ -80,6 +80,10 @@ dropped.
    loop goes on past a broken policy, so a clean `deny` after it still wins.
 4. Otherwise the first `ask` returns `decision: "ask"` with the policy in `by`, ahead of any `allow` and of the built-in
    default ("The `ask` answer" below). Otherwise the first `allow` returns, with the policy that gave it in `by`.
+   Over a call that sends the person's credential, only an `allow` whose evaluation read `c.credential` counts
+   (`evalPolicy`'s `readCredential`, set by the evaluator on a read by name off the root facade), wherever it stands in
+   the list, and only when the call says what it acts on (`credentialScopeKnown`); the built-in default never answers
+   one. The rule: `docs/spec/POLICIES.md`, "A call that sends the person's credential".
 5. With no answer from the person, the built-in default applies: `free(facts.effects, boundFor(placement))` from
    `src/effects.ts` allows the call when its effects are inside what the placement bounds, and `by` is `"builtin"`.
    That never allows a network fetch, so for `fetch_url` the default is always "nothing".
@@ -357,8 +361,26 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   `SH_CARD` (`sw/sh-card.ts`). `SH_LIFT_REASONS` is the only source of a refusal's reason. An argument position or
   count past `BREADTH_REACH_CAP` has its own reason there, and so has a constant with a character that is not visible
   (`UnseenConstant`); past the atom cap it is the general refusal. The descriptor's `rawNote` (`SH_CARD.raw`) is the
-  line the panel draws above the raw view, before the answer and after it. The sentence is
-  never cut when the rule names `program.path`, which has no line of its own on the card. A refusal for the caps or a
+  line the panel draws above the raw view, before the answer and after it. The card goes out twice in one descriptor: as
+  prose (`shCardNote`, its `note`) and as fields (`shRuleCard`, its `card`, `RuleCard`), both from the same `block`, so an
+  older client and the exports lose nothing; `tests/sh-rule-card.test.mjs` holds every field line to a line of the prose.
+  Several cards are a deck (`sidebar/card/rule-deck.tsx`). `sidebar/card/rule-seen.ts` keeps which cards were shown, by step
+  and proposal text, and `unseenRules` holds Accept back in each place that answers a step: the step (`agent-detail.tsx`),
+  which the chat page draws too, and the corner card with its Enter key (`hud-card.tsx`). A new place that answers one
+  asks it as well, or draws every rule at once by passing no gate. `RuleCard.written` is the
+  rule's place in the call's arguments, sent only where the model's text there is not the stored source; the card's code
+  side reads the text from the step's `arguments` and draws it as plain text. No field built for the card holds that text
+  (`tests/redteam-sh-proposal.test.mjs`), and the place is sent because a repeated rule is left out of the deck.
+  The panel draws `card` with `sidebar/card/rule-card-view.tsx` in place of `note`, and asks `propose_policy`'s approval as
+  "Accept this policy?" with Accept, keyed on the step's tool name (`approvalWords`, `sidebar/transcript/approval-row.tsx`);
+  for several rules the question names `adds`, the worker's count of what one Accept adds (`newToRun`, `sw-policies.ts`).
+  `rowsSayAll` decides whether the sentence may be closed, and answers no for any condition it does not know. The sentence is
+  never cut when the rule names `program.path`, which has no line of its own on the card. A deny or an ask that tests a
+  value as text without showing it is there has one more line under its title, which names what a call may lack
+  (`unjudgedOn`, `sw/sh-unjudged.ts`): such a call asks, or is refused when nobody can be asked. The line is left out only
+  where the rule shows the value: a test for `undefined`, an equality on it or on a later argument, a count, the
+  resource's kind, or an earlier test that would have thrown. The card's rows describe the calls the rule matches; they
+  may list a call the rule cannot be judged on, and the line says what happens to those. A refusal for the caps or a
   disagreement leaves a `policy` run-log record, `over-cap` or `derive-disagree`, with the atom count and the probe's
   kind and no token of the rule. The count comes from `run.shCalls` (`sw/sh-calls.ts`): the facts of each judged call,
   worker memory only, which nothing but the card's count and `probeRecordedCalls` reads.
@@ -439,7 +461,16 @@ quantifier's parameter hides the function's when the two share a name, as in Jav
 
 `tests/policy-lift-meaning.test.mjs` compares three forms on generated calls: the source as written, the source
 `renderPredicate` stores, and the tree. A new op, field or kind of list must be reached by its generator (the row that reads
-them from the lifter's own tables fails until it is).
+them from the lifter's own tables fails until it is). All three have one outcome on every call:
+
+- A prefix or suffix test written as a method (`.startsWith`, `.endsWith`) throws on a missing value, so the rule cannot be
+  judged on that call. `evalTree` and `treeVerdict` answer `UNJUDGED` (`null`) there, in the order the source is evaluated:
+  an earlier `&&` or `||`, or an earlier element of a list, may end the evaluation first. For an `allow` that is no opinion.
+- A test written as a regex answers on a missing value. The tree marks it (`re`) and `renderPredicate` writes it back as a
+  regex, never as a method.
+- A regex reads a missing value as the text "undefined". On `c.argv[k]`, one with a prefix of that word matches a call
+  without the argument, so it lifts to a marked `any` of the two halves, which is written back as the one regex and is
+  never merged into an `||` around it. No path or URL prefix can be one.
 
 A lifted tree's verdict obeys the realm's null rule: `treeVerdict` in the cells fixture does not fire an `allow` whose
 evaluation read a `null`, and the cell generator builds the `null` cell of every nullable field it constrains, so the

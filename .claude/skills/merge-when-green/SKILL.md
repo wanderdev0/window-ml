@@ -33,7 +33,8 @@ The owner's standing rule for a session's OWN PR, nothing more:
 - no test file deleted (a `*.test.*` or `*.spec.*` file or a fixture under `tests/fixtures/`; the harness and the bench's
   own code also live under `tests/`, and moving one of those is not removing a test), and no more `test(` lines removed
   than added (an edited test counts once each way);
-- no review and no comment (the pr-conflicts bot's notice excepted): an unread review means stop and read it. A post
+- no review and no comment: an unread review means stop and read it. The pr-conflicts notice is skipped only when the
+  repository's own workflow posted it (login `github-actions[bot]`, user type `Bot`). A post
   you have read and that asks nothing further is named with `--read <id>` (below); every other post still stops the merge;
 - nothing stacked on it, and GitHub says it is mergeable.
 

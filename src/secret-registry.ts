@@ -19,16 +19,21 @@ export interface UnreadableRegistry {
 /** The two keys a stored entry has, the only form ever written. */
 const ENTRY_KEYS = ["name", "value"];
 
+/** Half of a surrogate pair on its own. No UTF-8 text carries one, so a value holding one has no percent-encoded form
+ *  ({@link valueForms} would throw) and could not be matched in every form. */
+const HALF_CHARACTER = /\p{Cs}/u;
+
 /**
  * One stored entry, when it has exactly the form this code writes. An entry with a further key is not one: a later form
- * may keep `name` and `value` and mean something else by them.
+ * may keep `name` and `value` and mean something else by them. Nor is one whose value has no complete set of forms
+ * ({@link HALF_CHARACTER}): what it hides cannot be matched, so it is repaired in Settings like any other.
  * @param e the stored entry
- * @returns whether it is a `{ name, value }` pair of strings
+ * @returns whether it is a `{ name, value }` pair of strings the scrub can match
  */
 export function isStoredEntry(e: unknown): e is RegistryEntry {
     if (!e || typeof e !== "object" || Array.isArray(e)) return false;
     const o = e as Record<string, unknown>;
-    return typeof o.name === "string" && typeof o.value === "string" && Object.keys(o).every((k) => ENTRY_KEYS.includes(k));
+    return typeof o.name === "string" && typeof o.value === "string" && !HALF_CHARACTER.test(o.value) && Object.keys(o).every((k) => ENTRY_KEYS.includes(k));
 }
 
 /**
@@ -123,6 +128,7 @@ export function entryRefusal(existing: readonly RegistryEntry[], e: RegistryEntr
     if (!REGISTRY_NAME.test(e.name)) return "The name must be 1 to 40 characters of A-Z, 0-9 and _.";
     const n = [...e.value].length;
     if (n < REGISTRY_MIN_VALUE || n > REGISTRY_MAX_VALUE) return `The value must be ${REGISTRY_MIN_VALUE} to ${REGISTRY_MAX_VALUE} characters.`;
+    if (HALF_CHARACTER.test(e.value)) return "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.";
     if (!existing.some((x) => x.name === e.name) && existing.length >= REGISTRY_MAX_ENTRIES) return `At most ${REGISTRY_MAX_ENTRIES} secrets can be registered.`;
     return null;
 }
@@ -146,7 +152,8 @@ function base64Forms(value: string): string[] {
     const bytes = new TextEncoder().encode(value);
     const out: string[] = [];
     for (let k = 0; k < 3; k++) {
-        const bin = String.fromCharCode(...new Array<number>(k).fill(0), ...bytes);
+        // One character at a time: a spread of a long stored value would pass more arguments than a call takes.
+        const bin = "\0".repeat(k) + Array.from(bytes, (b) => String.fromCharCode(b)).join("");
         const b64 = btoa(bin).replace(/=+$/, "");
         const core = b64.slice(Math.ceil((8 * k) / 6), Math.floor((8 * (k + bytes.length)) / 6));
         if (core.length >= MIN_B64) out.push(core);
@@ -160,7 +167,7 @@ function base64Forms(value: string): string[] {
  * Every form a value is matched in: as written, JSON-escaped (with and without `\/`), percent-encoded, base64 (both
  * alphabets, three alignments), shell-escaped (single-quoted and backslash style) and, for a value holding a double
  * quote, with each double quote doubled.
- * @param value the secret
+ * @param value the secret; one {@link entryRefusal} admits and {@link isStoredEntry} accepts, which never throws here
  * @returns the distinct forms, the value itself first
  */
 export function valueForms(value: string): string[] {
