@@ -2422,6 +2422,8 @@ test("cancel ends a detached job's whole group, including a child the runner spa
         assert.equal(pgid, job.pid, "detached leader records its group");
         assert.equal(cancel(ticket, { dir }), "running");
         await until(() => { const j = look(ticket, { dir }).job; let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && j.state === "cancelled"; }, 5000, "cancel to end the child and the ticket");
+        // The supervisor leads the group and exits just after it writes the ticket's end.
+        await until(() => !groupAlive(pgid), 5000, "the supervisor to exit and leave the group empty");
         assert.equal(groupAlive(pgid), false);
     } finally {
         killGroupIfSafe(pgid); killIfSafe(child);
@@ -3592,6 +3594,8 @@ test("cancel: a descendant in its own process group is tracked by pid and stoppe
         assert.equal(cancel(ticket, { dir }), "running");
         assert.ok(look(ticket, { dir }).job.tree?.some((e) => e.pid === gpid), "the record tracks the grandchild by pid");
         await until(() => !pidLive(gpid) && look(ticket, { dir }).job.state === "cancelled", 8000, "cancel to stop the detached grandchild and end the ticket");
+        // The supervisor leads the group and exits just after it writes the ticket's end.
+        await until(() => !groupAlive(pgid), 5000, "the supervisor to exit and leave the group empty");
         assert.equal(groupAlive(pgid), false);
     } finally {
         if (ticket) cancel(ticket, { dir });

@@ -27,15 +27,13 @@ import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
-import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, endWireTask, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
+import { WIRE_VALUE_CAP, serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, endWireTask, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
 import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
 import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError } from "./task-waits";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
-/** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
- *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
-export const WIRE_VALUE_CAP = 1 << 20;
+export { WIRE_VALUE_CAP };
 
 /**
  * Whether the browser-set sender is the one the client was opened for. Every fact must match, and an absent one does not.
