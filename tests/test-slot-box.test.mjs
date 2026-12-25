@@ -1350,6 +1350,23 @@ test("boxJobFor allows only the exact full unit suite, never build shapes, genre
     assert.equal(boxJobFor({ cmd: [process.execPath, "playwright", "test"], cwd: ROOT, kind: "e2e" }), null);
 });
 
+test("short build and type-check commands are never routed to the box", async () => {
+    const box = await fakeBox();
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    try {
+        for (const cmd of [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."]]) {
+            for (const kind of ["unit", "e2e", "batch"]) {
+                assert.equal(boxJobFor({ cmd, cwd: ROOT, kind }), null, `${kind} ${cmd.join(" ")}`);
+                assert.equal(autoRouteCandidate({ cmd, cwd: ROOT, kind, env: {}, deps: autoBoxDeps(dir) }), false, `${kind} ${cmd.join(" ")}`);
+                const r = await routeToBox({ cmd, cwd: ROOT, kind, env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {}, deps: autoBoxDeps(dir) });
+                assert.equal(r, null, `${kind} ${cmd.join(" ")}`);
+            }
+        }
+        assert.equal(box.requests.length, 0, "a build there leaves no dist/ on the laptop, so it is never sent");
+    } finally { await box.close(); }
+});
+
 test("auto routing is off without the fixed switch file, even when TEST_SLOT_BOX_DIR names a folder that has one", async () => {
     const box = await fakeBox();
     const withSwitch = configFor(box.base);

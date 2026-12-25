@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine, SHORT_MEMORY_BYTES, SHORT_CAP_MS, SHORT_COMMANDS, shortCommandFor, capStopReason } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -993,7 +993,7 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
 });
 
 test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
-    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 5]);
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 6]);
     const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
@@ -1135,6 +1135,143 @@ test("batch age: a young batch job beside an aged one is not aged, so the test s
     const q = look(t, { dir, deps: tight });
     assert.deepEqual(q.started.map((j) => j.ticket), [t], "the young batch is not judged with the tests, so the test behind the aged batch starts");
     assert.deepEqual(states(dir, [old, young, t], tight), ["queued", "queued", "running"]);
+});
+
+// --- short builds and type checks: exact commands on their own fast class ---
+
+/** A reading with no memory room, so a submit only queues. */
+const noRoom = () => laptop(0);
+const queueRecs = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs;
+const queueRec = (dir, ticket) => queueRecs(dir).find((j) => j.ticket === ticket);
+
+test("short: only the two exact command arrays are short, whatever kind the submitter names", () => {
+    assert.deepEqual(SHORT_COMMANDS.map((a) => [...a]), [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."]]);
+    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 6]);
+    for (const cmd of SHORT_COMMANDS) assert.equal(shortCommandFor([...cmd]), "short");
+    for (const cmd of [["npm", "test"], ["npm", "run", "build"], ["npm", "run", "build:all", "--silent"], ["npm", "run", " build:all"], ["sh", "-c", "npm run build:all"], ["npx", "tsc", "--noEmit"], ["npx", "tsc", "--noEmit", "-p", "./"], ["./node_modules/.bin/tsc", "--noEmit", "-p", "."], ["node", "scripts/test.mjs"], ["npm", "run", "build:all", 1], [], "npm run build:all", null, undefined]) assert.equal(shortCommandFor(cmd), null, JSON.stringify(cmd));
+    const deps = noRoom(), t1 = tree();
+    for (const [cmd, kind] of [[SHORT_COMMANDS[0], "e2e"], [SHORT_COMMANDS[1], "batch"]]) {
+        const dir = tmpDir();
+        const t = submit({ cmd: [...cmd], kind, mode: "attached", dir, deps, tree: t1 }).ticket;
+        assert.equal(queueRec(dir, t).kind, "short", `${cmd.join(" ")} named ${kind}`);
+        assert.equal("want" in queueRec(dir, t), false, "the submitter's batch label does not make it a batch job");
+    }
+    const dir = tmpDir();
+    const no = (o) => submit({ mode: "attached", dir, deps, tree: t1, ...o });
+    assert.deepEqual([no({ cmd: ["npm", "test"], kind: "short" }).refused, no({ cmd: ["npm", "test"], kind: "short" }).ticket], ["a short job is classified by its exact command, not by --kind", undefined]);
+    assert.equal(no({ cmd: [...SHORT_COMMANDS[0]], workers: 2 }).refused, "a short build or type check runs one worker");
+    assert.equal(no({ cmd: [...SHORT_COMMANDS[1]], maxTimeMs: SHORT_CAP_MS + 1 }).refused, "a short build or type check may run at most 2 minutes; it is stopped over its cap and not requeued");
+    assert.ok(no({ cmd: [...SHORT_COMMANDS[0]], workers: 1 }).ticket);
+    assert.equal(queueRecs(dir).length, 1, "only the accepted submit was queued");
+});
+
+test("short: one worker at the fixed 2 GiB estimate, no alone-starts exemption, its own 2 min cap", () => {
+    assert.deepEqual([minWorkersFor("short"), capFor("short", 15), timeCapFor("short", tmpDir())], [1, 1, SHORT_CAP_MS]);
+    // A 24 GB machine reserves 6 GB; the 2 GiB fixed estimate starts at exactly 8 GB free, alone or not.
+    for (const [free, state] of [[6, "queued"], [7, "queued"], [7.99, "queued"], [8, "running"], [20, "running"]]) {
+        const dir = tmpDir(), l = noRoom(), deps = laptop(free * GB);
+        const t = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir, deps: l, tree: tree() }).ticket;
+        const q = look(t, { dir, deps });
+        assert.deepEqual([free, q.job.state], [free, state], `${free} GB free`);
+        if (state === "running") {
+            assert.deepEqual([q.job.jobs, q.job.capMs, q.job.sizing.base, q.job.sizing.slope, q.job.sizing.from, q.job.sizing.measured], [1, SHORT_CAP_MS, SHORT_MEMORY_BYTES, 0, "fixed", 0]);
+            assert.match(grantLine(q.job), /^test-slot: 1 worker \(~2\.0 GB for the run, fixed estimate for short build and type-check commands; /);
+            if (free === 8) assert.equal(grantLine(q.job), "test-slot: 1 worker (~2.0 GB for the run, fixed estimate for short build and type-check commands; 8.0 GB available, 6.0 GB reserved)");
+        } else assert.match(q.why, /^memory: .* above the reserve, a short build or type check takes ~2\.0 GB$/);
+    }
+    // The cap is at most 2 min at grant: an injected longer default or a longer ask on a queued record does not lengthen it.
+    for (const [ask, want] of [[undefined, SHORT_CAP_MS], [60_000, 60_000], [SHORT_CAP_MS, SHORT_CAP_MS]]) {
+        const d = tmpDir(), l = noRoom();
+        const t = submit({ cmd: [...SHORT_COMMANDS[1]], ...(ask ? { maxTimeMs: ask } : {}), mode: "attached", dir: d, deps: l, tree: tree() }).ticket;
+        assert.equal(look(t, { dir: d, deps: { ...laptop(20 * GB), timeCap: () => 50 * 60_000 } }).job.capMs, want, `asked ${ask}`);
+    }
+    const d = tmpDir(), l = noRoom();
+    const old = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir: d, deps: l, tree: tree() }).ticket;
+    edit(d, old, (j) => { j.sv = 2; j.maxTimeMs = 35 * 60_000; });
+    assert.equal(look(old, { dir: d, deps: laptop(20 * GB) }).job.capMs, SHORT_CAP_MS, "a longer ask on an older queued record is still capped at 2 min");
+});
+
+test("short: starts ahead of waiting longer jobs when its estimate fits, and one at a time", () => {
+    // 11.5 GB free: 5.5 GB above the reserve, less the holder's 2 GB planned leaves 3.5 GB. A unit run's 2 workers at
+    // 1.5 GB each need 3 GB and fit alone; beside the short build's 2 GB only 1.5 GB is left, so the unit waits.
+    const dir = tmpDir(), l = noRoom(), deps = laptop(11.5 * GB, { perWorker: 1.5 * GB });
+    held(dir);
+    const u = putTest(dir, l, "suite"), s = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir, deps: l, tree: tree() }).ticket;
+    const q = look(u, { dir, deps });
+    assert.deepEqual(q.started.map((j) => j.ticket), [s], "the short build goes ahead of the unit run submitted first");
+    assert.deepEqual([look(s, { dir, deps }).job.state, look(s, { dir, deps }).job.jobs, look(u, { dir, deps }).job.state], ["running", 1, "queued"]);
+    assert.equal(look(u, { dir, deps }).why, "memory: 1.5 GB above the reserve, 2 workers take ~3.0 GB");
+    finish(s, 0, { dir, deps });
+    assert.equal(look(u, { dir, deps }).job.state, "running", "the unit run starts once the short build ends");
+    // At most one short job at a time even with room to spare; the next starts when it ends.
+    const d2 = tmpDir(), roomy = laptop(23 * GB, { perWorker: 0.1 * GB });
+    const a = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir: d2, deps: l, tree: tree() }).ticket;
+    const b = submit({ cmd: [...SHORT_COMMANDS[1]], mode: "attached", dir: d2, deps: l, tree: tree() }).ticket;
+    assert.deepEqual(states(d2, [a, b], roomy), ["running", "queued"]);
+    assert.equal(look(b, { dir: d2, deps: roomy }).why, "a short build or type check runs already (at most one)");
+    finish(a, 0, { dir: d2, deps: roomy });
+    assert.equal(look(b, { dir: d2, deps: roomy }).job.state, "running");
+});
+
+test("short: runs beside a test or batch job, goes ahead of a batch that does not fit with it, counts toward the run cap", () => {
+    // 10 GB free: 4 GB above the reserve, less the holder's 2 GB planned leaves 2 GB. The short build takes exactly its
+    // 2 GB; the 1 GB batch submitted first is then left with no room.
+    const dir = tmpDir(), l = noRoom(), deps = laptop(10 * GB);
+    held(dir);
+    const b = putBatch(dir, l, "probe"), s = submit({ cmd: [...SHORT_COMMANDS[1]], mode: "attached", dir, deps: l, tree: tree() }).ticket;
+    const q = look(b, { dir, deps });
+    assert.deepEqual(q.started.map((j) => j.ticket), [s], "the short build is judged before the batch job");
+    assert.deepEqual([look(s, { dir, deps }).job.state, look(b, { dir, deps }).job.state], ["running", "queued"]);
+    assert.equal(look(b, { dir, deps }).why, "memory: 0 MB above the reserve, 1 workers take ~1.0 GB");
+    // With room for both, a short build starts beside a running batch job and a running test run.
+    const d2 = tmpDir(), roomy = laptop(23 * GB, { perWorker: GB });
+    const b2 = putBatch(d2, roomy, "probe"), s2 = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir: d2, deps: roomy, tree: tree() }).ticket;
+    assert.deepEqual(states(d2, [b2, s2], roomy), ["running", "running"]);
+    assert.deepEqual([look(b2, { dir: d2, deps: roomy }).job.jobs, look(s2, { dir: d2, deps: roomy }).job.jobs], [1, 1]);
+    const d3 = tmpDir(), roomy3 = laptop(23 * GB, { perWorker: GB });
+    const u = putTest(d3, roomy3, "suite"), s3 = submit({ cmd: [...SHORT_COMMANDS[1]], mode: "attached", dir: d3, deps: roomy3, tree: tree() }).ticket;
+    assert.deepEqual(states(d3, [u, s3], roomy3), ["running", "running"]);
+    assert.deepEqual([look(u, { dir: d3, deps: roomy3 }).job.jobs, look(s3, { dir: d3, deps: roomy3 }).job.jobs], [8, 1]);
+    // It counts toward the 3-run cap.
+    const d4 = tmpDir(), one = { ...laptop(23 * GB, { perWorker: 0.1 * GB }), maxRuns: 1 };
+    const a4 = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir: d4, deps: one, tree: tree() }).ticket;
+    const t4 = putTest(d4, one, "suite");
+    assert.deepEqual(states(d4, [a4, t4], one), ["running", "queued"]);
+    assert.equal(look(t4, { dir: d4, deps: one }).why, "1 run at once already (at most 1)");
+});
+
+test("short: past its 2 min cap it ends timedout, is not requeued, and logs its wait and run time without a footprint", () => {
+    assert.equal(capStopReason({ kind: "short" }), "a short build or type check is stopped over its 2 min cap and is not requeued");
+    const at = Date.parse("2026-12-25T12:00:00Z"), log = path.join(tmpDir(), "s.log");
+    enforceCap({ ticket: "t", state: "running", mode: "attached", pid: 1, kind: "short", grantedAt: new Date(at - 3 * 60_000).toISOString(), capMs: SHORT_CAP_MS, log }, { now: at, kill: () => {} });
+    assert.equal(fs.readFileSync(log, "utf8"), "\ntest-slot: stopped after 3 min, past its cap of 2 min; a short build or type check is stopped over its 2 min cap and is not requeued\n");
+    const dir = tmpDir(), l = noRoom(), deps = laptop(23 * GB, { perWorker: 0.1 * GB });
+    const a = submit({ cmd: [...SHORT_COMMANDS[0]], mode: "attached", dir, deps: l, tree: tree() }).ticket;
+    const b = submit({ cmd: [...SHORT_COMMANDS[1]], mode: "attached", dir, deps: l, tree: tree() }).ticket;
+    assert.deepEqual(states(dir, [a, b], deps), ["running", "queued"]);
+    edit(dir, a, (j) => { const g = Date.now() - 3 * 60_000; j.grantedAt = new Date(g).toISOString(); j.submittedAt = new Date(g - 30_000).toISOString(); j.termAt = new Date(g + SHORT_CAP_MS).toISOString(); });
+    finish(a, null, { dir, deps, peak: 2 * GB });
+    assert.deepEqual(states(dir, [a, b], deps), ["timedout", "running"], "the stopped short job is not requeued; the next short job starts");
+    assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "the capped short run writes no footprint");
+    edit(dir, b, (j) => { j.grantedAt = new Date(Date.now() - 20_000).toISOString(); });
+    finish(b, 0, { dir, deps, peak: 2 * GB });
+    const lines = fs.readFileSync(path.join(dir, "short-runs.jsonl"), "utf8").trim().split("\n").map((x) => JSON.parse(x));
+    assert.deepEqual(lines.map((x) => [x.ticket, x.state, x.exit, x.capMs, x.shape]), [[a, "timedout", null, SHORT_CAP_MS, "npm run build:all"], [b, "done", 0, SHORT_CAP_MS, "npx tsc --noEmit -p ."]]);
+    assert.ok(lines[0].waitMs >= 29_000 && lines[0].waitMs < 40_000, `waitMs ${lines[0].waitMs}`);
+    assert.ok(lines[0].durationMs >= 180_000 && lines[0].durationMs < 190_000, `durationMs ${lines[0].durationMs}`);
+    assert.ok(lines[1].durationMs >= 20_000 && lines[1].durationMs < 30_000, `durationMs ${lines[1].durationMs}`);
+    assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "a completed short run writes no footprint either, even past the 10 s measure floor");
+});
+
+test("short: the CLI refuses --kind short and a --workers 2 short command with exit 2", () => {
+    const dir = tmpDir(), env = { ...process.env, TEST_SLOT_DIR: dir };
+    delete env.TEST_SLOT_TICKET;
+    writeQueue(dir, [holder(process.pid, startTime(process.pid))]);
+    const cores = (n) => `data:text/javascript,import os from "node:os"; os.cpus = () => Array(${n}).fill({});`;
+    const k = spawnSync(process.execPath, ["--import", cores(15), SLOT, "submit", "--kind", "short", "--", process.execPath, "-e", "0"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.deepEqual([k.status, k.stderr.trim()], [2, "test-slot.mjs: --kind must be unit, e2e or batch"]);
+    const w = spawnSync(process.execPath, ["--import", cores(15), SLOT, "submit", "--kind", "batch", "--workers", "2", "--", "npm", "run", "build:all"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.deepEqual([w.status, w.stderr.trim()], [2, "test-slot.mjs: refused: a short build or type check runs one worker"]);
 });
 
 // --- the wall-clock cap: a job past it is stopped ---
