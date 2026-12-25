@@ -17,6 +17,7 @@ import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policie
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
+import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
 import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
@@ -38,7 +39,7 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { endWithheld, beginPlacement, bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
 import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -297,7 +298,13 @@ const dedupe = createSendDedupe({
 
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
     const h = handler;
-    if (!h) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
+    const starting: CommandResult<CommandType> = { ok: false, error: { code: "unavailable", message: STILL_STARTING } };
+    if (!h) return starting;
+    // Before the dedupe table: a worker that dies while a keyed send waits leaves no entry, so its retry runs.
+    if (WAITS_FOR_READBACK[command.type]) {
+        const waiting = readback.wait();
+        if (waiting && (await waiting) === "late") return starting;
+    }
     return dedupe(command, from, () => h(command, from));
 }
 
@@ -957,6 +964,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    readback: () => readback.settling(),
     // A session's folder-on-disk mounts are held only while a page looks at it.
     unwatched: (hash) => { void panelMounts.release(hash); },
     ...(sessionStore ? {
@@ -1040,8 +1048,10 @@ if (sessionStore) {
             imageCompaction?.kick();
             return true;
         })
-        .catch(() => false);   // no storage: the list is whatever this worker sees from now on
+        .catch(() => { sessionServer.index.savedUnread = true; return false; });   // no storage: the list is whatever this worker sees from now on
 }
+/** This start's rows and runs, which a command or a subscription waits for (`runCommand`, the session server). */
+const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]));
 
 /**
  * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
@@ -1633,7 +1643,7 @@ export async function refilePageStart(origin: string, runId: string, tabId: numb
     sessionServer.remove(row.id);
     for (const ev of held) {
         const back = underRunId(ev, key, runId);
-        if (pageMayWrite(back.kind, workerClaimOf(back))) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
+        if (pageMayAdd(back)) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
     }
 }
 
@@ -1736,4 +1746,14 @@ export function workerClaimOf(ev: unknown): WorkerClaim {
     if (isWorkerRun(h)) return "owns";
     if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
     return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
+}
+
+/**
+ * Whether the worker lets a page-sent event into the session it names, now: `pageMayWrite` asked with everything the
+ * worker knows of that session. The one question for every path a page's event takes here.
+ * @param ev the event a page sent
+ * @returns true when the page may add it
+ */
+export function pageMayAdd(ev: unknown): boolean {
+    return pageMayWrite((ev as { kind?: unknown } | null)?.kind, workerClaimOf(ev), endWithheld(eventSession(ev) ?? ""));
 }

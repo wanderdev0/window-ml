@@ -951,6 +951,48 @@ defineState({
  *  {@link keptOnRebuild}, so the turn's checkpoint and its end carry them, and dropped once the turn's end has. */
 export const firstTurnLeftTabs = new Map<string, number[]>();   // state: plumbing — handed to the run's bgRuns entry at its first turn's end
 
+const ENDS_WITHHELD = "ml_ends_withheld";
+const endsWithheld = new Set<string>();
+defineState({
+    id: "run.endWithheld", scope: "session", realm: "worker", audience: "human", lostOn: ["browser-restart"],
+    describe: "Whether a page was ever refused the answer of a turn of this run. From then on the worker tells every end of the run and a page's is refused. Kept in storage.session, so an eviction does not lose it.",
+    read: ({ runId }) => (runId ? endsWithheld.has(runId) : undefined),
+});
+let endsRead: "waiting" | "read" | "failed" = "waiting";   // state: plumbing
+/** Settles once the runs whose ends are withheld are read back (or cannot be): a page's event is judged only after it. */
+export const endsReady: Promise<void> = (async () => {
+    try {
+        const held = (await chrome.storage.session.get(ENDS_WITHHELD))[ENDS_WITHHELD];
+        if (Array.isArray(held)) for (const id of held) if (typeof id === "string") endsWithheld.add(id);
+        endsRead = "read";
+    } catch { endsRead = "failed"; }
+})();
+/** Whether {@link endsReady} has settled, for a caller that must not wait when it need not. */
+export const endsKnown = (): boolean => endsRead !== "waiting";
+
+/**
+ * Whether a page writes no end of a run and the worker tells it: a page was refused one before (sw-answer-gate.ts). An
+ * end names no turn, so a page that could end a later turn could end the refused one again. True for every run while the
+ * record is unread or unreadable.
+ * @param runId the run
+ */
+export const endWithheld = (runId: string): boolean => endsRead !== "read" || endsWithheld.has(runId);
+
+/** Whether a page is known to have been refused an end of this run: what our own surfaces are told, on each start and
+ *  end the worker writes of it (`workerEnds`), so one that loads later learns it too. */
+export const workerTellsEnds = (runId: string): boolean => endsWithheld.has(runId);
+
+/**
+ * Record that a page was refused an end of a run, for as long as the browser runs.
+ * @param runId the run
+ * @returns settles once it is stored, or could not be
+ */
+export async function withholdEnds(runId: string): Promise<void> {
+    endsWithheld.add(runId);
+    await endsReady;
+    try { await chrome.storage.session.set({ [ENDS_WITHHELD]: [...endsWithheld] }); } catch { /* held in memory */ }
+}
+
 /** Each live turn's TAB CELL (MOVE_RUN.md, shape (b)): the setter `hostTurn` registers for the length of the turn,
  *  through which every page send the turn makes from then on goes to the tab given. */
 export const turnTabCells = new Map<string, (to: number) => void>();   // state: plumbing
