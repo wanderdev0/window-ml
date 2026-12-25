@@ -433,6 +433,18 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { error: fail("invalid", "a run needs a target: a tab, or a blank tab") };
     };
 
+    /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
+     *  target does, and what `session.send` does first for a run this worker no longer holds. */
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+        // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
+        // page it STARTED on, and a resume of a saved session onto a tab does not move it.
+        const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
+        if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
+        noteResume(id.hash, summary, undefined, undefined, python);
+        return null;
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
@@ -708,13 +720,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
-                // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
-                if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
-                if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary, undefined, undefined, python);
+                const refused = await holdNoTab(s.id, summary, resumed);
+                if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -823,6 +830,17 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             const status = deps.index.get(s.id.hash)!.status;
             const running = status === "running" || status === "waiting";
+            // A ROW THAT SAYS `noTab` TAKES THE MESSAGE, so a client sends it with no resume first. The worker's memory
+            // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
+            // is then filled from the stored history, as a pageless chat's is.
+            const row = deps.index.get(s.id.hash)!;
+            if (!running && row.kind === "agent" && row.saved && row.background?.noTab && deps.resumeDetached && deps.workerTab?.(s.id.hash) == null) {
+                const history = await deps.history(s.id.hash);
+                if (history?.kind === "agent" && history.payload) {
+                    const refused = await holdNoTab(s.id, row, history);
+                    if (refused) return refused;
+                }
+            }
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {

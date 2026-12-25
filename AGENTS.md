@@ -127,6 +127,7 @@ it was learned by shipping the wrong version first.
 | the patched Ollama/OpenWebUI features and how the client reads them | `docs/FORKED-BACKENDS.md` |
 | the e2e harness, observe, the bench, live probes, demos | `docs/dev/e2e-harness.md` (+ each tool's skill in `.claude/skills/`) |
 | the system prompt, a tool's description, anything else the model reads | `docs/dev/prompt-review.md` (+ `docs/spec/PROMPT_BUDGET.md`) |
+| a mutation run on the box: the client, the excluded list, the outcomes | `docs/dev/mutation.md` (+ the `mutation` skill) |
 | an analysis worth keeping across several files (bench sweeps, model comparisons): a notebook | `docs/dev/notebooks.md` |
 
 **The traps, one line each.** Every known trap, with its full text and reason, by doc: `grep -n -A3 '^## Traps'
@@ -153,6 +154,7 @@ docs/dev/*.md`.
 - **Chat page.** `src/chat/` never reaches `chrome`; events reach `sessionMap` only through `SessionFeed`; no optimistic updates. → chat-page.md
 - **A run never starts on a page WE own** (`AGENT_START_PAGE`); a new tab is the runtime's `capabilities.blankStart`. → agent-tools.md
 - **Backend quirks:** OpenWebUI has no root `/v1/chat/completions` and drops a top-level `think` (`applyThink`). → architecture.md
+- **Mutation.** Patches go only to the box, from a pushed commit, through `scripts/mutate-box.mjs`; `no-result` is never a kill, and raw logs and patches stay on the laptop. → mutation.md
 - **Exports.** Diff two runs with `run.json` after stripping `VOLATILE_FIELDS` and running `canonicalizeText()`. → export.md
 
 ## Showing a run
