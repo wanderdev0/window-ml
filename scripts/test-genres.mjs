@@ -101,7 +101,7 @@ const GENRES = {
     // (adversarial + halting + failure tests on every extension) is in AGENTS.md.
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
-        files: ["readonly-exec.test.mjs", "readonly-pipe.test.mjs", "readonly-jsonpath.test.mjs", "readonly-current.test.mjs",
+        files: ["readonly-exec.test.mjs", "readonly-pipe.test.mjs", "readonly-jsonpath.test.mjs", "readonly-current.test.mjs", "current-page-run.test.mjs",
             "readonly-stream.test.mjs", "readonly-globals.test.mjs", "readonly-dates.test.mjs", "readonly-idioms.test.mjs", "readonly-soundness.test.mjs", "readonly-while.test.mjs", "readonly-convert.test.mjs", "readonly-owned-result.test.mjs",
             "readonly-tokenlist.test.mjs", "readonly-sh.test.mjs", "sw-survey-sh.test.mjs", "readonly-ml-table.test.mjs"],
     },
