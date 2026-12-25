@@ -11,7 +11,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_OS_READS, DIR_ENTRY_STEPS, FILE_BYTES_PER_STEP, FILE_READ_STEPS, listingSteps } from "../src/python/python-dialect-run.ts";
-import { pyodideLoadOptions, PYTHON_ENV, pinEnvironment } from "../src/python/python-env.ts";
+import { pyodideLoadOptions, PYTHON_ENV, pinEnvironment, startPackages } from "../src/python/python-env.ts";
 import { restrictedCharge, chargeMemfsListings } from "../src/python/listing-charge.ts";
 import { makeFilesMount, DIR_PAGE, DIR_FIRST_PAGE, FILES_AT } from "../src/python/files-mount.ts";
 import { DIR_PAGE_MAX } from "../src/session/ranged-reader.ts";
@@ -57,7 +57,7 @@ before(async () => {
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
     pinEnvironment(py);   // as the worker does, right after the load
     freshEnviron = py.runPython("import os, json; json.dumps(dict(os.environ))");
-    await py.loadPackage(["numpy", "pandas", "pillow"], { messageCallback: () => {} });
+    await startPackages(py);
     assert.strictEqual(await py.runPythonAsync(dialectSetup(FILES)), "");
     // As the worker does at boot (python-worker.ts): every MEMFS listing is charged to the cell running inside.
     chargeMemfsListings(py.FS, py.ERRNO_CODES, restrictedCharge(py._module), listingSteps);

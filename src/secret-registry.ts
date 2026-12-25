@@ -5,6 +5,10 @@ import { foldCase, githubTokenSpans, GITHUB_TOKEN_FRONT, GITHUB_TOKEN_MAX, GITHU
 /** One registered secret: the NAME written into model-facing text in its place, and the value that is never shown. */
 export interface RegistryEntry { name: string; value: string }
 
+/** Why a stored value cannot be read: its form is not one this code knows, the key it was encrypted under is gone, the
+ *  encrypted value is damaged, the browser did not give the key, or a newer version may have written it. */
+export type UnreadableWhy = "form" | "key-missing" | "damaged" | "key-not-given" | "newer";
+
 /** What an extension page is told of a stored list that cannot be read: never a value, and a name only when it has a
  *  registered name's shape, so no other stored text is shown. */
 export interface UnreadableRegistry {
@@ -12,8 +16,10 @@ export interface UnreadableRegistry {
     names: string[];
     /** how many entries that cannot be read have no usable name */
     unnamed: number;
-    /** the stored thing is not a list at all: nothing in it can be told apart */
+    /** the stored thing can only be removed as a whole: it has no known form, or a newer version may have written it */
     whole: boolean;
+    /** the reasons, each once, `form` left out: absent when that is the only one */
+    why?: UnreadableWhy[];
 }
 
 /** The two keys a stored entry has, the only form ever written. */
@@ -26,14 +32,15 @@ const HALF_CHARACTER = /\p{Cs}/u;
 /**
  * One stored entry, when it has exactly the form this code writes. An entry with a further key is not one: a later form
  * may keep `name` and `value` and mean something else by them. Nor is one whose value has no complete set of forms
- * ({@link HALF_CHARACTER}): what it hides cannot be matched, so it is repaired in Settings like any other.
+ * ({@link HALF_CHARACTER}): what it hides cannot be matched, so it is repaired in Settings like any other. Nor is one whose
+ * name the registry would not admit.
  * @param e the stored entry
  * @returns whether it is a `{ name, value }` pair of strings the scrub can match
  */
 export function isStoredEntry(e: unknown): e is RegistryEntry {
     if (!e || typeof e !== "object" || Array.isArray(e)) return false;
     const o = e as Record<string, unknown>;
-    return typeof o.name === "string" && typeof o.value === "string" && !HALF_CHARACTER.test(o.value) && Object.keys(o).every((k) => ENTRY_KEYS.includes(k));
+    return typeof o.name === "string" && typeof o.value === "string" && !HALF_CHARACTER.test(o.value) && Object.keys(o).every((k) => ENTRY_KEYS.includes(k)) && REGISTRY_NAME.test(o.name);
 }
 
 /**
@@ -44,21 +51,6 @@ export function isStoredEntry(e: unknown): e is RegistryEntry {
 export function unreadableName(e: unknown): string | null {
     const n = e && typeof e === "object" ? (e as { name?: unknown }).name : undefined;
     return typeof n === "string" && REGISTRY_NAME.test(n) ? n : null;
-}
-
-/**
- * The stored list, read. A form this code does not know is never "no secrets": one entry of another form makes the whole
- * list unreadable, since what that entry hides is not known, and the scrub then fails closed.
- * @param v what storage held under the registry's key; undefined when the key is absent, which is an empty list
- * @returns the entries, or what cannot be read
- */
-export function readStoredRegistry(v: unknown): { entries: RegistryEntry[] } | { unreadable: UnreadableRegistry } {
-    if (v === undefined) return { entries: [] };
-    if (!Array.isArray(v)) return { unreadable: { names: [], unnamed: 0, whole: true } };
-    const bad = v.filter((e) => !isStoredEntry(e));
-    if (!bad.length) return { entries: v as RegistryEntry[] };
-    const names = bad.map(unreadableName);
-    return { unreadable: { names: [...new Set(names.filter((n): n is string => n !== null))], unnamed: names.filter((n) => n === null).length, whole: false } };
 }
 
 /** One substitution of the registry: a form of a value, the marker that replaces it, and whose it is. */

@@ -13,7 +13,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
-import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
+import { PY_LAZY_LOADS, startPackages } from "../src/python/python-env.ts";
 import { sharePackages, SHARED_PACKAGES } from "../src/python/shared-packages.ts";
 import { unpackWheel } from "../src/python/pkg-archive.ts";
 
@@ -35,11 +35,11 @@ before(async () => {
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     py.setStdout({ batched: () => {} });
     py.setStderr({ batched: () => {} });
-    await py.loadPackage(PY_PACKAGE_LOADS);
-    if (PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
-    sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
-    shared = sharePackages(py, sitePackages, true);
-    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+    await startPackages(py, async () => {
+        if (PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+        sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
+        shared = sharePackages(py, sitePackages, true);
+    });
     ({ harness = null } = await lockdownReadonly(py, {}));
 }, { timeout: 180000 });
 
