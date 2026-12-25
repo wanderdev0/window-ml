@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     BOX_JOBS, BOX_REASONS, BOX_STATES, boxLabel, boxRunId, boxStatus, boxState, boxFailureLine, boxRefusal,
-    attemptBoxJob, capTimedOut, boxExitCode, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
+    attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
     autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE,
@@ -608,22 +608,26 @@ test("a lost enqueue reply whose own-id state query times out or cannot reach th
     }
 });
 
-test("a failed run the box stopped for memory is an end result: exit 80 with or without the stop line, the stop line with another code, or the line alone", async () => {
+test("a failed run the box stopped for memory with structured exit 80 keeps readable counts and adds the clause, or prints the fixed line without counts", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const stop = "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n";
     const rows = [
-        ["exit 80 with the stop line", `exit status 80\n${stop}`, null],
-        ["exit 80 without the stop line", "exit status 80\nnothing else\n", null],
-        ["the stop line with another exit code", `exit status 137\n${stop}`, null],
-        ["the stop line alone", stop, null],
-        ["exitCode 80 in the status reply", "nothing else\n", { exitCode: 80 }],
-        ["a build job stopped for memory", `exit status 80\n${stop}`, null, "build"],
+        ["dagRunDetails.exitCode 80 with all-pass counts", counts, { exitCode: 80 }, "unit", true],
+        ["dagRunDetails.exit_code string 80 with a failure count and the stop line", `exit status 80\n${stop}ℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n`, { exit_code: "80" }, "unit", true],
+        ["top-level exit 80 with counts", counts, { top: { exit: 80 } }, "unit", true],
+        ["dagRunDetails.exitCode 80 without counts or stop line", "nothing else\n", { exitCode: 80 }, "unit", false],
+        ["top-level exitCode 80 without counts", "exit status 80\n", { top: { exitCode: 80 } }, "unit", false],
+        ["a build job with structured exit 80", counts, { exitCode: 80 }, "build", false],
     ];
-    for (const [what, log, detail, job = "unit"] of rows) {
+    for (const [what, log, detail, job, hasCounts] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
-            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...(detail ?? {}) } }));
+            else {
+                const reply = detail?.top ? detail.top : { dagRunDetails: { statusLabel: "failed", ...detail } };
+                res.end(JSON.stringify(reply));
+            }
         });
         try {
             const logDir = TMP();
@@ -635,9 +639,18 @@ test("a failed run the box stopped for memory is an end result: exit 80 with or 
             assert.equal(r.resubmit, undefined, `${what}: no resubmit`);
             assert.equal(r.memoryStopped, true, what);
             assert.equal(r.timedOut, undefined, what);
-            assert.equal(r.summary, boxMemoryStopLine(job, SHA), what);
-            assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of memory on the box, not a test result`, what);
-            assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            const want = hasCounts
+                ? `${formatBoxSummary({ job, sha: SHA, state: "failed", logText: log })}; ${boxMemoryStopClause}`
+                : boxMemoryStopLine(job, SHA);
+            assert.equal(r.summary, want, what);
+            if (hasCounts) {
+                assert.ok(r.summary.includes("tests "), `${what}: counts kept`);
+                assert.ok(r.summary.endsWith(`; ${boxMemoryStopClause}`), `${what}: clause added`);
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; tests 7, pass ${what.includes("failure") ? 6 : 7}, fail ${what.includes("failure") ? 1 : 0}, skipped 0; ${boxMemoryStopClause}`, what);
+            } else {
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of memory on the box, not a test result`, what);
+                assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            }
             const files = fs.readdirSync(logDir);
             assert.equal(files.length, 1, `${what}: raw log still saved on the laptop`);
             const file = path.join(logDir, files[0]);
@@ -650,22 +663,28 @@ test("a failed run the box stopped for memory is an end result: exit 80 with or 
     }
 });
 
-test("a failed run the box stopped out of time is an end result: exit 124 with or without the line, the line with another code, or the line alone", async () => {
+test("a failed run the box stopped out of time with structured exit 124 keeps readable counts, all-pass included, or prints the fixed line", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const stop = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
     const rows = [
-        ["exit 124 with the out-of-time line", `exit status 124\n${stop}`, null],
-        ["exit 124 without the out-of-time line", "exit status 124\nnothing else\n", null],
-        ["the out-of-time line with another exit code", `exit status 137\n${stop}`, null],
-        ["the out-of-time line alone", stop, null],
-        ["exitCode 124 in the status reply", "nothing else\n", { exitCode: 124 }],
-        ["a build job stopped out of time", `exit status 124\n${stop}`, null, "build"],
+        ["dagRunDetails.exitCode 124 with failing counts", counts, { exitCode: 124 }, "unit", true],
+        ["dagRunDetails.exit_code string 124 with all-pass counts", allPass, { exit_code: "124" }, "unit", true],
+        ["top-level exit 124 with counts", allPass, { top: { exit: 124 } }, "unit", true],
+        ["exitCode 124 with counts and the stop line", `exit status 124\n${stop}${allPass}`, { exitCode: 124 }, "unit", true],
+        ["dagRunDetails.exitCode 124 without counts", "nothing else\n", { exitCode: 124 }, "unit", false],
+        ["top-level exit 124 without counts", "exit status 124\n", { top: { exit: 124 } }, "unit", false],
+        ["a build job with structured exit 124", allPass, { exitCode: 124 }, "build", false],
     ];
-    for (const [what, log, detail, job = "unit"] of rows) {
+    for (const [what, log, detail, job, hasCounts] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(log);
             else if (r.path.endsWith("/stop")) res.end("{}");
-            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...(detail ?? {}) } }));
+            else {
+                const reply = detail?.top ? detail.top : { dagRunDetails: { statusLabel: "failed", ...detail } };
+                res.end(JSON.stringify(reply));
+            }
         });
         try {
             const logDir = TMP();
@@ -677,9 +696,17 @@ test("a failed run the box stopped out of time is an end result: exit 124 with o
             assert.equal(r.resubmit, undefined, `${what}: no resubmit`);
             assert.equal(r.timedOut, true, what);
             assert.equal(r.memoryStopped, undefined, what);
-            assert.equal(r.summary, boxTimeStopLine(job, SHA), what);
-            assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of time on the box, not a test result`, what);
-            assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            const want = hasCounts
+                ? `${formatBoxSummary({ job, sha: SHA, state: "failed", logText: log })}; ${boxTimeStopClause}`
+                : boxTimeStopLine(job, SHA);
+            assert.equal(r.summary, want, what);
+            if (hasCounts) {
+                assert.ok(r.summary.includes("tests "), `${what}: counts kept`);
+                assert.ok(r.summary.endsWith(`; ${boxTimeStopClause}`), `${what}: clause added`);
+            } else {
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of time on the box, not a test result`, what);
+                assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            }
             const files = fs.readdirSync(logDir);
             assert.equal(files.length, 1, `${what}: raw log still saved on the laptop`);
             const file = path.join(logDir, files[0]);
@@ -692,12 +719,155 @@ test("a failed run the box stopped out of time is an end result: exit 124 with o
     }
 });
 
+test("the failed-run cells a to d for memory and time follow structured code first, then readable counts, then markers", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const memLine = "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n";
+    const timeLine = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
+    const rows = [
+        // cell a: structured 80 or 124
+        ["memory a structured 80 no counts", "nothing\n", { exitCode: 80 }, "memory-line"],
+        ["memory a structured 80 with counts", allPass, { exitCode: 80 }, "memory-counts"],
+        ["time a structured 124 no counts", "nothing\n", { exitCode: 124 }, "time-line"],
+        ["time a structured 124 with all-pass counts", allPass, { exitCode: 124 }, "time-counts"],
+        // cell b: no structured stop code, counts readable; markers are test text
+        ["memory b counts with box line", memLine + counts, null, "counts"],
+        ["memory b counts with worker phrase", "worker stopped: out of memory" + counts, null, "counts"],
+        ["time b counts with box line", timeLine + counts, null, "counts"],
+        ["time b counts with pair", "exit status 124\nout of time" + counts, null, "counts"],
+        // cell c: no structured code, no counts, marker
+        ["memory c no counts with box line", memLine, null, "memory-line"],
+        ["memory c no counts with worker phrase", "worker stopped: out of memory\n", null, "memory-line"],
+        ["time c no counts with box line", timeLine, null, "time-line"],
+        ["time c no counts with pair", "exit status 124\nout of time\n", null, "time-line"],
+        // cell d: no structured code, no counts, no marker: as before PR
+        ["memory d no counts no marker", "nothing parseable here\n", null, "bad-reply"],
+        ["time d no counts no marker", "ran out of time\n", null, "bad-reply"],
+    ];
+    for (const [what, log, detail, want] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...(detail ?? {}) } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            if (want === "bad-reply") {
+                assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, what);
+                continue;
+            }
+            assert.equal(r.ok, true, what);
+            assert.equal(r.state, "failed", what);
+            assert.equal(r.exit, 1, what);
+            assert.equal(r.fallback, undefined, what);
+            if (want === "memory-line" || want === "memory-counts") assert.equal(r.memoryStopped, true, what);
+            else assert.equal(r.memoryStopped, undefined, what);
+            if (want === "time-line" || want === "time-counts") assert.equal(r.timedOut, true, what);
+            else assert.equal(r.timedOut, undefined, what);
+            if (want === "memory-line") {
+                assert.equal(r.summary, boxMemoryStopLine("unit", SHA), what);
+                assert.equal(r.summary.includes("tests "), false, what);
+            } else if (want === "time-line") {
+                assert.equal(r.summary, boxTimeStopLine("unit", SHA), what);
+                assert.equal(r.summary.includes("tests "), false, what);
+            } else if (want === "memory-counts") {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0; ${boxMemoryStopClause}`, what);
+            } else if (want === "time-counts") {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0; ${boxTimeStopClause}`, what);
+            } else {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 6, fail 1, skipped 0`, `${what}: counts kept with no stop clause`);
+                assert.equal(r.summary.includes("on the box"), false, what);
+                assert.equal(r.summary.includes("not a test result"), false, what);
+            }
+        } finally { await box.close(); }
+    }
+});
+
+test("a failed run with readable counts keeps them and adds no clause whatever stop-like phrase its log holds, with no structured reply code", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const phrases = [
+        "test-slot: stopped: out of memory, cap 12 GB. Not a test result",
+        "worker stopped: out of memory",
+        "stopped: out of memory",
+        "test-slot: stopped: out of time, cap 100 min. Not a test result",
+        "worker stopped: out of time",
+        "✖ a test titled stopped: out of time (1ms)",
+        "stopped: out of time",
+        "exit status 124\nout of time",
+        "exit status 80",
+        "exit status 137\nstopped: out of memory, cap 8 GB. Not a test result\nstopped: out of time, cap 8 min. Not a test result",
+    ];
+    for (const phrase of phrases) {
+        for (const pass of [false, true]) {
+            const log = phrase + (pass ? allPass : counts);
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+                else if (r.path.endsWith("/log/download")) res.end(log);
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
+            });
+            try {
+                const r = await attempt(box, { requestTimeoutMs: 2000 });
+                const what = `${JSON.stringify(phrase)} ${pass ? "all-pass" : "failing"}`;
+                assert.equal(r.ok, true, what);
+                assert.equal(r.state, "failed", what);
+                assert.equal(r.exit, 1, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass ${pass ? 7 : 6}, fail ${pass ? 0 : 1}, skipped 0`, what);
+            } finally { await box.close(); }
+        }
+    }
+});
+
+test("a structured non-stop reply code makes no marker a stop: counts are normal, and unit without counts stays bad reply", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const rows = [
+        ["structured exit 1 with counts and both stop lines", "stopped: out of memory\nstopped: out of time\nexit status 124\nout of time\n" + counts, { exitCode: 1 }, "counts"],
+        ["structured exit 1 without counts and a memory stop line", "stopped: out of memory\n", { exitCode: 1 }, "bad-reply"],
+        ["structured exit 124 is a time stop even with another stop-like line", "stopped: out of memory\n", { exitCode: 124 }, "time-line"],
+    ];
+    for (const [what, log, detail, want] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            if (want === "bad-reply") assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, what);
+            else if (want === "counts") {
+                assert.equal(r.ok, true, what);
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 6, fail 1, skipped 0`, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+            } else {
+                assert.equal(r.ok, true, what);
+                assert.equal(r.timedOut, true, what);
+                assert.equal(r.summary, boxTimeStopLine("unit", SHA), what);
+            }
+        } finally { await box.close(); }
+    }
+});
+
 test("the stop markers are read as the box writes them, and boxExitCode prefers a reply's structured code to the log's marker", () => {
-    assert.equal(capTimedOut("the job ran out of time\n"), true);
-    assert.equal(capTimedOut("exit status 124\n"), false, "a code alone is not the line");
+    assert.equal(capTimedOut("the job ran out of time\n"), false, "bare words in a test message are not a stop");
+    assert.equal(capTimedOut("out of time\n"), false, "bare out of time is not a stop");
+    assert.equal(capTimedOut("exit status 124\n"), false, "a code alone is not a time stop");
+    assert.equal(capTimedOut("exit status 124\nout of time\n"), true, "the pair names a time stop");
+    assert.equal(capTimedOut("test-slot: stopped: out of time, cap 100 min. Not a test result\n"), true, "the box stop line is a time stop");
+    assert.equal(boxTimeStopped("test-slot: stopped: out of time, cap 8 min. Not a test result\n"), true);
+    assert.equal(boxTimeStopped("ran out of time\n"), false);
     assert.equal(boxMemoryStopped("stopped: out of memory, cap 12 GB. Not a test result\n"), true);
     assert.equal(boxMemoryStopped("stopped: out of memory, cap 8 GB. Not a test result\n"), true, "the cap figure may change");
     assert.equal(boxMemoryStopped("out of memory\n"), false, "the whole phrase names a stop, not an OOM message from a test");
+    assert.equal(boxReplyExitCode({ dagRunDetails: { exitCode: 124 } }), 124);
+    assert.equal(boxReplyExitCode({ dagRunDetails: { statusLabel: "failed" } }), null);
+    assert.equal(boxReplyExitCode({ dagRunDetails: { exitCode: "80" } }), 80);
+    assert.equal(boxReplyExitCode({ exit_code: 124 }), 124);
+    assert.equal(boxReplyExitCode({ dagRunDetails: { statusLabel: "failed" } }), null, "a reply with only statusLabel carries no structured code");
     assert.equal(boxExitCode({ dagRunDetails: { exitCode: 80 } }, "exit status 124\n"), 80);
     assert.equal(boxExitCode({ dagRunDetails: { exit_code: "124" } }, "out of time\n"), 124);
     assert.equal(boxExitCode({ exit: 80 }, "nothing\n"), 80);
@@ -705,7 +875,7 @@ test("the stop markers are read as the box writes them, and boxExitCode prefers 
     assert.equal(boxExitCode({ dagRunDetails: { statusLabel: "failed" } }, "nothing\n"), null);
 });
 
-test("counts plus a time stop line are still a time stop and print no counts", async () => {
+test("counts plus a time-stop line and no structured code stay a normal failed result with counts", async () => {
     const capLog = "exit status 124\nout of time\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const box = await fakeBox((r, res) => {
         if (r.path.endsWith("/enqueue")) replyRunId(r, res);
@@ -718,11 +888,10 @@ test("counts plus a time stop line are still a time stop and print no counts", a
         assert.equal(r.ok, true);
         assert.equal(r.state, "failed");
         assert.equal(r.exit, 1);
-        assert.equal(r.timedOut, true);
+        assert.equal(r.timedOut, undefined);
         assert.equal(r.fallback, undefined);
-        assert.equal(r.summary, boxTimeStopLine("unit", SHA));
-        assert.ok(!JSON.stringify(r).includes("tests 7"), "no counts leave the client");
-        assert.ok(!JSON.stringify(r).includes("pass 7"));
+        assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0`);
+        assert.equal(r.summary.includes("on the box"), false);
         assert.equal(fs.readdirSync(logDir).length, 1, "raw log saved");
         assertNoLeak(JSON.stringify(r), box.base, KEY);
     } finally { await box.close(); }
@@ -743,9 +912,9 @@ test("a failed unit run with no cap text and no parseable counts is bad reply fa
     } finally { await box.close(); }
 });
 
-test("an unanswering poll followed by a time-stopped failed state reports a time stop end result, never counts", async () => {
+test("an unanswering poll followed by a failed time-stop state with no counts reports a time stop end result", async () => {
     let statusCalls = 0;
-    const capLog = "exit status 124\nout of time\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const capLog = "exit status 124\nout of time\n";
     const box = await fakeBox((r, res) => {
         if (r.path.endsWith("/enqueue")) replyRunId(r, res);
         else if (r.path.endsWith("/log/download")) res.end(capLog);
@@ -1199,9 +1368,20 @@ test("after a failed enqueue reply, an own-id query that answers 200 in any shap
     }
 });
 
-test("a failed run with either timeout marker with counts is a time stop; both markers in a run that succeeded keep its counts", async () => {
+test("a failed run with counts and stop-like text but no structured code stays a normal failed result, and a succeeded run keeps its counts", async () => {
     const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
-    for (const [state, text] of [["failed", "exit status 124"], ["failed", "out of time"], ["failed", "exit status 124\nout of time"], ["succeeded", "exit status 124\nout of time"]]) {
+    const rows = [
+        ["failed", "a test message ran out of time"],
+        ["failed", "exit status 124"],
+        ["failed", "out of time"],
+        ["failed", "exit status 124\nout of time"],
+        ["failed", "test-slot: stopped: out of time, cap 100 min. Not a test result"],
+        ["failed", "worker stopped: out of memory"],
+        ["failed", "stopped: out of memory\nstopped: out of time"],
+        ["succeeded", "exit status 124\nout of time"],
+        ["succeeded", "test-slot: stopped: out of memory, cap 12 GB. Not a test result"],
+    ];
+    for (const [state, text] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(text + counts);
@@ -1209,16 +1389,11 @@ test("a failed run with either timeout marker with counts is a time stop; both m
         });
         try {
             const r = await attempt(box, { requestTimeoutMs: 2000 });
-            if (state === "failed") {
-                assert.equal(r.ok, true, text);
-                assert.equal(r.exit, 1, text);
-                assert.equal(r.timedOut, true, text);
-                assert.equal(r.summary, boxTimeStopLine("unit", SHA), `${text}: no counts on a time stop`);
-            } else {
-                assert.equal(r.summary, `${boxLabel("unit", SHA)}: succeeded; tests 7, pass 6, fail 1, skipped 0`, text);
-                assert.equal(r.exit, 0, text);
-                assert.equal(r.timedOut, undefined, text);
-            }
+            assert.equal(r.ok, true, text);
+            assert.equal(r.summary, `${boxLabel("unit", SHA)}: ${state}; tests 7, pass 6, fail 1, skipped 0`, `${text}: counts kept`);
+            assert.equal(r.exit, state === "succeeded" ? 0 : 1, text);
+            assert.equal(r.timedOut, undefined, text);
+            assert.equal(r.memoryStopped, undefined, text);
         } finally { await box.close(); }
     }
 });
@@ -1230,6 +1405,9 @@ test("a box result that passed and whose log carries either stop marker stays pa
         "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
         "exit status 80\n" + "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n",
         "exit status 124\n" + "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
+        "worker stopped: out of memory\n",
+        "worker stopped: out of time\n",
+        "✖ a test titled stopped: out of time (1ms)\n",
     ];
     for (const job of ["unit", "build"]) {
         for (const marker of markers) {

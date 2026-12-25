@@ -18,7 +18,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister, fmtBytes, processTable } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, memoryCeiling, memorySampleMs, samplePeak, footprintReaderExpected, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CEILING_MAX, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -822,6 +822,19 @@ test("a footprint logs how late in the run the peak arrived (peakAtMs); a line w
     const p = priceIn("unit", "node scripts/test.mjs", old, null);
     assert.deepEqual([p.measured, p.from, p.slope], [3, "shape", SLOPE_DEFAULT], "old lines without peakAtMs price the shape as before");
     assert.equal(p.base, 2 * GB - SLOPE_DEFAULT * 2, "base is the p90 of peak less slope times workers");
+});
+
+test("finish records memoryReadFailures on the ticket record when given, and leaves the field out otherwise", () => {
+    const dir = tmpDir(), deps = laptop(20 * GB, { cap: 2 });
+    const backdate = (t) => { const s = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")); s.jobs.find((j) => j.ticket === t).grantedAt = new Date(Date.now() - 60_000).toISOString(); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify(s)); };
+    const a = submit({ cmd: ["a"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(a);
+    finish(a, 0, { dir, deps, memoryReadFailures: 3 });
+    assert.equal(look(a, { dir, deps }).job.memoryReadFailures, 3, "the ticket record counts failed readings");
+    const b = submit({ cmd: ["b"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(b);
+    finish(b, 0, { dir, deps });
+    assert.equal("memoryReadFailures" in look(b, { dir, deps }).job, false, "no count passed: no field");
 });
 
 // --- batch jobs: not tests, after tests ---
@@ -2950,6 +2963,106 @@ const treeOutliving = (dir, grandTail = "setInterval(()=>{},1000)") => {
 };
 const allocator = (mb = 64) => `const hold=[];setInterval(()=>{const b=new Uint8Array(${mb}*1024*1024);b.fill(1);hold.push(b)},40)`;
 
+/** A descendant that ignores SIGTERM, writes its pid to a file, then starts allocating after `delayMs`. */
+const growerDescendant = (dir, { mb = 64, delayMs = 4500 } = {}) => {
+    const dFile = path.join(dir, "grower-descendant.pid");
+    const desc = `const fs=require("node:fs");process.on("SIGTERM",()=>{});fs.writeFileSync(${JSON.stringify(dFile)},String(process.pid));setTimeout(()=>{const hold=[];setInterval(()=>{const b=new Uint8Array(${mb}*1024*1024);b.fill(1);hold.push(b)},40)},${delayMs});setInterval(()=>{},1000)`;
+    return { dFile, desc };
+};
+/** A runner that spawns the grower descendant and exits 0 after `runnerMs`, leaving the descendant in the job's group. */
+const graceGrower = (dir, { runnerMs = 4000, delayMs = 4500, mb = 64 } = {}) => {
+    const { dFile, desc } = growerDescendant(dir, { mb, delayMs });
+    const runner = `const {spawn}=require("node:child_process");spawn(process.execPath,["-e",${JSON.stringify(desc)}],{stdio:"ignore"});setTimeout(()=>process.exit(0),${runnerMs})`;
+    return { cmd: [process.execPath, "-e", runner], dFile };
+};
+/** A runner that ignores SIGTERM, spawns the grower descendant, and stays alive for a cancel to stop it. */
+const cancelGrower = (dir, { delayMs = 1500, mb = 64 } = {}) => {
+    const { dFile, desc } = growerDescendant(dir, { mb, delayMs });
+    const runner = `process.on("SIGTERM",()=>{});const {spawn}=require("node:child_process");spawn(process.execPath,["-e",${JSON.stringify(desc)}],{stdio:"ignore"});setInterval(()=>{},1000)`;
+    return { cmd: [process.execPath, "-e", runner], dFile };
+};
+
+test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 25_000 }, async () => {
+    const dir = tmpDir(), CAP = 512 * MB;
+    const { cmd, dFile } = graceGrower(dir);
+    let ticket = null, pgid = null, dpid = null;
+    try {
+        const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
+        ticket = t.ticket;
+        await until(() => fs.existsSync(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
+        pgid = look(ticket, { dir }).job.pgid;
+        dpid = Number(fs.readFileSync(dFile, "utf8"));
+        const job = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([job.state, job.exit], ["done", 0], "the direct child's exit stays the ticket's result");
+        assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
+        assert.ok(job.durationMs < 18_000, `killed at cap in ${job.durationMs} ms, not at the 30 s grace`);
+        const log = fs.readFileSync(job.log, "utf8");
+        const lines = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+        assert.equal(lines.length, 1, log);
+        assert.match(lines[0], new RegExp(`^test-slot: stopped: used [0-9.]+ (?:B|KB|MB|GB), cap ${fmtBytes(CAP).replace(/[.]/g, "\\.")} \\(${ticket}, memory cap\\)$`));
+        assert.match(log, /test-slot: exit 0\n/);
+        await until(() => !pidLive(dpid) && !groupAlive(pgid), 5000, "the descendant and job group to be gone");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid); killIfSafe(dpid);
+    }
+});
+
+test("attached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 25_000 }, async () => {
+    const dir = tmpDir(), CAP = 512 * MB;
+    const { cmd, dFile } = graceGrower(dir);
+    let sup = null, dpid = null;
+    try {
+        sup = await startAttachedSupervisor(dir, cmd, { deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
+        const t0 = Date.now();
+        sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+        await until(() => fs.existsSync(dFile), 8000, "the descendant to start");
+        dpid = Number(fs.readFileSync(dFile, "utf8"));
+        const end = await sup.exited;
+        assert.equal(end.code, 0, sup.err());
+        const job = look(sup.ticket, { dir }).job;
+        assert.deepEqual([job.state, job.exit], ["done", 0], "the direct child's exit stays the ticket's result");
+        assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
+        assert.ok(Date.now() - t0 < 18_000, `killed at cap in ${Date.now() - t0} ms, not at the 30 s grace`);
+        const lines = sup.err().split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+        assert.equal(lines.length, 1, sup.err());
+        assert.ok(lines[0].endsWith(`cap ${fmtBytes(CAP)} (${sup.ticket}, memory cap)`), lines[0]);
+        await until(() => !pidLive(dpid) && !groupAlive(sup.pgid), 5000, "the descendant and supervisor group to be gone");
+    } finally {
+        killGroupIfSafe(sup?.pgid);
+        if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+        killIfSafe(dpid);
+    }
+});
+
+test("cancel during the stop grace: a SIGTERM-ignoring tree that grows is killed at the memory cap, and the ticket stays cancelled with the memory line", { timeout: 20_000 }, async () => {
+    const dir = tmpDir(), CAP = 512 * MB;
+    const { cmd, dFile } = cancelGrower(dir);
+    let sup = null, dpid = null;
+    try {
+        sup = await startAttachedSupervisor(dir, cmd, { deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
+        const t0 = Date.now();
+        sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+        await until(() => fs.existsSync(dFile), 5000, "the descendant to start");
+        dpid = Number(fs.readFileSync(dFile, "utf8"));
+        assert.equal(cancel(sup.ticket, { dir }), "running");
+        await sup.exited;
+        assert.ok(Date.now() - t0 < 12_000, `killed at cap in ${Date.now() - t0} ms, not at the 30 s grace`);
+        const job = look(sup.ticket, { dir }).job;
+        assert.equal(job.state, "cancelled", "the first cause stays cancelled");
+        assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
+        const lines = sup.err().split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+        assert.equal(lines.length, 1, sup.err());
+        assert.ok(lines[0].endsWith(`cap ${fmtBytes(CAP)} (${sup.ticket}, memory cap)`), lines[0]);
+        await until(() => !pidLive(dpid) && !groupAlive(sup.pgid), 5000, "the descendant and supervisor group to be gone");
+    } finally {
+        if (sup) { try { cancel(sup.ticket, { dir }); } catch { /* ended */ } }
+        killGroupIfSafe(sup?.pgid);
+        if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+        killIfSafe(dpid);
+    }
+});
+
 test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under min(16 GiB, two thirds of physical memory); memoryCapOf reads the record's grant", () => {
     assert.deepEqual([MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM / GB, MEMORY_CEILING_MAX / GB, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR / GB], [2, 4, 16, 2 / 3, 2000, 500, 1]);
     assert.equal(memoryCeiling(24 * GB), 16 * GB, "on 24 GB physical the ceiling is still 16 GB");
@@ -3013,6 +3126,65 @@ test("memorySampleMs: one interval switches on the half-cap side and on the grow
     assert.equal(reads, before, "a stale timer callback after done does not sample");
 });
 
+test("samplePeak: a failed reading goes to 500 ms and stays there until a success, keeps the last good figure for growth, and counts failed readings", () => {
+    // Above half the cap, then two failed readings: the 500 ms interval stays until a good reading returns.
+    let clock = 0;
+    const timers = [];
+    let fig = { own: 55 * GB, fail: false };
+    const done = samplePeak(process.pid, 0, {
+        cap: 100 * GB, now: () => clock,
+        read: () => (fig.fail ? null : fig.own),
+        setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: () => {},
+    });
+    const step = (own, fail = false, by = 500) => { clock += by; fig = { own, fail }; timers.at(-1).fn(); return timers.at(-1).ms; };
+    assert.equal(timers.at(-1).ms, MEMORY_SAMPLE_NEAR_MS, "initial reading above half its cap schedules 500 ms");
+    assert.equal(step(0, true), MEMORY_SAMPLE_NEAR_MS, "a failed reading keeps 500 ms");
+    assert.equal(step(0, true), MEMORY_SAMPLE_NEAR_MS, "still 500 ms while readings fail");
+    assert.equal(step(56 * GB, false), MEMORY_SAMPLE_NEAR_MS, "after a successful reading the interval follows the reading again");
+    const after = done();
+    assert.equal(after.memoryReadFailures, 2, "both failed readings counted");
+    assert.equal(after.peakRss, 56 * GB, "the failed zero reading never became the peak");
+
+    // A failed reading is not stored as lastOwn: the next success compares growth with the last good figure.
+    let clock2 = 0;
+    const timers2 = [];
+    let fig2 = { own: 6 * GB, fail: false };
+    const done2 = samplePeak(process.pid, 0, {
+        cap: 40 * GB, now: () => clock2,
+        read: () => (fig2.fail ? null : fig2.own),
+        setTimer: (fn, ms) => { const t = { fn, ms }; timers2.push(t); return t; }, clearTimer: () => {},
+    });
+    const step2 = (own, fail = false, by = 500) => { clock2 += by; fig2 = { own, fail }; timers2.at(-1).fn(); return timers2.at(-1).ms; };
+    assert.equal(timers2.at(-1).ms, MEMORY_SAMPLE_FAR_MS, "initial 6 GB under half of 40 GB is far");
+    assert.equal(step2(0, true), MEMORY_SAMPLE_NEAR_MS, "failed reading goes near");
+    assert.equal(step2(6.5 * GB, false), MEMORY_SAMPLE_FAR_MS, "next good reading compared with the kept last good 6 GB: grew 0.5 GB, under half, far");
+    assert.equal(done2().memoryReadFailures, 1, "one failed reading counted");
+});
+
+test("samplePeak: an RSS fallback where a footprint reader is expected is a failed reading; an RSS-only platform is not failed", () => {
+    assert.equal(footprintReaderExpected("darwin"), true);
+    assert.equal(footprintReaderExpected("linux"), true);
+    assert.equal(footprintReaderExpected("win32"), false);
+    const table = () => new Map([[process.pid, { ppid: 1, rss: 6 * GB }]]);
+    const run = (platform) => {
+        let clock = 0;
+        const timers = [];
+        const done = samplePeak(process.pid, 0, {
+            cap: 40 * GB, platform, readTable: table, readFootprint: () => null, now: () => clock,
+            setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: () => {},
+        });
+        return { done, timers };
+    };
+    const mac = run("darwin");
+    assert.equal(mac.timers.at(-1).ms, MEMORY_SAMPLE_NEAR_MS, "RSS fallback under half the cap still goes near");
+    const macDone = mac.done();
+    assert.equal(macDone.memoryReadFailures, 2, "the initial sample and done() sample both counted as failed");
+    assert.equal(macDone.peakRss, 6 * GB, "the RSS fallback is used for the peak");
+    const win = run("win32");
+    assert.equal(win.timers.at(-1).ms, MEMORY_SAMPLE_FAR_MS, "RSS-only platform reading 6 GB under half stays far");
+    assert.equal(win.done().memoryReadFailures, 0, "RSS-only platform reading is not failed");
+});
+
 test("trackTree snapshots only the job's descendants with their start identities; treeLive ignores a pid reused at another start", () => {
     const old = "Mon Jan  1 00:00:00 2001", now = "Tue Jan  2 00:00:00 2001";
     const table = processTable(" 10 1 1000\n 11 10 2000\n 12 11 3000\n 20 1 4000\n");
@@ -3041,6 +3213,7 @@ test("an endless allocator is stopped at its small memory cap within a few sampl
         assert.equal(job.termAt, undefined, "not a time cap stop");
         assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
         assert.ok(Number.isFinite(job.queuePeakRss) && job.queuePeakRss >= job.peakRss, `queue peak ${job.queuePeakRss} recorded at the job's peak ${job.peakRss}`);
+        assert.ok(Number.isInteger(job.memoryReadFailures) && job.memoryReadFailures >= 0, `the ticket record counts failed readings: ${job.memoryReadFailures}`);
         assert.ok(job.durationMs <= 6 * MEMORY_SAMPLE_FAR_MS + 5000, `stopped in ${job.durationMs} ms, a few samples`);
         const log = fs.readFileSync(job.log, "utf8");
         const stopped = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));

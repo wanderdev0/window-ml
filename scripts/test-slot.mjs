@@ -1299,7 +1299,7 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
  *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, state = null } = {}) {
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, memoryReadFailures = null, state = null } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -1307,7 +1307,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}), ...(peak && queuePeakRss != null ? { queuePeakRss } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}), ...(peak && queuePeakRss != null ? { queuePeakRss } : {}), ...(Number.isFinite(memoryReadFailures) ? { memoryReadFailures } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
@@ -1364,25 +1364,40 @@ export function memorySampleMs(previous, current, cap) {
     return current < half && grew < MEMORY_GROWTH_NEAR ? MEMORY_SAMPLE_FAR_MS : MEMORY_SAMPLE_NEAR_MS;
 }
 
+/** Whether a platform has a real footprint reader, so a null reading from `footprintTable` is a failure; on
+ *  RSS-only platforms null means RSS is the reading and is not failed. */
+export function footprintReaderExpected(platform = process.platform) {
+    return platform === "darwin" || platform === "linux";
+}
+
 /** Sample this process tree's real footprint (compressed and swapped pages included) with one footprint call for the
  *  whole tree, on `memorySampleMs`'s adaptive interval, recording descendants it sees into `track` (once each, with
  *  start identity) and, when `queueDir` is given, also summing every running queue job's tree from the same call.
- *  Returns a function giving `{ peakRss, peakAtMs, queuePeakRss }`, the peak so far, the offset from `since` of the
- *  sample that set it, and the sum of all running queue trees at that sample. When `cap` is set, `onCap` is called
- *  once with `{ peak, cap, atMs, queuePeakRss }` the first sample at or above it. The price reads `peakRss`. */
+ *  Returns a function giving `{ peakRss, peakAtMs, queuePeakRss, memoryReadFailures }`, the peak so far, the offset from
+ *  `since` of the sample that set it, the sum of all running queue trees at that sample, and how many samples could
+ *  not be read. A failed reading (or an RSS fallback where a footprint reader is expected) sets the next interval to
+ *  MEMORY_SAMPLE_NEAR_MS until a reading succeeds, keeps the last good figure for the growth test, and is counted
+ *  but never stored as lastOwn. When `cap` is set, `onCap` is called once with `{ peak, cap, atMs, queuePeakRss }` the
+ *  first sample at or above it. The price reads `peakRss`. */
 export function samplePeak(pid = process.pid, since = Date.now(), {
     cap = null, onCap = null, track = null, read = null, readQueue = null, queueDir = null,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+    platform = process.platform, readTable = processTable, readFootprint = footprintTable,
 } = {}) {
-    let peak = 0, peakAt = null, peakQueue = null, hit = null, timer = null, stopped = false, lastOwn = null, nextMs = MEMORY_SAMPLE_FAR_MS;
+    let peak = 0, peakAt = null, peakQueue = null, hit = null, timer = null, stopped = false, lastOwn = null, nextMs = MEMORY_SAMPLE_FAR_MS, failedReads = 0;
+    const failedReading = (fig = {}) => ({ own: fig.own ?? 0, queue: fig.queue ?? null, failed: true });
     const measure = () => {
         try {
             if (read) {
                 const r = read(pid);
-                if (typeof r === "number") return { own: r, queue: readQueue ? readQueue(pid) : null };
-                return { own: r?.own ?? 0, queue: r?.queue ?? null };
+                if (r == null) return failedReading();
+                if (typeof r === "number") return { own: r, queue: readQueue ? readQueue(pid) : null, failed: false };
+                if (r.failed === true) return failedReading(r);
+                return { own: r.own ?? 0, queue: r.queue ?? null, failed: false };
             }
-            const table = processTable();
+            let table;
+            try { table = readTable(); } catch { return failedReading(); }
+            if (!table || table.size === 0) return failedReading();
             if (track) {
                 for (const p of treePids(table, pid)) {
                     // Skip `ps`, which built the table from under this very process and is gone by now.
@@ -1405,26 +1420,27 @@ export function samplePeak(pid = process.pid, since = Date.now(), {
             if (track) for (const [p, id] of track) if (p !== pid && id && !inOwn.has(p) && procLive(p, id.started, undefined, id.startedKey, id.startedUtcKey)) tracked.push(p);
             const ownPids = [...new Set([...trees[0], ...tracked])];
             const all = [...new Set([...ownPids, ...trees.slice(1).flat()])];
-            if (!all.length) return { own: 0, queue: 0 };
-            const fp = footprintTable(all);
+            if (!all.length) return { own: 0, queue: 0, failed: false };
+            const fp = readFootprint(all);
             if (fp) {
                 const sum = (pids) => pids.reduce((a, p) => a + (fp.get(p) ?? 0), 0);
-                return { own: sum(ownPids), queue: sum(all) };
+                return { own: sum(ownPids), queue: sum(all), failed: false };
             }
             const rss = (pids) => pids.reduce((a, p) => a + (table.get(p)?.rss ?? 0), 0);
-            return { own: rss(ownPids), queue: rss(all) };
-        } catch { return { own: 0, queue: 0 }; }
+            return { own: rss(ownPids), queue: rss(all), failed: footprintReaderExpected(platform) };
+        } catch { return failedReading(); }
     };
     const sample = () => {
-        const { own, queue } = measure();
+        const { own, queue, failed } = measure();
         const prev = lastOwn;
-        lastOwn = own;
+        if (failed) failedReads++;
+        else lastOwn = own;
         if (own > peak) { peak = own; peakAt = Math.max(0, now() - since); peakQueue = queue; }
         if (cap != null && Number.isFinite(cap) && own >= cap && !hit) {
             hit = { peak: own, cap, atMs: Math.max(0, now() - since), queuePeakRss: queue };
             if (onCap) { try { onCap(hit); } catch { /* the caller stops itself */ } }
         }
-        nextMs = memorySampleMs(prev, own, cap);
+        nextMs = failed ? MEMORY_SAMPLE_NEAR_MS : memorySampleMs(prev, own, cap);
         return own;
     };
     const schedule = () => {
@@ -1436,7 +1452,7 @@ export function samplePeak(pid = process.pid, since = Date.now(), {
         sample();
         stopped = true;
         if (timer) clearTimer(timer);
-        return { peakRss: peak, peakAtMs: peakAt, queuePeakRss: peakQueue ?? hit?.queuePeakRss ?? null };
+        return { peakRss: peak, peakAtMs: peakAt, queuePeakRss: peakQueue ?? hit?.queuePeakRss ?? null, memoryReadFailures: failedReads };
     };
     sample();
     schedule();
@@ -1622,21 +1638,28 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
  *  ends the group. */
 async function runSupervise() {
     let go = null, started = false, ended = false, stopping = null, peak = null, seenSignal = null, memoryHit = null;
+    let goSignal = null, stopRequested = false, graceKill = null;
     const parentSignals = new Set();
     const known = new Map();
     const members = () => ownTreeMembers({ root: process.pid, pgid: process.pid, known });
     const sendMembers = (sig) => { for (const pid of members()) { try { process.kill(pid, sig); } catch { /* gone */ } } };
     const stopped = () => { stopping ??= stopOwnGroup({ root: process.pid, pgid: process.pid, known }); return stopping; };
     const stopMemory = (hit) => {
-        if (ended || memoryHit) return;
+        if (memoryHit) return;
         memoryHit = hit;
+        if (ended || stopRequested) {
+            // A cancel, timeout or the direct child's exit already began the stop grace: keep the first cause, kill
+            // the tree at once at the cap, and let finishAndExit record it with the memory line added.
+            if (!graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+            return;
+        }
         ended = true;
         void (async () => {
             await stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
             const p = peak ? peak() : null;
             const used = Math.max(hit?.peak ?? 0, p?.peakRss ?? 0);
             const cap = hit?.cap ?? go?.memoryCap ?? null;
-            if (go) finish(go.ticket, 137, { dir: go.dir, peak: used, peakAtMs: p?.peakAtMs ?? hit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? hit?.queuePeakRss ?? null, state: "failed" });
+            if (go) finish(go.ticket, 137, { dir: go.dir, peak: used, peakAtMs: p?.peakAtMs ?? hit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? hit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state: "failed" });
             console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${go?.ticket ?? "?"}, memory cap)`);
             process.exit(137);
         })();
@@ -1645,20 +1668,25 @@ async function runSupervise() {
         if (ended) return;
         ended = true;
         await stopped();
+        peak?.sample?.();
+        if (graceKill) await graceKill;
         const p = peak ? peak() : null;
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, queuePeakRss: p?.queuePeakRss ?? null, state }) : null;
+        if (graceKill) await graceKill;
+        const used = Math.max(p?.peakRss ?? 0, memoryHit?.peak ?? 0);
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: used || null, peakAtMs: p?.peakAtMs ?? memoryHit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? memoryHit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
         else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
+        if (memoryHit) console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(memoryHit.cap ?? go?.memoryCap ?? null)} (${go?.ticket ?? "?"}, memory cap)`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
         if (goSignal && out == null) out = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[goSignal];
         process.exit(out ?? 1);
     };
-    let goSignal = null;
     const onSignal = (sig) => {
         goSignal ??= sig;
         seenSignal = sig;
+        if (started) stopRequested = true;
         setTimeout(() => { if (!ended && !parentSignals.has(sig)) sendMembers(sig); }, 25);
         if (started) setTimeout(() => { if (!ended) sendMembers("SIGKILL"); }, KILL_GRACE_MS);
     };
@@ -1749,9 +1777,12 @@ async function runJob(ticket) {
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
     const known = new Map();
     const cap = memoryCapOf(job);
-    let capHit = null, capResolve = null;
+    let capHit = null, capResolve = null, inGrace = false, graceKill = null;
     const capP = new Promise((r) => { capResolve = r; });
-    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => { if (!capHit) { capHit = hit; capResolve?.(hit); } }, track: known, queueDir: dir });
+    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => {
+        if (!capHit) { capHit = hit; capResolve?.(hit); }
+        if (inGrace && !graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+    }, track: known, queueDir: dir });
     const exitP = new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
     const end = await Promise.race([exitP, capP]);
     if (capHit) {
@@ -1760,15 +1791,24 @@ async function runJob(ticket) {
         const used = Math.max(capHit.peak, p.peakRss);
         fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
         try { fs.closeSync(fd); } catch { /* closed */ }
-        finish(ticket, 137, { dir, peak: used, peakAtMs: p.peakAtMs ?? capHit.atMs, queuePeakRss: p.queuePeakRss ?? capHit.queuePeakRss ?? null, state: "failed" });
+        finish(ticket, 137, { dir, peak: used, peakAtMs: p.peakAtMs ?? capHit.atMs, queuePeakRss: p.queuePeakRss ?? capHit.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0, state: "failed" });
         return;
     }
-    // The direct child is gone; stop whatever it left in this job's group or tree before the ticket ends and its slot is freed.
+    // The direct child is gone; stop whatever it left in this job's group or tree before the ticket ends and its slot
+    // is freed. Sampling stays on through that grace: a sample at the cap kills the tree at once and adds the memory
+    // line, while the end state stays the direct child's own exit.
+    inGrace = true;
+    if (capHit && !graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
     await stopOwnGroup({ pgid: process.pid, known });
+    peak.sample();
+    if (graceKill) await graceKill;
+    const p = peak();
+    if (graceKill) await graceKill;
+    const used = Math.max(p.peakRss ?? 0, capHit?.peak ?? 0);
+    if (capHit) fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
     fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
-    const p = peak();
-    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs, queuePeakRss: p.queuePeakRss });
+    finish(ticket, end.code, { dir, peak: used || p.peakRss, peakAtMs: p.peakAtMs ?? capHit?.atMs ?? null, queuePeakRss: p.queuePeakRss ?? capHit?.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0 });
 }
 
 function printStatus(dir = slotDir()) {
