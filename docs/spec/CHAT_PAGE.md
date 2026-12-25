@@ -491,12 +491,15 @@ reports background work the page says "Tasks on other runtimes are not listed he
   - a Python cell: quitting the browser (not verified).
   The page never calls a cancel-everything member; the seam has none (the async lane dropped `cancelTasks`, 2026-12-02).
 - **Selecting rows.** Ctrl click (Cmd on a Mac) anywhere on a row, or a long press on a touch screen, selects a row that
-  can be stopped, or takes it out again; a plain click or tap never selects, and the row's own buttons keep their
-  meaning. With the focus on a row's button, Ctrl+Enter (Cmd+Enter on a Mac) does the same, and presses no button. A row
-  with nothing to stop is never selected. A selected row is highlighted, and says "Selected" to assistive technology.
-  While any row is selected "Stop all" reads "Stop 3 selected" and stops those rows only. Its confirm names the same
-  count ("Stop 3 selected tasks?", "Stop 1 selected task?") and carries the same line about Python names, counted over the
-  selected rows. "Stop all"'s tooltip says how to select.
+  can be stopped, or takes it out again; a plain click never selects, and the row's own buttons keep their meaning. On a
+  touch screen, while any row is selected, a plain tap on a row that can be stopped does the same as the long press;
+  with none selected a tap selects nothing. A tap on the row's own buttons or in its open detail never selects. With the
+  focus on a row's button, Ctrl+Enter (Cmd+Enter on a Mac) does the same, and presses no button. A row with nothing to
+  stop is never selected. A selected row is highlighted, and says "Selected" to assistive technology. While any row is
+  selected "Stop all" reads "Stop 3 selected" and stops those rows only. Its confirm names the same count ("Stop 3
+  selected tasks?", "Stop 1 selected task?") and carries the same line about Python names, counted over the selected
+  rows. "Stop all"'s tooltip says how to select. Beside it, only while any row is selected, a "Clear" button empties the
+  selection and stops nothing; the focus then moves to "Stop all".
   - A selected row that leaves the list, because a filter or the search hides it or because its task ended, leaves the
     selection, and does not come back selected when the filter is cleared. So the count on the button is always the
     number of highlighted rows in the list.
