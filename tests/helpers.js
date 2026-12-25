@@ -200,6 +200,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
     const nativeConnects = [];
     const nativePorts = [];
     const captures = [];        // captureVisibleTab arg lists, for screenshot tests
+    const tabPorts = [];        // ports the worker opened to a tab (chrome.tabs.connect), as the mock makes them
+    const tabConnect = { answer: null };   // `tabConnect.answer = (port) => …` plays the tab's side of the next ports
     const tabMessages = [];     // chrome.tabs.sendMessage arg lists, for reverse-channel tests
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
     const tabsRemoved = [];     // chrome.tabs.remove ids
@@ -599,6 +601,20 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     if (pin && docOf(args[0]) && docOf(args[0]) !== pin) throw new Error("Could not establish connection. Receiving end does not exist.");
                     tabMessages.push(args); return onTabMessage ? await onTabMessage(...args) : undefined;
                 },
+                // A port to a tab's content scripts. `bg.tabConnect.answer(port)` plays the page's side: `port.say(m)` posts to the
+                // worker and `port.drop()` ends it from there. With none set nothing listens in the tab, and the port ends at
+                // once, as Chrome ends it.
+                connect: (tabId, info = {}) => {
+                    const onMsg = new Set(), onDisc = new Set();
+                    const slot = (set) => ({ addListener: (f) => set.add(f), removeListener: (f) => set.delete(f) });
+                    const port = { tabId, name: info.name, frameId: info.frameId, open: true, onMessage: slot(onMsg), onDisconnect: slot(onDisc), postMessage: () => {},
+                        disconnect: () => { if (!port.open) return; port.open = false; port.ended?.(); },
+                        say: (m) => { if (port.open) for (const f of [...onMsg]) f(m, port); },
+                        drop: () => { if (!port.open) return; port.open = false; for (const f of [...onDisc]) f(port); } };
+                    tabPorts.push(port);
+                    queueMicrotask(() => (tabConnect.answer ? tabConnect.answer(port) : port.drop()));
+                    return port;
+                },
                 // The PDF-print flow opens a print.html tab and later removes it by id.
                 // `openCreated`: the created tab is open from then on (`openTabs`), loaded, titled by its URL's host.
                 create: async (props) => {
@@ -675,6 +691,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         nativeConnects, nativePorts,
         captures,
         tabMessages,
+        tabPorts, tabConnect,
         tabsCreated,
         tabsRemoved,
         tabsBack,
