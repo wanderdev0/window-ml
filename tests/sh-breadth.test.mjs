@@ -198,6 +198,7 @@ test("a resource term with an op the code does not know, or none, is listed as a
 test("a flag that writes a file and one that writes to an API are told apart, and one that does both is proved only with both on the card", () => {
     assert.deepEqual(actCard(["write"]).listed, ["writes"]);
     assert.deepEqual(flagKinds({ valueIsPath: "write" }), ["writes", "path-flag"]);
+    assert.deepEqual(flagKinds({ argIsPath: "write" }), ["writes", "path-flag"]);
     for (const effects of [["write", onRepo("write")], ["write-names", onRepo("later-op")]]) {
         assert.deepEqual(actCard(effects), { listed: ["api-writes", "network", "writes"], unproved: ["--act"], withCard: [] });
         const manifests = actsBy(effects), tree = lift('(c) => c.argv[0] === "hubber"'), breadth = deriveBreadth(tree, manifests);
