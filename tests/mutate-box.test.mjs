@@ -300,7 +300,7 @@ test("refused before any request: bad arguments, files, patches and checkout exi
             [args({ "--seconds": "9" }), 2, /10 to 600/], [args({ "--seconds": "601" }), 2, /10 to 600/], [args({ "--seconds": "1e2" }), 2, /10 to 600/],
             [args({ "--tests": "nope.test.mjs" }), 2, /not a test file/], [args({ "--tests": "live.test.js" }), 2, /never runs in a mutation job/], [args({ "--tests": Array.from({ length: 101 }, (_, i) => `${i}.js`).join(" ") }), 2, /at most 100/],
             [args({ "--patch": path.join(r.cwd, "none.patch") }), 2, /cannot read the patch none\.patch/], [args({ "--patch": text }), 2, /\(shape\)/], [args({ "--patch": listed }), 2, /\(excluded\)/],
-            [args({ "--patch": untracked }), 2, /\(path\)/], [args({ "--patch": stale }), 2, /\(blob\)/], [[...args(), "--patch", good], 2, /given twice/],
+            [args({ "--patch": untracked }), 2, /\(path\)/], [args({ "--patch": stale }), 2, /\(blob\)/], [[...args(), "--patch", good], 2, /patch 2 \(one\.patch\) is the same as patch 1 \(one\.patch\)/],
         ];
         for (const [argv, code, why] of rows) {
             const got = await run(argv, r, box);
@@ -309,6 +309,10 @@ test("refused before any request: bad arguments, files, patches and checkout exi
         }
         const unpushed = await run(args(), { ...r, deps: { ...r.deps, remoteHeads: () => [A], isAncestor: () => false } }, box);
         assert.deepEqual([unpushed.code, unpushed.out], [77, []]);
+        assert.match(unpushed.err.join("\n"), /not reachable from a pushed branch/);
+        const unread = await run(args(), { ...r, deps: { ...r.deps, remoteHeads: () => null } }, box);
+        assert.deepEqual([unread.code, unread.out], [77, []]);
+        assert.match(unread.err.join("\n"), /cannot read pushed branch heads/);
         fs.writeFileSync(path.join(r.cwd, "src/a.ts"), "dirty\n");
         const dirty = await run(args(), r, box);
         assert.equal(dirty.code, 2);

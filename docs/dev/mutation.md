@@ -22,7 +22,8 @@ node scripts/mutate-box.mjs --commit <full sha> --tests "<test files>" --patch <
 - The job ends itself at 40 minutes. Plan for (a fresh copy + `seconds`) × 2 per mutant.
 
 Exit codes: 0 when every mutant was killed or survived, 1 when at least one has no result, 2 for a refusal here before any
-request (a dirty checkout included), 77 when the commit is not on a pushed branch.
+request (a dirty checkout included), 77 when the commit is not on a pushed branch or the
+remote's branches cannot be read (the message says which).
 
 ## What the job does
 
@@ -81,7 +82,8 @@ For every outcome but `killed` and `survived` the counts are information only: a
 A peak of `-` means it was not measured, not zero. A peak equal to the cap means the job hit its own cap; a lower one means
 the whole box ran out of memory.
 
-`partial=yes` on the totals line says the job stopped early. A verdict then names the mutants that did not run.
+`partial=yes` on the totals line says the job stopped early. Whatever the exit code, a verdict then names every mutant with
+`not-run` or `missing-done`.
 
 ## What stays private
 

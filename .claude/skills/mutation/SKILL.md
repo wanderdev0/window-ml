@@ -22,7 +22,8 @@ Read the lines it prints:
 - `outcome=killed`: a named test failed with the patch and passed without it.
 - `outcome=survived`: the tests ran and noticed nothing. That is a missing assertion, or a change that means nothing.
 - `outcome=no-result reason=<word>`: neither. **A verdict may not rest on it: run it again, or name it as not judged.**
-- `partial=yes` on the totals line: the job stopped early. Name the mutants that did not run.
+- `partial=yes` on the totals line: the job stopped early. Whatever the exit code, the verdict names every mutant with
+  `reason=not-run` or `reason=missing-done`.
 
 Quote only those lines. The raw log and the record it names stay on the laptop: never post, commit or print them.
 

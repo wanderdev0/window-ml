@@ -99,7 +99,8 @@ export async function prepare({ argv, cwd = REPO, testFiles = null, ...git }) {
             if (blobs.get(f.path) !== f.oldBlob) throw new Refusal(`${name}: the patch is refused (blob): it was made from another version of ${f.path}`);
         }
         const id = mutantId(commit, files, patch);
-        if (mutants.some((m) => m.id === id)) throw new Refusal(`${name}: the same patch was given twice`);
+        const twin = mutants.findIndex((m) => m.id === id);
+        if (twin >= 0) throw new Refusal(`patch ${mutants.length + 1} (${name}) is the same as patch ${twin + 1} (${path.basename(patches[twin])})`);
         mutants.push({ id, patch: patchHash(patch) });
         bytes.push(patch);
     }
