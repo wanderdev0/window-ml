@@ -466,12 +466,40 @@ export function clearancePosts(comments, head) {
 }
 
 /**
+ * A workflow run's jobs, for every place that reads them: the run's job list, or, when that read fails (GitHub has
+ * answered 404 for a completed, skipped run), its latest attempt's. Null when both reads fail: the run is not readable,
+ * and a caller must take it for neither green nor red.
+ * @param {string} repo
+ * @param {{id: number, run_attempt?: number}} run
+ * @param {{list: (endpoint: string, key?: string) => any[]}} gh the fetch layer
+ * @returns {{name: string, status: string, conclusion: string|null}[]|null}
+ */
+export function jobsOfRun(repo, run, gh) {
+    const at = `repos/${repo}/actions/runs/${run.id}`;
+    for (const endpoint of [`${at}/jobs`, `${at}/attempts/${run.run_attempt || 1}/jobs`]) {
+        try { return gh.list(endpoint, "jobs"); } catch (e) { if (!(e instanceof ToolError)) throw e; }
+    }
+    return null;
+}
+
+/** The jobs of the head's `tests` and `android-flows` runs, by run id, for `judgeCi`; null for a run that is not readable. */
+export function headJobs(repo, runs, gh) {
+    const jobsByRun = {};
+    for (const r of runs.filter((x) => x.name === "tests" || x.name === "android-flows")) jobsByRun[String(r.id)] = jobsOfRun(repo, r, gh);
+    return jobsByRun;
+}
+
+/** The report's words for a run whose jobs `jobsOfRun` could not read. */
+const notReadable = (id) => `run ${id} is not readable: its jobs could not be read`;
+
+/**
  * The state of one workflow's latest run among `runs`, reading its jobs when the run says queued (the runs list can lag).
  * @returns {{level: "ok"|"flag"|"info", text: string, state: string, notGreen: string[]}}
  */
 function workflowState(name, runs, jobsByRun) {
     const run = runs.filter((r) => r.name === name).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id)[0];
     if (!run) return { level: "info", text: `no \`${name}\` run for this head yet`, state: "none yet", notGreen: [] };
+    if (jobsByRun[String(run.id)] === null) return { level: "flag", text: `\`${name}\` not readable`, state: "not readable", notGreen: [] };
     const jobs = jobsByRun[String(run.id)] || [];
     if (run.status === "completed") {
         if (run.conclusion === "success") return { level: "ok", text: `\`${name}\` completed with success`, state: "success", notGreen: [] };
@@ -486,9 +514,10 @@ function workflowState(name, runs, jobsByRun) {
 
 /**
  * CI for the head: the `tests` run (and `android-flows` when the label asks for it). A run listed `queued` while its jobs
- * run is in progress. The check carries `state`, the `tests` run's state in a word, for the board.
+ * run is in progress. A run that is not readable flags the check, whichever run it is, so no merge is armed over it, and
+ * gives no failed jobs to compare with main. The check carries `state`, the `tests` run's state in a word, for the board.
  * @param {{id: number, name: string, status: string, conclusion: string|null, run_attempt: number, created_at?: string}[]} runs
- * @param {Record<string, {name: string, status: string, conclusion: string|null}[]>} jobsByRun jobs by run id
+ * @param {Record<string, {name: string, status: string, conclusion: string|null}[]|null>} jobsByRun jobs by run id, null for a run that is not readable
  * @param {string[]} labels the PR's label names
  */
 export function judgeCi(runs, jobsByRun, labels) {
@@ -496,8 +525,9 @@ export function judgeCi(runs, jobsByRun, labels) {
     const parts = [workflowState("tests", runs, jobsByRun)];
     if (labels.includes("run:android-flows")) parts.push(workflowState("android-flows", runs, jobsByRun));
     for (const p of parts) for (const b of p.notGreen) items.push(`  not green: ${b}`);
-    const level = parts.some((p) => p.level === "flag") ? "flag" : parts.some((p) => p.level === "info") ? "info" : "ok";
-    return { ...check("CI", level, parts.map((p) => p.text).join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
+    const unread = runs.filter((r) => jobsByRun[String(r.id)] === null).map((r) => notReadable(r.id));
+    const level = unread.length || parts.some((p) => p.level === "flag") ? "flag" : parts.some((p) => p.level === "info") ? "info" : "ok";
+    return { ...check("CI", level, [...parts.map((p) => p.text), ...unread].join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
 }
 
 /** A job conclusion on main that is red: a real failure. `cancelled` is not (a fail-fast sibling stops it), nor anything unfinished. */
@@ -509,16 +539,20 @@ const settles = (r) => r.status === "completed" && ["success", "failure", "timed
  * Main's `tests` push runs: the newest (whatever its state) and the newest that completed with success or failure.
  * @param {string} repo
  * @param {{get: (endpoint: string) => any, list: (endpoint: string, key?: string) => any[]}} gh the fetch layer
- * @returns {{newest: {id: number, sha: string, status: string, conclusion: string|null}|null, completed: {id: number, sha: string, conclusion: string}|null}}
+ * @returns {{newest: {id: number, sha: string, status: string, conclusion: string|null, unread?: true}|null, completed: {id: number, sha: string, conclusion: string}|null}}
  */
 export function mainCi(repo, gh) {
-    const pick = (r) => ({ id: r.id, sha: r.head_sha, status: r.status, conclusion: r.conclusion });
+    const pick = (r) => ({ id: r.id, sha: r.head_sha, status: r.status, conclusion: r.conclusion, run_attempt: r.run_attempt });
     const newestFirst = (a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id;
     const runs = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests").sort(newestFirst);
     let done = runs.find(settles);
     if (!done) done = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&status=completed&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests" && settles(r)).sort(newestFirst)[0];
     const newest = runs[0] ? pick(runs[0]) : null;
-    if (newest && newest.status === "queued" && gh.list(`repos/${repo}/actions/runs/${newest.id}/jobs`, "jobs").some((j) => j.status === "in_progress" || j.status === "completed")) newest.status = "in_progress";
+    if (newest && newest.status === "queued") {
+        const jobs = jobsOfRun(repo, newest, gh);
+        if (!jobs) newest.unread = true;
+        else if (jobs.some((j) => j.status === "in_progress" || j.status === "completed")) newest.status = "in_progress";
+    }
     return { newest, completed: done ? pick(done) : null };
 }
 
@@ -529,7 +563,8 @@ export function mainCi(repo, gh) {
  * settled as also red: main may have fixed it before the PR branched.
  * @param {string[]} failed the PR's failed job names
  * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
- * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
+ * @param {{name: string, conclusion: string|null}[]|null} mainJobs the jobs of `main.completed`; null when that run
+ *   is not readable, which settles nothing about any job
  * @param {{sha: string, atOrAfter: boolean}|{unread: true}|null} [base] the PR's merge base with main and whether
  *   `main.completed.sha` is at or after it (`mergeBaseOf`); `unread` when the compare read failed, which is said and
  *   otherwise treated as absent; absent, no such statement is made
@@ -539,6 +574,8 @@ export function compareWithMain(failed, main, mainJobs, base = null) {
     const at = main.completed.sha.slice(0, 8);
     const items = [];
     if (main.newest && main.newest.status !== "completed") items.push(`main's newest runs are still ${main.newest.status === "queued" ? "queued" : "in progress"}; newest completed is ${at}`);
+    if (main.newest && main.newest.unread) items.push(`main's newest ${notReadable(main.newest.id)}`);
+    if (!mainJobs) return check("CI vs main", "info", `main's newest completed ${notReadable(main.completed.id)}; whether any failed job is red on main too is unknown`, items);
     if (base && base.unread) items.push(`this PR's merge base with main could not be read: whether main's run ${at} is at or after it is unknown`);
     const before = base && !base.unread && !base.atOrAfter;
     if (before) items.push(`main's newest completed run ${at} is not at or after this PR's merge base ${base.sha.slice(0, 8)}: a failure there may have been fixed before the PR branched`);
@@ -771,7 +808,7 @@ export function formatBoardRow(row) {
 
 /** The board's last lines, from `mainBoard`: main's newest commit and `tests` runs, then the PRs merged in the last 24 hours. */
 export function formatMainLine(m) {
-    const newest = m.newest ? `newest tests ${m.newest.sha.slice(0, 8)} ${m.newest.status}${m.newest.conclusion ? "/" + m.newest.conclusion : ""}` : "no `tests` push run found";
+    const newest = m.newest ? `newest tests ${m.newest.sha.slice(0, 8)} ${m.newest.status}${m.newest.conclusion ? "/" + m.newest.conclusion : ""}${m.newest.unread ? ` (${notReadable(m.newest.id)})` : ""}` : "no `tests` push run found";
     const done = m.completed ? `newest completed tests ${m.completed.sha.slice(0, 8)} ${m.completed.conclusion}` : "no completed `tests` run";
     const out = [`main  commit ${m.head.sha8} ${m.head.subject}  ${newest}  ${done}`, `merged in the last 24 h: ${m.merged.length}`];
     for (const p of m.merged) out.push(`  #${p.number}  ${p.sha8}  ${p.title}`);
@@ -906,7 +943,7 @@ export function mergeEdit(sha, cwd = ROOT) {
 export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
     if (!memo.main) {
         const main = mainCi(repo, gh);
-        memo.main = { main, jobs: main.completed ? gh.list(`repos/${repo}/actions/runs/${main.completed.id}/jobs`, "jobs") : [] };
+        memo.main = { main, jobs: main.completed ? jobsOfRun(repo, main.completed, gh) : [] };
     }
     const done = memo.main.main.completed;
     let base = null;
@@ -928,8 +965,7 @@ function intake(n, repo, session, gh = GH, memo = {}) {
         reviews: ghList(`repos/${repo}/pulls/${n}/reviews`),
     }, repo);
     const runs = ghList(`repos/${repo}/actions/runs?head_sha=${head}`, "workflow_runs");
-    const jobsByRun = {};
-    for (const r of runs.filter((x) => x.name === "tests" || x.name === "android-flows")) jobsByRun[String(r.id)] = ghList(`repos/${repo}/actions/runs/${r.id}/jobs`, "jobs");
+    const jobsByRun = headJobs(repo, runs, gh);
     const ci = judgeCi(runs.map((r) => ({ id: r.id, name: r.name, status: r.status, conclusion: r.conclusion, run_attempt: r.run_attempt, created_at: r.created_at })), jobsByRun, pr.labels.map((l) => l.name));
 
     const headRef = `refs/pr-intake/${n}`, baseRef = `refs/pr-intake/base-${n}`;
