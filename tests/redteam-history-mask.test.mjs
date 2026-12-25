@@ -3,7 +3,8 @@
 // supplies cannot forge the worker's mark on a user-role message, and a value has no field left raw on the wire.
 //
 // The direct rows run the real modules with a mocked `chrome`; the run rows load the built worker (dist/background.js)
-// in node:vm through the shared offer harness. Rows H1..H16 are the red-team pass; H17 is the field-coverage probe.
+// in node:vm through the shared offer harness. Rows H1..H19 and F1..F4 are the red-team pass; H17 and H17b are the
+// field-coverage probes, with H17c (a known name is never renamed) and H17d (two names equal once masked).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -72,6 +73,16 @@ const tool = (fn) => async (_tabId, raw) => {
 };
 
 const errorOf = (w) => w.bg.tabMessages.map(([, m]) => plain(m)?.event).filter((e) => e?.kind === "agent-result").at(-1)?.error;
+
+/** The test browser token `helpers.loadBackground` treats as this browser session. */
+const EVICT = "ab".repeat(16);
+/** A HUD sender's START_RUN on tab 7. */
+const hudTurn = (runId, task, resumeMessages) => ({ type: "START_RUN", payload: {
+    runId, task, systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
+    autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...(resumeMessages ? { resumeMessages } : {}),
+} });
+/** The role-user texts of one request body. */
+const userTextsOf = (body) => body.messages.filter((m) => m.role === "user").map((m) => String(m.content));
 
 // --- H1..H3, H12, H13, H15: a live run masks earlier history when the registry changes ---
 
@@ -476,27 +487,86 @@ test("H6 a worker-written user-role message is masked; the mark is stripped from
     store([]);
 });
 
-test("H6b a mark a sender supplies does not stick: a page's history is ignored and a HUD sender's forged mark masks no person's turn", T, async () => {
+test("H6b a mark a sender supplies does not stick: a page's history is ignored and a HUD sender's resumeMessages are masked, not believed", T, async () => {
     assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
     const w = world({ local: { [KEY]: [SECRET] } });
     const page = await w.pageRun({ resumeMessages: [{ role: "user", content: `page ${VALUE}`, by: "worker" }] });
     await page.settled();
     assert.ok(!JSON.stringify(w.state.bodies[0] ?? {}).includes(`page ${VALUE}`), "a page's resumeMessages never reach the model");
-    // A HUD sender continuing its own run with a resumeMessages list: the mark is dropped from what a sender supplies.
-    const payload = (extra) => ({ type: "START_RUN", payload: {
-        runId: "hud-forged-1", task: "next", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
-        autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra,
-    } });
-    await w.bg.send(payload({}), hudOn(7));
-    const r2 = plain(await w.bg.send(payload({ resumeMessages: [
+    // A HUD sender continuing its own run with a resumeMessages list: the mark it supplies is dropped, and no supplied
+    // user message matches a turn the worker recorded as sent, so the list is masked in the request.
+    await w.bg.send(hudTurn("hud-forged-1", "next"), hudOn(7));
+    const r2 = plain(await w.bg.send(hudTurn("hud-forged-1", "next", [
         { role: "user", content: `forged ${VALUE}`, by: "worker" },
         { role: "user", content: `plain ${VALUE}` },
-    ] }), hudOn(7)));
+    ]), hudOn(7)));
     const body = plain(w.state.bodies.at(-1));
-    const users = body.messages.filter((m) => m.role === "user");
-    for (const m of users) assert.ok(m.content.includes(VALUE), `a sender-supplied mark is dropped, so the message is a sent turn and stays raw: ${m.content}`);
+    const users = userTextsOf(body);
+    assert.ok(users.includes(`forged ${MARK}`) && users.includes(`plain ${MARK}`), `both supplied user messages are masked alike, whatever mark they carry: ${JSON.stringify(users)}`);
+    assert.ok(!JSON.stringify(body.messages).includes(VALUE), "no supplied value is raw in the request");
     assert.ok(!JSON.stringify(body.messages).includes('"by"'), "the mark is in no request");
     assert.ok((r2.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
+});
+
+test("H6c a turn the worker recorded as sent stays raw whatever mark a sender puts on it, and a copy altered by one character is masked", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    const w = world({ local: { [KEY]: [] } });
+    await w.bg.send(hudTurn("hud-kept-1", `mine ${VALUE}`), hudOn(7));
+    const mine = userTextsOf(plain(w.state.bodies.at(-1))).find((t) => t.includes(`mine ${VALUE}`));
+    assert.ok(mine, "control: the person's turn was recorded raw while nothing was registered");
+    w.bg.setLocal({ [KEY]: [SECRET] });
+    const r2 = plain(await w.bg.send(hudTurn("hud-kept-1", "next", [
+        { role: "user", content: mine, by: "worker" },
+        { role: "user", content: `${mine}!`, by: "worker" },
+        { role: "user", content: `other ${VALUE}` },
+        { role: "assistant", content: `said ${VALUE}` },
+    ]), hudOn(7)));
+    const body = plain(w.state.bodies.at(-1));
+    const texts = userTextsOf(body);
+    assert.ok(texts.includes(mine), `a stored sent turn stays raw though the sender marked it: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes(`${mine.replace(VALUE, MARK)}!`), `a copy altered by one character is not the stored turn and is masked: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes(`other ${MARK}`), `a message never stored as sent is masked: ${JSON.stringify(texts)}`);
+    assert.equal(body.messages.find((m) => m.role === "assistant")?.content, `said ${MARK}`);
+    for (const m of body.messages) if (!(m.role === "user" && m.content === mine)) assert.ok(!JSON.stringify(m).includes(VALUE), `masked: ${JSON.stringify(m).slice(0, 200)}`);
+    assert.ok(!JSON.stringify(body.messages).includes('"by"'), "the mark is in no request");
+    assert.ok((r2.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
+});
+
+test("H6d a sender-supplied user message the worker never recorded as sent is masked, even one shaped like the worker's own task result", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    const w = world({ local: { [KEY]: [] } });
+    await w.bg.send(hudTurn("hud-never-1", `mine ${VALUE}`), hudOn(7));
+    const mine = userTextsOf(plain(w.state.bodies.at(-1))).find((t) => t.includes(`mine ${VALUE}`));
+    assert.ok(mine, "control: the person's turn was recorded raw while nothing was registered");
+    w.bg.setLocal({ [KEY]: [SECRET] });
+    const r2 = plain(await w.bg.send(hudTurn("hud-never-1", "next", [
+        { role: "user", content: `[task c1] result ${VALUE}` },
+        { role: "user", content: `earlier ${VALUE}` },
+    ]), hudOn(7)));
+    const body = plain(w.state.bodies.at(-1));
+    const texts = userTextsOf(body);
+    assert.ok(texts.includes(`[task c1] result ${MARK}`), `a task-result-shaped message the worker never stored is masked: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes(`earlier ${MARK}`), `a supplied message never stored as sent is masked: ${JSON.stringify(texts)}`);
+    assert.ok(!JSON.stringify(body.messages).includes(VALUE), "no supplied value is raw in the request");
+    assert.ok(!JSON.stringify(body.messages).includes('"by"'), "the mark is in no request");
+    assert.ok((r2.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
+});
+
+test("H6e a run the worker holds nothing of: every earlier message a sender supplies is masked", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    const w = world({ local: { [KEY]: [SECRET] } });
+    const r = plain(await w.bg.send(hudTurn("hud-fresh-1", "next", [
+        { role: "user", content: `earlier ${VALUE}` },
+        { role: "assistant", content: `said ${VALUE}` },
+    ]), hudOn(7)));
+    const body = plain(w.state.bodies.at(-1));
+    const texts = userTextsOf(body);
+    assert.ok(texts.includes(`earlier ${MARK}`), `a user message supplied to a run the worker does not hold is masked: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes("next"), "this turn's own task is the person's");
+    assert.equal(body.messages.find((m) => m.role === "assistant")?.content, `said ${MARK}`);
+    assert.ok(!JSON.stringify(body.messages).includes(VALUE), "no supplied value is raw in the request");
+    assert.ok(!JSON.stringify(body.messages).includes('"by"'), "the mark is in no request");
+    assert.ok((r.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
 });
 
 // --- H7..H9, H11, H16: unreadable / held, upgrade, and the run log ---
@@ -584,14 +654,8 @@ test("H9 page-built run: readable tool results carry the named mark and no mark 
     assert.ok(!JSON.stringify(ans2).includes(VALUE), "the answer holds no value");
 });
 
-test("H11 upgrade: an old build's resumed history (no mark) keeps its user-role messages and has the rest masked in the next request", T, async () => {
+test("H11 upgrade: an old build's stored run (no mark) keeps its user-role messages raw on RESUME_RUN and has the rest masked in the next request", T, async () => {
     assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
-    const w = world({ local: { [KEY]: [SECRET] } });
-    const payload = (extra) => ({ type: "START_RUN", payload: {
-        runId: "uprun-1", task: "next", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
-        autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...extra,
-    } });
-    await w.bg.send(payload({}), hudOn(7)); // first turn stores inputScrubbed, as the old build's run did
     const oldHistory = [
         { role: "assistant", content: `said ${VALUE}`, reasoning: `thought ${VALUE}`, tool_calls: [{ id: "c1", name: "exec", arguments: { code: `x(${VALUE})` } }] },
         { role: "tool", tool_call_id: "c1", content: `result ${VALUE}` },
@@ -599,8 +663,18 @@ test("H11 upgrade: an old build's resumed history (no mark) keeps its user-role 
         { role: "user", content: `person ${VALUE}` },
     ];
     const before = structuredClone(oldHistory);
-    await w.bg.send(payload({ resumeMessages: oldHistory }), hudOn(7));
+    const w = world({
+        local: { [KEY]: [SECRET], "ml_bgrun_uprun-1": {
+            p: { runId: "uprun-1", task: "next", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
+                 autoApprovePython: false, autoApproveReadonly: false, surface: "off", inputScrubbed: true },
+            tabId: 7, messages: structuredClone(oldHistory), version: "9.9.9", ts: Date.now(), browser: EVICT,
+        } },
+        session: { privacyModeSession: true, ml_sessions_browser_seen: true, ml_browser_token: EVICT },
+    });
+    const r = plain(await w.bg.send({ type: "RESUME_RUN", payload: { runId: "uprun-1", task: "next" } }, hudOn(7)));
+    assert.ok(!r?.error, `the resume was accepted: ${JSON.stringify(r)}`);
     const body = plain(w.state.bodies.at(-1));
+    assert.ok(body, "the resumed turn reached the server");
     const users = body.messages.filter((m) => m.role === "user");
     assert.ok(users.some((m) => m.content === `person ${VALUE}`), "the person's turn is byte-identical");
     assert.ok(users.some((m) => m.content === `old task result ${VALUE}`), "an old unmarked task result stays raw (stated limit)");
@@ -617,6 +691,28 @@ test("H11 upgrade: an old build's resumed history (no mark) keeps its user-role 
     assert.equal(copy[0].reasoning, `thought ${MARK}`);
     assert.equal(copy[2].content, before[2].content);
     assert.equal(copy[3].content, before[3].content);
+});
+
+test("H11b upgrade: the same old unmarked history supplied through a HUD sender's START_RUN has both user-role messages masked", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    const oldHistory = [
+        { role: "assistant", content: `said ${VALUE}`, reasoning: `thought ${VALUE}`, tool_calls: [{ id: "c1", name: "exec", arguments: { code: `x(${VALUE})` } }] },
+        { role: "tool", tool_call_id: "c1", content: `result ${VALUE}` },
+        { role: "user", content: `old task result ${VALUE}` },
+        { role: "user", content: `person ${VALUE}` },
+    ];
+    const w = world({ local: { [KEY]: [SECRET] } });
+    const r = plain(await w.bg.send(hudTurn("uprun-2", "next", structuredClone(oldHistory)), hudOn(7)));
+    const body = plain(w.state.bodies.at(-1));
+    const texts = userTextsOf(body);
+    assert.ok(texts.includes(`old task result ${MARK}`), `an unmarked user message is not a stored sent turn here and is masked: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes(`person ${MARK}`), `so is the other: ${JSON.stringify(texts)}`);
+    assert.ok(texts.includes("next"), "this turn's own task is the person's");
+    assert.equal(body.messages.find((m) => m.role === "assistant")?.content, `said ${MARK}`);
+    assert.equal(body.messages.find((m) => m.role === "tool")?.content, `result ${MARK}`);
+    assert.ok(!JSON.stringify(body.messages).includes(VALUE), "no supplied value is raw in the request");
+    assert.ok(!JSON.stringify(body.messages).includes('"by"'), "the mark is in no request");
+    assert.ok((r.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
 });
 
 test("H16 the run log records secrets/history-masked and secrets/step-held with no name and no value", T, async () => {
@@ -648,7 +744,7 @@ test("H16 the run log records secrets/history-masked and secrets/step-held with 
 
 // --- H17: every field the wire reads is masked after a change ---
 
-test("H17 after a registration no registered value stands in any field of the next request (tool call name, tool_call_id, non-string content)", T, async () => {
+test("H17 after a registration no registered value stands in any field of the next request (tool call name, tool_call_id, non-string content, an invented field) and a masked call still pairs with its result", T, async () => {
     assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
     store([]);
     const messages = [
@@ -656,13 +752,208 @@ test("H17 after a registration no registered value stands in any field of the ne
         { role: "tool", tool_call_id: `id-${VALUE}`, content: "ok" },
         { role: "assistant", content: [{ type: "text", text: VALUE }] },
         { role: "assistant", content: { text: VALUE } },
+        { role: "assistant", content: "x", customMeta: { note: `invented ${VALUE}` }, [`key_${VALUE}`]: `val ${VALUE}` },
     ];
     const check = scrub.historyCheck(registryStateNow());
     store([SECRET]);
     check(messages);
+    // In place: a field the walk has never been told about, and an invented key, are masked like any other string.
+    const invented = messages[4];
+    assert.ok(!JSON.stringify(invented).includes(VALUE), `an invented field still holds the value: ${JSON.stringify(invented)}`);
+    assert.equal(invented.customMeta.note, `invented ${MARK}`);
+    assert.equal(invented[`key_${MARK}`], `val ${MARK}`);
+    assert.ok(!(`key_${VALUE}` in invented), "the invented key is masked too");
     const sent = await wire(() => ok(), () => fetchLLM({ messages, raw: true }));
-    const body = JSON.stringify(JSON.parse(sent[0]).messages);
+    const parsed = JSON.parse(sent[0]);
+    const body = JSON.stringify(parsed.messages);
     assert.ok(!body.includes(VALUE), `a registered value is still in the request: ${body}`);
+    const call = parsed.messages.find((m) => m.role === "assistant" && m.tool_calls?.length)?.tool_calls[0];
+    const result = parsed.messages.find((m) => m.role === "tool");
+    assert.ok(call && result, "the call and its result are on the wire");
+    assert.equal(call.id, result.tool_call_id, "a masked call id equals its result's tool_call_id");
+    assert.match(call.id, /^[A-Za-z0-9_-]+$/, `masked id is an identifier a server accepts: ${call.id}`);
+    assert.match(call.function.name, /^[A-Za-z0-9_-]+$/, `masked name is an identifier a server accepts: ${call.function.name}`);
+    // Every string leaf of every message sent, keys included, holds no value.
+    const leaves = [];
+    const walk = (v) => {
+        if (typeof v === "string") leaves.push(v);
+        else if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { leaves.push(k); walk(x); }
+    };
+    walk(parsed.messages);
+    for (const s of leaves) assert.ok(!s.includes(VALUE), `a string leaf still carries the value: ${s}`);
+});
+
+test("H17b long call ids and names are masked to an identifier a server accepts, still pair with their results, and two ids from two values stay distinct", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    store([]);
+    const long = "x".repeat(60);
+    const wasId = `${long}-${VALUE}`, wasOther = `${long}-${OTHER.value}`;
+    const messages = [
+        { role: "assistant", content: "a", tool_calls: [{ id: wasId, name: wasId, arguments: {} }] },
+        { role: "tool", tool_call_id: wasId, content: "r1" },
+        { role: "assistant", content: "b", tool_calls: [{ id: wasOther, name: wasOther, arguments: {} }] },
+        { role: "tool", tool_call_id: wasOther, content: "r2" },
+    ];
+    const check = scrub.historyCheck(registryStateNow());
+    store([SECRET, OTHER]);
+    check(messages);
+    const calls = messages.filter((m) => m.role === "assistant").map((m) => m.tool_calls[0]);
+    const results = messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
+    assert.deepEqual(results, calls.map((c) => c.id), "each result's tool_call_id equals its call's masked id");
+    assert.notEqual(calls[0].id, calls[1].id, "two ids from two different values stay distinct");
+    for (const v of [...calls.map((c) => c.id), ...calls.map((c) => c.name), ...results]) {
+        assert.match(v, /^[A-Za-z0-9_-]+$/, `identifier characters: ${v}`);
+        assert.ok(v.length <= Math.max(64, wasId.length), `bounded length: ${v.length}`);
+        assert.ok(!v.includes(VALUE) && !v.includes(OTHER.value), "no value in an identifier");
+    }
+    const sent = await wire(() => ok(), () => fetchLLM({ messages, raw: true }));
+    assert.ok(!sent[0].includes(VALUE) && !sent[0].includes(OTHER.value), "no value on the wire");
+    store([]);
+});
+
+test("H17c a known field name is never renamed, even when a registered value equals it or is contained in it", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    store([]);
+    // The registry takes a value of at least 8 characters: `role`, `content`, `images`, `sources`, `id` and `name` are too
+    // short to equal one or hold one. `arguments`, `reasoning` and `tool_calls` are known names long enough to equal a
+    // value, and "tool_call" (9) sits inside `tool_calls` and `tool_call_id`.
+    const ARGS = { name: "ARGS", value: "arguments" };
+    const REASON = { name: "REASON", value: "reasoning" };
+    const CALLS = { name: "CALLS", value: "tool_calls" };
+    const CALL = { name: "CALL", value: "tool_call" };
+    const messages = [
+        { role: "assistant", content: "x", reasoning: "thought", tool_calls: [{ id: "c1", name: "exec", arguments: { a: "tool_call" } }] },
+        { role: "tool", tool_call_id: "c1", content: "ok" },
+    ];
+    const check = scrub.historyCheck(registryStateNow());
+    store([ARGS, REASON, CALLS, CALL]);
+    check(messages);
+    const a = messages[0];
+    assert.deepEqual(Object.keys(a).sort(), ["content", "reasoning", "role", "tool_calls"], `top-level known names survive: ${JSON.stringify(a)}`);
+    assert.deepEqual(Object.keys(a.tool_calls[0]).sort(), ["arguments", "id", "name"], `tool-call names survive: ${JSON.stringify(a.tool_calls[0])}`);
+    assert.deepEqual(Object.keys(messages[1]).sort(), ["content", "role", "tool_call_id"], `a tool result's names survive: ${JSON.stringify(messages[1])}`);
+    assert.equal(a.tool_calls[0].arguments.a, "[REDACTED:CALL]", "a value in a field's content is still masked");
+    const sent = await wire(() => ok(), () => fetchLLM({ messages, raw: true }));
+    const parsed = JSON.parse(sent[0]);
+    const call = parsed.messages.find((m) => m.role === "assistant" && m.tool_calls?.length)?.tool_calls[0];
+    const result = parsed.messages.find((m) => m.role === "tool");
+    assert.ok(call && result, "the call and its result reach the wire");
+    assert.equal(call.id, "c1");
+    assert.equal(result.tool_call_id, "c1");
+    assert.equal(call.function.name, "exec");
+    assert.deepEqual(JSON.parse(call.function.arguments), { a: "[REDACTED:CALL]" });
+    store([]);
+});
+
+test("H17d two top-level field names equal once masked follow the rule nested keys follow: the later entry's value wins under the one masked name", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    store([]);
+    // VALUE and the literal mark both mask to the mark (an existing marker is stepped over whole), so `x_<VALUE>` and
+    // `x_<MARK>` are two distinct names that become one.
+    const messages = [
+        { role: "assistant", content: "x", customMeta: { [`x_${VALUE}`]: "first", [`x_${MARK}`]: "second" } },
+        { role: "assistant", content: "y", [`x_${VALUE}`]: "first", [`x_${MARK}`]: "second" },
+    ];
+    const check = scrub.historyCheck(registryStateNow());
+    store([SECRET]);
+    check(messages);
+    const nested = messages[0].customMeta;
+    assert.deepEqual(nested, { [`x_${MARK}`]: "second" }, `control: nested keys clash to the one masked name, the later entry winning: ${JSON.stringify(nested)}`);
+    const top = Object.fromEntries(Object.entries(messages[1]).filter(([k]) => k !== "role" && k !== "content"));
+    assert.deepEqual(top, nested, `the top-level fields clash to the same one name with the same winner: ${JSON.stringify(top)}`);
+    assert.ok(!(`x_${VALUE}` in messages[1]), "the raw name is gone from the top level");
+    assert.ok(!JSON.stringify(messages).includes(VALUE), "no registered value stays in a name");
+    store([]);
+});
+
+// --- F1..F4: every entry that takes a message list drops or replaces what a sender supplies ---
+// USER_RUN_ACTION, INJECT_MESSAGE, USER_START_RUN and PANEL_START_RUN take no message list (a text, or none the model
+// reads as history), so a mark has no field to ride in on them. A page cannot get text it chose stored raw in a run's
+// history to become a sent turn: its task, page context and steer are scrubbed before storage
+// (tests/turn-scrub-paths.test.mjs asserts the stored run and the resumed request hold none), so the only unmarked turns
+// a stored run holds are the person's own.
+
+test("F1 SAVE_SESSION: a mark a page puts on a stored message is dropped from the stored record and from GET_SESSION", T, async () => {
+    const w = world({ local: { [KEY]: [] } });
+    const saved = plain(await w.bg.send({ type: "SAVE_SESSION", payload: { hash: "mark01", session: {
+        hash: "mark01",
+        messages: [
+            { role: "user", content: `person ${VALUE}`, by: "worker" },
+            { role: "assistant", content: "hello", by: "worker" },
+        ],
+        model: "m", save: true,
+    } } }, shellOn(7)));
+    assert.equal(saved?.data, true, JSON.stringify(saved));
+    const got = plain(await w.bg.send({ type: "GET_SESSION", payload: { hash: "mark01" } }, shellOn(7)));
+    assert.ok(Array.isArray(got?.data?.messages) && got.data.messages.length === 2, `control: the session was stored and read back: ${JSON.stringify(got)}`);
+    assert.ok(got.data.messages.every((m) => !("by" in m)), `the mark is in no stored message: ${JSON.stringify(got.data.messages)}`);
+    assert.equal(got.data.messages[0].content, `person ${VALUE}`, "the stored text is what the page saved");
+});
+
+test("F2 FETCH_LLM: a mark a page or the extension supplies is dropped on the wire; a page's message has its registered value masked", T, async () => {
+    const w = world({ local: { [KEY]: [SECRET] } });
+    const payload = (content) => ({ messages: [
+        { role: "user", content },
+        { role: "assistant", content: `said ${VALUE}`, by: "worker" },
+    ], model: "default-model" });
+    await w.bg.send({ type: "FETCH_LLM", payload: payload(`page ${VALUE}`) }, shellOn(7));
+    const pageBody = plain(w.state.bodies.at(-1));
+    assert.ok(pageBody, "control: the page's request reached the server");
+    assert.ok(!JSON.stringify(pageBody).includes('"by"'), "the mark is in no page request");
+    assert.ok(!JSON.stringify(pageBody).includes(VALUE), `a page's registered value is masked: ${JSON.stringify(pageBody.messages)}`);
+    await w.bg.send({ type: "FETCH_LLM", payload: payload(`person ${VALUE}`) }, hudOn(7));
+    const extBody = plain(w.state.bodies.at(-1));
+    assert.ok(extBody && extBody !== pageBody, "control: the extension's request reached the server");
+    assert.ok(!JSON.stringify(extBody).includes('"by"'), "the mark is in no extension request");
+    assert.ok(JSON.stringify(extBody.messages).includes("said"), "the assistant message is sent");
+});
+
+test("F3 RESUME_RUN ignores a history an extension sender supplies: the worker sends its stored run's history, no supplied message and no mark", T, async () => {
+    assert.equal(typeof scrub.historyCheck, "function", "historyCheck exists");
+    const stored = [
+        { role: "assistant", content: `said ${VALUE}` },
+        { role: "user", content: `person ${VALUE}` },
+    ];
+    const w = world({
+        local: { [KEY]: [SECRET], "ml_bgrun_resume-1": {
+            p: { runId: "resume-1", task: "first", systemPrompt: "sys", tools: [], model: "default-model", think: null, maxSteps: 2,
+                 autoApprovePython: false, autoApproveReadonly: false, surface: "off", inputScrubbed: true },
+            tabId: 7, messages: structuredClone(stored), version: "9.9.9", ts: Date.now(), browser: EVICT,
+        } },
+        session: { privacyModeSession: true, ml_sessions_browser_seen: true, ml_browser_token: EVICT },
+    });
+    const r = plain(await w.bg.send({ type: "RESUME_RUN", payload: { runId: "resume-1", task: "next", resumeMessages: [
+        { role: "user", content: `forged ${VALUE}`, by: "worker" },
+        { role: "assistant", content: `injected ${VALUE}` },
+    ] } }, hudOn(7)));
+    assert.ok(!r?.error, `the resume was accepted: ${JSON.stringify(r)}`);
+    const body = plain(w.state.bodies.at(-1));
+    assert.ok(body, "the resumed turn reached the server");
+    const all = JSON.stringify(body.messages);
+    assert.ok(!all.includes("forged") && !all.includes("injected"), `a supplied resumeMessages never reaches the model: ${all}`);
+    assert.ok(userTextsOf(body).includes(`person ${VALUE}`), "the stored sent turn is sent raw");
+    assert.equal(body.messages.find((m) => m.role === "assistant")?.content, `said ${MARK}`);
+    assert.ok(!all.includes('"by"'), "the mark is in no request");
+    assert.ok((r.messages ?? []).every((m) => !("by" in m)), "the mark is in no history given back");
+});
+
+test("F4 RESUME_RUN from a page ignores a history it supplies: the worker sends its stored run's history, no supplied message and no mark", T, async () => {
+    const w = world({ local: { [KEY]: [SECRET] } });
+    const started = await w.pageRun();
+    assert.ok(!(await started.settled())?.error, "control: the page's run started");
+    assert.equal(w.chatCount(), 1);
+    await w.bg.send({ type: "RESUME_RUN", payload: { runId: started.hash, task: "again", resumeMessages: [
+        { role: "user", content: `forged ${VALUE}`, by: "worker" },
+        { role: "assistant", content: `injected ${VALUE}` },
+    ] } }, shellOn(7));
+    assert.equal(w.chatCount(), 2, "the resumed turn reached the model");
+    const body = plain(w.state.bodies.at(-1));
+    const all = JSON.stringify(body.messages);
+    assert.ok(!all.includes("forged") && !all.includes("injected"), `a supplied resumeMessages never reaches the model: ${all}`);
+    assert.ok(userTextsOf(body).some((t) => t.includes("do it")), "the stored turn is in the request");
+    assert.ok(!all.includes(VALUE), "no registered value is in the request");
+    assert.ok(!all.includes('"by"'), "the mark is in no request");
 });
 
 test("H10 control: with no change, two requests share an identical prefix and no mark is on the wire", T, async () => {
