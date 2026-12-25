@@ -21,7 +21,7 @@ import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
 import {
     asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
-    stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs,
+    stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs,
     taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
 } from "./task-rows";
@@ -436,7 +436,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                             <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
                             <button type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
-                                onClick={() => setPlan(stopAllPlan(stoppable))}>Stop all</button>
+                                onClick={() => setPlan(stopAllPlan(stoppable))}><IconStop />{stopAllLabel(stopAllPlan(stoppable).tasks.length, statuses.size > 0 || !!text.trim())}</button>
                         </div>
                     ) : null}
                     {report ? <p class="task-report" role="status">{report}</p> : null}

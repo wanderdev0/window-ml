@@ -261,6 +261,17 @@ export function stopAllPlan(shown: readonly TaskRow[]): StopAllPlan {
 }
 
 /**
+ * The words on the Stop all button: what a click would stop. "Stop all" when nothing narrows the list, else "Stop 2
+ * shown", and "Stop shown" when the filters leave nothing running (the button is disabled then).
+ * @param n how many tasks the plan would stop
+ * @param filtered whether a status filter or search text narrows the list
+ */
+export function stopAllLabel(n: number, filtered: boolean): string {
+    if (!filtered) return "Stop all";
+    return n ? `Stop ${n} shown` : "Stop shown";
+}
+
+/**
  * The confirm's words for a plan: "Stop 4 running tasks?" ("Stop 4 tasks?" when one of them is queued) and, when some may
  * reset Python, "2 of them may reset Python: their runs' Python names are lost."
  * @param p the plan

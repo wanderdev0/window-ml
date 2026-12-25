@@ -191,6 +191,15 @@ test("stop all: a row that ended between the confirm and the click is skipped; o
     assert.deepEqual(T.stillRunning(p, later).map((t) => t.id), ["t1", "t2", "t8"]);
 });
 
+test("stop all label: \"Stop all\" with nothing filtered, else how many of the shown rows its plan stops", () => {
+    const label = (rs, filtered) => T.stopAllLabel(T.stopAllPlan(rs).tasks.length, filtered);
+    assert.equal(label(rows(), false), "Stop all");
+    assert.equal(label([], false), "Stop all");
+    assert.equal(label(rows(), true), "Stop 4 shown");
+    assert.equal(label(T.filterTasks(rows(), { statuses: new Set(), text: "rsync" }), true), "Stop 1 shown");
+    assert.equal(label(rows().filter((r) => r.status !== "running"), true), "Stop shown");
+});
+
 // --- the nav's count, and other runtimes ---
 
 test("task count: sums background.running over the feed's runtime only; another runtime's work is said, not counted", () => {

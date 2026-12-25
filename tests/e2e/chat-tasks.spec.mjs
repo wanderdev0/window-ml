@@ -105,13 +105,28 @@ test("stop all: asks once with the count and the Python line, and stops exactly 
     await expect(page.locator(".chat-dialog")).toHaveCount(1);
     await page.locator(".chat-dialog").getByRole("button", { name: "Cancel" }).click();
     await page.locator(".task-find").fill("rsync");
-    await page.getByRole("button", { name: "Stop all", exact: true }).click();
+    await page.getByRole("button", { name: "Stop 1 shown", exact: true }).click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 1 running task?");
     await expect(page.locator(".chat-dialog")).not.toContainText("Python");
     await page.locator(".chat-dialog").getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => calls(page)).toEqual(["t5"]);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+test("stop: hovering it shows its own tip, not the row's, on the page and on the tab", async () => {
+    for (const hash of ["#/tasks", `#/s/${encodeURIComponent(WAITING)}/summary/tasks`]) {
+        const { page, errors } = await open(hash);
+        const tip = page.locator(".cursor-tip");
+        await rowOf(page, "t1").locator(".task-sum").hover();
+        await expect(tip.locator(".task-tip-sum")).toHaveCount(1);
+        await rowOf(page, "t1").locator(".task-stop").hover();
+        await expect(tip).toBeVisible();
+        await expect(tip).toHaveText(/^Stop\. /);
+        await expect(tip.locator(".task-tip-sum")).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
 });
 
 test("stop all: a row that ended after the confirm opened is skipped, and not reported as unconfirmed", async () => {

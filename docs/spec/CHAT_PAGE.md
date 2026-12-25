@@ -468,7 +468,9 @@ reports background work the page says "Tasks on other runtimes are not listed he
   it among those that may reset Python. The worker decides at the click whether the confirm is owed after all (the cell
   may have started since the last poll): it then stops nothing, and the list opens the confirm for that row, or after
   "Stop all" one more Stop-all confirm for just those tasks.
-- "Stop all" beside the text filter, enabled while a running row is drawn. It asks once: "Stop 4 running tasks?",
+- "Stop all" beside the text filter, enabled while a running row is drawn. While a status filter or search text narrows
+  the list the button says what a click would stop: "Stop 2 shown", or "Stop shown", disabled, when none of the rows
+  left can be stopped. It asks once: "Stop 4 running tasks?",
   and "1 of them may reset Python: their runs' Python names are lost." when any may. It stops the ids that were on
   screen when the confirm opened, by `cancelTask` for each, filter or not, so a task that started after the count was
   shown is never stopped by it; one that ended between the confirm and the click is skipped, not stopped and not

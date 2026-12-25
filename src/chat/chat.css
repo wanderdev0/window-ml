@@ -1764,10 +1764,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .task-filter-n { font-variant-numeric: tabular-nums; }
 /* The tasks page's text search. */
 .task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; }
-/* The tasks page's Stop all. */
-.task-stop-all { flex: 0 0 auto; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; cursor: pointer; }
-.task-stop-all:hover { background: var(--panel-2); }
-.task-stop-all:disabled { opacity: .5; cursor: default; background: var(--panel); }
+/* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
+   "Stop 99 shown", so the search beside it keeps its width while the count changes. */
+.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 11em; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
+.task-stop-all:focus-visible:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); }
+@media (hover: hover) { .task-stop-all:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); } }
+.task-stop-all:disabled { opacity: .5; cursor: default; }
 @media (pointer: coarse) { .task-filter, .task-find, .task-stop-all { min-height: 40px; } }
 /* How many stops Stop all could not confirm. */
 .task-report { color: var(--warn); margin: 0 0 10px; padding: 0 12px; }

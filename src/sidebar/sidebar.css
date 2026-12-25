@@ -5257,20 +5257,30 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* A row's tooltip: what it runs, then one line each for the id and owner, the start and the lifetime. */
 .task-tip, .task-tip > span { display: block; }
 .task-tip-sum { margin-bottom: 4px; overflow-wrap: anywhere; }
-/* Stop on a running background task: a round button. */
-.task-stop { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--panel-2); }
+/* A task row's two round buttons, Stop and the disclosure chevron: the glyph alone at rest (`--fg-dim`, over 3:1 on both
+   themes' page), a round ground on hover, on keyboard focus, and on the chevron while its row is open. */
+.task-stop, .task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
 .task-stop svg { width: 14px; height: 14px; }
 /* The tasks list, on the tasks page and the summary's tab. */
 .task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 /* The disclosure button at a task row's end: a chevron that turns down while the detail is open. */
-.task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 34px; background: none; border: 0; padding: 0; margin-left: -6px; color: var(--fg-faint); cursor: pointer; }
+/* Its round ground overhangs the gap before it and the row's end, so it takes 18px of the line from the text. */
+.task-disc { margin: 0 -5px 0 -11px; }
 .task-disc svg { transition: transform 120ms ease; }
 .task-disc.open svg { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .task-disc svg { transition: none; } }
 /* A finger, not a cursor: both buttons of a task row are 40px, the chevron's overhanging so the text keeps its width. */
-@media (pointer: coarse) { .task-stop, .task-disc { width: 40px; height: 40px; } .task-disc { border-radius: 50%; margin: 0 -10px; } }
+@media (pointer: coarse) { .task-stop, .task-disc { width: 40px; height: 40px; } .task-disc { margin: 0 -10px; } }
+/* Stop turns red under the pointer or the keyboard. The hover rules are for a pointer that can rest: after a tap a touch
+   screen would hold them. */
+.task-row .task-disc.open, .task-row .task-disc:focus-visible { background: var(--panel-2); color: var(--fg); }
+.task-row .task-stop:focus-visible { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+@media (hover: hover) {
+    .task-row .task-disc:hover { background: var(--panel-2); color: var(--fg); }
+    .task-row .task-stop:hover { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+}
 /* A task's detail under its row: labelled fields, the unread mark, then the output box. */
-.task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px 21px; display: flex; flex-direction: column; gap: 6px; }
+.task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px calc(.67em + 12px); display: flex; flex-direction: column; gap: 6px; }
 /* The detail's labelled fields (Task, Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
 .task-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: .9em; }
 .task-fields dt { color: var(--fg-dim); }
