@@ -75,14 +75,16 @@ const changeListeners: (() => void)[] = [];   // state: plumbing — who re-send
  * Hear the entries become readable or change: a crossing that scrubbed at its exit and keeps no copy (a session row
  * withheld before the first read, or sent before a value was registered) sends again.
  * @param f the listener
+ * @returns what stops it
  */
-export function onRegistryChanged(f: () => void): void {
+export function onRegistryChanged(f: () => void): () => void {
     changeListeners.push(f);
+    return () => { const i = changeListeners.indexOf(f); if (i >= 0) changeListeners.splice(i, 1); };
 }
 
 /** Tell every listener; one listener's failure is not the rest's. */
 function changedNow(): void {
-    for (const f of changeListeners) { try { f(); } catch { /* the next one still hears */ } }
+    for (const f of [...changeListeners]) { try { f(); } catch { /* the next one still hears */ } }
 }
 
 /**
@@ -114,6 +116,21 @@ export function registryReady(): Promise<void> {
  */
 export function registryIsReady(): boolean {
     return ready;
+}
+
+/** What the registry holds at one moment, for a sender that asks later whether it is still the same. */
+export interface RegistryState {
+    /** the substitutions, another list after every change */
+    subs: readonly RegistrySub[];
+    /** whether they are the stored ones */
+    ready: boolean;
+    /** the stored thing that could not be read, null when none was: the same content read again is the same state */
+    bad: string | null;
+}
+
+/** The registry's {@link RegistryState} now. `bad` can hold a value: it is compared in memory and goes nowhere. */
+export function registryStateNow(): RegistryState {
+    return { subs, ready, bad: recorded };
 }
 
 /** What the model reads after a withheld result when the store holds what only the person can put right. */

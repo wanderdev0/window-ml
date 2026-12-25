@@ -19,8 +19,8 @@ import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
-import { registryNeedsRepair, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, registryListNow, withAsIs } from "./sw-scrub";
+import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
+import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, STEP_HELD, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -1554,8 +1554,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // Each request's history, masked again when the registry changed since the last one (`historyCheck`). A resumed one was
         // masked under a list nobody kept, so its first request masks it. Run right before every send, retries included.
         let stepAsked = 0;   // the step whose request is being sent
-        const checkHistory = historyCheck(resumeMessages?.length ? null : registryListNow(), (count) =>
-            recordRunLog(runId, { subsystem: "secrets", kind: "history-masked", detail: { step: stepAsked, messages: count } }));
+        // One that cannot be masked ends the turn as a failed model call does, so Retry asks the same step again; a page is
+        // told only that nothing was sent.
+        const checkHistory = historyCheck(resumeMessages?.length ? null : registryStateNow(), {
+            masked: (count) => recordRunLog(runId, { subsystem: "secrets", kind: "history-masked", detail: { step: stepAsked, messages: count } }),
+            held: () => {
+                recordRunLog(runId, { level: "warn", subsystem: "secrets", kind: "step-held", reason: "registry-unreadable", detail: { step: stepAsked } });
+                return p.builtBy === "worker" ? STEP_HELD : REQUEST_HELD;
+            },
+        });
         /**
          * A python_exec cell, tried INSIDE the read-only dialect before the gate (docs/spec/PYTHON_DIALECT.md, "Membership
          * replaces `mode`"): run under the fork's gate in the worker, it is the call's result with no card. Refused (a
@@ -1783,6 +1790,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             {
                 callModel: async (messages, opts) => {
                     stepAsked = stepBase + ((opts?.step as number) || 0);
+                    // A worker just started has not read the registry yet, which is not one that cannot be read.
+                    await registryReady().catch(() => { /* the check below says what that means for this send */ });
+                    // First of all, before the resumed history's own scrub below withholds results it cannot check: a held step
+                    // leaves the history as it was, for the Retry after the repair. The send checks again.
+                    checkHistory(messages);
                     // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
                     // before each request, so the step's synchronous reads find it.
                     if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");

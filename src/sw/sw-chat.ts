@@ -31,6 +31,7 @@ import { type ChatHeldFile, type StoredSession } from "../contract/contract-mess
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { defineState } from "../state-registry";
 import { cutSnapshot, withAsIs, type SendCheck, type TurnScrub } from "./sw-scrub";
+import type { RegistryState } from "./sw-secret-registry";
 import { READ_PAGES, READ_PAGES_MAX_CALLS, READ_PAGES_RECOVERY, READ_PAGES_TOOL, offersReadPages, readPages, type ReadableFile } from "../tools/read-pages-tool";
 
 /** Live background chats. Small on purpose: each holds a whole history, and the worker's memory is shared with
@@ -108,9 +109,9 @@ export interface ChatDeps {
     /** the scrub for what the person sends (`forTurn`, ruling 39), read once a message; throws `TurnUnreadable` when the
      *  registered secrets cannot be read, and the message is then not sent (ruling 44) */
     scrub(asIs?: string[]): Promise<TurnScrub>;
-    /** the check that masks a turn's messages when the registry changed (`historyCheck`): `now` is the registry's list, and
-     *  `since` the check for a history written under one (null: not known). Every model call takes it. The worker always gives it; absent, nothing is checked. */
-    masking?: { now(): unknown; since(under: unknown): SendCheck };
+    /** the check that masks a turn's messages when the registry changed (`historyCheck`): `now` is the registry, and `since`
+     *  the check for a history written under one (null: not known). Every model call takes it. The worker always gives it; absent, nothing is checked. */
+    masking?: { now(): RegistryState; since(under: RegistryState | null): SendCheck };
     /** whether `model` (null: the default) says it takes tools (`MODEL_CAPS`'s `tools`); false when it does not say.
      *  Absent, like the three below: `read_pages` is never offered. */
     takesTools?(model: string | null): Promise<boolean>;
@@ -151,9 +152,9 @@ interface BgChat {
     scrubbedFrom: number;
     /** tool calls made so far, which a tool call's `step` and `seq` count on from (`StoredSession.toolSeq`) */
     toolSeq: number;
-    /** the registry's list when this chat began in this worker, null for one read back from storage: its stored messages are
+    /** the registry when this chat began in this worker, null for one read back from storage: its stored messages are
      *  never rewritten, so every turn after a change masks its copies, and this does not move */
-    listAtStart: unknown;
+    registryAtStart: RegistryState | null;
 }
 
 let deps: ChatDeps | null = null;
@@ -243,7 +244,7 @@ export async function startBackgroundChat(opts: {
         files: [],
         scrubbedFrom: 0,
         toolSeq: 0,
-        listAtStart: d.masking?.now() ?? null,
+        registryAtStart: d.masking?.now() ?? null,
     };
     chats.set(hash, chat);
     void turn(chat, opts.text, opts.images, prep, scrub);
@@ -422,8 +423,8 @@ async function turn(chat: BgChat, text: string, images: string[] | undefined, pr
 
     // Masked here, before the event, so the transcript's request is what is sent; each send below checks again, on an array
     // of its own.
-    const check = d.masking?.since(chat.listAtStart);
-    check?.(messages);
+    const check = d.masking?.since(chat.registryAtStart);
+    try { check?.(messages); } catch { /* held: the send below is too, and the turn ends saying so */ }
 
     const streaming = !!d.stream;
     d.emit({
@@ -644,7 +645,7 @@ async function rehydrate(hash: string): Promise<BgChat | null> {
         scrubbedFrom: Number.isInteger(stored.scrubbedFrom) && stored.scrubbedFrom! >= 0 ? Math.min(stored.scrubbedFrom!, stored.messages.length) : stored.messages.length,
         // A tool call's `seq` must not repeat one the clients already hold: the count goes on from the record's.
         toolSeq: Number.isInteger(stored.toolSeq) && stored.toolSeq! > 0 ? stored.toolSeq! : 0,
-        listAtStart: null,
+        registryAtStart: null,
     };
     chats.set(hash, chat);
     return chat;

@@ -45,7 +45,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, registryListNow, forRow, forRowText, forStored } from "./sw-scrub";
+import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, TURN_HELD } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -75,7 +75,7 @@ import { captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutdated, hostRecordNotKept, SHELL_KEYS } from "./sw-shell";
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
-import { onRegistryChanged } from "./sw-secret-registry";
+import { onRegistryChanged, registryStateNow } from "./sw-secret-registry";
 import { coveredBy, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
@@ -402,7 +402,7 @@ export function configureSessionCommands(run: RunDeps): void {
         callTools: async (req, onLive, signal, check) => await streamAgentTurn(
             { messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), model: req.model, think: req.think, hint: req.hint },
             (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal, check),
-        masking: { now: registryListNow, since: (under) => historyCheck(under) },
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: () => TURN_HELD }) },
         readHeld: (key, session) => readStoredText(key, session),
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });

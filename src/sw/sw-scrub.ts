@@ -7,7 +7,7 @@ import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
 import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
-import { registryIsReady, registryNeedsRepair, registryReady, registrySubsNow } from "./sw-secret-registry";
+import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
@@ -710,28 +710,41 @@ export async function forModelHistory(messages: NeutralMessage[], users?: TurnSc
     return changed;
 }
 
-/** What runs right before each send of a live history: masks `messages` in place when the registry's list is another than
- *  the one they were last masked under, and answers whether any message changed. Synchronous, so a sender that calls it
- *  and then sends has nothing between the two. */
-export type SendCheck = (messages: NeutralMessage[]) => boolean;
+/** What runs right before each send of a live history: masks `messages` in place when the registry is another than the one
+ *  they were last masked under, and answers whether any message changed; it throws when they cannot be masked, and nothing
+ *  is sent. Synchronous, so a sender that calls it and then sends has nothing between the two. */
+export interface SendCheck {
+    (messages: NeutralMessage[]): boolean;
+    /** hear the registry become one that holds the next send, so a retry's wait ends; answers with what stops it */
+    onHeld(f: () => void): () => void;
+}
 
-/** The registry's list now, by identity: every change of the registry makes another one. */
-export const registryListNow = (): unknown => registrySubsNow();
+/** What a held request says where nothing longer may be said: to a page. */
+export const REQUEST_HELD = "The request was not sent.";
+/** What the person reads when a run's step is held. */
+export const STEP_HELD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
+/** What the person reads when a chat's turn is held. */
+export const TURN_HELD = "This turn stopped: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then send your message again.";
 
 /**
  * The {@link SendCheck} of one live history (SECRET_HANDLES.md, "a live run's or worker chat's history"). It masks by
  * registered value the content, the reasoning and the call arguments of every message but a turn a person or a page sent
- * (a user-role message without the worker's mark), which stays as its own scrub left it. Changed messages are replaced,
- * never edited, so a copy of the array keeps what it held; images are not read.
- * @param under the list the history was last masked under ({@link registryListNow}); null when that is not known, which
+ * ({@link isSentTurn}), which stays as its own scrub left it. Changed messages are replaced, never edited, so a copy of
+ * the array keeps what it held; images are not read. A registry that changed to one that cannot be read holds the send,
+ * and every later one until it can be; one that was already unreadable when the history was last masked holds nothing.
+ * @param under the registry the history was last masked under (`registryStateNow`); null when that is not known, which
  *  masks at the first send
- * @param masked told how many messages one check changed, when any did
+ * @param on `masked` is told how many messages one check changed, when any did; `held` is told of a held send and answers
+ *  with the sentence it fails with ({@link REQUEST_HELD} without it)
  * @returns the check
  */
-export function historyCheck(under: unknown, masked?: (count: number) => void): SendCheck {
-    return (messages) => {
-        const subs = registrySubsNow();
-        if (subs === under) return false;
+export function historyCheck(under: RegistryState | null, on: { masked?: (count: number) => void; held?: () => string } = {}): SendCheck {
+    const holds = (now: RegistryState): boolean => !now.ready && !(under && !under.ready && under.bad === now.bad);
+    const check = (messages: NeutralMessage[]): boolean => {
+        const now = registryStateNow();
+        if (holds(now)) throw new Error(on.held?.() ?? REQUEST_HELD);
+        const subs = now.subs;
+        if (subs === under?.subs) return false;
         const scrub = (t: string): string => scrubRegistry(t, subs).text;
         let count = 0;
         for (let i = 0; i < messages.length; i++) {
@@ -751,10 +764,11 @@ export function historyCheck(under: unknown, masked?: (count: number) => void): 
             messages[i] = next;
             count++;
         }
-        under = subs;
-        if (count) masked?.(count);
+        under = now;
+        if (count) on.masked?.(count);
         return count > 0;
     };
+    return Object.assign(check, { onHeld: (f: () => void) => onRegistryChanged(() => { if (holds(registryStateNow())) f(); }) });
 }
 
 /**

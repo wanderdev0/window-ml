@@ -931,8 +931,10 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
     // Wait ms, but reject early if the run is aborted mid-pause (so a cancel during a rate-limit backoff
     // doesn't hang until the timer fires).
     const abortableWait = (ms: number): Promise<void> => new Promise((resolve, reject) => {
-        const t = setTimeout(resolve, ms);
-        signal?.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+        // A check that would hold the next send ends the wait: that send then says so.
+        const unhear = check?.onHeld(() => { clearTimeout(t); unhear?.(); resolve(); });
+        const t = setTimeout(() => { unhear?.(); resolve(); }, ms);
+        signal?.addEventListener("abort", () => { clearTimeout(t); unhear?.(); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
     });
 
     // WHAT A THINKING-MODE SERVER WANTS BACK: the thinking of each assistant turn that called tools, by the index of its

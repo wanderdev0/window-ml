@@ -1,0 +1,269 @@
+// live-history-mask.test.mjs — what a request is sent of a live history when the registered secrets change: the check itself (sw-scrub.ts `historyCheck`), the send that runs it (sw-llm.ts), a worker chat's turns (sw-chat.ts), and the mark on a message the worker wrote (message-author.ts).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const T = { timeout: 15000 };
+const area = (store) => ({
+    get: async (keys) => {
+        const list = keys == null ? Object.keys(store) : typeof keys === "string" ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+        return { ...(keys && typeof keys === "object" && !Array.isArray(keys) ? keys : {}), ...Object.fromEntries(list.filter((k) => k in store).map((k) => [k, structuredClone(store[k])])) };
+    },
+    set: async (o) => { Object.assign(store, structuredClone(o)); },
+    remove: async (keys) => { for (const k of [keys].flat()) delete store[k]; },
+});
+const listeners = [], local = {};
+const sync = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m1", apiFormat: "openai" };
+globalThis.chrome = {
+    storage: { local: area(local), session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
+    runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
+};
+const { historyCheck, REQUEST_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
+const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
+const { snapshotCurrent } = await import("../src/agent/current-context.ts");
+const { withoutAuthor } = await import("../src/agent/message-author.ts");
+const chat = await import("../src/sw/sw-chat.ts");
+
+const VALUE = "hunter2-db-secret", MARK = "[REDACTED:DB_PASSWORD]", SECRET = { name: "DB_PASSWORD", value: VALUE };
+const OTHER = { name: "TOKEN_B", value: "other-secret-9911" };
+const PIXEL = `data:image/png;base64,${VALUE}`;   // an image's bytes are never read, whatever they hold
+/** One message of every kind, each holding the value. */
+const history = () => [
+    { role: "system", content: `S ${VALUE}` },
+    { role: "user", content: `person ${VALUE}`, images: [PIXEL] },
+    { role: "assistant", content: `said ${VALUE}`, reasoning: `thought ${VALUE}`, tool_calls: [{ id: "c1", name: "exec", arguments: { code: `x("${VALUE}")` } }] },
+    { role: "tool", tool_call_id: "c1", content: `result ${VALUE}` },
+    { role: "user", content: `task result ${VALUE}`, images: [PIXEL], by: "worker" },
+];
+/** The store as another tab's or a newer build's write leaves it, heard as the browser tells it. */
+const store = (v) => { local[SECRET_REGISTRY_KEY] = v; for (const fn of listeners) fn({ [SECRET_REGISTRY_KEY]: { newValue: v } }, "local"); };
+const BAD = { v: 99, unknown: OTHER.value };
+/** Runs `f` with fetch answered by `answer(body, n)`, and gives every body sent, as text. */
+async function wire(answer, f) {
+    const sent = [], was = globalThis.fetch;
+    globalThis.fetch = async (_url, init) => { sent.push(init.body); return await answer(JSON.parse(init.body), sent.length); };
+    try { await f(); } finally { globalThis.fetch = was; }
+    return sent;
+}
+const ok = (message = { content: "done" }) => new Response(JSON.stringify({ choices: [{ message }] }), { headers: { "content-type": "application/json" } });
+const limited = () => new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+
+// --- the check: what one mask changes ---
+
+test("a changed registry masks every message but the person's turn: content, reasoning, call arguments; images are as they were", () => {
+    register([]);
+    const check = historyCheck(registryStateNow()), messages = history(), before = structuredClone(messages), objects = [...messages];
+    register([SECRET]);
+    assert.equal(check(messages), true);
+    assert.deepEqual(messages[1], before[1], "the person's turn");
+    assert.equal(messages[1], objects[1], "not even copied");
+    for (const i of [0, 2, 3, 4]) assert.ok(!JSON.stringify({ ...messages[i], images: undefined }).includes(VALUE), `message ${i}`);
+    assert.equal(messages[2].reasoning, `thought ${MARK}`);
+    assert.deepEqual(messages[2].tool_calls, [{ id: "c1", name: "exec", arguments: { code: `x("${MARK}")` } }]);
+    assert.deepEqual(messages[4], { role: "user", content: `task result ${MARK}`, images: [PIXEL], by: "worker" });
+    assert.deepEqual(objects, before, "the messages it was given are replaced, not edited");
+});
+
+test("call arguments given as JSON text are masked and still parse", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const messages = [{ role: "assistant", content: "", tool_calls: [{ id: "c", name: "exec", arguments: JSON.stringify({ code: `a\n${VALUE}` }) }] }];
+    register([SECRET]);
+    check(messages);
+    assert.deepEqual(JSON.parse(messages[0].tool_calls[0].arguments), { code: `a\n${MARK}` });
+});
+
+test("the same list changes nothing, a list not known masks at once, and each change is told once with its count", () => {
+    register([SECRET]);
+    const told = [], same = historyCheck(registryStateNow(), { masked: (n) => told.push(n) }), messages = history(), before = structuredClone(messages);
+    assert.equal(same(messages), false);
+    assert.deepEqual(messages, before);
+    assert.deepEqual(told, []);
+    const unknown = historyCheck(null, { masked: (n) => told.push(n) });
+    assert.equal(unknown(messages), true);
+    assert.equal(unknown(messages), false, "the second time the list is the same");
+    assert.deepEqual(told, [4]);
+});
+
+test("two registrations between two sends are both masked, and removing one restores nothing", () => {
+    register([]);
+    const check = historyCheck(registryStateNow()), messages = [{ role: "tool", tool_call_id: "c", content: `${VALUE} ${OTHER.value}` }];
+    register([SECRET]);
+    register([SECRET, OTHER]);
+    check(messages);
+    assert.equal(messages[0].content, `${MARK} [REDACTED:TOKEN_B]`);
+    register([]);
+    assert.equal(check(messages), false);
+    assert.equal(messages[0].content, `${MARK} [REDACTED:TOKEN_B]`);
+});
+
+// --- the send: nothing between the check and the fetch ---
+
+for (const apiFormat of ["openai", "ollama"]) test(`a value registered while a rate limit is waited out is masked in the retry (${apiFormat})`, T, async () => {
+    sync.apiFormat = apiFormat;
+    try {
+        register([]);
+        const messages = history(), check = historyCheck(registryStateNow());
+        const sent = await wire((_b, n) => { if (n === 1) { register([SECRET]); return limited(); } return apiFormat === "ollama" ? new Response(JSON.stringify({ message: { content: "done" } })) : ok(); },
+            () => fetchLLM({ messages, raw: true }, undefined, check));
+        assert.equal(sent.length, 2);
+        const [first, second] = sent.map((s) => JSON.parse(s));
+        assert.ok(JSON.stringify(first.messages[3]).includes(VALUE), "the first request was made before the registration");
+        assert.deepEqual(second.messages[1], first.messages[1], "the person's turn and its image");
+        for (const i of [0, 2, 3]) assert.ok(!JSON.stringify(second.messages[i]).includes(VALUE), `message ${i}`);
+        assert.ok(JSON.stringify(second.messages[4]).includes(`task result ${MARK}`));
+        assert.deepEqual({ ...second, messages: 0 }, { ...first, messages: 0 }, "nothing else of the request changed");
+        assert.ok(!sent.join("").includes('"by"'), "the worker's mark is in no request");
+    } finally { sync.apiFormat = "openai"; }
+});
+
+test("the thinking put back for a server that asks for it is the masked one", T, async () => {
+    register([]);
+    const messages = history(), check = historyCheck(registryStateNow());
+    const sent = await wire((_b, n) => {
+        if (n === 1) return new Response("reasoning_content must be passed back", { status: 400 });
+        if (n === 2) { register([SECRET]); return limited(); }
+        return ok();
+    }, () => fetchLLM({ messages, raw: true }, undefined, check));
+    assert.equal(JSON.parse(sent[1]).messages[2].reasoning_content, `thought ${VALUE}`);
+    assert.equal(JSON.parse(sent[2]).messages[2].reasoning_content, `thought ${MARK}`);
+});
+
+test("a streamed step whose first form the server refuses sends the masked history in the second", T, async () => {
+    register([]);
+    sync.chatUrl = "http://host-live/api/chat/completions";
+    try {
+        const messages = history(), check = historyCheck(registryStateNow());
+        const sent = await wire((b) => {
+            if (b.stream_options || b.stream_metrics) { register([SECRET]); return new Response("stream_options is not supported", { status: 400 }); }
+            return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "done" } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+        }, () => streamAgentTurn({ messages }, () => {}, undefined, check));
+        assert.ok(sent.length >= 2);
+        assert.ok(!JSON.stringify(JSON.parse(sent.at(-1)).messages[3]).includes(VALUE));
+    } finally { sync.chatUrl = "http://host/api/chat/completions"; }
+});
+
+test("with no change of the registry a request and its retry are the same bytes, with the check and without one", T, async () => {
+    register([SECRET]);
+    const run = (check) => wire((_b, n) => (n === 1 ? limited() : ok()), () => fetchLLM({ messages: history(), raw: true, hint: { use: "agent" } }, undefined, check));
+    const strip = (s) => s.replace(/"request":"[^"]*"/g, "");   // each call's own id
+    const checked = await run(historyCheck(registryStateNow())), plain = await run();
+    assert.equal(checked[0], checked[1]);
+    assert.equal(plain[0], plain[1]);
+    assert.equal(strip(checked[0]), strip(plain[0]));
+});
+
+test("no field of a payload is read as a check", T, async () => {
+    register([SECRET]);
+    let called = 0;
+    const sent = await wire(() => ok(), () => fetchLLM({ messages: history(), raw: true, check: () => { called++; return true; } }));
+    assert.equal(called, 0);
+    assert.ok(sent[0].includes(`result ${VALUE}`), "a call with no check goes as it was given");
+});
+
+// --- a registry that cannot be read ---
+
+test("a registry that became unreadable holds the send, again and again, and leaves the history alone; read again, the send is masked", () => {
+    store([]);
+    let held = 0;
+    const check = historyCheck(registryStateNow(), { held: () => `held ${++held}` }), messages = history(), before = structuredClone(messages);
+    store(BAD);
+    assert.throws(() => check(messages), { message: "held 1" });
+    assert.throws(() => check(messages), { message: "held 2" });
+    assert.throws(() => historyCheck(null)(messages), { message: REQUEST_HELD }, "a history of unknown standing is held too");
+    assert.deepEqual(messages, before);
+    store([SECRET]);
+    assert.equal(check(messages), true);
+    assert.equal(messages[3].content, `result ${MARK}`);
+});
+
+test("a registry already unreadable when the history was last masked holds nothing, read again or not; other unreadable content does", async () => {
+    store([SECRET]);
+    store(BAD);
+    const messages = history(), check = historyCheck(registryStateNow());
+    await assert.rejects(registryReady());   // a crossing reads the store again and finds the same content
+    assert.equal(check(messages), false);
+    store({ v: 100 });
+    assert.throws(() => check(messages), { message: REQUEST_HELD });
+    store([]);
+});
+
+test("entries that can still be read beside one that cannot do not let a changed store through", () => {
+    store([]);
+    const check = historyCheck(registryStateNow());
+    store([SECRET, { name: 7 }]);
+    assert.throws(() => check(history()), { message: REQUEST_HELD });
+    store([]);
+});
+
+test("a retry's wait ends when the registry becomes one that holds the request: nothing more is sent and no value is in the error", T, async () => {
+    store([]);
+    const check = historyCheck(registryStateNow()), t0 = Date.now();
+    let error;
+    const sent = await wire(() => { setTimeout(() => store(BAD), 20); return new Response("", { status: 429, headers: { "retry-after": "20" } }); },
+        () => fetchLLM({ messages: history(), raw: true }, undefined, check).catch((e) => { error = e; }));
+    assert.equal(sent.length, 1);
+    assert.equal(error?.message, REQUEST_HELD);
+    assert.ok(Date.now() - t0 < 5000, "the 20 s wait was cut short");
+    store([]);
+});
+
+test("a change that can be read does not end a retry's wait early", T, async () => {
+    store([]);
+    const check = historyCheck(registryStateNow()), at = [];
+    await wire((_b, n) => { at.push(Date.now()); if (n === 1) { setTimeout(() => store([SECRET]), 20); return new Response("", { status: 429, headers: { "retry-after": "0.6" } }); } return ok(); },
+        () => fetchLLM({ messages: history(), raw: true }, undefined, check));
+    assert.ok(at[1] - at[0] >= 600);
+    store([]);
+});
+
+// --- a worker chat: copies, and the event holds what is sent ---
+
+test("a chat's turns after a registration send masked replies, the stored chat stays as it was, and each event holds what was sent", T, async () => {
+    register([]);
+    const events = [], requests = [], stored = new Map();
+    chat.configureBackgroundChats({
+        emit: (e) => events.push(e), now: () => 1000,
+        call: async (req, _signal, check) => { check(req.messages); requests.push(structuredClone(req.messages)); return { content: `answer ${VALUE}`, model: "m1" }; },
+        load: async (hash) => stored.get(hash) ?? null, save: async (hash, s) => { stored.set(hash, structuredClone(s)); },
+        images: async () => ({ route: "model" }), read: async () => "",
+        scrub: async () => ({ text: (s) => s, again: (s) => s, prior: (s) => s, deep: (v) => v, note: () => "", sentAsIs: () => [], cutsOf: () => [] }),
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: () => TURN_HELD }) },
+    });
+    const settled = async (n) => { for (let i = 0; i < 400 && events.filter((e) => e.kind === "chat-result").length < n; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(events.filter((e) => e.kind === "chat-result").length, n); };
+    const hash = await chat.startBackgroundChat({ text: `mine ${VALUE}` });
+    await settled(1);
+    await chat.sendBackgroundChat(hash, "two");
+    await settled(2);
+    assert.equal(requests[1][1].content, `answer ${VALUE}`, "nothing is registered yet: as stored");
+    register([SECRET]);
+    for (const n of [3, 4]) {   // the second turn after the change as well: the stored replies are still as they were
+        await chat.sendBackgroundChat(hash, "again");
+        await settled(n);
+        const sent = requests[n - 1];
+        assert.equal(sent[0].content, `mine ${VALUE}`, "the person's turn");
+        assert.ok(sent.filter((m) => m.role === "assistant").every((m) => m.content === `answer ${MARK}`), `turn ${n}`);
+        assert.deepEqual(events.filter((e) => e.kind === "chat")[n - 1].request.messages, sent);
+    }
+    assert.ok(stored.get(hash).messages.filter((m) => m.role === "assistant").every((m) => m.content === `answer ${VALUE}`), "the stored chat is not rewritten");
+    chat.forgetBackgroundChat(hash);
+});
+
+// --- the mark on what the worker wrote ---
+
+test("a history stored before the mark existed keeps its user-role messages and has the rest masked", () => {
+    register([SECRET]);
+    const messages = history().map(withoutAuthor), before = structuredClone(messages);
+    historyCheck(null)(messages);
+    assert.deepEqual([messages[1], messages[4]], [before[1], before[4]]);
+    for (const i of [0, 2, 3]) assert.ok(!JSON.stringify(messages[i]).includes(VALUE), `message ${i}`);
+});
+
+test("the mark is in no snapshot a script reads and in no message given to a page", () => {
+    const messages = history();
+    const snap = snapshotCurrent({ run: { id: "r" }, messages, recorded: [], now: 1 });
+    assert.ok(snap.messages.every((m) => !("by" in m)));
+    assert.deepEqual(withoutAuthor(messages[4]), { role: "user", content: `task result ${VALUE}`, images: [PIXEL] });
+    assert.equal(messages[4].by, "worker", "the run's own copy keeps it");
+});
