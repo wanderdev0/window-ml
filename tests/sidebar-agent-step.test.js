@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, locateRender, hoverTip } = require("./sidebar-helpers");
 
@@ -145,7 +146,7 @@ test("locate render: grid single-element — cell-pick substep + DOM snap, 'Snap
     const imgs = [...loc.querySelectorAll(".r-loc-stage img")].map(i => i.getAttribute("src"));
     assert.deepEqual(imgs, ["data:image/png;base64,GRID", "data:image/png;base64,SNAP"], "grid image then the snap");
     assert.match(loc.querySelector(".r-loc-picked").textContent, /Snapped to[\s\S]*nth-of-type\(3\)/);
-    assert.equal(loc.querySelector(".r-loc-note"), null, "no hand-off note when a single element");
+    sameNodeLoose(loc.querySelector(".r-loc-note"), null, "no hand-off note when a single element");
 });
 
 test("locate render: grid hand-off is two substeps (cell pick → Set-of-Marks pick), 'Model picked'", async () => {
@@ -178,7 +179,7 @@ test("locate render: no delegated note when the sub-call model differs from the 
     await w.tick();
     for (const h of w.shadow.querySelectorAll(".astep.tool .astep-head")) h.click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".r-loc-delegated"), null, "different model → no standalone-note");
+    sameNodeLoose(w.shadow.querySelector(".r-loc-delegated"), null, "different model → no standalone-note");
 });
 
 // --- a step's In: the rendered verb, the raw args, and the schema behind them ----------------------------
@@ -341,7 +342,7 @@ test("an element row's cursor tip goes down when the pointer leaves, and so does
     // pointerleave does NOT bubble in a browser, so it is dispatched on the row itself.
     row.dispatchEvent(new w.window.PointerEvent("pointerleave"));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".cursor-tip"), null, "leaving takes the tip down");
+    sameNodeLoose(w.shadow.querySelector(".cursor-tip"), null, "leaving takes the tip down");
     assert.ok(posted.some((m) => m.__mlHighlight === null), "and still clears the page highlight");
 });
 
@@ -466,7 +467,7 @@ test("a dot with nothing to time carries no empty rule under its sentence", asyn
     w.shadow.querySelector(".row").click();
     await w.tick();
     // A session row's dot is a STATE, not an event: it has no duration and must not grow a separator for one.
-    assert.equal(w.shadow.querySelector(".dot-when"), null);
+    sameNodeLoose(w.shadow.querySelector(".dot-when"), null);
 });
 
 test("turn prose: a SHORT one-line thought has NO misleading collapse chevron; a LONG one keeps it", async () => {
@@ -480,7 +481,7 @@ test("turn prose: a SHORT one-line thought has NO misleading collapse chevron; a
     assert.equal(proses.length, 2, "both thoughts render as prose");
     const short = proses.find(p => /fetch tool instead/.test(p.textContent));
     assert.ok(short.classList.contains("no-toggle"), "short thought is flagged no-toggle");
-    assert.equal(short.querySelector(".prose-tri"), null, "…and has NO chevron (nothing to expand)");
+    sameNodeLoose(short.querySelector(".prose-tri"), null, "…and has NO chevron (nothing to expand)");
     const long = proses.find(p => !/fetch tool instead/.test(p.textContent));
     assert.ok(long.querySelector(".prose-tri"), "the long thought keeps its collapse chevron");
 });
@@ -526,7 +527,7 @@ test("agent step: reasoning_content renders as a distinct 'thinking' block, sepa
     assert.ok(thinking, "a distinct thinking block renders");
     assert.match(thinking.querySelector(".who").textContent, /thinking/);
     // Collapsed: no status dot (thinking can't fail), and the preview is an ~token estimate, NOT the text.
-    assert.equal(thinking.querySelector(".dot"), null, "no status dot on a thinking block");
+    sameNodeLoose(thinking.querySelector(".dot"), null, "no status dot on a thinking block");
     assert.match(thinking.querySelector(".astep-preview").textContent, /~\d+ tokens/, "collapsed shows a token estimate");
     assert.doesNotMatch(thinking.querySelector(".astep-preview").textContent, /red cap/, "collapsed does NOT spam the reasoning text");
     // Expand it → the reasoning text.
@@ -536,8 +537,8 @@ test("agent step: reasoning_content renders as a distinct 'thinking' block, sepa
     // The content is rendered as PROSE (like the answer) — no 'thought' label or status dot, expanded.
     const prose = w.shadow.querySelector(".aturn-prose");
     assert.ok(prose, "content renders as its own prose block");
-    assert.equal(prose.querySelector(".who"), null, "no 'thought' label on the prose");
-    assert.equal(prose.querySelector(".dot"), null, "no status dot on the prose");
+    sameNodeLoose(prose.querySelector(".who"), null, "no 'thought' label on the prose");
+    sameNodeLoose(prose.querySelector(".dot"), null, "no status dot on the prose");
     assert.match(prose.querySelector(".md").textContent, /I'll click it/, "the content prose is shown, expanded");
 });
 
@@ -596,7 +597,7 @@ test("agent tool steps carry an approval provenance badge (auto/user green, deni
     // A doomed (precheck-skipped) action gets a neutral grey "skipped" badge — not yes/no.
     assert.match(steps[3].querySelector(".appr.skip").textContent, /skipped/);
     assert.ok(steps[3].classList.contains("appr-skip"), "skipped step marks provenance (badge carries it)");
-    assert.equal(steps[3].querySelector(".appr.yes, .appr.no"), null, "skipped is neither approved nor denied");
+    sameNodeLoose(steps[3].querySelector(".appr.yes, .appr.no"), null, "skipped is neither approved nor denied");
 });
 
 test("agent content is plain prose (no status dot); a failed tool call shows an err dot", async () => {
@@ -609,7 +610,7 @@ test("agent content is plain prose (no status dot); a failed tool call shows an 
     w.shadow.querySelector(".row").click();
     await w.tick();
     assert.ok(w.shadow.querySelector(".aturn-prose"), "content renders as prose");
-    assert.equal(w.shadow.querySelector(".aturn-prose .dot"), null, "the content prose has no status dot");
+    sameNodeLoose(w.shadow.querySelector(".aturn-prose .dot"), null, "the content prose has no status dot");
     assert.ok(w.shadow.querySelector(".astep.tool .dot.err"), "failed tool call flagged err");
 });
 
@@ -666,7 +667,7 @@ test("a SINGLE-element render hides the #0 badge (it's just the one element)", a
     w.shadow.querySelector(".astep.tool .astep-head").click();
     await w.tick();
     assert.equal(w.shadow.querySelectorAll(".r-el").length, 1, "one element rendered");
-    assert.equal(w.shadow.querySelector(".r-el-idx"), null, "no #0 badge for a single element");
+    sameNodeLoose(w.shadow.querySelector(".r-el-idx"), null, "no #0 badge for a single element");
     assert.match(w.shadow.querySelector(".r-el-path").textContent, /#go/, "the element still shows");
 });
 
@@ -688,7 +689,7 @@ test("agent tool step: descriptor renders its target block; the other stays raw 
     const [inB, outB] = blocks;
     assert.ok(inB.querySelector(".rr-toggle"), "In (descriptor target) has the rendered/raw toggle");
     assert.ok(inB.querySelector(".code"), "In renders the JS by default");
-    assert.equal(outB.querySelector(".rr-toggle"), null, "Out has no toggle — raw only");
+    sameNodeLoose(outB.querySelector(".rr-toggle"), null, "Out has no toggle — raw only");
     assert.match(outB.textContent, /2/, "Out shows the raw result");
 
     // Toggle In → raw → the JSON args.

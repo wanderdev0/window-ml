@@ -5,6 +5,7 @@
 // padding winning over a code theme's even where the page scopes the theme.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { staticPage } from "../tests/e2e/bench/serve.mjs";
 import { statusText } from "../tests/e2e/bench/status.mjs";
@@ -92,8 +93,8 @@ test("a run waiting for memory: the banner with what would free some, each comma
     const w = doc.querySelector("#memory .mwaiting");
     assert.match(w.textContent, /^csv\/glm\/r4 waits for memory: the bench holds 7\.9 GB of 8\.0 GB\. The runs held earlier keep theirs until released/);
     assert.deepEqual([...w.querySelectorAll(".mcmd")].map((r) => [r.querySelector("span").textContent, codeText(r)]), [[waiting.free[0].text, cmds([101, 102]).keepOne]]);
-    assert.equal((await page({ ...base, memory: { ...MEMORY, waiting } })).doc.querySelector("#memory .mwaiting"), null, "paused says so instead");
-    assert.equal((await page({ ...base, memory: { ...MEMORY, paused: null } })).doc.querySelector("#memory .mwaiting"), null);
+    sameNode((await page({ ...base, memory: { ...MEMORY, waiting } })).doc.querySelector("#memory .mwaiting"), null, "paused says so instead");
+    sameNode((await page({ ...base, memory: { ...MEMORY, paused: null } })).doc.querySelector("#memory .mwaiting"), null);
 });
 
 // --- the chart ---
@@ -148,7 +149,7 @@ test("the pressure around ours: the machine in use behind the stack, swap and ou
 
 test("fewer than two readings draw no chart; the rest of the card stays", async () => {
     const { doc } = await page({ ...base, memory: { ...MEMORY, history: MEMORY.history.slice(0, 1) } });
-    assert.equal(doc.querySelector("#memory .tc"), null);
+    sameNode(doc.querySelector("#memory .tc"), null);
     assert.ok(doc.querySelector("#memory .mgroup"));
     const { doc: old } = await page({ ...base, memory: { ...MEMORY, history: undefined } });
     assert.ok(old.querySelector("#memory"), "a page.json from before the history renders");
@@ -157,9 +158,9 @@ test("fewer than two readings draw no chart; the rest of the card stays", async 
 // --- when there is no card ---
 
 test("no memory state, or an inactive budget with nothing held, draws no card; something held by another clone does", async () => {
-    assert.equal((await page(base)).doc.querySelector("#memory"), null);
+    sameNode((await page(base)).doc.querySelector("#memory"), null);
     const quiet = { ...MEMORY, active: false, paused: null, groups: [], wouldHold: [] };
-    assert.equal((await page({ ...base, memory: quiet })).doc.querySelector("#memory"), null);
+    sameNode((await page({ ...base, memory: quiet })).doc.querySelector("#memory"), null);
     assert.ok((await page({ ...base, memory: { ...quiet, groups: MEMORY.groups } })).doc.querySelector("#memory .mgroup"));
 });
 
