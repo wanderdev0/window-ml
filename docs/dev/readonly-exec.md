@@ -293,16 +293,39 @@ of who gets interrupted.
 The curated facades are exempt, and must be: on `ml`, a missing name is a deliberate withholding — the real
 `window.ml` has `setModel` and `chat` — so absence there escalates rather than being reported as a typo.
 
-**Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new`
-instances, and the fresh arrays and objects allowlisted methods return (`.map`, `.filter`, `Object.entries`,
-`JSON.parse`). Only those can be written: `o[k] = v` needs an owned plain object or array, and the mutators
-(`push`, `sort`, `add`, `set`, `delete`, …) need an owned receiver. A container reached by reading a page value is
-never owned, so page state cannot be written. Marking method results as owned cannot launder a page container,
-because no allowlisted method returns one; they all build new ones. `Object.assign` is the one allowed static that
-WRITES an argument, so its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being
-iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and
-an auto-approved survey could assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and
-`Array`, which outlive the survey and which every later guard calls. Found by the red-team pass on the policy realm.
+**Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new` instances,
+and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be written:
+`o[k] = v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …) need an
+owned receiver. **A result is marked the script's own only when the call is listed as one that builds a new container**
+(`BUILDS` in `result-marks.ts`); every other call hands back something that already existed, or a primitive
+(`KEEPS_MARK`, with the reason per name), and its result keeps the mark it had. So `rows.at(0).seen = 1` runs unasked
+when `rows[0]` is the script's own literal and asks when it is not. Only the outer container is marked: an object inside
+`JSON.parse`'s result asks, by `[0]` and by `.at(0)` alike. A listed builder whose result can be chosen by a callback,
+of the script or of the page, is not a builder for that call: `JSON.parse` with a reviver returns whatever the reviver
+did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when `o` is an object. A test walks every
+admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
+name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
+that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
+what the call returns, and that object is marked. `Object.assign` is the one allowed static that WRITES an argument, so
+its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it
+did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
+assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
+and which every later guard calls. Found by the red-team pass on the policy realm.
+
+**What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
+was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
+of `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`, one the script did not build asks. As the
+pattern of `matchAll`, `split` or `search` it is free, because the first two work on a copy and `search` puts `lastIndex`
+back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
+flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
+`for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
+(`Array.from` and the collection constructors take none at all), and a call that hands back an iterator it did not build
+returns it as it is, never walked. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each
+walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its
+target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
+compares them after (`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included,
+updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's
+promise, or calling `then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
 
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound

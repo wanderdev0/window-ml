@@ -22,7 +22,7 @@ const GENRES = {
         files: ["sidebar-agent-run.test.js", "bench-vars-reach.test.mjs", "sidebar-agent-step.test.js", "sidebar-live-call.test.js", "sidebar-answer.test.js",
             "sidebar-approval.test.js", "sidebar-card.test.js", "sidebar-event-lane.test.js",
             "sidebar-export.test.js", "sidebar-output.test.js", "sidebar-resource.test.js",
-            "sidebar-session.test.js", "sidebar-settings.test.js", "sidebar-vram.test.js",
+            "sidebar-session.test.js", "sidebar-settings.test.js", "settings-switch.test.mjs", "sidebar-vram.test.js",
             "sidebar-asks.test.js", "sidebar-render-kinds.test.js", "sidebar-start-card.test.js",
             "output-cell.test.mjs", "table-grid-pages.test.js", "pointer-gone.test.mjs", "code-tools.test.mjs", "legend.test.mjs",
             "context-container.test.mjs", "sidebar-prompt-display.test.js", "fold-badges.test.mjs", "tooltip-layer.test.mjs", "file-links.test.mjs", "tip.test.mjs", "code-diff.test.mjs", "views.test.mjs",
@@ -102,7 +102,7 @@ const GENRES = {
     readonly: {
         about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
         files: ["readonly-exec.test.mjs", "readonly-pipe.test.mjs", "readonly-jsonpath.test.mjs", "readonly-current.test.mjs",
-            "readonly-stream.test.mjs", "readonly-globals.test.mjs", "readonly-dates.test.mjs", "readonly-idioms.test.mjs", "readonly-soundness.test.mjs", "readonly-while.test.mjs", "readonly-convert.test.mjs",
+            "readonly-stream.test.mjs", "readonly-globals.test.mjs", "readonly-dates.test.mjs", "readonly-idioms.test.mjs", "readonly-soundness.test.mjs", "readonly-while.test.mjs", "readonly-convert.test.mjs", "readonly-owned-result.test.mjs",
             "readonly-tokenlist.test.mjs", "readonly-sh.test.mjs", "sw-survey-sh.test.mjs", "readonly-ml-table.test.mjs"],
     },
     // The run's curated answer: the set and its tool's core, the pointers it designates and their dedup against the

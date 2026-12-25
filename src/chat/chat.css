@@ -1818,6 +1818,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-set-tabs .chat-seg-opt { flex: 0 0 auto; white-space: nowrap; }
 .chat-set-lede { margin: 0 0 16px; padding: 0 12px; color: var(--fg-faint); font-size: .92em; }
 .chat-set-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 12px; }
+/* A row that is one switch is its label: a click anywhere on it flips the switch. */
+label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 /* A row whose VALUE is a list rather than a word: the label on its own line, the value under it across the full
    width. Right-aligning a wrapping set into a narrow column is what made Offers read as ragged. */
 .chat-set-row.stack { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -1908,7 +1910,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A note is a card like the Search page's foot: no outline, the panel's fill, the page's radius. */
 .chat-settings-body .set-note { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; line-height: 1.5; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }
-.chat-settings-body .set-check input { accent-color: var(--accent); width: 16px; height: 16px; }
+.chat-settings-body .set-check input:not(.switch) { accent-color: var(--accent); width: 16px; height: 16px; }
+/* A row with a switch: the words on the left, the switch at the row's right end, level with the words' FIRST line. */
+.chat-settings-body .set-check:has(> input.switch) { align-items: flex-start; line-height: 1.45; }
+.chat-settings-body .set-check:has(> input.switch) > span { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* `font: inherit`, so that `1lh` on the input is the label's line and not the input's own. */
+.chat-settings-body .set-check > input.switch { order: 1; margin-left: auto; font: inherit; margin-top: calc((1lh - 18px) / 2); }
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
 
 /* ===================== THE START PAGE (start-page.tsx) =====================
