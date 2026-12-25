@@ -281,7 +281,9 @@ original transcript. Or drop it with a pointer back to the OG transcript". Unbui
 
 An image is a typed cell like any other, most often the `out` of a tool frame (a screenshot, a `look`). The rules above
 already say what may happen to it: re-rendered in a way its type allows, or dropped, never replaced with free text, and
-always with a link to the original in the log. For an image the type's renderings are:
+always with a link to the original in the log. "The original" of an image is the stored picture:
+SESSION_HISTORY_STORE.md, 3a, lets the store re-encode an image, so the log holds the picture and not necessarily its
+first bytes. For an image the type's renderings are:
 
 | Rendering | What the model chooses | Where the pixels come from |
 | --- | --- | --- |
@@ -297,9 +299,10 @@ message is.
 
 Why it may pay, as a reading and not a finding of ours:
 
-- An image's token cost grows with its pixel count on the models we know of, so a smaller rendering is a direct cut.
-  What survives is not uniform: a page's layout and "what was on screen" survive far down, small text is lost early.
-  Which size keeps what is a measurement per model and per kind of image.
+- Where a model's image cost grows with the pixel count, a smaller rendering is a direct cut. Not every model
+  charges that way: one with a fixed cost per image (Gemma 3 takes 256 tokens for any image) saves nothing from a
+  shrink, only from a drop. What we EXPECT to survive is not uniform: a page's layout and "what was on screen" far
+  down, small text lost early. That is a guess until it is measured, per model and per kind of image.
 - Shane recalled work on "compressing images down to being very small somehow working well in VLMs in some cases".
   That is DeepSeek-OCR (2025, "contexts optical compression"), as Shane confirmed: text drawn as an image is read
   back at about a tenth of the tokens with a few percent lost, and worse as the ratio grows. We have not reproduced
@@ -314,8 +317,9 @@ context "right now" is useful to the model.
 ## Cheap to try here
 
 Shane, 2026-12-25: "once you just have an arbitrary scripting environment like this you may as well test some of these
-things". Nothing in the sections above needs a new system to try. The log, the typed objects behind pointers and a
-renderer per type exist already, so each rendering is a short script over them, and a trial is a row in the bench
+things". Nothing in the sections above needs a new system to try. The log and the typed objects behind pointers exist
+already. A rendering of each type for a model does not: TYPED_OUTPUT.md has the print boundary doing it for one type.
+For a trial that is enough, since a rendering can be a short script over the objects, and a trial is a row in the bench
 matrix: the same recorded runs, one rendering changed, scored on the task, the tokens and how often the dropped thing
 is looked up again. The image sizes are the cheapest first trial, since nothing in them is written by a model. No
 trial is planned or run yet.
