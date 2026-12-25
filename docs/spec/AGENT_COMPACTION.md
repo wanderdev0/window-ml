@@ -270,8 +270,56 @@ What follows from those six, as a reading and not as Shane's words:
 - The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
   frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
 - Two older passages meet this section. The `collapse` stub above carries a `Reason:` the model wrote, which is free
-  text inside a tool frame; and the checkpoint's "and nothing else" below predates the fold, which leaves links and no
+  text inside a tool frame; and the checkpoint's "and nothing else" above predates the fold, which leaves links and no
   content beside what a checkpoint names. Both are open below.
+
+## Images, and text drawn as an image
+
+Added 2026-12-25, from Shane the same day: "There's an even weirder compaction target in transcripts and that is
+images". And: "I assume the model should be able to do that", shrink one, "with a pointer back to the original in the
+original transcript. Or drop it with a pointer back to the OG transcript". Unbuilt and unmeasured.
+
+An image is a typed cell like any other, most often the `out` of a tool frame (a screenshot, a `look`). The rules above
+already say what may happen to it: re-rendered in a way its type allows, or dropped, never replaced with free text, and
+always with a link to the original in the log. For an image the type's renderings are:
+
+| Rendering | What the model chooses | Where the pixels come from |
+| --- | --- | --- |
+| Smaller | a target size | the log's original, resampled by the harness |
+| Cropped | a box | the log's original |
+| Dropped | nothing | nowhere: the stub and its link stay |
+
+In each row the model gives parameters and nothing else. The content is a deterministic function of the log, so a
+shrunk image is the second of the four things in the reading above, and getting the full one back is the restore rule:
+a copy from the log. A caption the model writes ("the screenshot showed the login form") is not a rendering of the
+image. It is the model's own words, so it is a frame of the model's type beside the link, as a summary of a person's
+message is.
+
+Why it may pay, as a reading and not a finding of ours:
+
+- An image's token cost grows with its pixel count on the models we know of, so a smaller rendering is a direct cut.
+  What survives is not uniform: a page's layout and "what was on screen" survive far down, small text is lost early.
+  Which size keeps what is a measurement per model and per kind of image.
+- Shane recalled work on "compressing images down to being very small somehow working well in VLMs in some cases".
+  The published claim we take this to be (DeepSeek-OCR, 2025, "contexts optical compression") is that text drawn as an
+  image is read back at about a tenth of the tokens with a few percent lost, and worse as the ratio grows. We have not
+  reproduced it.
+- Read the other way, that makes a rendering for TEXT cells: an old tool output redrawn as a small image. It is still a
+  deterministic rendering by type, and it forgets by degrees, where a drop forgets at once. It pays only on a model
+  whose image tokens cost less than the text they carry, and a model has to be able to read it back.
+
+Which rendering a cell gets is the decision Shane put in the loop for everything else here: whether having it in the
+context "right now" is useful to the model.
+
+## Why this is open to us
+
+Shane, 2026-12-25: "I think what we have is in the end a different mechanism than average because we bothered to build
+out the whole REPL thing first as a consumer product". Read against the sections above: the usual compaction has only a
+transcript of text, so its one move is to write a shorter text. Here the pieces a typed stack needs were built first,
+for people: a log of every call that nobody edits, results kept as typed objects behind pointers (a table, an image, a
+file), and a renderer per type that draws each for a person and for a model. An edit of the context can therefore be a
+choice of rendering over objects that already exist, and the model's own prose is needed only where it has something
+of its own to say.
 
 ## Open questions
 
@@ -297,3 +345,9 @@ What follows from those six, as a reading and not as Shane's words:
 - Is a summary made only from the log's originals, never from another summary, so that it does not degrade by
   generations? Does a checkpoint count as a summary for that rule?
 - With folds, is "and nothing else" in the checkpoint section still the rule, read as "no other content"?
+- A person's own image: may it be shrunk or cropped like a tool's? The rendering is lossy, but nobody writes in the
+  person's place, and the original stays one link away.
+- Text drawn as a small image: on which models do image tokens cost less than the text they carry, and how much is read
+  back at each ratio?
+- Which size keeps what, per model and per kind of image (a page screenshot, a chart, a photo)? A measurement, so a
+  notebook, before any default is chosen.
