@@ -6,7 +6,7 @@
 // the exports never ask.
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { focusMode, showThinking } from "../store";
 import { afterOwnAnimations } from "../after-animations";
@@ -57,11 +57,13 @@ export const THOUGHT_HANDOFF_MS = 1000;
 const onScreen = new Map<string, number>();
 
 /** Draws the live thinking line of turn `step` and remembers that it was on screen, for {@link thoughtJustLeft}.
+ *  @group sidebar/transcript
  *  @gallery none draws only its child; the live block is ThoughtBlock's picture */
 export function LiveThought({ session, step, children }: { session: string; step: number; children: ComponentChildren }) {
     const key = `${session}:${step}`;
     onScreen.set(key, Infinity);
-    useEffect(() => () => {
+    // A layout effect: an ordinary one not yet run when the step lands leaves no cleanup, and the line "on screen" for ever.
+    useLayoutEffect(() => () => {
         const now = Date.now();
         onScreen.set(key, now);
         for (const [k, at] of onScreen) if (now - at > THOUGHT_HANDOFF_MS) onScreen.delete(k);
@@ -77,6 +79,7 @@ export const thoughtJustLeft = (session: string, step: number, now = Date.now())
 
 /** A finished thinking block on its way out: drawn once, folded away by the surface's own animation, then gone. A surface
  *  that animates nothing (reduced motion) drops it before the first paint.
+ *  @group sidebar/transcript
  *  @gallery none leaves as soon as it is drawn; tests/e2e/chat-thinking.spec.mjs is its picture */
 export function ThoughtAway({ joined = false, children }: { /** the rest of its turn is drawn under it, so it takes no turn's gap */ joined?: boolean; children: ComponentChildren }) {
     const node = useRef<HTMLDivElement>(null);
