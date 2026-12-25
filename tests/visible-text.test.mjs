@@ -1,6 +1,7 @@
 // visible-text.test.mjs — argument keys and values on an approval surface show control and direction characters visibly (src/agent/security.ts, src/sidebar/visible-text.tsx): the args tree, the one-line previews, the page card's arguments, a site's quoted words, and the warning. Every row reads the drawn text.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -85,7 +86,7 @@ test("a lone surrogate is shown in both forms, and half of a pair is never made 
         });
     }
     assert.equal(sec.visibleControls("🙂"), "🙂", "a whole pair is one character");
-    for (let n = 40; n < 64; n++) drawn(h(ApprovalBody, { st: step({ k: "z".repeat(n) + "🙂🙂🙂" }), hash: "aaaa1111", goal: "" }), (root) => assert.equal(root.querySelector(".action-body .ctl-mark"), null, `cut near ${n}`));
+    for (let n = 40; n < 64; n++) drawn(h(ApprovalBody, { st: step({ k: "z".repeat(n) + "🙂🙂🙂" }), hash: "aaaa1111", goal: "" }), (root) => sameNodeLoose(root.querySelector(".action-body .ctl-mark"), null, `cut near ${n}`));
 });
 
 test("a character above U+FFFF is two escapes in the args tree, and the drawn text parses back", () => {
@@ -146,7 +147,7 @@ test("a marker is its own element, and the same text typed in an argument is not
         const [real, typed] = root.querySelectorAll(".jt-val");
         assert.deepEqual([...real.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["\\u202e"]);
         assert.ok(typed.textContent.startsWith('"a\\\\u202eb"'), "a typed backslash is doubled");
-        assert.equal(typed.querySelector(".ctl-mark"), null);
+        sameNodeLoose(typed.querySelector(".ctl-mark"), null);
     });
 });
 
@@ -163,7 +164,7 @@ test("a tree marks the class with no prop asking for it", () => {
         assert.ok(!root.textContent.includes("\u200b"));
         const plain = [...root.querySelectorAll(".jt-row")].find((r) => r.textContent.startsWith('"plain"'));
         assert.equal(plain.textContent, '"plain":"a b"', "an ordinary value beside it is drawn as it is");
-        assert.equal(plain.querySelector(".ctl-mark"), null);
+        sameNodeLoose(plain.querySelector(".ctl-mark"), null);
     });
 });
 
@@ -345,7 +346,7 @@ test("a listed emoji sequence has no marker in the tree, the page card's JSON, t
             ["sentence", h(ApprovalBody, { st: step(args, { tool: "type", renderIn: { type: "action", verb: "Type", kind: "field", input: `a ${s} b`, target: `k${s}` } }), hash: "r1", goal: "" })],
         ]) drawn(node, (root) => {
             assert.ok(root.textContent.includes(`a ${s} b`) && root.textContent.includes(`k${s}`), `${what}: ${JSON.stringify(root.textContent)}`);
-            assert.equal(root.querySelector(".ctl-mark"), null, `${what}, ${JSON.stringify(s)}`);
+            sameNodeLoose(root.querySelector(".ctl-mark"), null, `${what}, ${JSON.stringify(s)}`);
         });
     }
 });

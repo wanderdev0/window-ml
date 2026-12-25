@@ -3,6 +3,7 @@
 // (src/sidebar/session-menu.tsx), which opens its port through services() and closes it with the last holder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 
 // The session list FIRST, as a page loads it (the gallery did): the page's status words once came through an import
 // cycle from it, and loaded in this order they were still undefined, so the state line went missing.
@@ -209,7 +210,7 @@ test("a list row with the hover card in place still opens its session on click, 
     const btn = host.querySelector("button.chat-row");
     assert.ok(btn, "the row is drawn");
     assert.ok(btn.querySelector(".hc"), "its title is a hover-card trigger");
-    assert.equal(btn.querySelector(".hc-card"), null, "no card until the pointer rests");
+    sameNode(btn.querySelector(".hc-card"), null, "no card until the pointer rests");
     assert.equal(btn.parentElement.children.length, 2, "the row's menu is still the button's sibling, not inside it");
     btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
@@ -330,7 +331,7 @@ test("the resources tab mounts the panel for this session key or says why; the u
     rev.value++;
     render(h(ResourcesTab, { s, rt: rt(), extras: undefined }), host);
     await tick();
-    assert.equal(host.querySelector(".fake-panel"), null);
+    sameNode(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /This runtime does not report its machine's memory and GPU\./);
     assert.equal(host.querySelectorAll(".sum-chart").length, 0, "no chart under it, opened session or not");
     render(h(SessionUsage, { mapKey: "local:a1b2c3d4" }), host);
@@ -345,7 +346,7 @@ test("the resources tab mounts the panel for this session key or says why; the u
     sessionMap.set("a1b2c3d4", sessionMap.get("local:a1b2c3d4"));
     render(h(ResourcesTab, { s, rt: local, extras, sidebar: true, bareKeys: true }), host);
     await tick();
-    assert.equal(host.querySelector(".fake-panel"), null);
+    sameNode(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /sidebar's own resource panel/);
     render(h(SessionUsage, { mapKey: "a1b2c3d4" }), host);
     await tick();
@@ -414,7 +415,7 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     const key = (k) => plot.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const tipText = () => { const n = cursorTip.value?.node; if (!n) return null; const d = dom.window.document.createElement("div"); render(n, d); return d.textContent; };
 
-    assert.equal(host.querySelector(".rc-cross"), null, "nothing until pointed at");
+    sameNode(host.querySelector(".rc-cross"), null, "nothing until pointed at");
     move(190);   // fraction .95: the last call
     await tick();
     assert.match(tipText(), /Prompt400Completion40Total440/);
@@ -439,7 +440,7 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     assert.match(tipText(), /Prompt100/, "stops at the first");
     key("Escape"); await tick();
     assert.equal(cursorTip.value, null);
-    assert.equal(host.querySelector(".rc-cross"), null);
+    sameNode(host.querySelector(".rc-cross"), null);
 
     // Unmounting with a tip up takes it down.
     move(100); await tick();

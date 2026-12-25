@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNodes } from "./same-node.mjs";
 import { readFileSync } from "node:fs";
 import { addressTip, addressHash, onAddressClick } from "../src/sidebar/links.ts";
 import { parseAddress } from "../src/link-address.js";
@@ -341,7 +342,7 @@ test("each form carries only its own attributes; Enter acts once as it goes down
         assert.equal(el.tabIndex, 0);
         clicks = [];
         assert.equal(key(el, "keydown", "Enter"), true);
-        assert.deepEqual(clicks, [el], "Enter acts as it goes down");
+        sameNodes(clicks, [el], "Enter acts as it goes down");
         key(el, "keydown", "Enter", { repeat: true }); key(el, "keydown", "Enter", { repeat: true }); key(el, "keyup", "Enter");
         assert.equal(clicks.length, 1, "held, it acts once");
         clicks = [];
@@ -349,7 +350,7 @@ test("each form carries only its own attributes; Enter acts once as it goes down
         assert.equal(key(el, "keydown", " ", { repeat: true }), true, "nor while it is held");
         assert.deepEqual(clicks, [], "Space waits for the key to come up");
         key(el, "keyup", " ");
-        assert.deepEqual(clicks, [el]);
+        sameNodes(clicks, [el]);
         key(el, "keyup", " ");
         assert.equal(clicks.length, 1, "a second release acts on nothing");
         clicks = [];

@@ -3,6 +3,7 @@
 // `SECRET_REGISTRY` is tests/secret-registry.test.mjs.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -147,7 +148,7 @@ test("remove sends the name", async () => {
     host.querySelector('[data-secret-name="GITHUB_TOKEN"] button').click();
     await tick();
     assert.deepEqual(sent.at(-1).payload, { op: "remove", name: "GITHUB_TOKEN" });
-    assert.equal(host.querySelector('[data-secret-name="GITHUB_TOKEN"]'), null);
+    sameNode(host.querySelector('[data-secret-name="GITHUB_TOKEN"]'), null);
 });
 
 // --- a stored list the worker cannot read: what is said, and the repairs ---
@@ -183,7 +184,7 @@ const ops = () => sent.map((m) => m.payload).filter((p) => p.op);
 test("some unreadable: the warning, a row for each name with its two buttons, the nameless ones counted, the form kept", async (t) => {
     const host = await showView(t, mixed());
     assert.equal(host.querySelector(".secrets-unreadable").textContent, WARNING);
-    assert.equal(host.firstElementChild, host.querySelector(".secrets-unreadable"), "the warning is at the top");
+    sameNode(host.firstElementChild, host.querySelector(".secrets-unreadable"), "the warning is at the top");
     const row = host.querySelector('[data-secret-name="STRIPE_KEY"]');
     assert.equal(row.querySelector(".pol-label").textContent, "STRIPE_KEY");
     assert.equal(row.querySelector(".row-chips").textContent, "Cannot be read");
@@ -207,8 +208,8 @@ test("the whole list unreadable: its text and Remove all, no form, no count, no 
     assert.equal(host.querySelector(".secrets-unreadable").textContent, `The ${HELD}`);
     assert.equal(host.querySelector(".secrets-whole .warn-body").textContent, WHOLE);
     assert.ok(button(host, "Remove all"));
-    assert.equal(host.querySelector(".secrets-add"), null);
-    assert.equal(host.querySelector(".secrets-count"), null);
+    sameNode(host.querySelector(".secrets-add"), null);
+    sameNode(host.querySelector(".secrets-count"), null);
     assert.ok(!host.textContent.includes("No secret registered."));
 });
 
@@ -218,7 +219,7 @@ test("Enter again puts the name in the form, focuses the value and drops what wa
     await click(host, "Enter again");
     assert.equal(host.querySelector(".secrets-name").value, "STRIPE_KEY");
     assert.equal(host.querySelector(".secrets-value").value, "");
-    assert.equal(doc.activeElement, host.querySelector(".secrets-value"));
+    sameNode(doc.activeElement, host.querySelector(".secrets-value"));
     assert.deepEqual(ops(), []);
     await settled(() => type(host.querySelector(".secrets-value"), VALUE));
     await click(host, "Add");
@@ -240,15 +241,15 @@ for (const [label, view, ask] of [
         const host = await showView(t, view);
         await click(host, label);
         assert.equal(host.querySelector(".pol-confirm .warn-body").textContent, ask);
-        assert.equal(button(host, label), undefined);
+        sameNode(button(host, label), undefined);
         assert.deepEqual(ops(), []);
         await click(host, "Cancel");
-        assert.equal(host.querySelector(".pol-confirm"), null);
+        sameNode(host.querySelector(".pol-confirm"), null);
         assert.deepEqual(ops(), []);
         await click(host, label);
         await click(host.querySelector(".pol-confirm"), "Remove");
         assert.deepEqual(ops(), [{ op: "drop-unreadable" }]);
-        assert.equal(host.querySelector(".pol-confirm"), null);
+        sameNode(host.querySelector(".pol-confirm"), null);
     });
 }
 
@@ -262,7 +263,7 @@ test("a newer answer closes the question: a yes to one list is not a yes to anot
     await click(host, "Remove them");
     view = wholeList();
     await settled(() => listeners.forEach((f) => f({ ml_secret_registry: {} }, "local")));
-    assert.equal(host.querySelector(".pol-confirm"), null);
+    sameNode(host.querySelector(".pol-confirm"), null);
     assert.ok(button(host, "Remove all"));
     assert.deepEqual(ops(), []);
 });
@@ -286,7 +287,7 @@ test("Enter again clears a standing error", async (t) => {
     await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
     assert.match(host.querySelector(".secrets-err").textContent, /no room/, "control: an error stands");
     await click(host, "Enter again");
-    assert.equal(host.querySelector(".secrets-err"), null);
+    sameNode(host.querySelector(".secrets-err"), null);
 });
 
 test("the warning about an unreadable store is an alert", async (t) => {
@@ -310,7 +311,7 @@ for (const [what, view, name] of [
         const host = await showView(t, view);
         await ask(name);
         assert.equal(asked.value, null, "control: the ask was read");
-        assert.equal(host.querySelector(".secrets-gone"), null);
+        sameNode(host.querySelector(".secrets-gone"), null);
     });
 }
 
@@ -319,7 +320,7 @@ test("a later click on a present name clears an earlier \"gone\" note", async (t
     await ask("OLD_TOKEN");
     assert.ok(host.querySelector(".secrets-gone"), "control: the note stands");
     await ask("GITHUB_TOKEN");
-    assert.equal(host.querySelector(".secrets-gone"), null);
+    sameNode(host.querySelector(".secrets-gone"), null);
 });
 
 for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer", () => undefined]]) {
@@ -331,8 +332,8 @@ for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer
 
 test("an answer without `unreadable` draws with no warning and no repair", async (t) => {
     const host = await showView(t, { names: [], count: 0 });
-    assert.equal(host.querySelector(".secrets-unreadable"), null);
-    assert.equal(host.querySelector(".secrets-whole, .secrets-unnamed, .secrets-bad"), null);
+    sameNode(host.querySelector(".secrets-unreadable"), null);
+    sameNode(host.querySelector(".secrets-whole, .secrets-unnamed, .secrets-bad"), null);
     assert.ok(host.textContent.includes("No secret registered."));
     assert.match(host.querySelector(".secrets-count").textContent, /0 of 64/);
 });
