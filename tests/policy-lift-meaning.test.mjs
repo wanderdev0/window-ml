@@ -13,6 +13,9 @@ const OLD_RULES = [
     ["deny", "prefix of the list", '(c) => c.argv.startsWith("g")'],
     ["ask", "element index", '(c) => c.argv.some((x) => x[0] === "g")'],
     ["deny", "a list that is not empty", '(c) => (c.argv[0] === "git" && c.paths.some((x) => true))'],
+    // What an earlier version stored for `/^un/.test(c.argv[1])`: the prefix as a method, which breaks where argv[1] is missing.
+    ["deny", "a regex stored as a method", '(c) => (c.argv[0] === "git" && c.argv[1].startsWith("un"))'],
+    ["allow", "a regex stored as a method, allowed", '(c) => (c.argv[0] === "git" && c.argv[1].startsWith("lo"))'],
     ["allow", "a rule that still lifts", '(c) => (c.argv[0] === "git" && c.argv.length === 2)'],
 ].map(([effect, label, source], i) => ({ id: `old-${i}`, scope: "run", consumer: "sh", effect, label, source, origin: "proposed", created: 1 }));
 /** Every write the store made, so the last row can read what became of the rules above. */
@@ -33,9 +36,11 @@ const { decide } = await import("../src/sw/sw-shell-call.ts");
 const { hostAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { checkShRule, liftWhy } = await import("../src/sw/sh-proposal.ts");
+const { judgeProbes } = await import("../src/sw/sh-probes.ts");
 const { effectSet } = await import("../src/effects.ts");
 const { liftPolicy, CONSUMER_FIELDS, PAIR } = await import("../src/readonly-exec/policy-lift.ts");
-const { evalTree, renderPredicate, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
+const { evalTree, treeVerdict, renderPredicate, renderSentence, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
+const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
 const { asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 // --- the generator ---
@@ -153,16 +158,11 @@ function facts(rand, root) {
     };
     return value(root);
 }
-/** The outcome of a source run as plain JavaScript over a call: its value, `"throws"`, or `"throws elsewhere"` for a throw
- *  that is not a prefix or suffix test of a missing value. */
-const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cannot read properties of undefined \(reading '(?:startsWith|endsWith)'\)$/.test(e.message) ? "throws" : "throws elsewhere"; } };
+/** The outcome of a source run as plain JavaScript over a call: its value, `null` where a prefix or suffix test met a
+ *  missing value, or `"throws elsewhere"` for any other throw, which no tree answers. */
+const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cannot read properties of undefined \(reading '(?:startsWith|endsWith)'\)$/.test(e.message) ? null : "throws elsewhere"; } };
 /** A source as a function, its const helpers in a scope of their own. */
 const compile = (src) => { const i = src.indexOf("(c) =>"); return (0, eval)(`(() => { ${src.slice(0, i)}return ${src.slice(i)}; })()`); };
-/** A source where a text test of a missing value is false: what a tree says, written without the tree. */
-const lenient = (src) => { const f = compile(src
-    .replace(/([\w$.]+(?:\[\d+\])?)\.(startsWith|endsWith)\(("[^"]*"|K)\)/g, "($1 !== undefined && $1.$2($3))")
-    .replace(/(\/\^(?:\\.|[^/\\])*\/)\.test\(([\w$.]+(?:\[\d+\])?)\)/g, "($2 !== undefined && $1.test($2))")); return (c) => run(f, c); };
-
 const TABLES = ["sh", "fetch"];
 const calls = (rand, root, n) => Array.from({ length: n }, () => asView(facts(rand, root)));
 
@@ -184,40 +184,29 @@ const made = Object.fromEntries(TABLES.map((name) => {
 
 // --- a source, the source rendered from its tree, and the tree, on every call ---
 
-/** What the comparison counts: the calls compared, and each of the three exceptions. */
-const counts = () => ({ compared: 0, "both throw": 0, "only the stored source throws": 0, "a missing value read as text": 0 });
-/** Whether a regex of the source matches the text "undefined". */
-const matchesUndefined = (src) => [...src.matchAll(/(\/\^(?:\\.|[^/\\])*\/)\.test\(/g)].some((m) => compile(`(c) => ${m[1]}`)().test("undefined"));
+/** How often each outcome was met over the calls compared, and how often in a source that holds a regex. */
+const counts = () => ({ true: 0, false: 0, null: 0, "a regex on a missing argument that matches": 0 });
+/** Whether a source tests an argument the call does not have with a regex, and nothing else. */
+const REGEX_ONLY = /^\(c\) => (\/\^(?:\\.|[^/\\])*\/)\.test\(c\.argv\[(\d)\]\)$/;
 
-/** Hold a source, the source stored for it and its tree to one answer on every call, counting the exceptions. */
+/** Hold a source, the source stored for it and its tree to one outcome on every call, a call that cannot be judged being an outcome. */
 function agree({ src, tree, rendered }, root, over, count) {
-    const a = compile(src), b = compile(rendered), la = lenient(src), lb = lenient(rendered);
+    const a = compile(src), b = compile(rendered), only = REGEX_ONLY.exec(src);
     for (const c of over) {
-        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root), at = () => `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`;
-        count.compared++;
-        // With a missing value read as no match, all three are one answer on every call, no exception.
-        assert.equal(la(c), t, at());
-        assert.equal(lb(c), t, at());
-        if (x === t && y === t) continue;
-        // The exceptions: a prefix or suffix test of a missing value, which throws, or, in a regex, reads "undefined".
-        if (x === "throws" && y === "throws") count["both throw"]++;
-        else if (y === "throws" && typeof x === "boolean" && /\/\^/.test(src)) count["only the stored source throws"]++;
-        else if (x === y && x === !t && matchesUndefined(src)) count["a missing value read as text"]++;
-        else assert.fail(at());
+        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root);
+        assert.deepEqual([y, t], [x, x], `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`);
+        count[x]++;
+        if (only && c.argv.length <= Number(only[2]) && x === true) count["a regex on a missing argument that matches"]++;
     }
 }
 
-test("a source that lifts, the source stored for it and its tree say the same, except where a prefix or suffix test reads a missing value: both throw, only the stored source throws, or a regex reads the text undefined (the three exceptions end with the next change)", () => {
+test("a source that lifts, the source stored for it and its tree have one outcome on every call, a call that cannot be judged included", () => {
     for (const name of TABLES) {
         const { rand, root, lifted } = made[name], over = calls(rand, root, 40), count = counts();
         for (const l of lifted) agree(l, root, over, count);
         console.log(`  ${name}: ${lifted.length} sources that lift, ${JSON.stringify(count)}`);
         assert.ok(lifted.length > 2_000, `${name}: ${lifted.length}`);
-        const floors = name === "sh" ? { "both throw": 500, "only the stored source throws": 50, "a missing value read as text": 5 } : { "both throw": 500, "only the stored source throws": 50 };
-        // On fetch no fact is opaque text: a prefix of a url or a path lifts only when it ends at a segment, starting with a
-        // scheme or a slash, and a host has no prefix test at all, so no regex that lifts there matches the text "undefined".
-        if (name === "fetch") assert.equal(count["a missing value read as text"], 0);
-        for (const [k, n] of Object.entries(floors)) assert.ok(count[k] >= n, `${name}: ${k}, ${count[k]} of at least ${n}`);
+        for (const k of ["true", "false", "null"]) assert.ok(count[k] >= 500, `${name}: ${k}, ${count[k]}`);
     }
 });
 
@@ -268,6 +257,82 @@ test("a text test behind the test that its value is there says the same in all t
             for (const c of over) { const t = evalTree(tree, c, root); assert.deepEqual([run(a, c), run(b, c)], [t, t], src); hit[t]++; }
         }
         assert.ok(hit.true > 100 && hit.false > 100, JSON.stringify(hit));
+    }
+});
+
+// --- a regex reads a missing argument as the text "undefined" ---
+
+/** Every prefix of the text a missing value is to a regex, the empty one and the whole word included, and two that are not. */
+const PREFIXES = [...Array.from({ length: 10 }, (_, i) => "undefined".slice(0, i)), "undefinedx", "git"];
+/** Argument lists with 0 to 3 words, each word near a prefix above. */
+const ARGVS = [[]].concat(...[1, 2, 3].map((n) => ["", "u", "un", "undefined", "undefinedx", "git", "x"].map((w) => Array.from({ length: n }, () => w))));
+
+test("a regex prefix of an argument matches a call without it exactly when it is a prefix of the text undefined, as written, stored and as a tree", () => {
+    const { rand, root } = made.sh, base = calls(rand, root, 1)[0];
+    for (const p of PREFIXES) for (const k of [0, 2]) for (const [at, wrap] of [["alone", (s) => s], ["negated", (s) => `!(${s})`], ["after another test", (s) => `(c.mode === "nowhere" || ${s})`], ["with a second prefix", (s) => s.replace(`/^${p}/`, `/^(?:zz|${p})/`)]]) {
+        const src = `(c) => ${wrap(`/^${p}/.test(c.argv[${k}])`)}`, { tree, why } = liftPolicy(src, "sh");
+        assert.ok(tree, `${src}: ${why}`);
+        const stored = renderPredicate(tree, "sh"), a = compile(src), b = compile(stored);
+        assert.doesNotMatch(stored, /startsWith/, `${src} is stored as a regex: ${stored}`);
+        let missing = 0;
+        for (const argv of ARGVS) {
+            const c = { ...base, argv }, x = run(a, c);
+            assert.deepEqual([run(b, c), evalTree(tree, c, root)], [x, x], `${src} on ${JSON.stringify(argv)}`);
+            for (const effect of ["allow", "deny", "ask"]) assert.equal(evalPolicy(stored, { ...c, effects: "unknown" }, effect).decision, x ? effect : undefined, `${effect} ${src} on ${JSON.stringify(argv)}`);
+            if (argv.length <= k) { missing++; assert.equal(x, "undefined".startsWith(p) !== (at === "negated"), `${src} on ${JSON.stringify(argv)}`); }
+        }
+        assert.ok(missing > 0);
+    }
+});
+
+test("a regex with an end stays code, also where it would match the text undefined: no tree holds a suffix or a whole-word regex", () => {
+    for (const [re, why] of [["/ed$/", "an unanchored regex"], ["/fined$/", "an unanchored regex"], ["/$/", "an unanchored regex"], ["/^undefined$/", "a regex that is not literal text"], ["/^un$/", "a regex that is not literal text"], ["/^$/", "a regex that is not literal text"],
+        ["/^(?:un|undefined$)/", "a regex that is not literal text"], ["/^(?:un|undefined)$/", "a regex that is not literal text"]]) {
+        for (const body of [`${re}.test(c.argv[1])`, `!${re}.test(c.argv[1])`, `c.argv.some((x) => ${re}.test(x))`, `c.effects.writes.some((r) => ${re}.test(r.path))`]) assert.deepEqual(liftPolicy(`(c) => ${body}`, "sh"), { why }, body);
+        assert.equal(checkShRule(`(c) => c.argv[0] === "git" && ${re}.test(c.argv[1])`, "deny").source, undefined, re);
+    }
+    assert.ok(liftPolicy("(c) => /^undefined/.test(c.argv[1])", "sh").tree, "control: the same regex without its end");
+});
+
+test("the rule in words says a missing argument matches such a regex, and that any argument does where the prefix is empty", () => {
+    const words = (body) => renderSentence(liftPolicy(`(c) => ${body}`, "sh").tree, "sh"), GIT = 'c.argv[0] === "git" && ';
+    for (const p of PREFIXES) {
+        const says = p === "" ? "argv[1] is anything, or is missing" : `argv[1] starts with "${p}"${"undefined".startsWith(p) ? ", or is missing" : ""}`;
+        assert.equal(words(`/^${p}/.test(c.argv[1])`), says);
+        assert.equal(words(`${GIT}/^${p}/.test(c.argv[1])`), `argv[0] is "git", and ${says.includes(", or") ? `(${says})` : says}`);
+        assert.equal(words(`${GIT}!/^${p}/.test(c.argv[1])`), `argv[0] is "git", and not (${says})`);
+    }
+    assert.equal(words("/^(?:zz|un)/.test(c.argv[2])"), 'argv[2] starts with "zz" or "un", or is missing');
+    assert.equal(words("/^(?:zz|)/.test(c.argv[2])"), "argv[2] is anything, or is missing");
+    assert.equal(words('c.argv[1].startsWith("un")'), 'argv[1] starts with "un"');
+});
+
+test("a prefix test is stored in the form it was written in, on an argument, a path and a URL", () => {
+    for (const [name, src, stored = src] of [
+        ["sh", '(c) => c.argv[1].startsWith("--x=")'], ["sh", "(c) => /^--x=/.test(c.argv[1])"], ["sh", "(c) => /^un/.test(c.argv[1])"],
+        ["sh", '(c) => c.cwd.path.startsWith("/r/")'], ["sh", "(c) => /^\\/r\\//.test(c.cwd.path)"],
+        ["sh", "(c) => c.effects.writes.some((x) => /^\\/r\\//.test(x.path))"], ["sh", '(c) => c.effects.writes.some((x) => x.path.startsWith("/r/"))'],
+        ["sh", '(c) => c.effects.reads.some((x) => x.host.endsWith(".a.b"))'],
+        ["fetch", '(c) => c.url.startsWith("https://a.b/")'], ["fetch", "(c) => /^https:\\/\\/a\\.b\\//.test(c.url)"],
+        ["sh", 'const K = "g"; (c) => c.argv.some((K) => K.startsWith("g"))', '(c) => c.argv.some((x) => x.startsWith("g"))'],
+    ]) assert.equal(renderPredicate(liftPolicy(src, name).tree, name), stored);
+});
+
+// --- a list whose elements do not all have the value ---
+
+test("a list is judged in its order: a resource without the value stops the judging, unless an earlier one has decided", () => {
+    const { rand, root } = made.sh, base = calls(rand, root, 1)[0];
+    const file = { kind: "fs", path: "/r/x" }, other = { kind: "fs", path: "/q/x" }, net = { kind: "net", host: "a.b" };
+    const on = (writes) => ({ ...base, effects: { unknown: false, pairs: [], reads: [], writes, has: () => false, uses: () => false } });
+    const SOME = '(c) => c.effects.writes.some((r) => r.path.startsWith("/r/"))', EVERY = '(c) => c.effects.writes.every((r) => r.path.startsWith("/r/"))';
+    for (const [src, writes, want] of [
+        [SOME, [net, file], null], [SOME, [file, net], true], [SOME, [other, net], null], [SOME, [other], false], [SOME, [], false],
+        [EVERY, [net, other], null], [EVERY, [other, net], false], [EVERY, [file, net], null], [EVERY, [file], true],
+        [SOME.replace('r.path.startsWith("/r/")', "/^\\/r\\//.test(r.path)"), [net, file], true],
+    ]) {
+        const { tree } = liftPolicy(src, "sh"), c = on(writes);
+        assert.deepEqual([run(compile(src), c), run(compile(renderPredicate(tree, "sh")), c), evalTree(tree, c, root)], [want, want, want], `${src} on ${JSON.stringify(writes)}`);
+        assert.deepEqual(["allow", "deny", "ask"].map((e) => treeVerdict(tree, c, root, e)), want === null ? [false, null, null] : [want, want, want], src);
     }
 });
 
@@ -414,11 +479,27 @@ test("a stored rule that breaks on a call: an allow has no opinion, a deny and a
     const judge = (runId) => P.judgeCall(runId, "sh", CALL, "host-plain");
     let n = 0;
     assert.equal(judge("run-breaks").decision, undefined, "control: no rule, no answer");
-    for (const src of ['(c) => c.argv[1].startsWith("-")', '(c) => /^-/.test(c.argv[1])', '(c) => c.effects.reads.some((x) => x.path.startsWith("/w/"))']) for (const effect of ["allow", "deny", "ask"]) {
+    for (const src of ['(c) => c.argv[1].startsWith("-")', '(c) => !c.argv[1].startsWith("-")', '(c) => c.effects.reads.some((x) => x.path.startsWith("/w/"))']) for (const effect of ["allow", "deny", "ask"]) {
         const source = renderPredicate(liftPolicy(src, "sh").tree, "sh"), p = P.addRunPolicy(`run-breaks-${n++}`, { consumer: "sh", effect, source, label: "Breaks", origin: "proposed" });
         const j = judge(`run-breaks-${n - 1}`);
         assert.equal(j.broken.length, 1, `${source} broke`);
         assert.deepEqual([j.decision, j.brokenAsk?.policy.id], effect === "allow" ? [undefined, undefined] : ["ask", p.id], `${effect} ${source}`);
+    }
+    // The same tests written as a regex are judged on the call, and stored as the regex.
+    for (const [src, fires] of [["(c) => /^-/.test(c.argv[1])", false], ["(c) => !/^-/.test(c.argv[1])", true], ["(c) => /^un/.test(c.argv[1])", true], ["(c) => c.effects.reads.some((x) => /^\\/w\\//.test(x.path))", false]]) for (const effect of ["allow", "deny", "ask"]) {
+        P.addRunPolicy(`run-breaks-${n++}`, { consumer: "sh", effect, source: renderPredicate(liftPolicy(src, "sh").tree, "sh"), label: "Judged", origin: "proposed" });
+        const j = judge(`run-breaks-${n - 1}`);
+        assert.deepEqual([j.broken.length, j.decision], [0, fires ? effect : undefined], `${effect} ${src}`);
+    }
+});
+
+test("a proposal is refused when its stored source breaks on a probe its tree is judged on, or the other way round", () => {
+    const GIT = '(c) => c.argv[0] === "git" && ', at = (body) => { const r = checkShRule(GIT + body); assert.equal(r.error, undefined, body); return r; };
+    const method = at('!c.argv[1].startsWith("-")'), regex = at("!/^-/.test(c.argv[1])");
+    for (const effect of ["allow", "deny", "ask"]) {
+        for (const r of [method, regex]) assert.equal(judgeProbes(r.tree, r.source, effect, r.breadth), undefined, `control: ${effect} ${r.source}`);
+        assert.ok("disagree" in judgeProbes(regex.tree, method.source, effect, regex.breadth), `${effect}: the source breaks, the tree does not`);
+        assert.ok("disagree" in judgeProbes(method.tree, regex.source, effect, method.breadth), `${effect}: the tree cannot be judged, the source can`);
     }
 });
 
@@ -455,7 +536,7 @@ test("rules stored earlier load as they were written, are judged by their source
         const facts = { ...CALL, argv }, said = run(compile(p.source), { ...facts, effects: effectSet(facts.effects) });
         P.addRunPolicy(`${p.id}-${argv}`, { consumer: "sh", effect: p.effect, source: p.source, label: p.label, origin: "proposed" });
         const j = P.judgeCall(`${p.id}-${argv}`, "sh", facts, "host-plain");
-        const breaks = typeof said === "string";
+        const breaks = typeof said !== "boolean";
         assert.equal(j.decision, breaks ? (p.effect === "allow" ? undefined : "ask") : said ? p.effect : undefined, `${p.effect} ${p.source} on ${argv}`);
         assert.equal(j.broken.length, breaks ? 1 : 0);
     }
