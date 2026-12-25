@@ -1651,11 +1651,11 @@ const RESTART_HEAD = `[this session was resumed with no tab: the browser restart
  * holds a page tool. Its snapshot is in local storage, and a saved one's row and history in the store.
  * @returns the old worker, its store, and the run's hash
  */
-async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false } = {}) {
+async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false, ...more } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     const never = new Promise(() => { /* the browser closed: this call never answers */ });
-    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached });
+    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached, ...more });
     if (onExec) assert.ok(await until(() => old.pageCalls().length >= 1), "the page tool is out");
     else assert.ok(await until(() => old.bodies().length >= holdAt + 1), "the held model call is out");
     assert.ok(await until(() => !!old.bg.localStore[`ml_bgrun_${old.hash}`]), "the run's snapshot is stored");
@@ -1725,6 +1725,20 @@ test("restart: a saved run stopped before its first step completed (a snapshot, 
     const sent = r.bodies().at(-1);
     assert.ok(sent, "a model call");
     assert.equal(sent.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("probe")).length, 1, `the turn's task is in the request once: ${JSON.stringify(sent.messages.filter((m) => m.role !== "system"))}`);
+});
+
+test("restart: a turn started again from its task reads the task as its scrub left it, not as it was typed", T, async () => {
+    const value = "Zq9SecretValue7731";
+    const b = await liveAtRestart({ holdAt: 0, req: { task: `sign in with ${value}` }, local: { ml_secret_registry: [{ name: "ACME_TOKEN", value }] } });
+    const snap = b.old.bg.localStore[`ml_bgrun_${b.hash}`];
+    assert.equal(snap.messages.length, 0, "control: no history is stored, so the task is what starts the turn");
+    assert.ok(snap.p.task.includes("sign in with [REDACTED:ACME_TOKEN]") && !JSON.stringify(snap).includes(value), JSON.stringify(snap.p.task));
+    const r = await afterRestart(b);
+    await resumeHeld(r);
+    assert.equal((await send(r, "go on")).ok, true);
+    const users = r.bodies().at(-1).messages.filter((m) => m.role === "user").map((m) => JSON.stringify(m.content));
+    assert.equal(users.filter((u) => u.includes("sign in with [REDACTED:ACME_TOKEN]")).length, 1, users.join("\n"));
+    assert.ok(!JSON.stringify(r.bodies().at(-1)).includes(value));
 });
 
 test("restart: a call in flight when the browser closed: the resumed model is sent the resume's result for it, as after an eviction", T, async () => {
