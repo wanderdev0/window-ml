@@ -5,6 +5,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld, loadPageWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openRun, hoverTip } = require("./sidebar-helpers");
 
@@ -110,7 +111,7 @@ test("`| view:@view:<id>`, the id copied whole from the compile's answer, draws 
     const w = await viewRun(`![the hotels](@tool:${OUT} | view:${r.view})`, { views: [r] });
     const a = answerEl(w);
     assert.equal(a.querySelectorAll(".view-drawn").length, 1);
-    assert.equal(a.querySelector(".view-fallback"), null);
+    sameNodeLoose(a.querySelector(".view-fallback"), null);
     assert.ok(!a.textContent.includes("| view:"), "the reference is drawn, not printed");
 });
 
@@ -380,7 +381,7 @@ test("BARE: a mixed `@view:<id> | view:<id>`, a link form and a code span stay p
     const v = r.view.slice(6);
     const w = await viewRun(`one ![m](@view:${v} | view:${v}) two [l](@view:${v}) three \`![c](@view:${v})\``, { views: [r] });
     // No token at all: the answer is drawn as plain markdown, never through the citation renderer.
-    assert.equal(answerEl(w), undefined);
+    sameNodeLoose(answerEl(w), undefined);
     assert.ok(!w.shadow.querySelector(".view-drawn") && !w.shadow.querySelector(".view-fallback"));
     const code = [...w.shadow.querySelectorAll("code")].find((e) => e.textContent === `![c](@view:${v})`);
     assert.ok(code, "the code span keeps its text");
@@ -491,7 +492,7 @@ test("a COMPUTED tip: over an exec step it says the run's code made the value an
         const t = await tipOf({ tool, arguments: { question: "return { hotels }" } });
         assert.match(t.text, new RegExp(`^Not a direct copy of a tool's output · ${tool} step \\d+`), tool);
         assert.doesNotMatch(t.text, /run's code|return \{ hotels \}/, `${tool}: no code claim, no source`);
-        assert.equal(t.pre, null, `${tool}: no source block`);
+        sameNodeLoose(t.pre, null, `${tool}: no source block`);
     }
 });
 

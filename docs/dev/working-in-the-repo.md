@@ -183,6 +183,31 @@ resolution sat in `sidebar.css`, where CSS read it as part of the next rule's se
 `--staged` reads the index (the pre-commit hook); a plain run reads every tracked file (CI's `tools` job). It is complete,
 not a ratchet: the tree was clean when it was added.
 
+## Comparing page elements in a test
+
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
+and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
+same case: it fails exactly when the element is there.
+
+Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
+null`) and the error holds neither element.
+
+| Helper | Same answer as |
+| --- | --- |
+| `sameNode`, `notSameNode` | `assert.equal`, `assert.notEqual` of `node:assert/strict` |
+| `sameNodeLoose`, `notSameNodeLoose` | the same two of plain `node:assert`, where `undefined` equals `null` |
+| `sameNodes` | none: two lists of the same elements in the same order |
+
+**`node scripts/check-node-compare.mjs`** refuses the plain form in every test file, in the pre-commit hook (`--staged`)
+and in the unit suite (`tests/same-node.test.mjs`), so in CI. It reads the syntax tree and follows variables, callbacks and functions, those imported
+from another test file included. It does not read `src/`: a function there that returns an element is named in the
+script's `SRC_CALLS`. A line that may stay is an entry of `scripts/node-compare-exempt.json`, with its exact text and the
+reason; an entry whose line is gone fails the check.
+
+The check's silence is not a pass: a line it cannot follow (an element out of an event's payload) is still under the
+rule, and so is a comparison with `null` whose value it cannot trace, which a run that passes does not show either, since
+no element is there.
+
 ## Builtin tools that say they are builtin
 
 **`node scripts/check-tools.mjs`** holds the tool registry (`src/tools/tool-registry.ts`) and the tool factories
@@ -557,9 +582,9 @@ waiting suite only while the suite cannot start), and with nothing running the h
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
 lock (probes, scans, notebook data runs) goes in as `--kind batch --workers N` (rule of 2026-11-09): after every test
 job until it has waited 30 minutes, then judged in submit order with the tests (an aged batch job that does not fit the
-memory budget is passed over and stays queued for the next pass, so tests behind it still start), one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), capped at 20 minutes and needing chunks of about five minutes (a longer `--max-time` is refused, so long work is split into separate chunk jobs and other batch tickets interleave), its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is not reached. Every job has a wall-clock cap (rule of
+memory budget is passed over and stays queued for the next pass, so tests behind it still start), one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), capped at 20 minutes and needing chunks of about five minutes (a longer `--max-time` is refused, so long work is split into separate chunk jobs and other batch tickets interleave), its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is tracked by pid and start identity from the job's tree when a stop begins and at each memory sample, so it is counted and stopped too. Every job has a memory cap (rule of 2026-12-25): `min(ceiling, 2 × its admitted price (base + slope × workers) + 4 GB)`, where the ceiling is `min(16 GB, two thirds of physical memory)` read at start from `os.totalmem()`, sampled with one `footprint` call for the job's whole process tree from the same real-footprint figure admission uses (`footprint -f bytes` on macOS, compressed and swapped pages included; Linux `/proc/<pid>/status` RssAnon + RssShmem + VmSwap), every 2 s while the tree is under half its cap and grew less than 1 GB since the last sample and every 500 ms otherwise. A failed or RSS-fallback footprint reading is not a calm zero: the interval goes to 500 ms and stays there until a reading succeeds, the last good figure is kept for the growth test, and the ticket record counts failed readings in `memoryReadFailures`; an RSS-only platform is not a failed reading. A job over it is stopped by its own tracked tree only with SIGKILL at once, ends `failed` at exit 137, is never requeued, writes no footprint, and its log carries `test-slot: stopped: used <peak>, cap <cap> (<ticket>, memory cap)`; its ticket record carries `queuePeakRss`, the sum of all queue trees at its peak, with no limit on the sum of running jobs in this version. The cap stays in force through the 30 s stop grace after a cancel, a timeout or the direct child's exit: sampling continues, a sample at or over the cap sends SIGKILL at once to the tracked tree, and the ticket keeps its first cause with the memory line added. Worst case as an expectation, not a measurement: one job at its cap beside two full suites at their admitted price is about 16 + 7 + 7 = 30 GB on a 24 GB machine, so the machine swaps for up to one sample interval before the over-cap job is killed, and the cap bounds it there. Every job has a wall-clock cap (rule of
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
-recorded group (SIGTERM, then SIGKILL 30 s later for anything left) and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
+recorded group and tracked tree (SIGTERM, then SIGKILL 30 s later for anything left) and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
 nested in a job skip it. `submit` and `wait` start a run without blocking the session. A finished record and its log are
 kept by when they ENDED — the newest 20, and anything that ended within the hour, whatever else finished — so a long
@@ -569,7 +594,7 @@ the state lives and the environment a detached job gets: the `test-slot` skill. 
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. A copy below the queue's `script-version` floor refuses to submit and names
+`pgrep -f 'node --import tsx --test'`. With the fixed `auto_route` switch on, an eligible full unit suite asks the box first even when the laptop is free: the client reads the box `tests` queue and sends the run only when a slot is free, and a full queue or a box that does not answer inside the existing request timeout takes the laptop at once (the `test-slot` skill, "Automatic box routing"). A copy below the queue's `script-version` floor refuses to submit and names
 `git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
 raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
 than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their
