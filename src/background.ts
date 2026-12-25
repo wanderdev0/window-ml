@@ -25,6 +25,7 @@ import { modelFilterAllows, publicConfig } from "./contract/contract-config";
 import { googleSheetId } from "./dom/dom";
 import { browserInfo, cropDataUrl } from "./util";   // the fork's settings scheme (page-context Browser line); cropDataUrl for the test-only __mlWorkerCropForTest
 import { workerRaster } from "./raster";
+import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
 import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
@@ -881,7 +882,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            const r = await cdpClick(tabId, p.x, p.y, null);
+            const release = await holdCardFocus(tabId);
+            const r = await cdpClick(tabId, p.x, p.y, null).finally(release);
             sendResponse("ok" in r ? { ok: true } : r);
         })();
         return true;   // async

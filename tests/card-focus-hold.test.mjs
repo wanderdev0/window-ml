@@ -58,7 +58,7 @@ async function run(call, tab, { focus = () => "page", onKey, fail, stopped } = {
             if (params.functionDeclaration.startsWith("function (hops")) return { result: { value: { x: 50, y: 60, hit: true } } };
             if (params.objectId === "sealed") return { result: { value: { line: "<button>", cx: 70, cy: 80, w: 9, h: 9 } } };
             const id = `el${heads.size}`;
-            heads.set(id, params.arguments?.length ? "page" : focus(reads++));
+            heads.set(id, params.arguments?.[0]?.value ? "page" : focus(reads++));
             return { result: { objectId: id } };
         }
         if (method === "DOM.describeNode" && params.nodeId) return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : { children: [] } };

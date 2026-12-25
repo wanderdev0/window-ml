@@ -98,3 +98,73 @@ test("the page gets no reference to the extension's own frame: it has no name, a
     await result();
     await page.close();
 });
+
+// --- the extension's own card, when an approval appears while a run types ---
+
+const focused = (page) => page.evaluate(() => document.activeElement?.id);
+/** The card's app in the page. */
+const cardApp = (page) => page.frames().find((f) => f.url().includes("sidebar.html"));
+/** Start a person's run on the page's tab, in the script already set. */
+const startRun = async (page) => {
+    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+    await ext.sw.evaluate((t) => { void globalThis.__mlStartUserRunForTest(t, { task: "another", surface: "hud" }, { approvalRouting: "both" }); }, tabId);
+    return tabId;
+};
+
+test("another run's approval appears between two characters: every character still goes to the field, and the card takes the focus once the typing is over", async () => {
+    const { page, gate } = await ask("?at=-1", { tool: "type", args: { selector: "@focus", text: TEXT } });
+    await page.waitForFunction(() => document.activeElement?.id === "ml-sb-card");
+    await page.evaluate(() => fld.focus());
+    fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'" } }, { content: "typed" }, { content: "done" }]);
+    // The typing stands still after its second character until the other approval has been drawn.
+    await ext.sw.evaluate(() => {
+        const real = chrome.debugger.sendCommand.bind(chrome.debugger), at = globalThis.__still = { ups: 0, reached: false, go: null };
+        chrome.debugger.sendCommand = async (target, method, params) => {
+            const r = await real(target, method, params);
+            if (method === "Input.dispatchKeyEvent" && params.type === "keyUp" && ++at.ups === 2) { at.reached = true; await new Promise((f) => { at.go = f; }); }
+            return r;
+        };
+        at.restore = () => { chrome.debugger.sendCommand = real; };
+    });
+    try {
+        await resolve(gate.key, true);
+        await expect.poll(() => ext.sw.evaluate(() => globalThis.__still.reached), { timeout: 20000 }).toBe(true);
+        await startRun(page);
+        await expect.poll(async () => (await gates()).map((g) => g.tool), { timeout: 20000 }).toEqual(["exec"]);
+        await cardApp(page).locator(".card-foot .appr-btn.yes").waitFor({ timeout: 20000 });
+        await page.waitForTimeout(300);   // the card's ask is on its way to the shell; that it was made is checked at the end
+        await ext.sw.evaluate(() => globalThis.__still.go());
+        // Put off while the run typed, the ask is made again after it: with none made, the focus would stay in the field.
+        await page.waitForFunction(() => document.activeElement?.id === "ml-sb-card", null, { timeout: 20000 });
+        expect(await page.evaluate(() => fld.value)).toBe(TEXT);
+    } finally {
+        await ext.sw.evaluate(() => { globalThis.__still.go?.(); globalThis.__still.restore(); });
+        for (const g of await gates()) await resolve(g.key, false);
+        await page.close();
+    }
+});
+
+// Last: it stops the worker the rows above talk to.
+test("the worker's hold on the card's focus ends with the worker", async () => {
+    const page = await ext.context.newPage();
+    await page.goto(`${base}/?at=-1`);
+    await waitForMl(page);
+    await page.evaluate(() => fld.focus());
+    fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'" } }, { content: "done" }]);
+    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+    const answer = await ext.sw.evaluate((t) => new Promise((r) => {
+        const port = globalThis.__hold = chrome.tabs.connect(t, { name: "ml-card-focus-hold", frameId: 0 });
+        port.onMessage.addListener(r);
+        port.onDisconnect.addListener(() => r("no listener"));
+    }), tabId);
+    expect(answer).toEqual({ held: true });
+    await startRun(page);
+    await expect.poll(() => !!cardApp(page), { timeout: 20000 }).toBe(true);
+    await cardApp(page).locator(".card-foot .appr-btn.yes").waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    expect(await focused(page), "control: held, the card leaves the focus in the page").toBe("fld");
+    const cdp = await ext.context.newCDPSession(page);
+    await cdp.send("ServiceWorker.enable");
+    await cdp.send("ServiceWorker.stopAllWorkers");
+    await page.waitForFunction(() => document.activeElement?.id === "ml-sb-card", null, { timeout: 20000 });
+});
