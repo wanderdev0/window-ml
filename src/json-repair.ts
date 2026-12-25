@@ -4,8 +4,9 @@
 // the part that exists. Pure, so it is tested directly.
 
 /** The note `clipOut` (dom.ts) appends to a clipped string, in BOTH its forms: `[first K of M chars]` now, and
- *  `[+N chars truncated]` before 2026-10-06, which saved sessions and exports still hold. */
-const CLIP_NOTE = /… \[(?:\+(\d+) chars truncated|first (\d+) of (\d+) chars)\]$/;
+ *  `[+N chars truncated]` before 2026-10-06, which saved sessions and exports still hold; and the note of a page tool's
+ *  cut answer (`pageAnswerCut`, page-tool-text.ts). */
+const CLIP_NOTE = /… \[(?:\+(\d+) chars truncated|first (\d+) of (\d+) chars|start only: cut from (\d+) to (\d+) chars)\]$/;
 
 /** A parsed (possibly repaired) JSON container. */
 export interface LooseJson {
@@ -50,7 +51,7 @@ type Frame = { close: "}" | "]"; at: string | number | null; lastKey: string | n
 export function parseLooseJson(text: string, opts: LooseJsonOptions = {}): LooseJson | null {
     const note = CLIP_NOTE.exec(text);
     const body = note ? text.slice(0, note.index) : text;
-    const droppedChars = !note ? null : note[1] != null ? Number(note[1]) : Number(note[3]) - Number(note[2]);
+    const droppedChars = !note ? null : note[1] != null ? Number(note[1]) : note[3] != null ? Number(note[3]) - Number(note[2]) : Number(note[4]) - Number(note[5]);
     const start = body.search(/\S/);
     if (start < 0 || (body[start] !== "{" && body[start] !== "[")) return null;
     try {

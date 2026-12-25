@@ -6,7 +6,7 @@ import { useState, useRef, useEffect } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
 import { loadDraft, loadDraftFiles, loadDraftImages, onDraftRestored, saveDraft, saveDraftFiles, saveDraftImages, sendHeld } from "../drafts";
-import { config, rev } from "../store";
+import { config, rev, notTaken } from "../store";
 import type { Session } from "../store";
 import { IconSend, IconStop } from "../icons";
 import { ClickableImg } from "../ui-kit";
@@ -365,6 +365,7 @@ export function Composer({ s, multiline, tools, keys }: { s: Session; multiline?
             <FileStrip docs={att.docs} reasons={att.reasons} onRemove={att.removeDoc} scans={att.docs.map((_, i) => scan.file(i))} />
             <TurnChips chips={scan.chips} onToggle={scan.toggle} unreadable={scan.unreadable} />
             <UploadStrip uploads={uploads} />
+            {notTaken.get(s.hash) ? <div class="card-cmp-err" role="status">{notTaken.get(s.hash)!.text}</div> : null}
             <div class={`composer-row${stacked ? " stacked" : ""}`}>
                 <input ref={att.fileRef} type="file" accept={att.fileAccept} multiple style="display:none"
                     onChange={e => { att.addFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ""; }} />

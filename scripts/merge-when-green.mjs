@@ -5,7 +5,7 @@
 // running, and squash-merges when asked.
 //
 //   node scripts/merge-when-green.mjs 501             # check once: prints OK, or why not (exit 0 / 1)
-//   node scripts/merge-when-green.mjs 501 --wait      # poll every 30 s while CI runs (up to an hour), then check
+//   node scripts/merge-when-green.mjs 501 --wait      # poll every 180 s while CI runs (up to 90 min), then check
 //   node scripts/merge-when-green.mjs 501 --wait --merge   # …and squash-merge when it says OK
 //   … --session <id>  # your harness's session id: a post whose agent-post marker names it is LABELLED yours in the
 //                     # refusal. It still blocks: a marker is text anyone can write, so it can only block, never allow.
@@ -56,7 +56,7 @@ export const PIN_SUPPORT = "MERGE_WHEN_GREEN_ROOT";
 const ROOT = process.env[PIN_SUPPORT] || path.resolve(import.meta.dirname, "..");
 const SELF = path.relative(path.resolve(import.meta.dirname, ".."), import.meta.filename).split(path.sep).join("/");
 const REPO = "wanderdev0/window-ml";
-const POLL_MS = 60_000, POLL_LIMIT = 90;
+export const POLL_MS = 180_000, POLL_LIMIT = 30;
 /** How long a merging arm waits before re-reading a BLOCKED merge state GitHub may not have recomputed yet. */
 const BLOCKED_RECHECK_MS = 20_000;
 /** Below this many GitHub API calls left in the hour, a waiter sleeps until the budget resets: every session on the
@@ -68,7 +68,146 @@ function sh(cmd, args, cwd = ROOT) {
     const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
     return r.status === 0 ? r.stdout.trim() : "";
 }
-const gh = (...args) => sh("gh", args);
+/** The shared hour's GitHub API budget as the last real `gh api -i` response reported it: `remaining` calls and the
+ *  `reset` moment (epoch seconds), both null until a real call has carried the headers. */
+let apiBudget = { remaining: null, reset: null };
+
+/** Test seam: the process spawn, sleep and clock the API guard uses. */
+export const hooks = {
+    spawn: (...args) => spawnSync(...args),
+    sleep: (ms) => sleepSync(ms),
+    now: () => Date.now(),
+};
+
+/** Test seam: forget the budget recorded by a previous call. */
+export function resetApiBudget() {
+    apiBudget = { remaining: null, reset: null };
+}
+
+/** Block the (synchronous) caller for `ms`. */
+function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+
+/** Parse a `gh api -i` response: its HTTP status, the X-RateLimit headers of that real call, and the body. */
+export function parseApiResponse(raw) {
+    const text = String(raw ?? "");
+    const sep = /\r?\n\r?\n/.exec(text);
+    const head = sep ? text.slice(0, sep.index) : text;
+    const body = sep ? text.slice(sep.index + sep[0].length) : "";
+    const status = Number((/^(?:HTTP\/\S+\s+)?(\d{3})\b/.exec(head) || [])[1] || 0);
+    const header = (name) => {
+        const m = new RegExp(`^${name}:\\s*(.+)$`, "mi").exec(head);
+        return m ? m[1].trim() : null;
+    };
+    const num = (v) => (v != null && /^\d+$/.test(v) ? Number(v) : null);
+    return {
+        status, body,
+        remaining: num(header("x-ratelimit-remaining")),
+        reset: num(header("x-ratelimit-reset")),
+        retryAfter: num(header("retry-after")),
+    };
+}
+
+/** Is a non-2xx response the hourly or secondary rate limit? A 429 always; a 403 only when the budget is gone, a
+ *  Retry-After header is present, or the body names a rate limit. A permission 403 is NOT a limit. */
+export function isRateLimited(parsed) {
+    if (parsed.status === 429) return true;
+    if (parsed.status !== 403) return false;
+    return parsed.remaining === 0 || parsed.retryAfter != null || /rate limit/i.test(parsed.body || "");
+}
+
+/** What a real API response tells the guard to do: `null` when the call may stand, `{ ms, why }` when it must wait for
+ *  the rate-limit reset. A permission 403 is not a wait. */
+export function rateWait(parsed, now = Date.now()) {
+    if (isRateLimited(parsed)) {
+        if (parsed.retryAfter != null) return { ms: parsed.retryAfter * 1000, why: `answered ${parsed.status}, Retry-After ${parsed.retryAfter}s` };
+        const reset = parsed.reset != null ? parsed.reset * 1000 : now + 60_000;
+        return { ms: Math.max(0, reset - now) + 5_000, why: `answered ${parsed.status}` };
+    }
+    if (parsed.remaining != null && parsed.remaining < API_RESERVE) {
+        const reset = parsed.reset != null ? parsed.reset * 1000 : now + 60_000;
+        return { ms: Math.max(0, reset - now) + 5_000, why: `API budget low (${parsed.remaining} left)` };
+    }
+    return null;
+}
+
+/** The message inside a GitHub error body, or its first line when the body is not JSON. */
+function apiMessage(parsed) {
+    try {
+        const j = JSON.parse(parsed.body || "");
+        if (j && typeof j.message === "string") return j.message;
+    } catch { /* not JSON */ }
+    const first = String(parsed.body || "").trim().split("\n")[0].slice(0, 200);
+    return first || `HTTP ${parsed.status}`;
+}
+
+/** Seconds until the reset GitHub reports for `resource` (`core` or `graphql`), read free from `gh api rate_limit`. */
+function resetSeconds(resource) {
+    const r = hooks.spawn("gh", ["api", "rate_limit", "--jq", `.resources.${resource}.reset`], { cwd: ROOT, encoding: "utf8" });
+    const n = Number((r.stdout || "").trim());
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** How many waits a rate-limited call gets before it refuses a verdict. */
+const MAX_RATE_RETRIES = 3;
+
+/** One REST call through `gh api -i`: updates the budget from the response's own X-RateLimit headers, and on the
+ *  rate limit (403 with no budget / Retry-After / a rate-limit message, or 429) waits for the reset and retries
+ *  instead of returning an empty answer a caller would read as "no tests" or "not green". A permission 403 prints
+ *  its status and message and throws at once. Exhausted attempts throw "no verdict". */
+export function api(endpoint, method = null) {
+    const args = ["api", "-i", ...(method ? ["-X", method] : []), endpoint];
+    for (let attempt = 0; ; attempt++) {
+        const r = hooks.spawn("gh", args, { cwd: ROOT, encoding: "utf8" });
+        const parsed = parseApiResponse(r.stdout || "");
+        if (parsed.remaining != null) apiBudget = { remaining: parsed.remaining, reset: parsed.reset };
+        if (parsed.status >= 200 && parsed.status < 300) return parsed.body;
+        if (isRateLimited(parsed)) {
+            if (attempt >= MAX_RATE_RETRIES) throw new Error(`GitHub API rate limited (${parsed.status}) at ${endpoint}: no verdict`);
+            const wait = rateWait(parsed, hooks.now());
+            console.log(`  GitHub API rate limited (${parsed.status}): waiting ${Math.round(wait.ms / 60_000)} min for the reset`);
+            hooks.sleep(wait.ms);
+            apiBudget = { remaining: null, reset: null };
+            continue;
+        }
+        if (parsed.status === 403) {
+            const msg = apiMessage(parsed);
+            console.log(`  GitHub API 403: ${msg}`);
+            throw new Error(`GitHub API 403: ${msg}`);
+        }
+        return "";
+    }
+}
+
+/** `api()` parsed as JSON, or `fallback` when the answer is empty or not JSON. API errors propagate. */
+function apiJson(endpoint, fallback, method = null) {
+    const body = api(endpoint, method);
+    if (!body) return fallback;
+    try {
+        return JSON.parse(body);
+    } catch {
+        return fallback;
+    }
+}
+
+/** A `gh` command that is not `gh api -i` (GraphQL): on a rate-limit failure, wait until the reset GitHub reports for
+ *  that command's budget (`graphql`, or `core` for `gh api`), then retry; exhausted attempts throw "no verdict". */
+export function gh(...args) {
+    for (let attempt = 0; ; attempt++) {
+        const r = hooks.spawn("gh", args, { cwd: ROOT, encoding: "utf8" });
+        if (r.status === 0) return (r.stdout || "").trim();
+        const err = `${r.stderr || ""}\n${r.stdout || ""}`;
+        const limited = /rate limit|HTTP 429/i.test(err);
+        if (!limited) return "";
+        if (attempt >= MAX_RATE_RETRIES) throw new Error(`GitHub API rate limited at gh ${args[0] ?? ""}: no verdict`);
+        const resource = args[0] === "api" ? "core" : "graphql";
+        const reset = resetSeconds(resource);
+        const now = hooks.now();
+        const ms = reset != null ? Math.max(0, reset * 1000 - now) + 5_000 : 60_000;
+        console.log(`  GitHub API rate limited (${resource}): waiting ${Math.round(ms / 60_000)} min for the reset`);
+        hooks.sleep(ms);
+        apiBudget = { remaining: null, reset: null };
+    }
+}
 const git = (...args) => sh("git", args);
 
 /** How many `test(` declarations a unified diff of tests/ removes and adds: the "no test removed" half of the rule. */
@@ -130,8 +269,17 @@ export function postKey(id) {
 }
 
 /**
- * The posts a merge still has to wait for: everything that is not the conflicts workflow's notice (`<!-- pr-conflicts -->`, about CI, which the run settles), and not one `--read`
- * named as read and asking nothing further. A post answers to its numeric id and its GraphQL node id alike. Returns
+ * Whether the repository's own workflow posted this: the login `github-actions[bot]` AND the user type `Bot`, as REST
+ * returns them. A post whose author or type cannot be read is not the workflow's. The same test as `byWorkflow` in
+ * `postsOf` (scripts/pr-intake.mjs): change both together.
+ */
+const byWorkflow = (x) => x.user?.login === "github-actions[bot]" && x.user.type === "Bot";
+
+/**
+ * The posts a merge still has to wait for: everything that is not the conflicts workflow's notice, and not one `--read`
+ * named as read and asking nothing further. The notice (about CI, which the run settles) is a post that carries
+ * `<!-- pr-conflicts -->` AND was posted by the repository's own workflow ({@link byWorkflow}); the marker from any
+ * other author, or from one that cannot be read, is a post like any other. A post answers to its numeric id and its GraphQL node id alike. Returns
  * `{ kind, id, author, preview, own, at }` for each, in review, comment, inline order (`at` is when GitHub says it was
  * created, a review's `submitted_at` or a comment's `created_at`). Pure, so the rule is testable. The tool
  * never parses a body to decide whether it asks: only `--read` does that, and only for what it names. `own` says the
@@ -147,7 +295,7 @@ export function pickUnread({ reviews = [], comments = [], inline = [] }, { sessi
     const take = (kind, xs, who) => {
         for (const x of xs) {
             const body = String(x.body ?? "");
-            if (body.includes("<!-- pr-conflicts -->")) continue;
+            if (body.includes("<!-- pr-conflicts -->") && byWorkflow(x)) continue;
             const keys = new Set([x.id, x.node_id].filter((v) => v != null).flatMap((v) => [String(v), postKey(v)]));
             if ([...keys].some((k) => said.has(k))) continue;
             out.push({
@@ -378,27 +526,25 @@ export function blockedPlan({ staleGate, wait, merge, rechecked }) {
 export function runState(head) {
     git("fetch", "-q", "origin");
     const sha = git("rev-parse", `origin/${head}`);
-    const [runId = null, status = null] = (gh("api", `repos/${REPO}/actions/runs?head_sha=${sha}`, "-q",
-        '.workflow_runs[] | select(.name=="tests" and .event=="pull_request") | "\\(.id) \\(.status)"').split("\n")[0] || "").split(" ").filter(Boolean);
-    return { sha, runId, status };
+    const runs = apiJson(`repos/${REPO}/actions/runs?head_sha=${sha}`, {})?.workflow_runs ?? [];
+    const run = runs.find((r) => r.name === "tests" && r.event === "pull_request");
+    return { sha, runId: run ? String(run.id) : null, status: run ? run.status : null };
 }
 
-/** Sleep until the hour's API budget resets when fewer than {@link API_RESERVE} calls are left. Reading the budget is free. */
-async function spareTheBudget() {
-    const [left, reset] = gh("api", "rate_limit", "-q", '.resources.core | "\\(.remaining) \\(.reset)"').split(" ").map(Number);
-    if (!(left < API_RESERVE)) return;
-    const ms = Math.max(0, reset * 1000 - Date.now()) + 5_000;
-    console.log(`  GitHub API budget low (${left} left): waiting ${Math.round(ms / 60_000)} min for it to reset`);
-    await new Promise((r) => setTimeout(r, ms));
+/** Sleep until the hour's API budget resets when the last real call's X-RateLimit headers say fewer than
+ *  {@link API_RESERVE} calls are left. No request of its own. */
+export function spareTheBudget() {
+    const wait = rateWait({ status: 200, remaining: apiBudget.remaining, reset: apiBudget.reset }, hooks.now());
+    if (!wait) return;
+    console.log(`  GitHub API budget low (${apiBudget.remaining} left): waiting ${Math.round(wait.ms / 60_000)} min for it to reset`);
+    apiBudget = { remaining: null, reset: null };
+    hooks.sleep(wait.ms);
 }
 
-/** Every page of a REST list endpoint, flattened: `gh api --paginate --slurp` wraps the pages in an outer array. */
-function restList(path) {
-    try {
-        return JSON.parse(gh("api", "--paginate", "--slurp", path) || "[]").flat();
-    } catch {
-        return [];
-    }
+/** Every page of a REST list endpoint, flattened: `gh api --paginate --slurp` wraps the pages in an outer array.
+ *  A rate-limited read throws ("no verdict"): an empty list would read as nothing unread. */
+export function restList(path) {
+    return JSON.parse(gh("api", "--paginate", "--slurp", path) || "[]").flat();
 }
 
 function facts(pr, session, read = [], awaitReview = false) {
@@ -411,23 +557,24 @@ function facts(pr, session, read = [], awaitReview = false) {
     // resolves empty and the run lookup is meaningless. The state alone decides (judge), so answer from it before.
     if (state !== "OPEN") return { state, head, mergeCommit: view.mergeCommit?.oid ?? null, mergeable: view.mergeable, mergeStateStatus: view.mergeStateStatus };
     const sha = git("rev-parse", `origin/${head}`);
-    const runId = gh("api", `repos/${REPO}/actions/runs?head_sha=${sha}`, "-q",
-        '.workflow_runs[] | select(.name=="tests" and .event=="pull_request") | .id').split("\n")[0] || null;
-    const runStatus = runId ? gh("api", `repos/${REPO}/actions/runs/${runId}`, "-q", ".status") : null;
+    const runs = apiJson(`repos/${REPO}/actions/runs?head_sha=${sha}`, {})?.workflow_runs ?? [];
+    const run = runs.find((r) => r.name === "tests" && r.event === "pull_request");
+    const runId = run ? String(run.id) : null;
+    const runStatus = runId ? apiJson(`repos/${REPO}/actions/runs/${runId}`, {})?.status ?? null : null;
     const badJobs = runId && runStatus === "completed"
-        ? gh("api", `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`, "-q",
-            '.jobs[] | select(.conclusion!="success" and .conclusion!="skipped") | "\\(.name)=\\(.conclusion)"').split("\n").filter(Boolean)
+        ? ((apiJson(`repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`, {})?.jobs ?? [])
+            .filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped")
+            .map((j) => `${j.name}=${j.conclusion}`))
         : [];
     // What the ruleset requires, and what the head has actually reported: the difference is the merge-when-green
     // trap (a required job that never produced a status). Both lists are names only; missingContexts is the diff.
-    let requiredContexts = [];
-    try {
-        requiredContexts = JSON.parse(gh("api", `repos/${REPO}/rules/branches/main?per_page=100`, "-q",
-            '[.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | if type=="object" then .context else . end] | unique') || "[]");
-    } catch { requiredContexts = []; }
+    const requiredContexts = [...new Set((apiJson(`repos/${REPO}/rules/branches/main?per_page=100`, []) || [])
+        .filter((r) => r.type === "required_status_checks")
+        .flatMap((r) => r.parameters?.required_status_checks ?? [])
+        .map((c) => (typeof c === "object" ? c.context : c)))];
     const reportedContexts = [
-        ...gh("api", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`, "-q", ".check_runs[].name").split("\n"),
-        ...gh("api", `repos/${REPO}/commits/${sha}/status?per_page=100`, "-q", ".statuses[].context").split("\n"),
+        ...(apiJson(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`, {})?.check_runs ?? []).map((c) => c.name),
+        ...(apiJson(`repos/${REPO}/commits/${sha}/status?per_page=100`, {})?.statuses ?? []).map((s) => s.context),
     ].filter(Boolean);
     const range = `origin/main...origin/${head}`;
     // REST, so every post carries the numeric id its URL fragment names and `--read` can take either form. The
@@ -672,11 +819,11 @@ async function main() {
                 break;
             }
             console.log(`${pr}: ${v.reason}; rerunning run ${f.runId} once`);
-            spawnSync("gh", ["api", "-X", "POST", `repos/${REPO}/actions/runs/${f.runId}/rerun`], { cwd: ROOT, stdio: "inherit" });
+            api(`repos/${REPO}/actions/runs/${f.runId}/rerun`, "POST");
             reran = true;
             // The rerun resets the run to queued. Wait until GitHub says so, or the next facts() still sees
             // `completed` and the one-shot would refuse on its own rerun's lag.
-            for (let j = 0; j < 15 && gh("api", `repos/${REPO}/actions/runs/${f.runId}`, "-q", ".status") === "completed"; j++) {
+            for (let j = 0; j < 15 && apiJson(`repos/${REPO}/actions/runs/${f.runId}`, {})?.status === "completed"; j++) {
                 await new Promise((r) => setTimeout(r, 2000));
             }
             continue;
@@ -695,7 +842,7 @@ async function main() {
         if (!v.pending || !wait || i >= POLL_LIMIT) break;
         // While the run is still going, one call a minute says so; the full facts wait until it is done.
         for (; i < POLL_LIMIT; i++) {
-            await spareTheBudget();
+            spareTheBudget();
             await new Promise((r) => setTimeout(r, POLL_MS));
             const r = runState(f.head);
             if (r.sha !== f.sha || r.runId !== f.runId || r.status === "completed") break;
@@ -711,10 +858,16 @@ async function main() {
     // Pinned to the commit the rule was checked on: a push during the wait must never be merged untested.
     const args = ["pr", "merge", pr, "--squash", "--match-head-commit", f.sha, ...(held ? [] : ["--delete-branch"])];
     if (spawnSync("gh", args, { cwd: ROOT, stdio: "inherit" }).status !== 0) { console.log(`${pr}: merge FAILED`); process.exit(1); }
-    if (held) gh("api", "-X", "DELETE", `repos/${REPO}/git/refs/heads/${f.head}`);
+    if (held) {
+        try { api(`repos/${REPO}/git/refs/heads/${f.head}`, "DELETE"); }
+        catch (e) { console.log(`${pr}: merged, but remote branch ${f.head} was not deleted (${e.message})`); }
+    }
     stopServers(servers, checkoutsOf(f.head).main);
     releaseHeld(heldRuns);
-    console.log(`${pr}: MERGED ${gh("pr", "view", pr, "--json", "mergeCommit", "-q", ".mergeCommit.oid").slice(0, 8)}${held ? ` (local branch ${f.head} kept: a checkout holds it)` : ""}`);
+    let mergedSha = "";
+    try { mergedSha = gh("pr", "view", pr, "--json", "mergeCommit", "-q", ".mergeCommit.oid").slice(0, 8); }
+    catch (e) { console.log(`${pr}: merge commit unknown (${e.message})`); }
+    console.log(`${pr}: MERGED${mergedSha ? ` ${mergedSha}` : ""}${held ? ` (local branch ${f.head} kept: a checkout holds it)` : ""}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

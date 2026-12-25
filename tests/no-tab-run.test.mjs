@@ -726,6 +726,25 @@ test("navigate from no tab with a relative or malformed URL is refused before an
     assert.equal(r.rows().get(r.hash)?.background?.noTab, true, "the run still has no tab");
 });
 
+test("Stop between an approved navigate from no tab and its open: no tab is opened", T, async () => {
+    const r = await run({ detached: true, first: [nav()], openCreated: true });
+    // Held in the last wait before the open, the browser's answer about the site, then let go on once the Stop has landed.
+    const perms = r.bg.context.chrome.permissions, contains = perms.contains;
+    let landed = false;
+    perms.contains = async (...a) => {
+        if (!landed && /navigateFromNoTab/.test(String(new Error().stack))) {
+            void r.bg.send({ type: "CANCEL_RUN", payload: { runId: r.hash } }, { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" });
+            await new Promise((ok) => setTimeout(ok, 150));
+            landed = true;
+        }
+        return contains(...a);
+    };
+    await answerCard(r, "navigate", "approve");
+    assert.ok(await until(() => landed && !r.live()), "control: the Stop landed there, and the turn ends");
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(r.bg.tabsCreated.length, 0);
+});
+
 test("a navigate from no tab the person refuses opens no tab", T, async () => {
     const r = await run({ detached: true, first: [nav()], openCreated: true });
     await answerCard(r, "navigate", "deny");

@@ -8,7 +8,7 @@ import type { MlDebugEvent } from "../contract/contract-debug";
 import { SESSION_CONTRACT_VERSION, type Grant, type RuntimeInfo, type SessionSummary } from "../session/session-host";
 import { FakeHost } from "./fake-host";
 
-const EVERY: Grant[] = [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }];
+const EVERY: Grant[] = [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }, { scope: "admin" }];
 
 /** The world's session keys, for specs and demos that open one by name. */
 export const DEMO = {
@@ -30,7 +30,7 @@ export function demoHost(now = Date.now(), opts: { latencyMs?: number; streamMs?
             id: "laptop", name: "Work laptop", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, grants: EVERY,
             // Its archive folder lost the browser's permission (a restart after "Allow this time"), so the search page
             // and Settings → Runtimes both have something to say about it.
-            capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin: 10, screenshots: true, highlight: true, sideCalls: true, persistence: true, switchModel: true, attachFiles: true, attachPdf: true, fileThumbnails: true, filePreview: true, archive: { folder: "needs-grant", pending: 2, lastSync: now - 3 * 24 * 60 * min } },
+            capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin: 10, screenshots: true, highlight: true, sideCalls: true, persistence: true, switchModel: true, attachFiles: true, attachPdf: true, fileThumbnails: true, filePreview: true, manageFiles: true, readFiles: true, archive: { folder: "needs-grant", pending: 2, lastSync: now - 3 * 24 * 60 * min } },
         },
         {
             id: "lab-box", name: "Lab box", kind: "desktop", online: true, contractVersion: SESSION_CONTRACT_VERSION, grants: [{ scope: "view" }],

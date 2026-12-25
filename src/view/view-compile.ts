@@ -47,6 +47,9 @@ const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
 const IDENT_KEY = /^[A-Za-z_$][\w$]*$/;
 const INDEX = /^(0|[1-9][0-9]*)$/;
 
+/** The components a "flow" component (an Li) holds beside its text and slots. */
+const FLOW: readonly string[] = ["Link", "Text", "Row", "Stack"];
+
 /** One `.map` scope: its item parameter, its index parameter, and the chain it iterates. */
 interface Scope { param: string; index: string | null; over: Chain }
 /** The `over` of a scope whose source is refused: never recorded, since chains under it are muted. */
@@ -243,7 +246,7 @@ class Checker {
         const out: ViewNode[] = [];
         for (const c of kids) {
             if (c.type === "JSXText") {
-                if (rule === "cells" || rule === null) {
+                if (rule === "cells" || rule === "flow" || rule === null) {
                     if (!c.value) continue;
                     if (BIDI.test(c.value)) { this.err(c, "a bidi control character is not in the view language; a view cannot reorder drawn text", "bidi"); continue; }
                     pushLit(out, c.value);
@@ -268,6 +271,14 @@ class Checker {
             }
             if (c.type === "JSXElement") {
                 if (rule === "none") { this.err(c, `<${tag}> takes no children`, "image-children"); this.element(c, scope, depth + 1, null); continue; }
+                // an Li holds what an HTML <li> does: text, slots, links and blocks, mixed; an unknown tag names itself
+                if (rule === "flow") {
+                    const inner: string = c.name.text;
+                    if (c.name.kind === "ident" && VIEW_DOCUMENTED.includes(inner) && !FLOW.includes(inner))
+                        this.err(c, `<${tag}> holds text, slots, <Link>, <Text>, <Row> and <Stack>; ${inner === "Li" ? "an <Li> stands in a <List>" : `put <${inner}> inside a <Stack> in the <${tag}>`}`, "element-in-text");
+                    out.push(this.element(c, scope, depth + 1, null));
+                    continue;
+                }
                 if (rule === "cells") {
                     const inner: string = c.name.text;
                     // an inline link stands in Text and Li, among the text and slots (Shane, 2026-12-08); never in a Link
@@ -289,16 +300,14 @@ class Checker {
             if (isMapCall(e)) {
                 if (e.typeArgs) this.genericCall(e);
                 if (spec && !spec.iterates) {
-                    this.err(e.callee.prop, tag === "Row"
-                        ? "iteration in <Row> is not in the view language; iterate in a <Stack> or <List>"
-                        : `iteration stands in a <Stack> or <List>, not in <${tag}>`, "map-placement");
+                    this.err(e.callee.prop, `iteration stands in a <Stack>, <Row> or <List>, not in <${tag}>`, "map-placement");
                 }
                 const m = this.map(e, scope, depth, rule === "items" ? "items" : rule === "blocks" ? "blocks" : null);
                 if (m && (!spec || spec.iterates)) out.push(m);
                 continue;
             }
             if (e.type === "Str") {
-                if (rule === "cells" || rule === null) {
+                if (rule === "cells" || rule === "flow" || rule === null) {
                     if (BIDI.test(e.value)) { this.err(e, "a bidi control character is not in the view language; a view cannot reorder drawn text", "bidi"); continue; }
                     pushLit(out, e.value);
                 } else this.err(e, `text stands in <Text>, not directly in <${tag}>`, "text-in-block");
@@ -306,7 +315,7 @@ class Checker {
             }
             if (this.isChainShape(e)) {
                 const ch = this.chain(e, scope, "scalar");
-                if (rule === "cells" || rule === null) { if (ch) out.push({ k: "slot", chain: ch }); }
+                if (rule === "cells" || rule === "flow" || rule === null) { if (ch) out.push({ k: "slot", chain: ch }); }
                 else this.err(e, `a slot stands only in a text-bearing component (Text, Li, Link), not directly in <${tag}>`, "slot-in-block");
                 continue;
             }
@@ -537,7 +546,7 @@ class Checker {
                 args(); return;
             }
             if (Object.hasOwn(METHOD_NEEDS, m) && m !== "map") { this.err(callee.prop, methodRefusal(m), m); recv(METHOD_NEEDS[m]); args(); return; }
-            if (m === "map") { this.err(callee.prop, "a .map stands as a child of a <Stack> or <List>", "map-placement"); recv("array"); args(); return; }
+            if (m === "map") { this.err(callee.prop, "a .map stands as a child of a <Stack>, <Row> or <List>", "map-placement"); recv("array"); args(); return; }
             this.err(callee.prop, /^toLocale/.test(m) ? methodRefusal(m) : `the method .${m} is not in the view language; slots draw the value as stored`, `method:${m}`);
             recv("any"); args();
             return;

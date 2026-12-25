@@ -7,7 +7,7 @@
 // docs/spec/PROMPT_BUDGET.md, step 3.
 
 import type { MlTool } from "../contract/contract-agent";
-import { VIEW_EMBEDS_PER_ANSWER } from "../view/view-node";
+import { VIEW_EMBEDS_PER_ANSWER, VIEW_MAX_ITEMS } from "../view/view-node";
 
 /** `python_exec`'s `ml.table` and `cast` texts in full: its MECHANICS, served by {@link TOOL_DETAILS}. The
  *  schema carries {@link PYTHON}, the triggers (docs/spec/PROMPT_BUDGET.md, round 3: measured on five models). */
@@ -18,7 +18,8 @@ export const PYTHON_FULL = {
         "and in a run's own sandbox an `@file:` pointer or a /files/ path. Call it once per table and join them in " +
         "pandas. A Google Sheet is read FOR you with the person's login (an external Sheet asks once to approve, then " +
         "reads like any table). `raw=True` keeps every cell a string; `delimiter` and `header` override discovery for " +
-        "a CSV. Where it came from is in `df.attrs`.",
+        "a CSV. A JSON list of flat records (`[{\"name\": \"a\", \"n\": 1}, …]`) reads as a table from a URL, a pointer or a file. " +
+        "Where it came from is in `df.attrs`.",
     cast: "Interpret the return as a clickable coordinate: 'pt' (needs [x,y]/{x,y}) or 'box' ([x1,y1,x2,y2]/{left,top,right,bottom}). Compute it in your INPUT IMAGE's pixel space — casting AUTO-projects it to on-screen VIEWPORT coordinates (dpr + crop offset), so the returned @pt/@box is the correct click point, NOT displaced. Omit for a raw text result.",
     verify: "Set it when the result is an IMAGE (a chart, a picture) you want to check before citing: the image is attached for you to see, or described if you cannot see images. Default false: it costs a picture or a model call.",
 };
@@ -211,7 +212,7 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "columns]` and `dtypes: <col> <dtype>, …` in pandas' own names (`int64`, `float64`, `bool`, `str`, `object`) " +
         "under pandas 3's rules: text is `str`, a whole-number column holding one blank is `float64` (NaN forces the " +
         "float), and a Parquet file's dtypes are READ from its schema. 5 rows shown out of `[50,000 rows x 4 columns]` " +
-        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads the already-parsed table from the cache as " +
+        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads every row of the fetched table as " +
         "a real DataFrame: no second request; do not `read_csv` the URL (the sandbox has no network). `schema: true` on a " +
         "table returns its shape and dtypes. `pipe` skips the parsed preview and gives the raw lines your scan selected.",
         "`schema: true` on JSON returns a compact TS-like shape (`{ id: number, items: { name: string }[] }`) instead " +
@@ -256,13 +257,16 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
     // tool. The example's two answers are the compiler's own (tests/compile-view-docs.test.mjs compiles them); no run of two
     // spaces, which a model would copy into its own templates.
     compile_view: [
-        "A view is a TSX arrow function over ONE JSON tool output: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
+        "A view is a TSX arrow function over ONE tool output, JSON or a table: ({ data }) => <Stack>...</Stack>. Each {chain} draws a " +
         "value the extension copies from that output and marks as copied; text you write draws unmarked. Learn the " +
         "output's shape first: dereference({ token: \"@tool:<id>\", pipe: \"schema\" }).",
         "Components: Stack, Row, Text, List with Li, Link href={chain}; each is described in agent_api_docs({ search: " +
         "\"View component\" }). Any other tag is an error that names what is admitted. Iterate with " +
-        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack or List; a long list draws its first part and " +
-        "says \"n of N\".",
+        "{data.items.map(x => <Li key={x.id}>{x.name}</Li>)} inside Stack, Row or List; a long list draws its first " +
+        "part and says \"n of N\".",
+        "A table output (a CSV fetched without pipe, a DataFrame python_exec returned) binds as data = { columns, rows }, each row an " +
+        "object by column name: {data.rows.map(r => <Li key={r.sku}>{r.sku}: {r[\"unit price\"]}</Li>)}. A view draws a " +
+        `table's first ${VIEW_MAX_ITEMS} rows.`,
         "A slot is a member chain only: {data.a.b}, {x.price}, {data.a?.b}. Refused: arithmetic, calls other than .map, " +
         "template strings, spreads, style, className and on* attributes. href takes one chain or one http(s) string.",
         "The answer names the view, the shape it requires and what it draws, or each error with its line and column. It " +

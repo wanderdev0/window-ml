@@ -6,8 +6,8 @@
 //   add --cache <dir> to keep the downloaded logs (a scratchpad folder) for the next call
 //
 // Reads the `tests` workflow's push runs on main: each e2e shard job (`e2e (N/4)`, Playwright's list reporter) and the
-// unit jobs (`unit (N/3)` and `unit (isolated bundle)`; `test (node 26)` before the unit suite was sharded), node:test's
-// spec reporter. Read-only against GitHub. It writes nothing unless given a cache folder (`--cache <dir>` or
+// unit jobs (`unit (N/3)`; `unit (isolated bundle)` in runs before 2026-12-23, when it folded into shard 1; `test (node 26)`
+// before the unit suite was sharded), node:test's spec reporter. Read-only against GitHub. It writes nothing unless given a cache folder (`--cache <dir>` or
 // CI_FLAKY_CACHE), where finished job logs are kept by job id, since they never change. Needs the `gh` CLI, logged in. A test that no log in the window
 // lists is reported as unknown: main never ran it (a test added on a branch), which is not the same as "not flaky".
 
@@ -20,6 +20,7 @@ import zlib from "node:zlib";
 const REPO = "wanderdev0/window-ml";
 const WORKFLOW = "tests";
 const E2E_JOB = /^e2e \(\d+\/\d+\)$/;
+// The isolated-bundle and unsharded `test` names are historical: old runs' logs still carry them.
 const UNIT_JOB = /^(unit \(\d+\/\d+\)|unit \(isolated bundle\)|test \(node \d+\))$/;
 
 // --- parsing one job's log: text in, records out ---

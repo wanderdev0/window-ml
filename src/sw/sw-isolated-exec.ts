@@ -12,6 +12,7 @@
 // source); what it needs from the worker mid-script (a re-pipe, a stored table's columns) is asked over a channel only
 // that world holds, answered for that call alone (iso-channel.ts).
 
+import type { AnswerCuts } from "./page-tool-text";
 import { parse } from "acorn";
 import type { PreRead } from "../pointers/named-reads";
 import type { RenderDescriptor } from "../contract";
@@ -32,6 +33,7 @@ import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-pr
 import { execSourceUrl } from "./sw-exec-task";
 import { TURN_STOPPED } from "./sw-call-dispatch";
 import { EXEC_FS_WRITES } from "./sw-current-mounts";
+import { PAGE_BUNDLE } from "./page-tool-text";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
  *  whether `ml.sh` is there (the script names it and the worker bound it to the step; its calls ride the channel). */
@@ -168,14 +170,19 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // ml.dynamicTools: \`ml.dynamicTools.<bundle>.<fn>(args)\`, each call ONE request carrying the bundle, the function and the
     // arguments as data; the worker holds it to the run's own tools and asks the person (sw-ml-dynamic.ts). A function is
     // frozen and has nothing under it, so a second dot reaches nothing.
-    const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.create(null)), { get(_t, b) {
+    // Called itself, \`ml.dynamicTools("@page"[, "<name>"])\`, it asks the worker for the listing.
+    const __dynAsk = (args) => __chanAsk({ op: "dyn", args }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
+    const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.setPrototypeOf(() => {}, null)), { apply(_t, _this, a) {
+        // Only "@page" has a listing: any other bundle goes alone, so the worker says so and calls nothing.
+        return __dynAsk(a.length > 1 && a[1] !== undefined && a[0] === ${JSON.stringify(PAGE_BUNDLE)} ? [a[0], a[1]] : [String(a[0])]);
+    }, get(_t, b) {
         if (typeof b === "symbol" || b === "then" || b === "toJSON") return undefined;
         return new Proxy(Object.freeze(Object.create(null)), { get(_u, f) {
             if (typeof f === "symbol" || f === "then" || f === "toJSON") return undefined;
             return Object.freeze((args) => {
                 if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("ml.dynamicTools." + b + "." + f + " takes its arguments as one object"));
                 // Switched off since the exec started: the member is gone, and the call reads as one to a member it lacks.
-                return __chanAsk({ op: "dyn", args: [b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))] }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
+                return __dynAsk([b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))]);
             });
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
@@ -369,8 +376,8 @@ const ISO_BINDING = "__mlIsoStream";
  * @param serve the call's pointer-read server (iso-channel.ts), or undefined when it has nothing to ask for
  */
 export async function runInCdpWorld(tabId: number, documentId: string, runId: string, code: string, b: IsolatedBindings, onStream?: (text: string, ts?: number) => void, serve?: (req: unknown) => Promise<IsoAnswer>, hooks: IsoLeaseHooks = {}): Promise<IsolatedResult> {
-    const at = await ensureDebuggerAttached(tabId);
-    if ("error" in at) return { error: at.error === PRIVACY_REFUSAL ? at.error : `Couldn't attach the debugger to run exec in an isolated world (${at.error}).` };
+    const at = await ensureDebuggerAttached(tabId, hooks.stopped ?? null);
+    if ("error" in at) return { error: at.error === PRIVACY_REFUSAL || at.error === TURN_STOPPED ? at.error : `Couldn't attach the debugger to run exec in an isolated world (${at.error}).` };
     const target: chrome.debugger.Debuggee = { tabId };
     const worldName = `wml-${runId}`;
     const n = nonce();
@@ -507,6 +514,8 @@ export async function runIsolatedExec(o: {
     /** The call's `maxChars`: the model's copy of the console and of the value is each cut to the cap it resolves to
      *  (`resolveOutputCap`), as a page-world exec's is. Absent, the default. */
     maxChars?: unknown;
+    /** The call's record of page tool answers cut before the script received them, told after the result's own cut. */
+    cuts?: AnswerCuts;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execCodeIn(o.js);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -535,14 +544,16 @@ export async function runIsolatedExec(o: {
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
     const jsx = "error" in r && b.view && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
-    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${jsx}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
+    const cuts = o.cuts?.text();
+    const cutLines = cuts ? `\n\n${cuts}` : "";
+    if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${jsx}${cutLines}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
     const { cap, clamped } = resolveOutputCap("exec", o.maxChars);
     const kept = r.logs.join("\n");
     const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
     const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
     return {
-        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}\n\n${note}`, renderIn,
+        result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}${cutLines}\n\n${note}`, renderIn,
         // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
         renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), o.cut), seen: kept.length > cap && o.cut ? o.cut(kept, cap, "head") : Math.min(kept.length, cap) } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) },
     };

@@ -18,7 +18,7 @@ import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contr
 import { externalSheetIds } from "../../dom/dom";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
-import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
+import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import type { Session, AgentStep, Status } from "../store";
 import { pretty, truncate, markdown, collapsedPreview, toolFailed } from "../format";
 import { sessionProfile } from "../model";
@@ -50,7 +50,8 @@ import { deepestUserLine } from "../../python/py-format";
 import { StartAskCard, SiteWaitPrompt } from "../card/card-start";
 import { hostOf } from "../../agent-start";
 import { JsonNode, type JsonSchemaNode } from "./json-tree";
-import { VisibleText } from "../visible-text";
+import { ApprovalSurface, VisibleText, visibleHtml } from "../visible-text";
+import { visibleControls } from "../../agent/security";
 import { LiveCall } from "./live-call";
 import { HeldLive, HeldStep, foldPauseOwed, noteFold } from "./live-hold";
 import { liveCallView } from "./live-call-view";
@@ -65,7 +66,8 @@ import { CodeExplain, IntentSentence, codeOf, intentFor } from "./summaries";
 import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
-import { ApprovalRow } from "./approval-row";
+import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
+import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { useRawView } from "../raw-view";
@@ -84,7 +86,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -108,12 +110,13 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     ? <>
                         <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
                             tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} />
+                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
                                match; when it declares none, this is still the right half of the step. */
-                            : <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div>}
+                            : <>{render?.type === "code" && render.rawNote ? <div class="io-sent">{render.rawNote}</div> : null}
+                                <div class="io-raw" data-cite={slotOf(label)}>{cell(raw)}</div></>}
                     </>
                     /* THE SAME CONTAINER either way. A block with no rendered view to toggle to drew its raw
                        content in a bare div, so the one case where raw is ALL there is — most tools — was the
@@ -263,7 +266,7 @@ export function HostAccessNote({ st }: { st: AgentStep }) {
     return (
         <div class="action-host">
             <IconWarn />
-            <span>First-time access to <b class="action-target">{host}</b> — approving asks Chrome to grant this site {why}.</span>
+            <span>First-time access to <b class="action-target"><VisibleText text={host} line /></b> — approving asks Chrome to grant this site {why}.</span>
         </div>
     );
 }
@@ -286,7 +289,7 @@ export function JsBridgeNote({ tool, args, why }: { tool?: string; args?: Record
     return (
         <div class="action-raise js-bridge">
             <IconWarn />
-            <span>{line.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</span>
+            <span>{line.split("`").map((part, i) => (i % 2 ? <code key={i}><VisibleText text={part} line /></code> : <VisibleText key={i} text={part} line />))}</span>
         </div>
     );
 }
@@ -302,7 +305,7 @@ export function OutputRaiseNote({ tool, args }: { tool?: string; args?: Record<s
     return (
         <div class="action-raise">
             <IconWarn />
-            <span>Raise output limit to <b class="action-submit">{c.cap.toLocaleString()} chars</b> (default {c.def.toLocaleString()}){reason ? <> — <span class="action-target">“{reason}”</span></> : null}.</span>
+            <span>Raise output limit to <b class="action-submit">{c.cap.toLocaleString()} chars</b> (default {c.def.toLocaleString()}){reason ? <> — <span class="action-target">“<VisibleText text={reason} line />”</span></> : null}.</span>
         </div>
     );
 }
@@ -333,7 +336,7 @@ export const KEEP_HINT = (typeof navigator !== "undefined" && /Mac/i.test(naviga
 export function AskWhyLine({ why }: { why: import("../../contract").AskWhy }) {
     // A broken policy: the card says which and offers to open it for editing. It never offers "remember" (askedByPolicy).
     const edit = why.cause === "broken-policy" && why.policyId ? why.policyId : undefined;
-    return <div class="appr-note appr-askwhy" {...cursorTipPlain(why.detail)}><IconWarn /><span>{why.line}</span>
+    return <div class="appr-note appr-askwhy" {...cursorTipPlain(visibleControls(why.detail))}><IconWarn /><span><VisibleText text={why.line} line /></span>
         {edit ? <button class="test-btn appr-askwhy-edit" onClick={() => services().openAddress?.({ tab: "permissions", section: "policies", policy: edit })} {...cursorTipOn("Open this policy in Settings, Permissions, Policies, ready to edit")}>Edit policy</button> : null}
     </div>;
 }
@@ -348,7 +351,7 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
         <details class="appr-grant">
             <summary class="appr-grant-head"><span class="tri" aria-hidden="true"><IconChevron /></span><IconWarn /><span class="appr-grant-sum"><b>Keep</b> lets the agent fetch {summary} WITHOUT approval for the rest of this session</span></summary>
             <div class="appr-grant-detail">
-                {grants.map((g, i) => grantUrlsOf(g).length ? <ul class="grant-url-list" key={i}>{grantUrlsOf(g).map((u, j) => <li key={j}><code>{u}</code></li>)}</ul> : null)}
+                {grants.map((g, i) => grantUrlsOf(g).length ? <ul class="grant-url-list" key={i}>{grantUrlsOf(g).map((u, j) => <li key={j}><code><VisibleText text={u} line /></code></li>)}</ul> : null)}
                 <div class="appr-grant-note">Fetched results are cached and reused — the agent won't re-ask for {grants.length === 1 && grantUrlsOf(grants[0]).length === 1 ? "it" : "them"} until you reload.</div>
             </div>
         </details>
@@ -442,6 +445,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
     const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
+    const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
+    const handedBack = refusal?.ask ? undefined : refusal;
     // What the call WANTS, deterministically, from the tool's own render — null for a tool that offers none.
     const intent = (awaiting || fading) ? intentFor(st) : null;
     // A pending approval AUTO-UNFURLS the In so you review the call before deciding (no extra click).
@@ -532,6 +538,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `decided` clears `awaiting` in the same render, so the body unmounted in one tick and a card you had just
     // been reading became a one-line row with no motion between the two. You are not told where it went.
     const decide = (ok: boolean, persist = false, feedback?: string) => {
+        if (ok && unseenRules(ruleGate, st.renderIn)) return;
         setDecided(true);
         // `fading` keeps the GATE CARD mounted for the same beat. It is the biggest thing on the step and it is
         // what you were looking at, so animating only the body left the card itself blinking out. A flag of its
@@ -546,6 +553,13 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         void decideGate(st, hash!, st.seq!, ok, persist, feedback);   // fetch_url: grant its host in-gesture, then post
         rev.value++;   // re-render the run footer so it drops "waiting for your approval" at once
     };
+    useEffect(() => {
+        if (!handedBack) return;
+        setDecided(false); setFading(false); cancel();
+        closeOnSettle.current = false;
+    }, [handedBack]);
+    // Where the drawing keeps which rules of a several-rule proposal were shown (rule-seen.ts).
+    const ruleGate = hash && st.seq != null ? stepKey(hash, st.seq) : undefined;
     // When a step starts awaiting approval, scroll it into view so a gate mid-run isn't missed.
     const approveRef = useRef<HTMLDivElement>(null);
     // The CARD LEAVES WHEN ITS OWN FOLD HAS RUN, not on a clock (`afterOwnAnimations`): a 220 ms timer under a 400 ms fold took it
@@ -608,16 +622,16 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     stylesheet decides: expanding a folded run is the gesture that means "I am investigating", and
                     there the line earns its place; watching a run go, it is one more thing per row. */}
                 {toolSummary || saidTitle
-                    ? <span class="tt tool-name-wrap"><span class="tool-name">{st.tool}</span>
+                    ? <span class="tt tool-name-wrap"><span class="tool-name"><VisibleText text={st.tool || ""} line /></span>
                         <span class="tt-pop left" role="tooltip">
-                            {toolSummary}
-                            {saidTitle ? <span class={`tt-said${toolSummary ? "" : " bare"}`}>“{saidTitle}”</span> : null}
+                            {toolSummary ? <VisibleText text={toolSummary} /> : null}
+                            {saidTitle ? <span class={`tt-said${toolSummary ? "" : " bare"}`}>“<VisibleText text={saidTitle} line />”</span> : null}
                         </span></span>
-                    : <span class="tool-name">{st.tool}</span>}
-                {saidTitle ? <span class="astep-said">“{saidTitle}”</span> : null}
+                    : <span class="tool-name"><VisibleText text={st.tool || ""} line /></span>}
+                {saidTitle ? <span class="astep-said">“<VisibleText text={saidTitle} line />”</span> : null}
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
-                {issues ? <span class="arg-warn" {...cursorTipPlain(issues.join("; "))}><IconWarn />{issues.length}</span> : null}
+                {issues ? <span class="arg-warn" {...cursorTipPlain(visibleControls(issues.join("; ")))}><IconWarn />{issues.length}</span> : null}
                 {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
             </button>
             {open
@@ -628,10 +642,10 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {/* A hub left part of this step out so it fit one message (fit-event.ts): say so, and for a gate sent as the
                         stub, say where it is answered instead of drawing buttons for a call whose arguments are not here. */}
                     {gateOnComputer(st) ? <div class="dim">{GATE_ON_COMPUTER}</div> : st.omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
-                    {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: {issues.join("; ")}</span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
+                    {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: <VisibleText text={issues.join("; ")} line /></span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
-                        ? <IoBlock label="In" tip="The arguments the model passed to this tool call."
+                        ? <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
                             preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
                             /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
                                the only place that holds both halves — the two RenderDescriptors are rendered
@@ -690,7 +704,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {gate
                 ? <div class={`astep-approve${fading ? " closing" : ""}`} ref={approveRef}>
                     {sheetGrants.length
-                        ? <div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div>
+                        ? <ApprovalSurface.Provider value={true}><div class="appr-note"><IconWarn /><span>Approving grants this run access to {sheetGrants.map((id, i) => <SheetChip key={i} id={id} />)} for the rest of this session — later calls to {sheetGrants.length === 1 ? "it" : "them"} won't re-prompt.</span></div></ApprovalSurface.Provider>
                         : null}
                     {st.askWhy ? <AskWhyLine why={st.askWhy} /> : null}
                     <HostAccessNote st={st} />
@@ -701,16 +715,20 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
                         in — the rendered arguments are directly above either way. */}
-                    {intent
+                    {approvalWords(st.tool, st.renderIn)
+                        ? <span class="appr-ask">{approvalWords(st.tool, st.renderIn)!.ask}</span>
+                        : intent
                         ? <IntentSentence intent={intent} />
-                        : <span class="appr-ask">Approve running <b>{st.tool}</b>?</span>}
+                        : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
                     {/* THE REQUEST STAYS, THE BUTTONS GO, when the runtime no longer holds this gate. `approval.answer`
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
+                    {live && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
                     {live
-                        ? <ApprovalRow grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
+                    {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>
                 : null}
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
@@ -784,7 +802,7 @@ export function RawArgs({ args, schema }: { args: unknown; schema?: JsonSchemaNo
     try { json = pretty(args ?? {}); } catch { ok = false; }   // circular / non-serialisable → use the fallback
     const tree = ok && !!args && typeof args === "object";
     return <div class="jt-args">
-        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen visible /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
+        {tree ? <JsonNode v={args} schema={schema} allOpen defaultOpen /> : <Code text={ok ? json : String(args)} lang="json" visible={typeof args === "string" || !ok ? "prose" : "json"} />}
     </div>;
 }
 
@@ -803,12 +821,12 @@ export function ToolDefCard({ t }: { t: DebugAgentConfig["tools"][number] }) {
     return <div class="tooldef">
         <div class={`tooldef-head${hasBody ? " clickable" : ""}`} role={hasBody ? "button" : undefined} onClick={hasBody ? () => setOpen(v => !v) : undefined}>
             {hasBody ? <span class={`tri${open ? " open" : ""}`} aria-hidden="true"><IconChevron /></span> : null}
-            <b class="tooldef-name">{t.name}</b>
+            <b class="tooldef-name"><VisibleText text={t.name} line /></b>
             {t.requiresApproval ? <span class="tt tooldef-warn"><IconWarn /><span class="tt-pop wrap left" role="tooltip">Calling this tool requires your approval.</span></span> : null}
             {t.vision ? <span class="tt tooldef-badge">vision<span class="tt-pop wrap left" role="tooltip">A vision tool — it sends a screenshot to a vision-capable model (the agent's own model if it sees, else the OCR/vision reader). Only wired when such a model resolves.</span></span> : null}
         </div>
         {open ? <>
-            {t.description ? <div class="tooldef-desc md" dangerouslySetInnerHTML={{ __html: markdown(t.description) }} /> : null}
+            {t.description ? <div class="tooldef-desc md" dangerouslySetInnerHTML={{ __html: visibleHtml(markdown(t.description)) }} /> : null}
             {t.parameters ? <div class="tooldef-params"><JsonNode k="parameters" v={t.parameters} defaultOpen={false} /></div> : null}
         </> : null}
     </div>;
@@ -819,6 +837,12 @@ export function ToolDefCard({ t }: { t: DebugAgentConfig["tools"][number] }) {
 export function ToolDefsView({ tools }: { tools: DebugAgentConfig["tools"] }) {
     return <div class="tooldefs">{tools.map((t, i) => <ToolDefCard key={i} t={t} />)}</div>;
 }
+
+/** The name a closed entry of the "Offered tools" list shows: the tool's own, when it is text. */
+const offeredName = (tool: unknown): string | undefined => {
+    const name = (tool as { name?: unknown } | null)?.name;
+    return typeof name === "string" ? name : undefined;
+};
 
 /** WHAT THIS RUN WAS GIVEN — the system prompt, the toolset, maxSteps, vision, systemAppend, streaming, and
  *  every option that shapes behaviour. The first thing to read when a run did something surprising:
@@ -848,7 +872,7 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
     if (c.systemAppend) lines.push(`systemAppend: ${truncate(c.systemAppend, 140)}`);
     // The full-defs viewer below lists every tool; only fall back to a one-line names summary when
     // those defs aren't available (older events), so the two don't duplicate.
-    if (!hasToolDefs) lines.push(`tools (${c.tools.length}): ${c.tools.map(t => t.name + (t.requiresApproval ? " ⚠" : "")).join(", ")}`);
+    const toolsLine = hasToolDefs ? "" : `tools (${c.tools.length}): ${c.tools.map(t => t.name + (t.requiresApproval ? " ⚠" : "")).join(", ")}`;
     // Vision wasn't disabled, yet nothing vision-capable got wired → no reader
     // resolved, so look/locate silently aren't available. Flag it.
     const noVision = c.vision !== false && !c.tools.some(t => t.vision);
@@ -862,14 +886,22 @@ export function AgentOptionsBlock({ s }: { s: Session }) {
             {open
                 ? <div class="tbody">
                     {noVision ? <div class="tt tt-row arg-issues"><IconWarn /><span>visual tools unavailable — no vision model (set an OCR/vision model in Settings → Models)</span><span class="tt-pop wrap left" role="tooltip">ml.agent couldn't resolve a vision reader, so look/locate weren't wired.</span></div> : null}
-                    <pre class="opts">{lines.join("\n")}</pre>
+                    <pre class="opts"><VisibleText text={lines.join("\n")} />{toolsLine ? <>{"\n"}<VisibleText text={toolsLine} line /></> : null}</pre>
                     {/* Sections that OPEN, not buttons that inject a box: same disclosure the rest of the
                         panel uses, so a chevron means the same thing everywhere. */}
                     <div class="sys-block">
                         <Disclosure label={<>system prompt{c.customSystem ? " (custom)" : ""}</>}>
-                            <Code text={c.system} lang="markdown" />
+                            <Code text={c.system} lang="markdown" visible="prose" />
                         </Disclosure>
                     </div>
+                    {s.pageTools
+                        // The page's own words: an inert tree, never markdown or HTML.
+                        ? <div class="sys-block offered-tools">
+                            <Disclosure label={`Offered tools: ${s.pageTools.tools.length} from ${s.pageTools.origin}`}>
+                                <div class="offered-tree"><JsonNode v={s.pageTools.tools} inert memberName={offeredName} /></div>
+                            </Disclosure>
+                        </div>
+                        : null}
                     {hasToolDefs
                         ? <div class="sys-block">
                             <Disclosure label="tool definitions" note={`${c.tools.length}`}>

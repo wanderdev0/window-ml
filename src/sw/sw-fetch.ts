@@ -9,6 +9,7 @@ import type { FetchResult, FetchFormat, FetchAttempt } from "../contract/contrac
 import { acceptLanguageFrom } from "../contract/contract-fetch";
 import { classifyContent, jsonShape, markdownAlternateHref, resolveMarkdownAlternate, markdownSiblingUrl, isMarkdownResponse, typeFromExtension, typeFromHeader } from "../dom/dom";
 import { looksParquet, tableFromParquet, looksArrowFile, tableFromArrow, MAX_TABLE_ROWS } from "../table/table-data";
+import { FETCH_TABLE_MAX } from "../table/fetched-table";
 import type { ValueFormat } from "../pointers/value-store";
 import { readCapped, decodeCapped, binaryKind } from "./body-read";
 import { ensureDebuggerAttached, releaseDebugger } from "./sw-cdp";
@@ -117,10 +118,6 @@ function maybeBinaryTable(contentType: string, url: string): boolean {
  *  mislabelled text body served as `application/octet-stream` can be read this far before it is recognised as
  *  text; that is bounded, which is the point, where the old `arrayBuffer()` was not. */
 const FETCH_BINARY_MAX = 64_000_000;
-/** The most bytes a DELIMITED table body (CSV/TSV, by its media type or extension) is read to. The page still gets only
- *  the first `FETCH_URL_MAX` as text; the rest is read so the whole body can go to the value store, where a table past
- *  the text cap is exactly what a pointer read needs. Past this it is a prefix like any other text, and nothing is stored. */
-const FETCH_TABLE_MAX = 64_000_000;
 
 /** One GET, returning the pieces every rung needs. Never throws for a non-2xx — only for a network failure.
  *
@@ -481,9 +478,9 @@ async function settleRender(tabId: number, signal?: AbortSignal): Promise<void> 
  *  deferred loads (a background tab reports `document.hidden`, `hasFocus()===false`, and throttles timers;
  *  GitHub's release widgets and many SPAs skip work then) still fire, WITHOUT stealing the user's real focus.
  *  Gated on the `cdp` setting + the debugger permission; best-effort (any failure leaves the render as-is).
- *  Returns whether the debugger was attached, so the caller detaches it. */
-async function emulateForeground(tabId: number): Promise<boolean> {
-    const at = await ensureDebuggerAttached(tabId);
+ *  Returns whether the debugger was attached, so the caller detaches it. `stopped` is whether the fetch was aborted. */
+async function emulateForeground(tabId: number, stopped: () => boolean): Promise<boolean> {
+    const at = await ensureDebuggerAttached(tabId, stopped);
     if (!("ok" in at)) return false;
     try {
         await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true });   // hasFocus()=true, focus events fire
@@ -628,7 +625,7 @@ export async function fetchRenderedContent(url: string, incognito: boolean, cdp:
         guard = await pending?.bind(tabId);
         // Before the deferred/lazy widgets fire, make the (backgrounded/minimized) tab believe it's foregrounded
         // so focus/visibility-gated loads run — only when the user enabled CDP (it attaches the debugger).
-        if (cdp) { try { emulated = await emulateForeground(tabId); } catch { /* best-effort */ } }
+        if (cdp) { try { emulated = await emulateForeground(tabId, () => signal?.aborted === true); } catch { /* best-effort */ } }
         for (let hops = 0; ; hops++) {
             await waitForTabComplete(tabId, RENDER_LOAD_TIMEOUT_MS, signal);
             if (signal?.aborted) throw aborted();

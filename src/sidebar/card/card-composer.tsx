@@ -2,7 +2,7 @@
 // card (ComposerCard) that starts/steers a run from the HUD. Extracted from hud-card.tsx; reads the shared
 // composer signals from ./card-state and the shared attach/thumb bits from ./composer.
 import { useState, useEffect, useRef } from "preact/hooks";
-import { models, modelKinds, config, ollamaIds, rev, sessionMap, backendError } from "../store";
+import { models, modelKinds, config, ollamaIds, rev, sessionMap, backendError, notTaken } from "../store";
 import { generatesText, producesEmbeddings } from "../../contract/contract-server";
 import { IconChevron, IconEye, IconEyeOff } from "../icons";
 import { useImageAttach, ThumbStrip, FileStrip } from "../transcript/composer";
@@ -11,7 +11,7 @@ import { ElementPill } from "../transcript/user-text";
 import {
     composerModel, composerModelOpen, setComposerVision, COMMANDER_SCOPE, composerStream, composerMaxSteps, composerResolvedModel,
     composerOpen, composerElement, composerTarget, composerStarting, composerDraft, setDefaultModel,
-    isOllamaModel, awaitStart,
+    isOllamaModel, awaitStart, cardMessageSent,
 } from "./card-state";
 import { joinDraft, loadDraft, loadDraftFiles, loadDraftImages, onDraftRestored, saveDraft, saveDraftFiles, saveDraftImages, sendHeld } from "../drafts";
 import { isCloudModel } from "../model";
@@ -23,6 +23,8 @@ import { imagesRefusal, promptLine } from "../../contract/contract-run";
 import { BringHereList, type Bringable } from "./card-bring";
 import { MOVE_SESSION_LABEL } from "./move-label";
 import { TurnChips, useTurnScan } from "../transcript/turn-scan-ui";
+import { made, withMade } from "../made";
+import { showWorking } from "../ui-kit";
 
 // The composer's model control: a chip showing the run's model (the per-call pick, else the default) that
 // opens a dropdown of the allowed models. Picking a row overrides the model FOR THIS RUN; the ★ persists it
@@ -209,6 +211,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     const appendRun = target.mode === "append" ? sessionMap.get(target.hash) : undefined;
     const close = () => { composerOpen.value = false; composerElement.value = null; composerTarget.value = { mode: "new" }; };
     const send = () => {
+        const by = made();   // a new run goes after the draft key is asked for again
         const t = text.trim();
         const files = att.sendable, asIs = scan.asIs();
         if (!t && !att.imgs.length && !files.length && !el) return;   // allow an image-only, file-only OR element-only task
@@ -217,13 +220,14 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         // (say) or starts a follow-up turn (run), and folds any element context into the message. No model
         // pre-flight (the run already resolved one). Optimistically flip it to working so the card morphs now.
         if (target.mode === "append") {
-            toHost({ __mlSidebarApp: "sessionSend", hash: target.hash, text: t, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
+            notTaken.delete(target.hash);
+            toHost(withMade({ __mlSidebarApp: "sessionSend", hash: target.hash, sent: cardMessageSent(target.hash, { text, imgs: att.imgs, files, element: el }), text: t, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined }, by));
             // No answer comes back for a follow-up, so the kept draft is simply emptied with the box, under the key it was
             // loaded under even when the tab is covered or has moved on since: the text has gone, so it must not come back.
             sent.current = true;
             if (loaded.current) drop(loaded.current);
             const s = sessionMap.get(target.hash);
-            if (s) { s.status = "pending"; s.ended = false; s.lastTs = Date.now(); rev.value++; }
+            if (s) { showWorking(s); s.ended = false; rev.value++; }
             close();
             return;
         }
@@ -265,7 +269,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
             // Covered or navigated since the box loaded: nothing is held, and what was saved before is emptied, so the
             // sent text does not reappear the next time the box opens on that page.
             else if (loaded.current) drop(loaded.current);
-            toHost(run);
+            toHost(withMade(run, by));
         });
     };
     return (

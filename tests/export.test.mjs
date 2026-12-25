@@ -3,8 +3,10 @@
 // come out as PNG sidecars in the zip, referenced from run.md — the same treatment as look/step images.
 import { test } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme) — stub it (both loader paths) BEFORE the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -381,6 +383,38 @@ test("a cited table, a returned frame and a loaded frame held as a prefix say th
     }
 });
 
+test("export: a table that is the first part of a source of unknown length says so, cited or loaded", async () => {
+    const { toolToken } = await import("../src/util.ts");
+    const hash = "prefix02";
+    const [t1, t2] = [toolToken(hash, 1), toolToken(hash, 2)];
+    const s = {
+        hash, kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [],
+        summary: `Here: ![t](@tool:${t1}:out).`,
+        steps: [
+            { step: 1, seq: 1, tool: "probe", token: t1, arguments: {}, result: "a table", renderOut: { type: "table", columns: ["a"], rows: [[1], [2]], truncated: true } },
+            { step: 2, seq: 2, tool: "python_exec", token: t2, arguments: { code: "df" }, result: "a frame",
+                renderIn: { type: "python-in", mode: "script", code: "df", tables: [{ name: "df", source: { kind: "dom", label: "#t" }, columns: ["a"], rows: [[1], [2], [3]], truncated: true }] } },
+        ],
+    };
+    const html = sessionToHtml(s, "run").replace(/<[^>]+>/g, "");
+    for (const [fmt, out] of [["markdown", serializeSession(s).md], ["pdf/html", html]]) {
+        assert.match(out, /only the first 2 rows/, `${fmt}: the cited table`);
+        assert.match(out, /input table → df \(first 3 × 1\)/, `${fmt}: the loaded frame's label`);
+        assert.match(out, /only the first 3 rows/, `${fmt}: the loaded frame`);
+    }
+});
+
+test("export: a session stored when a page table was cut at 5,000 rows exports as it was recorded", () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => [i, "x"]);
+    const s = { hash: "oldcut01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
+        steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame",
+            renderIn: { type: "python-in", mode: "script", code: "df", tables: [{ name: "df", source: { kind: "dom", label: "#t" }, columns: ["a", "b"], rows }] } }] };
+    for (const out of [serializeSession(s).md, sessionToHtml(s, "run").replace(/<[^>]+>/g, "")]) {
+        assert.match(out, /input table → df \(5,000 × 2\)/);
+        assert.doesNotMatch(out, /only the first/);
+    }
+});
+
 test("control: a whole table says nothing about a prefix", () => {
     const s = { hash: "whole01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
         steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame", renderOut: { type: "python-out", df: { columns: ["a"], rows: [[1], [2]], rowCount: 2 } } }] };
@@ -417,6 +451,16 @@ test("UPGRADE: a stored step with no toolMs exports without a durationMs, and on
 });
 
 // --- a chat turn's tool calls (read_pages): under their turn, in and out as the model had them ---
+
+test("a code block with CRLF line endings in an answer is exported as the model wrote it, the raw view included", () => {
+    const block = "~~~js\r\na;\r\nb;\r\n~~~", said = `see\r\n\r\n${block}\r\n\r\nand ![x](@tool:abc1234:out)`;
+    const s = { hash: "crlf1", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 9, status: "ok", task: "t", config: {}, turns: [], answer: undefined, summary: said,
+        steps: [{ step: 1, seq: 1, tool: "exec", arguments: { code: "1" }, result: "1", token: "abc1234" }] };
+    const { md } = serializeSession(s), raw = md.slice(md.indexOf("raw (as the model wrote it)"));
+    assert.ok(raw.length < md.length && raw.includes(said), JSON.stringify(md));
+    assert.ok(md.slice(0, md.indexOf("raw (as the model wrote it)")).includes(block), "and the block above it");
+    assert.ok(JSON.parse(serializeSessionJson(s, {})).session.messages.some((m) => m.text === said), "the JSON export too");
+});
 
 test("a chat's Markdown export writes each step's in and out blocks under its own turn, between the question and the answer", () => {
     const s = {
@@ -479,4 +523,203 @@ test("a step of its own with neverStarted prints the block and no thought header
 test("UPGRADE: a step from before these fields prints neither line", () => {
     const { md } = serializeSession(cutSession([{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "1" }, result: "ok" }]));
     assert.doesNotMatch(md, /Never started|No result:/);
+});
+
+// --- a code card's note: whole in both exports, beside its own rule, and plain text ---
+
+const { JSDOM } = await import("jsdom");
+const { marked } = await import("marked");
+const SHP = await import("../src/sw/sh-proposal.ts");
+const CARD = await import("../src/sw/sh-card.ts");
+const PP = await import("../src/sw/policy-proposal.ts");
+const { draftNote } = await import("../src/shell/manifest-proposal.ts");
+const { libraryNote } = await import("../src/shell/library-proposal.ts");
+const { worldCardNote } = await import("../src/sw/exec-routing.ts");
+const { execCodeIn } = await import("../src/pointers/pointer-macro.ts");
+
+const NO_CALLS = { calls: [], whole: true, dropped: false };
+const noteSession = (renderIn) => ({
+    hash: "note", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", answers: [],
+    steps: [{ step: 1, seq: 1, ts: 1, tool: "propose_policy", arguments: { label: "x" }, result: "ok", renderIn }],
+});
+/** A session's step in the three exports: the Markdown and what a reader of it sees, the print document, the JSON. */
+const exported = (renderIn) => {
+    const s = noteSession(renderIn), { md } = serializeSession(s);
+    const rendered = new JSDOM(marked.parse(md)).window.document;
+    const html = new JSDOM(sessionToHtml(s, "run")).window.document;
+    return {
+        md, rendered, html, json: serializeSessionJson(s),
+        sinks: [["markdown", marked.lexer(md).filter((t) => t.type === "code").map((t) => t.text)], ["pdf/html", [...html.querySelectorAll("pre")].map((p) => p.textContent)]],
+    };
+};
+/** The worker's card for the rules as the model sent them. */
+const shRender = (rules) => {
+    const r = PP.checkProposals({ rules: rules.map(([effect, when]) => ({ consumer: "sh", effect, when, label: `${effect} frob` })) }, { shell: true });
+    assert.equal(r.error, undefined, r.error);
+    return CARD.proposalRender(r.proposals, (p) => CARD.shCardNote(p, NO_CALLS), (p) => CARD.shRuleCard(p, NO_CALLS));
+};
+
+const WIDE = '(c) => ["git","frob"].includes(c.argv[0]) && c.argv[1] === "log" && c.cwd.path === "/w/proj"';
+const PUSH = '(c) => c.argv[0] === "git" && c.argv[1] === "push"';
+const RG = '(c) => c.argv[0] === "rg"';
+
+/** Every option and line of a card's "also" box stands in the Markdown, in the print document's text and in the JSON. */
+function assertWholeBox(card, out) {
+    const items = [...card.also.effects.flatMap((e) => e.flags), ...card.also.lines.flatMap((l) => [l.code, l.text].filter(Boolean))];
+    assert.ok(card.also.effects.length >= 2 && card.also.effects.every((e) => e.flags.length), "control: several kinds of option");
+    assert.ok(card.also.lines.some((l) => l.code) && card.also.lines.some((l) => !l.code), "control: a no-manifest line and a folder line");
+    const json = [];
+    (function walk(v) { if (typeof v === "string") json.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); })(JSON.parse(JSON.stringify(out.json)));
+    for (const item of items) {
+        assert.ok(out.md.includes(item), `markdown: ${item}`);
+        assert.ok(out.html.body.textContent.includes(item), `pdf/html: ${item}`);
+        assert.ok(json.some((s) => s.includes(item)), `json: ${item}`);
+    }
+}
+
+for (const effect of ["ask", "deny", "allow"]) {
+    test(`one "sh" rule that would ${effect}: its note and everything its card's box names are in every export`, () => {
+        const renderIn = shRender([[effect, WIDE]]), out = exported(renderIn);
+        for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === renderIn.note).length, 1, `${fmt}: the note, once`);
+        assertWholeBox(renderIn.card, out);
+    });
+
+    test(`several "sh" rules led by one that would ${effect}: each rule's note stands under its own code, once`, () => {
+        const renderIn = shRender([[effect, WIDE], ["ask", PUSH], ["deny", RG]]), out = exported(renderIn);
+        assert.equal(renderIn.rules.length, 3);
+        for (const [fmt, blocks] of out.sinks) {
+            let last = -1;
+            renderIn.rules.forEach((r, i) => {
+                const at = blocks.indexOf(r.note);
+                assert.ok(at > last, `${fmt}: note ${i + 1} is there, after the one before it`);
+                assert.equal(blocks.lastIndexOf(r.note), at, `${fmt}: note ${i + 1} once`);
+                assert.ok(blocks[at - 1].startsWith(`// Rule ${i + 1} of 3: ${r.effect}\n`), `${fmt}: under rule ${i + 1}'s code`);
+                last = at;
+            });
+        }
+        assert.ok(!out.md.includes("Rule 1 of 3. "), "the joined note is not written beside the per-rule ones");
+        assertWholeBox(renderIn.rules[0].card, out);
+    });
+}
+
+const { API_WRITES, API_WRITES_RULE } = await import("./fixtures/api-writes-manifest.mjs");
+const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+
+test("an option that writes to an API is named so in every export, and a card stored before the phrase keeps the words it was shown with", () => {
+    const { tree } = liftPolicy(API_WRITES_RULE, "sh"), p = { consumer: "sh", effect: "allow", source: API_WRITES_RULE, label: "Use hubber", sh: { tree, source: API_WRITES_RULE, breadth: deriveBreadth(tree, API_WRITES) } };
+    const now = CARD.proposalRender([p], (q) => CARD.shCardNote(q, NO_CALLS), (q) => CARD.shRuleCard(q, NO_CALLS));
+    const before = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8")).renderIn;
+    for (const [renderIn, said, absent] of [[now, "`hubber --merge`: changes data online", "`hubber --merge`: writes a file"], [before, "`hubber --merge`: writes a file", "changes data online"]]) {
+        const out = exported(renderIn);
+        for (const [fmt, text] of [["markdown", out.md], ["pdf/html", out.html.body.textContent], ["json", JSON.stringify(out.json)]]) {
+            assert.ok(text.includes(said), `${fmt}: ${said}`);
+            assert.ok(!text.includes(absent), `${fmt}: ${absent}`);
+        }
+    }
+});
+
+const one = (consumer, effect, when) => {
+    const r = PP.checkProposal({ consumer, effect, when, label: "A label" });
+    assert.ok(r.proposal, r.error);
+    return r.proposal;
+};
+const card = (text, lang, note) => ({ type: "code", text, lang, note });
+const macro = execCodeIn("return @tool:abc1234;");
+const WORLD = worldCardNote({ where: "isolated" }, { where: "main" });
+
+/** Every kind of code card that carries a note, each built by the function the worker builds it with (a refusal's words are the worker's literal). */
+const NOTED = {
+    "a fetch rule": () => { const p = one("fetch", "allow", "(c) => true"); return CARD.proposalRender([p], (q) => PP.breadthNote(q, PP.measureBreadth(q, []))); },
+    "an act rule": () => { const p = one("act", "ask", "(c) => true"); return CARD.proposalRender([p], (q) => PP.actBreadthNote(q, PP.measureActBreadth(q, []))); },
+    "a setting rule": () => { const p = one("setting", "allow", '(c) => c.key === "theme"'); return CARD.proposalRender([p], (q) => PP.settingBreadthNote(q, PP.measureSettingBreadth(q, { config: {}, modelIds: null }))); },
+    'an "sh" rule': () => shRender([["allow", PUSH]]),
+    "a refused proposal": () => card("", "javascript", "This proposal cannot be added: the run does not offer propose_policy, or it does not run."),
+    "a program manifest": () => card('{\n  "program": "frob"\n}', "json", draftNote({ manifest: { program: "frob", command: {} }, scope: "workspace", root: "/w", pin: { path: "/bin/frob", fingerprint: "f1" } }, undefined, [], true)),
+    "a refused manifest": () => card("", "json", "This manifest cannot be stored: the run does not offer propose_manifest, or ml.sh is not set up."),
+    "a library": () => card("def f(a):\n    return a", "python", libraryNote({ module: "mymod", source: "def f(a):\n    return a", names: [{ name: "f", kind: "def", signature: "a" }], path: "/w/mymod.py", sha256: "ab".repeat(32) })),
+    "a refused library": () => card("", "python", "This library cannot be stored: the run does not offer propose_manifest, or ml.sh is not set up."),
+    "an uncheckable package": () => card("", "json", "This package cannot be checked: the core's lock could not be read."),
+    "an exec with pointer macros": () => macro,
+    "an exec asking for another world": () => card("return 1;", "javascript", WORLD),
+    "an exec with macros and another world": () => ({ ...macro, note: `${macro.note}. ${WORLD}` }),
+};
+
+for (const [kind, build] of Object.entries(NOTED)) {
+    test(`the note of ${kind} is in the Markdown and the print document`, () => {
+        const renderIn = build();
+        assert.ok(renderIn.note, "control: the card has a note");
+        for (const [fmt, blocks] of exported(renderIn).sinks) assert.equal(blocks.filter((b) => b === renderIn.note).length, 1, fmt);
+    });
+}
+
+const HOSTILE = "<img src=x onerror=alert(1)>\n[a](javascript:alert(1))\n# heading\n```\n\n~~~\n**b** _c_\n![i](x.png)\n- item\n| t |\n|---|\n<script>alert(1)</script>";
+/** What a document is made of, by element, so a note that becomes markup shows as a difference. */
+const elements = (doc) => Object.fromEntries(["img", "a", "h1", "h2", "h3", "h4", "li", "table", "strong", "b", "em", "script", "pre", "hr", "blockquote", "details"].map((t) => [t, doc.getElementsByTagName(t).length]));
+
+test("a note holding markup is text in the Markdown and the print document, on one rule and on several", () => {
+    for (const make of [
+        (note) => card("return 1;", "javascript", note),
+        (note) => ({ ...card("x", "javascript", note), rules: [{ effect: "ask", source: "a", note }, { effect: "deny", source: "b", note: `second\n${note}` }] }),
+    ]) {
+        const hostile = make(HOSTILE), out = exported(hostile), plain = exported(make("plain"));
+        assert.deepEqual(elements(out.rendered), elements(plain.rendered), "markdown: no element is made from the note");
+        assert.deepEqual(elements(out.html), elements(plain.html), "pdf/html: no element is made from the note");
+        for (const n of hostile.rules ? hostile.rules.map((r) => r.note) : [hostile.note])
+            for (const [fmt, blocks] of out.sinks) assert.ok(blocks.includes(n), `${fmt}: the note as written, its line breaks kept`);
+    }
+});
+
+test("a note's hidden and direction characters are marked, line by line, and its line breaks are kept", () => {
+    for (const [fmt, blocks] of exported(card("return 1;", "javascript", "a\u202Eb\r\nc\rd\ne")).sinks)
+        assert.ok(blocks.includes("a\uFFFDb [\\u{202E}]\nc\uFFFDd [\\u{000D}]\ne"), `${fmt}: ${JSON.stringify(blocks)}`);
+});
+
+test("a code card with no note exports its code and nothing else under In", () => {
+    for (const note of [undefined, ""]) {
+        const out = exported({ type: "code", text: "return 1;", lang: "javascript", note });
+        assert.match(out.md, /\*\*In:\*\*\n\n```javascript\nreturn 1;\n```\n\n<details><summary>In · raw args/);
+        assert.doesNotMatch(out.md, /Note:/);
+        assert.deepEqual([...out.html.querySelectorAll("p.lbl")].map((p) => p.textContent), ["In:", "Out:"]);
+    }
+});
+
+// --- a setting card's and a files rule's reason: plain text in both exports ---
+
+// A link, an image, a heading, an HTML tag and two fences, each on a line of its own.
+const MARKED_UP = "[a](https://x.example/)\n![i](x.png)\n# heading\n<b>tag</b>\n```\n\n~~~\nend";
+const SYNCED = "Applies to every browser signed in to this profile.";
+const settingCard = (o) => ({ type: "setting", key: "theme", name: "Theme", class: "guarded", from: "auto", to: "dark", synced: true, ...o });
+const filesCard = (o) => ({ type: "files-rule", effect: "show", title: "Show files to the model?", rule: "show *.env", before: [], after: [], always: false, ...o });
+const REASONS = {
+    "a setting card's reason": (v) => settingCard({ reason: v }),
+    "a setting card's why": (v) => settingCard({ why: v }),
+    "a files rule's reason": (v) => filesCard({ reason: `The model says: "${v}"` }),
+};
+
+for (const [name, make] of Object.entries(REASONS)) {
+    test(`the Markdown export writes ${name} as plain text, and the print document as text`, () => {
+        const out = exported(make(MARKED_UP)), plain = exported(make("plain"));
+        assert.match(plain.md, /Change setting|Show files to the model\?/, "control: the card is exported");
+        assert.deepEqual(elements(out.rendered), elements(plain.rendered), "markdown: no element is made from the text");
+        assert.deepEqual(elements(out.html), elements(plain.html), "pdf/html: no element is made from the text");
+        for (const [fmt, blocks] of out.sinks) {
+            const holding = blocks.filter((b) => ["[a](https://x.example/)", "![i](x.png)", "# heading", "<b>tag</b>", "```", "~~~", "end"].every((part) => b.includes(part)));
+            assert.equal(holding.length, 1, `${fmt}: the whole text is in one plain-text block`);
+        }
+    });
+}
+
+test("a setting card's sentences are all in its plain-text block, in order", () => {
+    const out = exported(settingCard({ reason: "it can reach other sites", why: "the person asked for dark", synced: true }));
+    const words = `Always asks: it can reach other sites. The agent says: "the person asked for dark" ${SYNCED}`;
+    assert.ok(out.md.includes('The agent says: "the person asked for dark"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
+});
+
+test("a files rule's reason, sentences and paths are all in its plain-text block, in order", () => {
+    const out = exported(filesCard({ reason: 'The model says: "the port is set there"', before: ["Files it matches now:"], paths: [".env", "web/.env"], after: ["and 2 more", "Everything else in these files, the model can read."] }));
+    const words = 'The model says: "the port is set there"\nFiles it matches now:\n.env\nweb/.env\nand 2 more\nEverything else in these files, the model can read.';
+    assert.ok(out.md.includes('The model says: "the port is set there"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
 });

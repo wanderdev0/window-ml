@@ -5,6 +5,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld, loadPageWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openRun, hoverTip } = require("./sidebar-helpers");
 
@@ -110,7 +111,7 @@ test("`| view:@view:<id>`, the id copied whole from the compile's answer, draws 
     const w = await viewRun(`![the hotels](@tool:${OUT} | view:${r.view})`, { views: [r] });
     const a = answerEl(w);
     assert.equal(a.querySelectorAll(".view-drawn").length, 1);
-    assert.equal(a.querySelector(".view-fallback"), null);
+    sameNodeLoose(a.querySelector(".view-fallback"), null);
     assert.ok(!a.textContent.includes("| view:"), "the reference is drawn, not printed");
 });
 
@@ -380,7 +381,7 @@ test("BARE: a mixed `@view:<id> | view:<id>`, a link form and a code span stay p
     const v = r.view.slice(6);
     const w = await viewRun(`one ![m](@view:${v} | view:${v}) two [l](@view:${v}) three \`![c](@view:${v})\``, { views: [r] });
     // No token at all: the answer is drawn as plain markdown, never through the citation renderer.
-    assert.equal(answerEl(w), undefined);
+    sameNodeLoose(answerEl(w), undefined);
     assert.ok(!w.shadow.querySelector(".view-drawn") && !w.shadow.querySelector(".view-fallback"));
     const code = [...w.shadow.querySelectorAll("code")].find((e) => e.textContent === `![c](@view:${v})`);
     assert.ok(code, "the code span keeps its text");
@@ -491,7 +492,7 @@ test("a COMPUTED tip: over an exec step it says the run's code made the value an
         const t = await tipOf({ tool, arguments: { question: "return { hotels }" } });
         assert.match(t.text, new RegExp(`^Not a direct copy of a tool's output · ${tool} step \\d+`), tool);
         assert.doesNotMatch(t.text, /run's code|return \{ hotels \}/, `${tool}: no code claim, no source`);
-        assert.equal(t.pre, null, `${tool}: no source block`);
+        sameNodeLoose(t.pre, null, `${tool}: no source block`);
     }
 });
 
@@ -505,4 +506,26 @@ test("UPGRADE: the saved session of the build before the class (fixture): the ex
     assert.equal(a.querySelectorAll(".view-drawn").length, 2);
     assert.equal(a.querySelectorAll(".view-drawn .view-v").length, 0, "no leaf of a view over code's value is copied");
     assert.ok(a.querySelectorAll(".view-drawn .view-c").length > 0);
+});
+
+// --- a table output ---
+
+test("a view over a table output draws from the step's own table, cell by cell, with the source's row count, and not from its text", async () => {
+    const tpl = "({ data }) => <List>{data.rows.map(r => <Li>no. {r.sku} <Text>has {r.units}</Text><Row><Text>row {r.sku}</Text></Row><Stack><Text>stack {r.units}</Text></Stack></Li>)}</List>";
+    const r = await record(2, tpl);
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(HASH, "stock"));
+    await w.dispatch(agentStep(HASH, 1, { seq: 1, tool: "fetch_url", token: OUT, result: "sku,units\nA1,3", renderOut: { type: "table", columns: ["sku", "units"], rows: [["A1", 3], ["B2", 5]], rowCount: 5000 } }));
+    await w.dispatch(agentStep(HASH, 2, { seq: 2, tool: "compile_view", arguments: { template: tpl, tokens: [`@tool:${OUT}`] }, result: "compiled", views: [r] }));
+    await w.dispatch(agentResult(HASH, `![stock](@tool:${OUT} | view:${r.view.slice(6)})`, 2));
+    await w.flush();
+    await openRun(w);
+    const drawn = answerEl(w).querySelector(".view-drawn");
+    assert.ok(drawn, answerEl(w).innerHTML.slice(0, 400));
+    // Each child kind an <Li> holds keeps the mark on the value and leaves the template's own words unmarked.
+    assert.deepEqual([...drawn.querySelectorAll("li .view-v")].map((e) => e.textContent), ["A1", "3", "A1", "3", "B2", "5", "B2", "5"]);
+    const first = drawn.querySelector("li");
+    assert.match(first.textContent, /no\. A1 *has 3row A1stack 3/);
+    assert.ok(![...drawn.querySelectorAll(".view-v")].some((e) => /no\.|has|row|stack/.test(e.textContent)));
+    assert.match(drawn.textContent, /2 of 5000/);
 });

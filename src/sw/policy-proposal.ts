@@ -6,6 +6,7 @@
 // the card says it is a sample (POLICIES.md, "Showing what was approved").
 
 import type { NeutralMessage } from "../contract/contract-chat";
+import { markedParts } from "../agent/security";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
@@ -13,15 +14,22 @@ import { actFacts, fetchFacts, navigateFacts, type ActRecord, settingFacts } fro
 import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZones, modelWritable, settingDecl, settingTakes, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
+import type { PolicyTree } from "../readonly-exec/policy-lift";
+import { checkShRule, type ShRefusalLog, type ShRule } from "./sh-proposal";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX, PROPOSAL_ROWS_MAX } from "./policy-valid";
+import { randoms, randomLabel } from "./random-label";
 
 /** A proposal as the worker accepted it: the strings it checked, which are what the card shows and what is added. */
 export interface PolicyProposal {
-    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, or a `change_setting`. */
-    consumer: "fetch" | "act" | "setting";
+    /** What the rule judges: a `fetch_url` or navigate (the default), a click or a type on a page, a `change_setting`, or an ml.sh call (a run with the shell). */
+    consumer: "fetch" | "act" | "setting" | "sh";
     effect: PolicyEffect;
     source: string;
     label: string;
+    /** For an "sh" rule, whose `source` is written back from its tree: the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run. */
+    written?: number;
+    /** An "sh" rule's tree and what it admits, for the card the person reads (sh-proposal.ts); the store keeps `source`. */
+    sh?: { tree: PolicyTree; breadth: ShRule["breadth"] };
 }
 
 /** One `fetch_url` call this run made, and what became of it. */
@@ -56,19 +64,6 @@ export const FIXED_PROBE_URLS: readonly string[] = ["http://127.0.0.1/", "http:/
 
 /** The suffixes random probe hosts are drawn under: common public ones, and the reserved ones no real site uses. */
 const PROBE_SUFFIXES = ["com", "org", "net", "io", "invalid", "example"];
-
-/** Random integers below `n`, `count` of them. */
-function randoms(count: number, n: number): number[] {
-    const r = new Uint32Array(count);
-    crypto.getRandomValues(r);
-    return [...r].map((x) => x % n);
-}
-
-/** A DNS label of random letters and digits, of random length (3 to 12): no prefix, no fixed shape to exclude. */
-function randomLabel(): string {
-    const [len, ...cs] = randoms(13, 36);
-    return cs.slice(0, 3 + (len % 10)).map((c) => c.toString(36)).join("");
-}
 
 /**
  * URLs on hosts no run uses: the fixed ones, then a random host under each of `PROBE_SUFFIXES` with a random path. Drawn
@@ -105,23 +100,37 @@ export function relatedProbes(matched: readonly string[]): { siblings: string[];
     return { siblings: [...siblings], variants: [...variants] };
 }
 
+/** What the run offers that decides which consumers a proposal may name: `shell`, a run with ml.sh, adds "sh". */
+export interface ProposalRun { shell?: boolean }
+
 /**
  * Check a proposal's arguments as the model sent them; any failure is said to the model and no card is shown.
  * @param args the call's arguments
+ * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted proposal, or the error the model reads
  */
-export function checkProposal(args: Record<string, unknown>): { proposal: PolicyProposal } | { error: string } {
+export function checkProposal(args: Record<string, unknown>, run: ProposalRun = {}): { proposal: PolicyProposal } | { error: string; log?: ShRefusalLog } {
     const { effect, when, label } = args;
     const consumer = args.consumer ?? "fetch";
-    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting") return { error: `Error: "consumer" must be "fetch", "act" or "setting".` };
+    // "sh" only in a run with the shell, whose tool named it; elsewhere the sentence is main's, naming no sh.
+    const sh = run.shell === true;
+    if (consumer !== "fetch" && consumer !== "act" && consumer !== "setting" && !(sh && consumer === "sh"))
+        return { error: sh ? `Error: "consumer" must be "fetch", "act", "setting" or "sh".` : `Error: "consumer" must be "fetch", "act" or "setting".` };
     if (effect !== "allow" && effect !== "deny" && effect !== "ask") return { error: `Error: "effect" must be "allow", "deny" or "ask".` };
     if (typeof when !== "string" || !when.trim()) return { error: `Error: "when" must be the policy's code, a function (c) => boolean.` };
     if (when.length > POLICY_SOURCE_MAX) return { error: `Error: "when" is longer than ${POLICY_SOURCE_MAX} characters; a policy is a predicate, not a program.` };
     if (typeof label !== "string" || !label.trim()) return { error: `Error: "label" must be a short sentence saying what the policy does.` };
     if (label.length > POLICY_LABEL_MAX) return { error: `Error: "label" is longer than ${POLICY_LABEL_MAX} characters.` };
     // The card quotes the label inside the worker's own sentences: a quote or a line break in it could pass the model's
-    // words off as the worker's measure.
-    if (/["\p{Cc}\p{Zl}\p{Zp}]/u.test(label)) return { error: `Error: "label" may not hold a double quote, a line break or a control character.` };
+    // words off as the worker's measure. The rest is the class the card would mark (security.ts), refused whole.
+    if (label.includes('"') || markedParts(label, "prose", true).some((p) => p.mark))
+        return { error: `Error: "label" may not hold a double quote, a line break, or a control, direction or invisible character.` };
+    // An sh rule is lifted, measured, pinned and written back; the person approves the source written from its tree.
+    if (consumer === "sh") {
+        const r = checkShRule(when, effect);
+        if ("error" in r) return r;
+        return { proposal: { consumer, effect, source: r.source, label: label.trim(), ...(when !== r.source ? { written: 0 } : {}), sh: { tree: r.tree, breadth: r.breadth } } };
+    }
     // Evaluated once over a probe: a policy that cannot be read, or reads a field a fetch call does not have, is
     // refused here rather than shown to the person as a rule that would never answer anything.
     const probe = consumer === "act" ? actFacts(FIXED_PROBE_URLS[0], "click", { tag: "button", href: null, name: "" })
@@ -138,11 +147,12 @@ export { PROPOSAL_ROWS_MAX };
  * Check a proposal as the model sent it: a list of `rules`, or the one-rule form (`effect`, `when`, `label`) older calls
  * use. Each row is checked as {@link checkProposal} does, and a bad row refuses the whole proposal, naming the row.
  * @param args the call's arguments
+ * @param run what the run offers: with the shell, "sh" is a consumer
  * @returns the accepted rows in the order sent, or the error the model reads
  */
-export function checkProposals(args: Record<string, unknown>): { proposals: PolicyProposal[] } | { error: string } {
+export function checkProposals(args: Record<string, unknown>, run: ProposalRun = {}): { proposals: PolicyProposal[] } | { error: string; log?: ShRefusalLog } {
     if (args.rules === undefined) {
-        const c = checkProposal(args);
+        const c = checkProposal(args, run);
         return "error" in c ? c : { proposals: [c.proposal] };
     }
     if (args.effect !== undefined || args.when !== undefined || args.label !== undefined) return { error: `Error: send either "rules" or "effect", "when" and "label", not both.` };
@@ -153,9 +163,10 @@ export function checkProposals(args: Record<string, unknown>): { proposals: Poli
     for (let i = 0; i < rules.length; i++) {
         const r = rules[i];
         if (!r || typeof r !== "object" || Array.isArray(r)) return { error: `Error: rule ${i + 1} must be an object { effect, when, label }.` };
-        const c = checkProposal(r as Record<string, unknown>);
-        if ("error" in c) return { error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
-        proposals.push(c.proposal);
+        const c = checkProposal(r as Record<string, unknown>, run);
+        if ("error" in c) return { ...c, error: c.error.replace(/^Error: /, `Error: rule ${i + 1}: `) };
+        // The row's own place: repeats are dropped later, so the card's place in the deck is not this.
+        proposals.push(c.proposal.written === undefined ? c.proposal : { ...c.proposal, written: i });
     }
     return { proposals };
 }
@@ -217,7 +228,7 @@ export function measureBreadth(p: PolicyProposal, calls: readonly RecordedFetch[
  */
 export function breadthNote(p: PolicyProposal, b: ProposalBreadth): string {
     const verb = p.effect === "allow" ? "fetch without asking" : p.effect === "ask" ? "ask the person before a fetch" : "refuse without asking";
-    const head = `Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const hosts = [...new Set(b.matched.map((c) => hostOf(c.url)))];
     const shown = hosts.slice(0, 3).join(", ") + (hosts.length > 3 ? `, and ${hosts.length - 3} more` : "");
     const past = !b.calls ? "This run has made no fetch_url call to measure it against."
@@ -271,7 +282,7 @@ export function measureActBreadth(p: PolicyProposal, acts: readonly ActRecord[],
  */
 export function actBreadthNote(p: PolicyProposal, b: ActBreadth): string {
     const verb = p.effect === "allow" ? "click or type without asking" : p.effect === "ask" ? "ask the person before a click or a type" : "refuse a click or a type without asking";
-    const head = `Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = `Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const line = (a: ActRecord): string => `${a.action} "${a.element.name ?? ""}" on ${a.url}`;
     const past = !b.recorded ? "This run has made no click or type to measure it against."
         : !b.matched.length ? `It matches none of this run's ${b.recorded} clicks and types.`
@@ -564,7 +575,7 @@ export function settingBreadthNote(p: PolicyProposal, b: SettingBreadth): string
     const hit = asked.filter((key) => b.keys.find((k) => k.key === key)!.matched > 0);
     const run = !asked.length ? "" : hit.length ? ` Of the settings this run asked to change, it covers ${hit.map(settingName).join(", ")}.` : ` It covers none of the ${asked.length === 1 ? "one setting" : `${asked.length} settings`} this run asked to change.`;
     const verb = allow ? "change a setting without asking" : p.effect === "ask" ? "ask the person before a setting is changed" : "refuse a change to a setting without asking";
-    const head = ` Proposed by the model for this run: ${verb} when this code returns true. "${p.label}".`;
+    const head = ` Proposed by the model for this session: ${verb} when this code returns true. "${p.label}".`;
     const full = !all && covered.length > COVER_NAMED_MAX ? ` Every setting it covers: ${covered.map(coverWords).join(", ")}.` : "";
     const silent = scope.filter((k) => k.sampled && k.tried > 0 && k.matched === 0);
     const residual = silent.length ? ` ${silent.length} sampled setting${silent.length === 1 ? "" : "s"} showed no match and could still be covered at a value not tried: ${names(silent)}.` : "";

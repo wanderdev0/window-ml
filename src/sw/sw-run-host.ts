@@ -5,19 +5,22 @@
 
 import { SURVEY_HINTS } from "../tools/survey-hints";
 import { notePageBuilt } from "./page-route";
-import { runBackgroundAgent, resumableHistory, type TurnFailure } from "../agent/agent-host";
+import { runBackgroundAgent, resumableHistory, turnUserMessage, type TurnFailure } from "../agent/agent-host";
 import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
-import { endPythonTurn, markPythonBridged, pythonRunBridged } from "./sw-python";
+import { endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
+import { pyKernelBusy, pyQueueFull } from "./sw-python-task";
+import { MARKED_AGAIN } from "../python/py-mark";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
 import { fakeValue } from "../secret-fake";
 import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
+import { registryNeedsRepair, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
 import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
@@ -40,11 +43,17 @@ import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./b
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, clipValue, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
+import { sealedRefused } from "../tools/builtin-tools";
+import { misplacedAsk, misplacedRefusal } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
+import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
-import { settingFacts, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
+import { shCallsOf } from "./sh-calls";
+import { proposalRender, shCardNote, shRuleCard } from "./sh-card";
+import { probeRecordedCalls } from "./sh-proposal";
 import { checkProposals, recordedFetches, measureBreadth, breadthNote, measureActBreadth, actBreadthNote, measureSettingBreadth, measureSettingRows, settingBreadthNote, recordedSettingKeys, type PolicyProposal, type SettingBreadth } from "./policy-proposal";
 import { approveManifest, checkManifestProposal, draftCardNote, type CheckedManifest } from "./sw-manifest-proposal";
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
@@ -60,8 +69,9 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
-import { noteDispatch, TURN_STOPPED } from "./sw-call-dispatch";
+import { noteDispatch, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
+import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
@@ -79,7 +89,9 @@ import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cel
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
-import { onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { hostPageTools, promptWithPageTools } from "./page-tool-route";
+import { answerCuts } from "./page-tool-text";
+import { pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -88,6 +100,7 @@ import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { compileView, heldValues, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -242,6 +255,19 @@ async function documentOn(tabId: number): Promise<string | undefined> {
     const frame = await topFrame(tabId) as { documentId?: string } | null;
     return typeof frame?.documentId === "string" ? frame.documentId : undefined;
 }
+
+/** The fields of a page's tool reply that can ask the worker for a target inside a sealed shadow root, one per tool. */
+const SEALED_ASKS = ["cdpShadowResolve", "cdpShadowClick", "cdpType"] as const;
+
+/**
+ * Whether a page's tool reply asks, by this field, for a target inside a sealed shadow root. The refusal of a page-built run
+ * and the branch that resolves the target both ask this, so what one lets through is what the other acts on. A `type` reply
+ * asks once it carries a selector, whatever the value: our own page script sends that key only for a sealed target.
+ * @param env the page's reply
+ * @param field which of {@link SEALED_ASKS}
+ */
+const asksSealed = <E extends { cdpShadowResolve?: unknown; cdpShadowClick?: unknown; cdpType?: { selector?: unknown } }, K extends typeof SEALED_ASKS[number]>(env: E | null | undefined, field: K): env is E & { [P in K]-?: NonNullable<E[P]> } =>
+    field === "cdpType" ? !!env?.cdpType && env.cdpType.selector !== undefined : !!env?.[field];
 
 /**
  * The turn's end for its exec tasks and the debugger: a detached exec of the run is cancelled through the debugger first
@@ -479,7 +505,7 @@ export const GATED_TOOL_NAMES: ReadonlySet<string> = GATED_BUILTINS;
  * The keys a page's START_RUN may not set, at the payload's top level and inside its `rebuild` alike: the person's
  * fields and the sender's (`pageStartPayload`). One list for both levels, so a key added here is stripped at each.
  */
-export const PAGE_STRIPPED_KEYS = ["builtBy", "display", "files", "sends", "origin", "pageOrigin", "pageUrl", "inputScrubbed", "shell", "noTabTold", "nsToldAt", "startedBy", "functionSurface", "pageTools"] as const;
+export const PAGE_STRIPPED_KEYS = ["builtBy", "display", "files", "sends", "origin", "pageOrigin", "pageUrl", "inputScrubbed", "shell", "noTabTold", "nsToldAt", "startedBy", "functionSurface", "pageTools", "pageToolsShown", "pageToolsDropped"] as const;
 
 /**
  * A shallow copy of `o` without any of `PAGE_STRIPPED_KEYS`.
@@ -497,7 +523,7 @@ function withoutPersonFields<T extends object>(o: T): T {
  * - Removed, the worker's to set, at the top level and inside `rebuild` alike (`PAGE_STRIPPED_KEYS`): `builtBy`, `display`, `files` (pointers naming value-store rows), `sends`,
  *   `inputScrubbed` (a page's claim would spare a stored session's raw user turns the scrub on resume), `shell`,
  *   `noTabTold` (a page's claim would keep the no-tab note from its model), `nsToldAt` (a page's claim would keep a namespace loss from its model), `startedBy` (a page's claim would make its
- *   run read as the person's, `runStartedBy`), `functionSurface` (a page's claim would read as a run the worker assembled with the function surface on), `pageTools` (a page's claim would stand for what a tab offered a person's run) and `origin` (the PromptOrigin: a page could stamp its prompt as typed on an extension surface). Only the worker's own `hostRun` call
+ *   run read as the person's, `runStartedBy`), `functionSurface` (a page's claim would read as a run the worker assembled with the function surface on), `pageTools` and `pageToolsShown` (a page's claim would stand for what a tab offered a person's run) and `origin` (the PromptOrigin: a page could stamp its prompt as typed on an extension surface). Only the worker's own `hostRun` call
  *   (sw-run-start.ts) marks a run worker-built, and `makeWorkerRun` hands one over; a page's claim would give its run the
  *   worker's tool routing, grants, vision and answer, and lock the run as the person's.
  * - Removed from `tools`: `propose_policy`, which only a run the worker built offers (a page's run asking the person for
@@ -597,6 +623,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let resumeMessages: NeutralMessage[] | undefined;
     let priorSub: import("../contract").SubcallUsage | undefined;   // a resumed session's accumulated sub-call spend
     let resumeOriginalTask: string | undefined;   // the run's ORIGINAL task (rp.task is the follow-up; empty on an auto-resume)
+    let unsentFrom: string | undefined;           // a resume that runs a site's unsent turn again: the site, whose words the task is
     let cutRepair: CutRepair | undefined;           // a resume's repair of a history cut mid-step (cut-call.ts)
     let cutAt: InFlightCall | undefined;            // the call the snapshot named in flight, as the session's events number it
     let capRaised = false;                        // this resume changed the step budget → say so, since no start event will
@@ -612,7 +639,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // The first turn's images were that turn's (a page's, for a run a site started), and a resumed turn that carried
         // them again would show the model the same pictures as this turn's, unlabelled. This turn's own are the
         // worker's argument, routed for the run's vision (`routeTurnImages`), never a field a page's RESUME_RUN sets.
-        p = { ...stored.p, task: rp.task, images: turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
+        // A snapshot with no history is a turn that never reached a request (or one an older build stored before its first
+        // reply): the worker's own resume, when it brings no message, runs that turn again from its task and its images. Not
+        // one a page relayed (`site`): the stored task would be told as what that page, or the person in it, says now.
+        const unsent = !site && !stored.messages.length && !rp.task && !turnImages?.length;
+        if (unsent) unsentFrom = runOriginOf(rp.runId);
+        p = { ...stored.p, task: unsent ? stored.p.task : rp.task, images: unsent ? stored.p.images : turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
         capRaised = budget != null && budget !== stored.p.maxSteps;
         resumeOriginalTask = stored.p.task;
         // A run cut mid-step (an eviction, a restart) resumes with its history repaired: the call it was on gets the resume's
@@ -656,7 +688,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     // theirs (`site.person`).
     // A turn of images alone is the page's too: its marker is what tells the model whose pictures they are.
     const framedTask = site && site.person && site.pagePrefix ? `${pageTurnText(site.origin, site.pagePrefix)}\n\n${p.task.slice(site.pagePrefix.length + 2)}`
-        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "") : p.task;
+        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "")
+        : unsentFrom ? pageTurnText(unsentFrom, p.task || "") : p.task;
     // The line saying registered secrets were taken out of the task, which the model reads and the bubble does not show.
     const modelTask = inputNote ? `${framedTask}${inputNote}` : framedTask;
     // A history stored before the input scrub (ruling 39) holds the person's turns raw: they are scrubbed on the way to the
@@ -775,6 +808,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
      *  from, whether that is the next turn or this one resurrected after an eviction. A snapshot written mid-turn with the
      *  turn-start bases would have a resurrected turn number its steps over the cut turn's, and the reducer patches by seq. */
     const reachedP = (): StartRunPayload => ({ ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq });
+    let lastSnap: Parameters<typeof persistRun>[1] | undefined;   // state: plumbing — the snapshot this turn stored last, which a drop of the run's page tools is written onto
+    const checkpointRun = (snap: Parameters<typeof persistRun>[1]): ReturnType<typeof persistRun> => persistRun(runId, lastSnap = snap);
+    /** The last snapshot again, without the page tools the run just lost: a worker evicted before the next step does not give them back. */
+    const storeDrop = (): void => {
+        if (!lastSnap) return;
+        const { pageTools: _gone, ...kept } = lastSnap.p;
+        const dropped = pageToolsDropOf(runId);
+        void checkpointRun({ ...lastSnap, p: { ...kept, ...(dropped ? { pageToolsDropped: dropped } : {}) } });
+    };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
     const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
     /** `url` as the browser resolves it on the page the run's tab is on now: the one rule the navigate and fetch_url gates
@@ -835,7 +877,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** Whether this run offers a tool: the hints in its results name only what it has (survey-hints.ts). */
     const offered = (name: string): boolean => p.tools.some((t) => t?.name === name);
     const verifyHere = async (doc: string | null | undefined, req: WorkerVerify, verb: string): Promise<VerifyOutcome> =>
-        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow);
+        workerVerify(runId, tabId, doc, req, verb, { ...await visionFacts(), hasTool: offered }, tabUrlNow, { stopped: turnStopped });
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
@@ -854,6 +896,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const j = judgeCall(runId, "fetch", navigateFacts(dest.href));
         return j.decision === "allow" && !!j.by && j.by !== "builtin" && (j.by.origin === "proposed" || j.by.origin === "person");
     };
+    /** Whether THIS turn is stopped, for its sends: never a later turn's, whose own host has its own. */
+    const turnStopped: StopCheck = () => abortCtl.signal.aborted;
     const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
         // A worker-built run's REMOTE tool never goes to the page, which has no such tool. If this worker does not hold
         // it (rehydrated after an eviction, or a resumed session), it is rebuilt first.
@@ -875,7 +919,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         if (isNoTab(tabId) && payload.name === "navigate") {
             if (payload.renderOnly) return { renderIn: await noTabNavRender(String(payload.args?.url ?? "")) };
             if (payload.precheck || payload.readonlyTry) throw new Error("the run has no page");
-            return navigateFromNoTab(runId, String(payload.args?.url ?? ""));
+            return navigateFromNoTab(runId, String(payload.args?.url ?? ""), turnStopped);
         }
         // Nor anything at all for a run with NO tab (no-tab.ts): a page tool is answered with how the run gets a page, and
         // stays in the tool list so the model learns there is one (TABLESS_RUN.md). The worker's own tools run as ever.
@@ -921,8 +965,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl)
-                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl);
+                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped })
+                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl, { stopped: turnStopped });
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).
@@ -934,7 +978,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const vis = workerVision();
             const call = vis && !payload.renderOnly && !payload.precheck && !payload.readonlyTry;
             // Asked again at the send itself, after any navigation's wait: a revoke decided meanwhile keeps the call here.
-            const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call ? { ...payload, verifyInWorker: true } : payload }, pin, decidedAtSend);
+            const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call ? { ...payload, verifyInWorker: true } : payload }, pin, decidedAtSend, turnStopped);
             // Asked again on the answer: a run the person took over while the call was in flight is the worker's now.
             const seen = vis || workerVision() ? withoutPageVision(env) : env;
             // Nor a stored-value key this run may not claim: the render it rides is read by key in the sidebar.
@@ -1005,9 +1049,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // Register the run against its tab so the navigation sensor watches it — UNLESS the run opted out of
         // cross-page persistence (navigate: false), in which case a nav simply ends it (no barrier, no adopt).
         if (p.crossPage !== false) trackRun(tabId, runId, p.rebuild);
-        // Durable resume: snapshot the run NOW (before the first step) + after each step (the checkpoint dep),
-        // so an SW evicted mid-run rehydrates from storage. Cleared when the run settles (finally).
-        persistRun(runId, { p: storedP(), tabId, messages: resumeMessages || [], sub: snapSub(), ...keptOnRebuild(runId) });
         // `remote` has to survive into the loop's ToolMeta: it is what makes a remote tool's output CITABLE
         // (`meta?.remote` in agent-loop), and it cannot be recovered from the name — the name is generated
         // from the server's own bundle, so no hardcoded list can hold it. Dropping it here made the whole
@@ -1032,7 +1073,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
             // fetch_url's lease (`expect_ms`) needs nothing here: the worker's own text for it, which `asOurBuiltins` prefers,
             // is built by `leasedFetchTool` and already carries it, and a run the worker does not drive returned above.
-            const leased = withExecLease(withExecWorld(o.tools));
+            const leased = withOnAsk(withExecLease(withExecWorld(o.tools)), !!p.unattended);
             return { worker, withheld: o.withheld, tools: leased };
         };
         const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -1059,6 +1100,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         // A bench variant's turn note also carries the pointer to the Secrets section (`atmark`); the same text as `modelTask` in what ships.
         const turnTask = inputNote ? `${framedTask}${withSecretsAtTurn(inputNote, modelTools)}` : framedTask;
+        // Durable resume: snapshot the run NOW (before the first step) + after each step (the checkpoint dep),
+        // so an SW evicted mid-run rehydrates from storage. Cleared when the run settles (finally). It holds this turn's
+        // message as the model is sent it: the page's re-adopt brings an empty task, so a message not stored here would be
+        // lost. A first turn's system prompt is left out, since a resume builds it anew from what the page offers then.
+        checkpointRun({ p: storedP(), tabId, messages: [...(resumeMessages || []), ...turnUserMessage({ task: turnTask, pageContext: p.pageContext, images: p.images, resumeMessages })], sub: snapSub(), ...keptOnRebuild(runId) });
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
         // state: plumbing — why this run's python_exec cell was not run inside the dialect, by its exact source: written by the
         // read-only try, read once by the gate's why-asks line. A cell with no entry (edited, or never tried) is outside.
@@ -1224,7 +1270,22 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // The cell's own code, as the run recorded the step's arguments: what a call's site is checked against.
             code: (seq) => cellCodeOf(lastStepEv.get(seq - seqBase)),
         });
-        unhostAsks = () => { unhostTurnAsks(); if (stepsByRun.get(runId) === stepsOf) stepsByRun.delete(runId); };
+        // An offered call crosses as every delegated one does: after a navigation's hand-over and a held arrival, decided again
+        // at the send. Only its text is read (page-tool-route.ts), so nothing else of the envelope needs holding back.
+        const unhostPageTools = hostPageTools(runId, {
+            tabId: () => tabId, storeDrop,
+            send: async (call, documentId, stopped) => {
+                const settled = async (): Promise<void> => {
+                    await handOverSettled(tabId);
+                    await arrivalSettled(tabId);
+                    const held = arrivalHold(runId);
+                    if (held) throw new Error(held.kind === "deny" ? arrivalDeniedText(held) : arrivalWaitingText(held));
+                };
+                await settled();
+                return delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: call }, documentId, settled, stopped);
+            },
+        });
+        unhostAsks = () => { unhostPageTools(); unhostTurnAsks(); if (stepsByRun.get(runId) === stepsOf) stepsByRun.delete(runId); };
         // Its detached tasks' asks: hosted once for the run's life, not for this turn.
         hostRunTaskAsks(runId, { routing: p.approvalRouting || "ui", unattended: !!p.unattended, tabId, ...(site ? { origin: site.origin } : {}), crossPage: p.crossPage !== false, byWorker });
         // Arrivals (nav-arrival.ts, docs/spec/POLICIES.md "judged on arrival"): every page the tab commits while this turn
@@ -1422,6 +1483,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // the tab moved between turns (by hand, a redirect, a timer). Always for a run held, or resurrected after an
         // eviction (its worker forgot the hold, and the page may have moved). A run's first turn is on the person's page.
         void judgeTurnStart(tabId, runId, { first: !resumeMessages, force: resurrected || !!arrivalHold(runId) });
+        const systemPrompt = promptWithPageTools(p);
         const startEvent = {
             kind: "agent", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0, ...(p.forkOf && !resurrected && !resumeMessages ? { forkOf: p.forkOf } : {}) },
             // A fresh run's task as the model got it, the page context in front (`firstUserTurn`); the bubble shows the task.
@@ -1430,8 +1492,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 : !resurrected && !resumeMessages && (p.pageContext || modelTask !== p.task) ? { display: { typed: p.task, context: [] } } : {}),
             pageUrl: p.pageUrl, pageTitle: p.pageTitle,
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
+            // Named field by field, never a spread: the offer's id stays in the worker. Beside `config`, which an `agent-config` replaces.
+            ...(p.pageTools && p.pageToolsShown ? { pageTools: { origin: p.pageToolsShown.origin, tools: p.pageToolsShown.tools } } : {}),
             config: {
-                system: p.systemPrompt, customSystem: false,
+                system: systemPrompt, customSystem: false,
                 tools: configTools(),
                 maxSteps: p.maxSteps, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
                 stream: p.stream,
@@ -1490,11 +1554,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // capture of the document the page answered in (worker-media.ts), pinned to it.
             setAnswerSelector(runId, async (a) => {
                 const doc = await topDocument(tabId);
-                const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, name: "answer", args: {}, answerSelect: { ...a, mediaInWorker: true } } }, doc ?? undefined)
+                const env = await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, name: "answer", args: {}, answerSelect: { ...a, mediaInWorker: true } } }, doc ?? undefined, undefined, turnStopped)
                     .catch((e) => ({ result: `Error: ${(e as Error)?.message || e}` })) as Partial<import("../contract").PageToolEnvelope> | null;
                 const got = env?.answerSelection ?? { count: 0, error: String(env?.result || "the page did not answer").replace(/^Error: /, "") };
                 return { ...got, documentId: doc };
-            }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media));
+            }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media, { stopped: turnStopped }));
         }
         let historyScrubbed = false;   // the resumed history has crossed `forModel` (callModel's first call)
         /**
@@ -1508,6 +1572,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const code = String((args as { code?: unknown }).code ?? "");
             pyOutside.delete(code);
             await handOverSettled(tabId);
+            // A cell that can neither run nor wait is refused before a person is asked about it.
+            const full = pyQueueFull(runId);
+            if (full) return { result: `Error: ${full}` };
             const declined = (why: string, note?: CellNote): null => { pyOutside.set(code, why); noteCell(seq, note); return null; };
             if (!p.autoApprovePython) return declined("auto-approval of Python is off");
             if (!byWorker() || !runsInWorker(p, "python_exec")) return declined("this run's Python runs on the page, where nothing is tried inside the dialect", { why: { kind: "routing" } });
@@ -1516,7 +1583,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // A sandbox that cannot judge membership (the stock core) refuses every cell, so none of the call's inputs is read.
             const unready = await pythonDialectReady(runId);
             if (unready) return declined(unready);
-            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, inside: true });
+            // It would wait behind the run's detached cell. A sandbox that ran, or is running, a cell outside the dialect runs
+            // none inside, so the person is asked now, in this turn, and not told after the wait that it was not run.
+            if (pyKernelBusy(runId) && (await pythonNamespace(runId)).marked) return declined(MARKED_AGAIN, { why: { kind: "marked" }, workerKnown: true, markedWorker: true });
+            // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
+            const trySeq = seq === undefined ? undefined : seqBase + seq;
+            if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
+            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
@@ -1706,7 +1779,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const head = f ? `${f}\n\nError: ` : "Error: ";
                 return { result: `${head}${body.text}`, render: { type: "exec-out", error: body.text } as import("../contract").RenderDescriptor, redactions: [...(c?.redactions ?? []), ...shiftCuts(body.cuts, head.length)] };
             };
-            const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message } };
+            const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message + (r.stop === "threw" ? fetchFieldHint(r.message, js) : "") } };
             const shaped = shape(await Promise.all(raw.logs.map((l) => scrub(l.text))), await scrub(raw.body.text));
             // The execution-log record is the hook's (its `forModel` below), one for the call: this scrub's names and key
             // ride to it on the result, and the hook adds what its own scrub cut (a value spanning two parts). The key is
@@ -1717,7 +1790,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
         Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -1817,7 +1890,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // shows (`innerScrub.shown`, at most what its mask took) are counted in the line as this scrub's own are.
                     const noted = { ...r.counts };
                     for (const [n, c] of Object.entries(innerScrub?.shown ?? {})) noted[n] = (noted[n] ?? 0) + c;
-                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
+                    // Only the person can put the store right, so the model is told who can. A run a page built keeps the plain
+                    // sentence: its page may read the result, and learns nothing about the store.
+                    const repair = r.failed && registryNeedsRepair() && p.builtBy === "worker" && byWorker() ? ` ${SECRETS_NEED_REPAIR}` : "";
+                    const text = r.text + repair + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
                     return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
@@ -1889,7 +1965,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // task's (sw-asks.ts `AskRequest.task`), stamped when it reached the worker.
                             let isoTask: string | undefined;
                             const taskNow = (): { task?: { id: string; arrivedAt: number } } => isoTask !== undefined ? { task: { id: isoTask, arrivedAt: Date.now() } } : {};
-                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; },
+                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, onAsk: (args as { on_ask?: unknown }).on_ask, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; },
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
                             let shWaited = 0;
@@ -1922,7 +1998,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // the run's own server tools, each call asked of the person inside THIS step (sw-ml-dynamic.ts). Its
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
                             const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
-                            const dyn = dynOn && call ? async (a: [string, string, Record<string, unknown>]): Promise<IsoAnswer> => {
+                            const cuts = dynOn ? answerCuts() : undefined;
+                            const dyn = dynOn && call ? async (a: readonly unknown[]): Promise<IsoAnswer> => {
                                 const at = taskNow();
                                 // The switch at the CALL, as the wire reads it (sw-ml-wire.ts): turned off while the exec runs, no
                                 // card is raised and nothing is sent. A setting that cannot be read is off.
@@ -1931,7 +2008,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
                                     await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
-                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, charge: () => {} }, a));
+                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, ...(cuts ? { cuts } : {}), stopped: turnStopped, charge: () => {} }, a));
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };
                                 } catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }
@@ -1940,7 +2017,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
-                                ...(cut ? { cut } : {}),
+                                ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
                                 serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) })),
@@ -1997,7 +2074,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
                         const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
                         if (bridges) await markPythonBridged(runId);
-                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
+                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.
@@ -2041,6 +2118,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // comes back to be replayed (worker-answer.ts).
                             const answerShape = js !== undefined && workerAnswer() ? await answerShapeFor(runId) : undefined;
                             env = await sendTool({ runId, name, args: pageArgs as Record<string, unknown>, stream: !!onStream, ...(reads ? { reads } : {}), ...(answerShape ? { answerShape } : {}) }, onStream, execDoc, pageRouted) as Partial<import("../contract").PageToolEnvelope>;
+                            // A reply asks for a debugger action only where the call takes one (reply-asks.ts). One that does not is not
+                            // used at all, so this comes before anything of it is read.
+                            if (misplacedAsk(name, args as Record<string, unknown>, env)) { env = { result: misplacedRefusal(name) }; workerMade = true; }
                             if (answerShape && env?.answerOps !== undefined) await replayOps(env.answerOps);
                         } catch (e) {
                             if (e instanceof HandedOverMidCall) throw e;
@@ -2049,6 +2129,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // "could not reach the page" it would read as a passing fault and invite the retry it forbids.
                             // `delegateSend` already logged the refusal.
                             if (e instanceof PrivacyRefused) { env = { result: emsg }; workerMade = true; }
+                            else if (emsg === TURN_STOPPED) { env = { result: `Error: ${TURN_STOPPED}.` }; workerMade = true; }
                             else if (!CHANNEL_GONE.test(emsg)) {
                                 env = { result: `Error: could not reach the page to run "${name}" (${emsg}).` }; workerMade = true;
                             } else {
@@ -2078,7 +2159,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 addSub(v.subUsage);
                                 return { vres: v.content, vimg: v.image, vimgLabel: v.imageLabel, vfeedback: v.feedback };
                             }
-                            const venv = await fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
+                            const venv = await fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }, undefined, undefined, turnStopped).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
                             if (!venv) return { vres: "" };
                             addSub(venv.subUsage);
                             return { vres: venv.result || "", vimg: venv.image, vimgLabel: venv.imageLabel, vfeedback: venv.feedback };
@@ -2128,7 +2209,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // The Markdown is still the page's, and is all a page answer may carry into this run.
                                     const v = !text && workerVision()
                                         ? await verifyHere(await topDocument(tabId), { kind: "viewport" }, "navigated").then((o) => ({ result: o.content, image: o.image, imageLabel: o.imageLabel, feedback: o.feedback, subUsage: o.subUsage }), () => null)
-                                        : await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload }).then((e) => fromPage(workerVision() ? withoutPageVision(e) : e, name, args), () => null) as Partial<import("../contract").PageToolEnvelope> | null;
+                                        : await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload }, undefined, undefined, turnStopped).then((e) => fromPage(workerVision() ? withoutPageVision(e) : e, name, args), () => null) as Partial<import("../contract").PageToolEnvelope> | null;
                                     if (v && (v.image || v.feedback || v.result)) {
                                         if (v.result) env.result = `${env.result || ""}\n\n${v.result}`;
                                         env.image = v.image; env.imageLabel = v.imageLabel; env.feedback = v.feedback;
@@ -2146,50 +2227,57 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // above, and the trusted background performs the CDP click (the page can't). Gated on
                         // the `cdp` flag (on by default; cdpClick() itself checks the debugger permission).
                         // describeElement into a SEALED shadow root, for a run the worker drives: the worker resolves the MODEL's
-                        // selector through the debugger and writes the result (tools.ts `sealedDescribe`), where the page used to
-                        // send CDP_SHADOW_RESOLVE itself. A page-built run's page resolves its own (an approved site's).
-                        // Only describeElement asks for it: the page's echo on another tool is dropped, so it cannot drive the debugger.
-                        if (env?.cdpShadowResolve && name !== "describeElement") { env = { ...env }; delete env.cdpShadowResolve; }
-                        if (env?.cdpShadowResolve && byWorker()) {
+                        // selector through the debugger and writes the result (tools.ts `sealedDescribe`). A run a
+                        // page built resolves nothing in a sealed root, for any of the three tools: see `sealedAsk` below.
+                        const sealedAsk = SEALED_ASKS.some((field) => asksSealed(env, field));
+                        // What is resolved in a sealed root is the MODEL's selector and index, the call that was judged: the page's
+                        // reply says only that the first hop is sealed. A call with no `>>>` path is never answered with one (reply-asks.ts).
+                        const own = args as { selector?: unknown; index?: unknown };
+                        const ownPath = typeof own.selector === "string" && own.selector.split(">>>").filter((h) => h.trim()).length >= 2 ? own.selector : "";
+                        const ownIndex = Number(own.index ?? 0);
+                        const offersLocate = p.tools.some((t) => t.name === "locate");
+                        const ownSelector = typeof own.selector === "string" ? own.selector.trim() : "";
+                        if (sealedAsk && !byWorker()) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
+                            return { result: sealedRefused(sel), renderIn: env!.renderIn, renderOut: env!.renderOut };
+                        }
+                        if (asksSealed(env, "cdpShadowResolve")) {
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
-                            const hops = sel.split(">>>").map((h) => h.trim()).filter(Boolean).length;
-                            const r = hops >= 2 && (await getConfig()).cdp ? await cdpShadowResolve(tabId, sel) : null;
-                            env = { ...env, result: sealedDescribe(sel, r && "matches" in r ? r.matches : null) };
+                            const r = (await getConfig()).cdp ? await cdpShadowResolve(tabId, ownPath, turnStopped) : null;
+                            env = { ...env, result: sealedDescribe(ownPath, r && "matches" in r ? r.matches : null) };
                             delete env.cdpShadowResolve;
                         }
                         if (env?.cdpClick) {
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nThis needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced (cross-origin iframes / sealed shadow roots).`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, env.cdpClick.x, env.cdpClick.y);
-                            const ok = "ok" in r;
-                            if (!ok) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            // Where it lands is the worker's to say: the reply's own point is never read (trusted-click.ts).
+                            const r = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                            if ("error" in r) return { result: r.error, renderIn: env.renderIn, renderOut: env.renderOut };
                             // The click succeeded. If `verify` was asked, ring the PAGE back to capture the area at
                             // the click point NOW (it couldn't run inline — the click was deferred to us). Merge its
                             // image/description/feedback so the model gets the result in THIS step, not a stray look().
                             // Whether to verify is the MODEL's word for a run whose vision is the worker's, never the page's flag.
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpClick.verify;
                             const { vres = "", vimg, vimgLabel, vfeedback } = wantVerify
-                                // The point is the page's word: checked as a request of this call would be.
-                                ? await ringVerify(checkVerifyRequest({ kind: "area", center: { x: env.cdpClick.x, y: env.cdpClick.y } }, { name, args: args as Record<string, unknown> }), "clicked", { verifyAt: { x: env.cdpClick.x, y: env.cdpClick.y } })
+                                ? await ringVerify({ kind: "area", center: { x: r.x, y: r.y } }, "clicked", { verifyAt: { x: r.x, y: r.y } })
                                 : { vres: "" };
                             // Append the page-side stuck-loop re-snap nudge (a repeat @pt click) to the SUCCESS result.
                             const tail = wantVerify ? "" : " Re-run look to see the result.";
-                            return { result: `Clicked the reserved target at (${env.cdpClick.x}, ${env.cdpClick.y}) via the debugger.${tail}${env.cdpClick.hint || ""}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
+                            return { result: `Clicked the reserved target at (${r.x}, ${r.y}) via the debugger.${r.note}${tail}${env.cdpClick.hint || ""}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // SEALED-SHADOW click: a `>>>` selector targeted content inside a closed/declarative shadow
                         // root the page couldn't enter. The click was ALREADY approved above; the trusted background
                         // RESOLVES the selector via CDP (which pierces closed roots) to a viewport coordinate, then
                         // CDP-clicks it — so a sealed root never dead-ends at locate/@pt. Same `cdp`-flag gate + verify
                         // ring-back as the reserved cdpClick path above.
-                        if (env?.cdpShadowClick) {
+                        if (asksSealed(env, "cdpShadowClick")) {
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nReaching a sealed shadow root needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const resolved = await cdpShadowResolve(tabId, env.cdpShadowClick.selector);
+                            const resolved = await cdpShadowResolve(tabId, ownPath, turnStopped);
                             if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const m = resolved.matches[env.cdpShadowClick.index || 0];
-                            if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${env.cdpShadowClick.selector}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, m.cx, m.cy);
+                            const m = resolved.matches[ownIndex];
+                            if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
+                            const r = await cdpClick(tabId, m.cx, m.cy, turnStopped);
                             if (!("ok" in r)) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpShadowClick.verify;
                             const { vres = "", vimg, vimgLabel, vfeedback } = wantVerify
@@ -2210,23 +2298,26 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // page's reply only says WHERE (focus / a point / a sealed selector); its `text`/`submit` are an
                             // echo the page could change, so they are never read. The page's type tool hands `text` over
                             // verbatim, so an honest page types exactly the same keys.
-                            const own = args as { text?: unknown; submit?: unknown };
-                            if (name !== "type" || typeof own.text !== "string") return { result: `Error: the page asked for a trusted (debugger) type the "${name}" call did not make; nothing was typed.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const text = own.text, submit = own.submit === true;
-                            let fx = t.x, fy = t.y, where = "the page's current focus";
-                            if (t.selector) {
-                                const resolved = await cdpShadowResolve(tabId, t.selector);
+                            const typing = args as { text: string; submit?: unknown };   // a string: reply-asks.ts lets no other call type
+                            const text = typing.text, submit = typing.submit === true;
+                            let fx: number | undefined, fy: number | undefined, where = "the page's current focus", note = "";
+                            // The frame of another origin the call's own click went into, and whether the run may be sent to an @pt.
+                            const into = { frame: null as number | null, points: byWorker() && offersLocate };
+                            if (asksSealed(env, "cdpType")) {
+                                const resolved = await cdpShadowResolve(tabId, ownPath, turnStopped);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
-                                const m = resolved.matches[t.index || 0];
-                                if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${t.selector}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
+                                const m = resolved.matches[ownIndex];
+                                if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 fx = m.cx; fy = m.cy; where = `${m.line} (sealed shadow root)`;
-                            } else if (typeof fx === "number" && typeof fy === "number") { where = `the target at (${fx}, ${fy})`; }
-                            // Establish focus with a TRUSTED click when we have a coordinate (@pt or a resolved sealed field).
-                            if (typeof fx === "number" && typeof fy === "number") {
-                                const c = await cdpClick(tabId, fx, fy);
-                                if (!("ok" in c)) return { result: (c as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                const c = await cdpClick(tabId, fx, fy, turnStopped);   // a TRUSTED click establishes the focus
+                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            } else if (ownSelector !== "" && ownSelector !== "@focus") {
+                                // An @pt or a canvas: found and clicked by the worker, as the click tool's is.
+                                const c = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                fx = c.x; fy = c.y; into.frame = c.frame; note = c.note; where = `the target at (${fx}, ${fy})`;
                             }
-                            const typed = await cdpKeyType(tabId, text, submit);
+                            const typed = await cdpKeyType(tabId, text, submit, into, turnStopped);
                             if (!("ok" in typed)) return { result: (typed as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!t.verify;
                             let verified: { vres: string; vimg?: string; vimgLabel?: string; vfeedback?: import("../contract").ToolFeedback } = { vres: "" };
@@ -2250,7 +2341,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const { vres, vimg, vimgLabel, vfeedback } = verified;
                             const shown = text.length > 60 ? text.slice(0, 60) + "…" : text;
                             const tail = wantVerify ? "" : " Re-run look to see the result.";
-                            return { result: `Typed "${shown}" into ${where} via the debugger (trusted keyboard, additive).${submit ? " Submitted (Enter)." : ""}${tail}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
+                            return { result: `Typed "${shown}" into ${where} via the debugger (trusted keyboard, additive).${submit ? " Submitted (Enter)." : ""}${note}${tail}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // STRICT-PAGE exec: main-world eval was CSP/TT-blocked and the page handed back a cdpExec
                         // signal. UNFORGEABLE: we re-run the exact source the human APPROVED — `args.js`, from the
@@ -2266,7 +2357,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // navigate, and the approved code must not run, with a user gesture, on whatever document is next.
                             const cdpDoc = execDoc ?? sentTo;
                             if (!cdpDoc) return { result: `${env.result || ""}\n\nThe exec was not run through the debugger: could not tell which page the tab holds now. Run it again.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars);
+                            const r = await cdpEval(tabId, cdpDoc, approvedSource, onStream, (args as { maxChars?: unknown }).maxChars, turnStopped);
                             if ("ok" in r) {
                                 // Rebuild the Out cell from the CDP run's own console/value. `env.renderOut` is
                                 // the page's CSP-BLOCKED render (an exec-out carrying that error), so forwarding
@@ -2287,7 +2378,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     renderOut: { type: "exec-out", ...(stdout ? { stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(cap), cut), seen } : {}), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) } };
                             }
                             // An error the page's world shaped (the script threw in it) carries the page-world heading like a result does.
-                            const failure = `${env.result || ""}\n\n${r.error}`;
+                            const failure = `${env.result || ""}\n\n${r.error}${fetchFieldHint(r.error, approvedSource)}`;
                             return { result: "pageShaped" in r && r.pageShaped ? pageWorldResult(failure) : failure, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // The verify of a click/type/wait in a run whose vision is the worker's: the page asked for it as data, and
@@ -2370,8 +2461,18 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // told to the model and never shown to the person as a card.
                     if (name === "propose_policy") {
                         if (!offersProposals()) return `Error: propose_policy is not offered in this run.`;
-                        const c = checkProposals(args);
-                        if ("error" in c) return c.error;
+                        // "sh" only in a run the worker started with the shell (`shell` is stripped from a page's payload).
+                        const c = checkProposals(args, { shell: p.shell === true });
+                        if ("error" in c) {
+                            // Only the cause and the atom count: never a token of the rule (sh-proposal.ts).
+                            if (c.log) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: c.log.kind, reason: c.log.kind, detail: c.log.detail });
+                            return c.error;
+                        }
+                        // An sh rule's derivation is tested on the calls this run made too, before its card counts them.
+                        for (const q of c.proposals) {
+                            const d = q.sh && probeRecordedCalls(q.sh, shCallsOf(runId).calls);
+                            if (d) { recordRunLog(runId, { level: "warn", subsystem: "policy", kind: d.log.kind, reason: d.log.kind, detail: d.log.detail }); return d.error; }
+                        }
                         // A `setting` row is measured here, once: an allow that frees nothing, or a rule too costly to measure,
                         // is refused before any card, and the measure that passed is the one the card shows (`settingMeasures`).
                         if (c.proposals.some((q) => q.consumer === "setting")) {
@@ -2444,7 +2545,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // the person approves is `proposal`, and only that is added (the resolve below).
                     let proposal: PolicyProposal[] | undefined;
                     if (tool === "propose_policy") {
-                        const c = offersProposals() ? checkProposals(args) : undefined;
+                        const c = offersProposals() ? checkProposals(args, { shell: p.shell === true }) : undefined;
                         if (c && "proposals" in c) {
                             proposal = c.proposals;
                             const messages = runMessages();
@@ -2454,15 +2555,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const measured = settingMeasures.get(args);
                             settingMeasures.delete(args);
                             const settings = !measured && proposal.some((q) => q.consumer === "setting") ? await settingMeasureDeps() : undefined;
-                            const notes = proposal.map((q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
-                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[i] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
-                                : breadthNote(q, measureBreadth(q, calls)));
+                            const shCalls = shCallsOf(runId);
                             // One card, each rule its own section with its own measured note; one answer adds them all.
-                            renderIn = proposal.length === 1
-                                ? { type: "code", text: proposal[0].source, lang: "javascript", format: true, note: notes[0] }
-                                : { type: "code", text: proposal.map((q, i) => `// Rule ${i + 1} of ${proposal!.length}: ${q.effect}\n${q.source}`).join("\n\n"), lang: "javascript",
-                                    note: proposal.map((_, i) => `Rule ${i + 1} of ${proposal!.length}. ${notes[i]}`).join("\n\n"),
-                                    rules: proposal.map((q, i) => ({ effect: q.effect, source: q.source, note: notes[i] })) };
+                            // A repeat inside the call is drawn once, and a rule the session holds says that nothing is added for it.
+                            const drawn = newToRun(runId, proposal), at = drawn.map((d) => proposal!.indexOf(d.rule));
+                            renderIn = proposalRender(drawn.map((d) => d.rule), (q, i) => q.consumer === "act" ? actBreadthNote(q, measureActBreadth(q, actsOf(runId)))
+                                : q.consumer === "setting" ? settingBreadthNote(q, measured?.[at[i]] ?? measureSettingBreadth(q, settings!, recordedSettingKeys(messages)))
+                                : q.consumer === "sh" ? shCardNote(q, shCalls)
+                                : breadthNote(q, measureBreadth(q, calls)), (q) => q.consumer === "sh" ? shRuleCard(q, shCalls) : undefined, drawn.map((d) => d.held));
                         } else renderIn = { type: "code", text: "", lang: "javascript", note: "This proposal cannot be added: the run does not offer propose_policy, or it does not run." };
                     }
                     // propose_manifest's card is the worker's too: the draft pinned to what the host resolved, led by how it
@@ -2636,9 +2736,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                         approveFilesRule(runId, filesRule.card, filesRule.p, typeof decision === "object" && !!decision.persist);
                                     if (ok && tool === "propose_policy" && proposal && offersProposals()) {
                                         const group = proposal.length > 1 ? `prop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` : undefined;
-                                        for (const q of proposal) {
-                                            const added = addRunPolicy(runId, { ...q, origin: "proposed", proposal: group });
-                                            recordRunLog(runId, { subsystem: "policy", kind: "added", reason: added.label, detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
+                                        // Judged at the answer: a rule may have been added since the card was drawn. With nothing new
+                                        // the answer stores nothing; a held rule beside a new one joins its group and is not logged as added.
+                                        const rules = newToRun(runId, proposal), anyNew = rules.some((d) => !d.held);
+                                        for (const { rule: q, held } of anyNew ? rules : []) {
+                                            // The store keeps main's fields: an sh rule's tree, breadth and the place of its text are the card's, never stored.
+                                            const { sh: _card, written: _place, ...stored } = q;
+                                            const added = addRunPolicy(runId, { ...stored, origin: "proposed", proposal: group });
+                                            if (!held) recordRunLog(runId, { subsystem: "policy", kind: "added", reason: added.label, detail: { policy: added.id, effect: added.effect, tool, ...(group ? { proposal: group } : {}) } });
                                         }
                                     }
                                 } catch (e) {
@@ -2783,10 +2888,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // history's call carries, unscrubbed as the snapshot's messages are, since the resume matches the two.
                     // A drained discard line is in `messages` now: its parked entries leave storage once this snapshot is stored.
                     if (inFlight) {
-                        void filesLostHeld(runId, persistRun(runId, { p: reachedP(), tabId, messages, sub: snapSub(), ...keptOnRebuild(runId), inFlight: { tool: inFlight.tool, step: stepBase + inFlight.step, seq: seqBase + inFlight.seq } }));
+                        void filesLostHeld(runId, checkpointRun({ p: reachedP(), tabId, messages, sub: snapSub(), ...keptOnRebuild(runId), inFlight: { tool: inFlight.tool, step: stepBase + inFlight.step, seq: seqBase + inFlight.seq } }));
                         return;
                     }
-                    void filesLostHeld(runId, persistRun(runId, { p: reachedP(), tabId, messages, sub: snapSub(), ...keptOnRebuild(runId) }));   // durable resume snapshot per step
+                    void filesLostHeld(runId, checkpointRun({ p: reachedP(), tabId, messages, sub: snapSub(), ...keptOnRebuild(runId) }));   // durable resume snapshot per step
                     // And the same history where a SAVED session keeps it. The snapshot above dies with the run
                     // (it is deleted on settle, and is stale after five minutes); this one lives as long as the
                     // session does, which is what `session.resume` needs from a run that ended yesterday.
@@ -2817,7 +2922,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 chatMeta: async () => {
                     const config = await getConfig();
                     return resolveChatMeta({
-                        model: modelNow() || null, apiFormat: config.apiFormat, chatUrl: config.chatUrl || "", systemPrompt: p.systemPrompt, tools: p.tools,
+                        model: modelNow() || null, apiFormat: config.apiFormat, chatUrl: config.chatUrl || "", systemPrompt, tools: p.tools,
                         capabilities: (m) => modelCapabilities(config, m),
                         resident: async () => (await residentModels(config)).map(residentFromPs),
                         info: () => fetchOllamaInfo(),
@@ -2863,9 +2968,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // is the worker's set (worker-answer.ts). Sent and not awaited: nothing the page answers is read, and a page
                 // that never answers (content.ts waits two minutes) would hold the run's result and its next turn. A next
                 // turn's adopt goes out behind it on the same channel, so the page still ends the old registration first.
-                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }).catch(() => null);
+                if (workerNow && !arrivalHold(runId)) void delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, finish: true } }, undefined, undefined, null).catch(() => null);
                 const own = workerNow ? await answerFor(runId) : undefined;
-                const answer = own ? (finalizeAnswer(own, res.summary) || undefined) : undefined;
+                const answer = own ? (finalizeAnswer(own, res.summary, res.tokenRenders) || undefined) : undefined;
                 if (own) { const m = own.media(); answerMedia = m.length ? m : undefined; }
                 // No liveness probe: a reload between the crash and here reads as a live tab whose caller is gone. Every latched
                 // crash fans, and a live caller's own copy is the same result by its key, admitted once by each surface.

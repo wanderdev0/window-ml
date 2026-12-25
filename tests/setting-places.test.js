@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { openSettings, chatStart, chatResult, agentStart, agentResult } = require("./sidebar-helpers");
 
@@ -172,11 +173,11 @@ test("a window-ml:setting link in a chat reply is a button; clicking it opens Se
     await w.dispatch(chatResult("lnk", 0, "Turn on [Let scripts run programs](window-ml:setting/shellEnabled) first."));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    const btn = w.shadow.querySelector("button.md-addr");
+    const btn = w.shadow.querySelector("span.md-addr");
     assert.ok(btn, "the link renders as a button");
     assert.equal(btn.textContent, "Let scripts run programs");
     assert.equal(btn.getAttribute("data-tip"), "Opens Settings → Advanced → Programs (ml.sh), at shellEnabled");
-    assert.equal(w.shadow.querySelector('a[href^="window-ml"]'), null, "never an <a href>");
+    sameNodeLoose(w.shadow.querySelector('a[href^="window-ml"]'), null, "never an <a href>");
     btn.click();
     await new Promise((r) => setTimeout(r, 100));
     await w.flush();
@@ -194,7 +195,7 @@ test("after a link opened Settings, the panel's back control returns to the sess
     await w.dispatch(chatResult("lnbk", 0, "Turn on [Let scripts run programs](window-ml:setting/shellEnabled) first."));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    w.shadow.querySelector("button.md-addr").click();
+    w.shadow.querySelector("span.md-addr").click();
     await new Promise((r) => setTimeout(r, 100));
     await w.flush();
     assert.ok(w.shadow.querySelector('[data-setting~="shellEnabled"]'), "Settings is open");
@@ -202,8 +203,8 @@ test("after a link opened Settings, the panel's back control returns to the sess
     assert.equal(back.getAttribute("aria-label"), "Back", "a return, not the way to the sessions list");
     back.click();
     await w.flush();
-    assert.equal(w.shadow.querySelector(".set-body"), null, "Settings closed");
-    assert.ok(w.shadow.querySelector('button.md-addr[data-addr="setting/shellEnabled"]'), "the reply with its link is drawn again: the session, not the list");
+    sameNodeLoose(w.shadow.querySelector(".set-body"), null, "Settings closed");
+    assert.ok(w.shadow.querySelector('span.md-addr[data-addr="setting/shellEnabled"]'), "the reply with its link is drawn again: the session, not the list");
 });
 
 // link-address.ts copies the Backup block's tab and id from settings.tsx (which a renderer does not import); the panel
@@ -216,7 +217,7 @@ test("clicking the backup alias opens the tab the panel draws its Backup block o
     await w.dispatch(chatResult("lnb", 0, "Open [Backup and restore](window-ml:settings/extension/backup)."));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    w.shadow.querySelector('button.md-addr[data-addr="settings/extension/backup"]').click();
+    w.shadow.querySelector('span.md-addr[data-addr="settings/extension/backup"]').click();
     await new Promise((r) => setTimeout(r, 100));
     await w.flush();
     await new Promise((r) => setTimeout(r, 100));
@@ -233,7 +234,7 @@ test("an unresolved window-ml address in a reply renders as its label, with no b
     w.shadow.querySelector(".row").click();
     await w.tick();
     const md = [...w.shadow.querySelectorAll(".md")].find((e) => /context size/.test(e.textContent));
-    assert.equal(md.querySelector("button.md-addr"), null);
+    sameNodeLoose(md.querySelector("span.md-addr"), null);
     assert.match(md.textContent, /See the context size and nowhere\./);
 });
 
@@ -245,10 +246,10 @@ test("on the HUD card, which draws no Settings, a link is a button that asks the
     await w.tick();
     const answer = w.shadow.querySelector(".card-answer");
     assert.ok(answer, "the card drew the answer");
-    const buttons = [...answer.querySelectorAll("button.md-addr")];
+    const buttons = [...answer.querySelectorAll("span.md-addr")];
     assert.deepEqual(buttons.map((b) => b.textContent), ["Let scripts run programs", "Programs"]);
     for (const b of buttons) b.click();
     await w.flush();
     assert.deepEqual(w.openChatCalls, [{ address: "setting/shellEnabled" }, { address: "settings/extension/advanced/shell" }]);
-    assert.equal(w.shadow.querySelector(".set-body"), null, "the card itself opened no Settings");
+    sameNodeLoose(w.shadow.querySelector(".set-body"), null, "the card itself opened no Settings");
 });

@@ -9,7 +9,7 @@
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
-//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>   wait for the slot in the FOREGROUND, then run it here
+//   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
 // them, and the laptop swapped 27 GB; a suite that takes 40 s alone ran for ten minutes. A rule each lane had to
@@ -38,10 +38,28 @@
 // always-starts rule is for a run sized from free memory, not a declared count). A submit is refused (exit 2) when N
 // exceeds the machine's worker cap, or when nothing runs and N workers' memory exceeds the room: waiting would never
 // end on a small box, and granting fewer breaks all-or-nothing. It counts toward
-// the run and worker caps like any run, at most ONE runs at a time, and every queued test job is judged before any
-// batch job, whatever the submit order. Its footprints are its own (`priceFor` with kind batch, the unit price until it
-// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance, not enforced); a
-// run past BATCH_OVERRUN_MS is marked `overran` in its footprint so the chunk can be tuned.
+// the run and worker caps like any run, and at most ONE runs at a time. Every queued test job is judged before a batch
+// job, whatever the submit order, until that batch job has waited BATCH_AGE_MS (30 minutes): from then on it is judged
+// in submit order with the tests. A batch job passed over because it does not fit the memory budget stays queued and
+// the jobs behind it are still judged; it is retried on the next pass. Its footprints are its own (`priceFor` with
+// kind batch, the unit price until it has any), so it never sizes a test run. Submitters chunk it to about five
+// minutes or less (guidance). A batch job submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes)
+// by default, and a submit asking for more is refused (exit 2): split longer work into chunks, each its own batch job,
+// so other batch tickets interleave. Tickets queued before that version keep the cap they were queued under, so
+// nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
+// the chunk can be tuned.
+//
+// Short builds and type checks (the rule of 2026-12-25): five exact commands, `npm run build`,
+// `npm run build:all`, each also as `npm run -s …`, and `npx tsc --noEmit -p .`, are classified `short` by their full argv, never by a submitter's `--kind` (a test run can
+// never enter the class, and `--kind short` is refused). A short job is one worker at a fixed 2 GiB estimate
+// (`SHORT_MEMORY_BYTES`; the queue history's sampled peaks were 0.95 GB for the build and 1.45 GB for the type check,
+// lower bounds because the 2 s sampler misses the shortest runs), runs at most one at a time, is judged ahead of
+// every other waiting job, batch jobs included, may run beside them when its estimate fits, gets no
+// alone-starts exemption, and is capped at 2 minutes (`SHORT_CAP_MS`; a longer `--max-time` is refused). Its memory cap
+// is the common one, 8 GB at that price. Over its time cap
+// the queue stops it by its recorded group and it ends `timedout`; it is never requeued. It is never routed to the box
+// (a box build leaves no dist/ here). Its wait and run time go to `short-runs.jsonl`, not `footprints.jsonl`, so the
+// class's gain is readable after a day and it never prices a test run.
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
@@ -64,9 +82,18 @@
 // no `pgid` (written before this field existed) is read as `pgid = pid` for a detached job while live (the base code
 // spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled
 // by its recorded leader pid alone. A descendant that starts its own process
-// group or session is outside the recorded group and is not reached. A running ticket stays running while its
+// group or session is tracked by pid and start identity from the job's tree when a stop begins and at each memory
+// sample, so it counts toward the job's footprint and is stopped too. A running ticket stays running while its
 // recorded group has members: a leader alive at its recorded start keeps it, and a dead leader with living members
 // does not free the slot until they are stopped.
+//
+// A memory cap (the rule of 2026-12-25): each job's grant records min(ceiling, 2 x its admitted price + 4 GB), the
+// ceiling min(16 GB, two thirds of physical memory read at start), sampled from the real footprint (`footprint -f
+// bytes`, compressed and swapped pages included) with one call for the job's whole tree every 2 s while it is under
+// half its cap and grew less than 1 GB since the last sample, else every 500 ms. Over it, the job's own tracked tree
+// gets SIGKILL at once; the ticket ends failed at exit 137, is never requeued, writes no footprint, and prints one
+// `stopped: used <peak>, cap <cap> (<ticket>, memory cap)` line. Its record carries `queuePeakRss`: the sum of all
+// queue trees at its peak.
 //
 // Two kinds of job share the slots. An ATTACHED job is a runner waiting in its own process (`npm test`, a genre,
 // Playwright's main process): it keeps its terminal and exit code, and holds the slot until its supervised command's
@@ -88,13 +115,33 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
+import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha } from "./test-slot-box.mjs";
+import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO = path.resolve(path.dirname(SELF), "..");
 const GB = 1024 ** 3;
 /** A run's fixed memory before any run was measured: the runner, the loader and what every worker shares. */
 export const BASE_DEFAULT = GB;
+/** The fixed memory estimate for a short build or type-check job: 2 GiB, one worker. The queue history (tickets
+ *  20261225T0849-0950Z) showed peaks of 0.95 GB for `npm run build:all` and 1.45 GB for `npx tsc --noEmit -p .`, but
+ *  the 2 s memory sampler misses the shortest 2-4 s runs, so those peaks are lower bounds; 2 GiB keeps about a third
+ *  above the highest measured peak until the short-runs log has better samples. */
+export const SHORT_MEMORY_BYTES = 2 * GB;
+/** The wall-clock cap of a short build or type-check job, fixed and never extended by `--max-time`. */
+export const SHORT_CAP_MS = 2 * 60_000;
+/** The exact commands the queue classifies as short, matched by argv, never by a submitter's `--kind` label. A test
+ *  run can never enter the class, nor can a shell chain that contains one: only these full argv arrays qualify. */
+export const SHORT_COMMANDS = [
+    Object.freeze(["npm", "run", "build:all"]),
+    Object.freeze(["npx", "tsc", "--noEmit", "-p", "."]),
+    Object.freeze(["npm", "run", "-s", "build:all"]),
+    Object.freeze(["npm", "run", "build"]),
+    Object.freeze(["npm", "run", "-s", "build"]),
+];
+/** The internal kind for a short build or type-check command, or null when `cmd` is not exactly one of
+ *  {@link SHORT_COMMANDS}. */
+export const shortCommandFor = (cmd) => (Array.isArray(cmd) && SHORT_COMMANDS.some((a) => a.length === cmd.length && a.every((x, i) => typeof cmd[i] === "string" && cmd[i] === x)) ? "short" : null);
 /** What one more worker is assumed to add before it was measured (and when the sample cannot fit a slope): a node:test file process or a Chromium. */
 export const SLOPE_DEFAULT = 0.4 * GB;
 /** The slope is never fitted below this: a flat sample says "workers are cheap", not "free". */
@@ -112,11 +159,16 @@ export const MAX_RUNS = 3;
 /** The most workers all running runs may have between them: the cores less two. */
 export const maxWorkersFor = (cores = os.cpus().length) => Math.max(1, cores - 2);
 /** The fewest workers a run of a kind is started with, unless nothing else runs: a suite on one worker takes twice as long. */
-export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" ? 1 : 2);
+export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" || kind === "short" ? 1 : 2);
 /** The most workers a batch job may declare (`--workers`). */
 export const BATCH_MAX_WORKERS = 6;
 /** A batch run longer than this is marked `overran` in its footprint, so the chunk size can be tuned. */
 export const BATCH_OVERRUN_MS = 15 * 60_000;
+/** The most a batch job may be asked for, and the default cap for a batch job submitted under BATCH_CAP_VERSION:
+ *  longer work is split into chunks, each its own batch job, so other batch tickets interleave. */
+export const BATCH_TIME_CAP_MS = 20 * 60_000;
+/** How long a batch job waits before it is judged in submit order with the tests instead of after every test job. */
+export const BATCH_AGE_MS = 30 * 60_000;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -126,6 +178,24 @@ export const TIME_CAP_FACTOR = 5;
 export const SLOW_FACTOR = 3;
 /** How long a job sent SIGTERM at its cap has to end before what is left of it gets SIGKILL. */
 export const KILL_GRACE_MS = 30_000;
+/** A job's memory cap is this many times the price it was granted with (base + slope x workers). */
+export const MEMORY_CAP_FACTOR = 2;
+/** Added to a job's priced memory to give its cap: room for a run that peaks above its usual figure. */
+export const MEMORY_CAP_HEADROOM = 4 * GB;
+/** The hard ceiling no job's memory cap may pass; a smaller machine lowers it to two thirds of physical memory. */
+export const MEMORY_CEILING_MAX = 16 * GB;
+/** A job's cap may not exceed this fraction of the machine's physical memory. */
+export const MEMORY_CEILING_FRACTION = 2 / 3;
+/** The machine's physical memory read once at start, so every cap uses the same ceiling. */
+const PHYSICAL_MEMORY_AT_START = os.totalmem();
+/** The machine ceiling for a memory cap: min(16 GB, two thirds of physical memory), read at start. */
+export const memoryCeiling = (total = PHYSICAL_MEMORY_AT_START) => Math.min(MEMORY_CEILING_MAX, Math.floor(total * MEMORY_CEILING_FRACTION));
+/** How often a job's whole tree is measured while it is under half its cap and grew less than MEMORY_GROWTH_NEAR. */
+export const MEMORY_SAMPLE_FAR_MS = 2_000;
+/** How often a job's whole tree is measured when it is at or over half its cap, or grew at least MEMORY_GROWTH_NEAR. */
+export const MEMORY_SAMPLE_NEAR_MS = 500;
+/** Growth since the last sample that switches sampling from MEMORY_SAMPLE_FAR_MS to MEMORY_SAMPLE_NEAR_MS. */
+export const MEMORY_GROWTH_NEAR = 1 * GB;
 /** After a run dies by a signal (no exit code, `lost` or `done`), how long admission starts one run at a time: a wave of
  *  kills must not become a wave of starts. A `cancelled` or `timedout` run was stopped by us and does not count. */
 export const SIGNAL_COOLOFF_MS = 30_000;
@@ -159,7 +229,10 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 2;
+export const SCRIPT_VERSION = 7;
+/** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
+ *  while one queued before it keeps the cap it was queued under. */
+export const BATCH_CAP_VERSION = 3;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -287,6 +360,17 @@ export function priceOfSizing(sizing) {
     return { base: BASE_DEFAULT, slope: SLOPE_DEFAULT };
 }
 
+/** A job's memory cap from the price and workers it was admitted with: FACTOR x (base + slope x workers) + HEADROOM,
+ *  under the machine ceiling (min of 16 GB and two thirds of physical memory, read at start). */
+export const memoryCapFor = (price, workers, ceiling = memoryCeiling()) => Math.min(ceiling, MEMORY_CAP_FACTOR * priceAt(price, Math.max(1, workers)) + MEMORY_CAP_HEADROOM);
+
+/** A job's recorded memory cap, else the cap its grant's sizing and workers give it under the machine ceiling. */
+export function memoryCapOf(job, ceiling = memoryCeiling()) {
+    if (Number.isFinite(job?.memoryCap) && job.memoryCap > 0) return job.memoryCap;
+    const workers = Number.isInteger(job?.jobs) && job.jobs > 0 ? job.jobs : 1;
+    return memoryCapFor(priceOfSizing(job?.sizing), workers, ceiling);
+}
+
 /** The most workers a price leaves room for: the largest w with `base + slope × w ≤ room`, 0 when not even the base fits. */
 export const fitIn = (price, room) => (room < price.base ? 0 : Math.floor((room - price.base) / Math.max(price.slope, 1)));
 
@@ -298,7 +382,7 @@ export function jobsFor({ available, total, base = BASE_DEFAULT, slope = SLOPE_D
 
 /** The most workers a kind may have here: test.mjs's cores − 2 (at most 8), Playwright's half the cores, a batch job's
  *  declared `want` (1 here, the default). */
-export const capFor = (kind, cores = os.cpus().length) => (kind === "batch" ? 1 : kind === "e2e" ? Math.max(1, Math.floor(cores / 2)) : Math.min(8, Math.max(1, cores - 2)));
+export const capFor = (kind, cores = os.cpus().length) => (kind === "batch" || kind === "short" ? 1 : kind === "e2e" ? Math.max(1, Math.floor(cores / 2)) : Math.min(8, Math.max(1, cores - 2)));
 
 /** The longest shape kept, in characters. */
 export const SHAPE_MAX = 200;
@@ -490,7 +574,7 @@ const footprintsOf = (kind, dir) => readFootprints(dir).filter((f) => f.kind ===
 export const usualMsFor = (kind, dir = slotDir()) => p90(footprintsOf(kind, dir).map((f) => f.durationMs));
 
 /** A job's wall-clock cap when it asked for none: the longer of TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's usual. */
-export const timeCapFor = (kind, dir = slotDir()) => Math.max(TIME_CAP_MIN_MS, TIME_CAP_FACTOR * (usualMsFor(kind, dir) ?? 0));
+export const timeCapFor = (kind, dir = slotDir()) => kind === "short" ? SHORT_CAP_MS : Math.max(TIME_CAP_MIN_MS, TIME_CAP_FACTOR * (usualMsFor(kind, dir) ?? 0));
 
 /** What the bench's ledger says is on its way but not yet in free memory: browsers a sweep just admitted. Test runs'
  *  own entries are left out: the queue counts them itself, from what each holds now (`promisedBy`). Never throws. */
@@ -506,10 +590,10 @@ export function promisedBy(running, resident = residentOf()) {
  *  SIGNAL_COOLOFF_MS. Those ended because something outside killed them, and what killed them may kill the next. */
 const diedBySignal = (j, now = Date.now()) => (j.state === "lost" || (j.state === "done" && j.exit == null)) && j.endedAt != null && now - Date.parse(j.endedAt) < SIGNAL_COOLOFF_MS;
 
-/** A job's process tree's resident memory, from one process table. */
+/** A job's process tree's real footprint (compressed and swapped pages included), from one process table per pass. */
 function residentOf() {
     let table = null;
-    return (j) => { try { table ??= processTable(); return j.pid ? treeRss(table, j.pid) : 0; } catch { return 0; } };
+    return (j) => { try { table ??= processTable(); return j.pid ? treeFootprint(table, j.pid) : 0; } catch { return 0; } };
 }
 
 /** The memory reading admission is made from (injected in tests, which may also fix `price` or `perWorker` and `cap` for every
@@ -531,6 +615,7 @@ const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap:
 /** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
  *  cap is no more than the job's command allows (`workerCapOf`). */
 const sizingFor = (job, m, dir, deps) => {
+    if (job.kind === "short") return { base: SHORT_MEMORY_BYTES, slope: 0, measured: 0, from: "fixed", cap: 1 };
     const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null;
     const sizing = k ? injected(k) : readKind(job, m, dir);
     return { ...sizing, cap: workerCapOf(job, sizing.cap) };
@@ -542,10 +627,19 @@ const sizingFor = (job, m, dir, deps) => {
  * With nothing running a job without `want` always starts (at least one worker); else it needs its minimum in memory
  * and in the worker cap (`floor` when given: the job's kind minimum clamped to its command's effective cap, else the
  * kind's minimum). A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
- * exactly that many, and waits while `batches` batch jobs run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
+ * exactly that many, and waits while `batches` batch jobs run (at most one). A `short` job gets exactly one worker
+ * when its single-worker price fits the room, with no alone-starts exemption, and waits while `shorts` short jobs
+ * run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
  */
-export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
+export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0, shorts = 0 }) {
     const left = Math.max(0, maxWorkers - workers), fit = fitIn(price, room);
+    if (kind === "short") {
+        if (shorts) return { jobs: 0, why: "a short build or type check runs already (at most one)" };
+        if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
+        if (left < 1) return { jobs: 0, why: `the running runs have ${workers} of ${maxWorkers} workers` };
+        if (priceAt(price, 1) > room) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, a short build or type check takes ~${fmtBytes(priceAt(price, 1))}` };
+        return { jobs: 1 };
+    }
     if (!running && !want) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
     if (kind === "batch" && batches) return { jobs: 0, why: "a batch job runs already (at most one)" };
     if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
@@ -792,24 +886,69 @@ function groupMembers(pgid, self = process.pid) {
     return [];
 }
 
-/** Ask the members of this process's OWN group (excluding this process) to end: SIGTERM, then SIGKILL after `graceMs`.
- *  The group's own leader must not signal `-pgid` (the same guard stopGroup uses refuses own-group targets), so it
- *  names the members instead. Returns whether any member was still there to stop. */
-async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitMs = 2_000 } = {}) {
-    let members = groupMembers(pgid);
+/** All processes this process started and still knows of: same-group members, live descendants walked from `root`,
+ *  and `known` pids still alive at the start identity recorded when first seen. Excludes `root` itself. */
+function ownTreeMembers({ root = process.pid, pgid = process.pid, known = null, probe = defaultProbe } = {}) {
+    const out = new Set(groupMembers(pgid, root));
+    try {
+        // The `ps` whose output built the table is itself a child of `root` and is already gone; only live pids count.
+        for (const pid of treePids(processTable(), root)) if (pid !== root && alive(pid)) out.add(pid);
+    } catch { /* the group list still names what it can */ }
+    if (known) {
+        for (const [pid, id] of known) {
+            if (pid <= 1 || pid === root || !id) continue;
+            if (procLive(pid, id.started, probe, id.startedKey, id.startedUtcKey)) out.add(pid);
+        }
+    }
+    out.delete(root);
+    return [...out];
+}
+
+/** Pin the live descendants of `root` into `known` with their start identities, so one that detaches after its
+ *  parent dies is still found by pid when the stop rechecks the tree. */
+function rememberTree(root = process.pid, known = null, deps = {}) {
+    if (!known) return;
+    let table;
+    try { table = (deps.processTable ?? processTable)(); } catch { return; }
+    for (const pid of treePids(table, root)) {
+        if (pid === root || pid <= 1 || known.has(pid) || !alive(pid)) continue;
+        let st = null;
+        try { st = (deps.startTime ?? startTime)(pid); } catch { st = null; }
+        if (st) known.set(pid, { started: st, startedKey: startKey(st), startedUtcKey: startKey(st) });
+    }
+}
+
+/** End the processes this job started (its group, the tree from this pid, and `known` descendants): SIGTERM, then
+ *  SIGKILL after `graceMs`, or SIGKILL at once when `sig` is "SIGKILL" (a memory stop, where a leaking tree must not
+ *  get a grace second to grow further). The group's own leader must not signal `-pgid` (the same guard stopGroup uses
+ *  refuses own-group targets), so it names the member pids instead. Returns whether any member was still there to stop. */
+async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitMs = 2_000, root = process.pid, known = null, probe = defaultProbe, sig = "SIGTERM" } = {}) {
+    rememberTree(root, known);
+    const list = () => ownTreeMembers({ root, pgid, known, probe });
+    let members = list();
     if (!members.length) return false;
-    for (const pid of members) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+    for (const pid of members) { try { process.kill(pid, sig); } catch { /* gone */ } }
+    if (sig === "SIGKILL") {
+        const end = Date.now() + waitMs;
+        while (Date.now() < end) {
+            await sleep(25);
+            members = list();
+            if (!members.length) return true;
+            for (const pid of members) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+        }
+        return true;
+    }
     const until = Date.now() + graceMs;
     while (Date.now() < until) {
         await sleep(25);
-        members = groupMembers(pgid);
+        members = list();
         if (!members.length) return true;
     }
     for (const pid of members) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
     const end = Date.now() + waitMs;
     while (Date.now() < end) {
         await sleep(25);
-        if (!groupMembers(pgid).length) break;
+        if (!list().length) break;
     }
     return true;
 }
@@ -835,10 +974,50 @@ function recordGroupOk(j, probe = defaultProbe, pgid = j.pgid) {
     return groupAliveIn(pgid, probe);
 }
 
-/** Send `sig` to a job's RECORDED process group. A record with no `pgid` is read as `pgid = pid` for an old detached
- *  record while live; an old attached record with no `pgid` is signalled by its recorded leader pid alone. An ended
- *  record or one whose group is known gone (`groupGoneAt`) is never signalled. Never a pattern, pid 0, 1 or this
- *  process's own group. Returns whether a signal was sent. */
+/** Snapshot the descendants of a live job's leader pid into the record's `tree`, each with its start identity, so a
+ *  tree that outlives its job (timeout, cancel, cap stop) is still known by pid after its parent dies or it changes
+ *  process group. Never touches a pid this record did not start. `deps.alive` stands in for the liveness probe. */
+export function trackTree(j, deps = {}) {
+    if (isEnded(j) || !Number.isInteger(j.pid) || j.pid <= 1 || j.pid === process.pid) return j.tree ?? [];
+    let table;
+    try { table = (deps.processTable ?? processTable)(); } catch { return j.tree ?? []; }
+    const live = deps.alive ?? alive;
+    const pids = treePids(table, j.pid).filter((p) => p !== j.pid && p > 1 && p !== process.pid && live(p));
+    const known = new Map((j.tree ?? []).map((e) => [e.pid, e]));
+    for (const pid of pids) {
+        if (known.has(pid)) continue;
+        let st = null;
+        try { st = (deps.startTime ?? startTime)(pid); } catch { st = null; }
+        if (st) known.set(pid, { pid, started: st, startedKey: startKey(st), startedUtcKey: startKey(st) });
+    }
+    if (known.size) j.tree = [...known.values()];
+    return j.tree ?? [];
+}
+
+/** Whether any pid in a record's tracked `tree` is still alive at the start identity recorded for it. */
+export function treeLive(j, probe = defaultProbe) {
+    return (j.tree ?? []).some((e) => Number.isInteger(e?.pid) && e.pid > 1 && e.pid !== process.pid && e.pid !== j.pid
+        && (e.started || e.startedKey) && procLive(e.pid, e.started, probe, e.startedKey, e.startedUtcKey));
+}
+
+/** Send `sig` to each live pid in a record's tracked `tree`, verifying its start identity. */
+function signalTrackedTree(j, sig, deps = {}) {
+    const signal = deps.signal ?? ((target, s) => process.kill(target, s));
+    const probe = deps.probe ?? defaultProbe;
+    let sent = false;
+    for (const e of j.tree ?? []) {
+        if (!Number.isInteger(e?.pid) || e.pid <= 1 || e.pid === process.pid || e.pid === j.pid) continue;
+        if (!(e.started || e.startedKey)) continue;
+        if (!procLive(e.pid, e.started, probe, e.startedKey, e.startedUtcKey)) continue;
+        try { signal(e.pid, sig); sent = true; } catch { /* gone */ }
+    }
+    return sent;
+}
+
+/** Send `sig` to a job's RECORDED process group and its tracked tree pids. A record with no `pgid` is read as `pgid =
+ *  pid` for an old detached record while live; an old attached record with no `pgid` is signalled by its recorded
+ *  leader pid alone. An ended record or one whose group is known gone (`groupGoneAt`) is never signalled. Never a
+ *  pattern, pid 0, 1 or this process's own group. Returns whether a signal was sent. */
 export function signalJob(j, sig, deps = {}) {
     const signal = deps.signal ?? ((target, s) => process.kill(target, s));
     const selfPgid = deps.selfPgid ?? ownPgid();
@@ -846,20 +1025,27 @@ export function signalJob(j, sig, deps = {}) {
     if (isEnded(j) || j.groupGoneAt) return false;
     const pgid = jobPgid(j);
     if (pgid !== null) {
-        if (!safePgid(pgid, selfPgid)) return false;
-        if (!recordGroupOk(j, probe, pgid)) return false;
-        try { signal(-pgid, sig); return true; } catch { return false; }
+        let sent = false;
+        if (safePgid(pgid, selfPgid) && recordGroupOk(j, probe, pgid)) {
+            try { signal(-pgid, sig); sent = true; } catch { /* gone */ }
+        }
+        if (signalTrackedTree(j, sig, { signal, probe })) sent = true;
+        return sent;
     }
-    if (j.mode === "detached") return false;
-    if (!Number.isInteger(j.pid) || j.pid <= 1 || j.pid === process.pid) return false;
-    try { signal(j.pid, sig); return true; } catch { return false; }
+    let sent = false;
+    if (j.mode !== "detached" && Number.isInteger(j.pid) && j.pid > 1 && j.pid !== process.pid) {
+        try { signal(j.pid, sig); sent = true; } catch { /* gone */ }
+    }
+    if (signalTrackedTree(j, sig, { signal, probe })) sent = true;
+    return sent;
 }
 
 /** One stop path for every reason: SIGTERM to the recorded group once (noted as `termAt`), then SIGKILL `graceMs`
  *  after `termAt` if it is still around (noted as `killAt`). `kill` stands in for the signalling in tests. */
-export function stopGroup(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill = signalJob } = {}) {
+export function stopGroup(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill = signalJob, track = trackTree, trackDeps = {} } = {}) {
     const send = (sig) => { const ok = kill(j, sig); return ok !== false; };
     if (!j.termAt) {
+        try { track?.(j, trackDeps); } catch { /* no snapshot; the group is still signalled */ }
         if (!send("SIGTERM")) return null;
         j.termAt = new Date(now).toISOString();
         return "SIGTERM";
@@ -876,15 +1062,18 @@ export function stopGroup(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill =
  *  members still counts), else its leader pid. An old detached record with no pgid reads its pid as its group. */
 const remains = (j, probe = defaultProbe) => {
     if (j.groupGoneAt) return false;
+    const tree = treeLive(j, probe);
     const pgid = jobPgid(j);
     if (pgid !== null) {
-        if (!Number.isInteger(pgid) || pgid <= 1) return false;
-        if (probe.alive?.(pgid) && procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey) === false) return false;
-        return groupAliveIn(pgid, probe);
+        if (!Number.isInteger(pgid) || pgid <= 1) return tree;
+        if (probe.alive?.(pgid) && procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey) === false) return tree;
+        return groupAliveIn(pgid, probe) || tree;
     }
-    return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey);
+    return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey) || tree;
 };
 const mins = (ms) => `${Math.round(ms / 60_000)} min`;
+/** Why a job stopped at its cap, for the log and the runner's message: short builds and type checks are over-cap. */
+export const capStopReason = (j) => (j.kind === "batch" ? "split the work into chunk jobs" : j.kind === "short" ? "a short build or type check is stopped over its 2 min cap and is not requeued" : "submit with --max-time <minutes> if it needs longer");
 
 /**
  * Stop a running job past its cap (`capMs` from its grant, else `cap`): SIGTERM once, noted in its log and as `termAt`, then
@@ -897,7 +1086,7 @@ export function enforceCap(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill 
     const ran = now - new Date(j.grantedAt).getTime();
     if (!j.termAt && ran >= j.capMs) {
         if (stopGroup(j, { now, graceMs, kill }) === "SIGTERM" && j.log) {
-            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; submit with --max-time <minutes> if it needs longer\n`); } catch { /* no log */ }
+            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; ${capStopReason(j)}\n`); } catch { /* no log */ }
         }
     } else if (j.termAt && !j.killAt && now - new Date(j.termAt).getTime() >= graceMs) {
         stopGroup(j, { now, graceMs, kill });
@@ -944,19 +1133,26 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
             enforceCap(j, { now: nowMs, graceMs: deps.killGraceMs, kill, cap: j.capMs ? null : (deps.timeCap ?? timeCapFor)(j.kind, dir) });
             const pgid = jobPgid(j);
             if (pgid === null) {
-                if (!procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) end(j, j.stopState ?? (j.termAt ? "timedout" : "lost"));
+                if (!procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) {
+                    const tree = treeLive(j, probe);
+                    if (tree) {
+                        if (!j.stopState && !j.termAt) j.stopState = "lost";
+                        stopGroup(j, { now: nowMs, graceMs: deps.killGraceMs, kill });
+                        if (j.killAt && !treeLive(j, probe)) end(j, j.stopState ?? "timedout");
+                    } else end(j, j.stopState ?? (j.termAt ? "timedout" : "lost"));
+                }
                 continue;
             }
             const who = leader(j);
             if (who === "mismatch") { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
             const members = groupAliveIn(pgid, probe);
-            if (!members) { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
+            if (!members && !treeLive(j, probe)) { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
             if (who === "dead") {
-                // No process has pid == pgid, yet the group has members: a pid is not handed out again while a group
-                // with that id is non-empty, so these are the original members (a SIGKILLed leader's children). Stop them.
+                // No process has pid == pgid, yet the group or the tracked tree has members: these are the original
+                // members (a SIGKILLed leader's children, or a descendant that changed group). Stop them by pid.
                 if (!j.stopState && !j.termAt) j.stopState = "lost";
                 stopGroup(j, { now: nowMs, graceMs: deps.killGraceMs, kill });
-                if (j.killAt) end(j, j.stopState ?? "timedout");
+                if (j.killAt && !groupAliveIn(pgid, probe) && !treeLive(j, probe)) end(j, j.stopState ?? "timedout");
                 continue;
             }
             // leader alive and matching, group alive: still running (cap/SIGTERM cleanup progresses above)
@@ -994,9 +1190,11 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     return reaped;
 }
 
-/** Start every queued job that is admissible (`admit`), test jobs first in queue order, then batch jobs: an attached one is GRANTED (its runner sees it
- *  and goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
- *  Records why the first job left waiting waits (`state.waiting`). Returns the started records. */
+/** Start every queued job that is admissible (`admit`): queued short jobs first, then queued jobs in submit order,
+ *  with any batch job that has waited BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is
+ *  GRANTED (its runner sees it and goes), a detached one is spawned. Each start is counted against the same reading
+ *  before the next is judged. Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or
+ *  ms) is the clock used to judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
@@ -1007,18 +1205,28 @@ export function startNext(state, dir, deps = {}) {
     const above = m.available - (m.coming ?? 0) - RESERVE_FRAC * m.total;
     let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
-    let batches = running.filter((j) => j.kind === "batch").length;
+    let batches = running.filter((j) => j.kind === "batch").length, shorts = running.filter((j) => j.kind === "short").length;
+    const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
+    const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
     const cooled = state.jobs.find((j) => diedBySignal(j));
-    for (const job of [...queued.filter((j) => j.kind !== "batch"), ...queued.filter((j) => j.kind === "batch")]) {
+    for (const job of [
+        ...queued.filter((j) => j.kind === "short"),
+        ...queued.filter((j) => j.kind !== "short" && (j.kind !== "batch" || aged(j))),
+        ...queued.filter((j) => j.kind === "batch" && !aged(j)),
+    ]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
-        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts });
+        // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
+        // queued for the next pass.
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
-        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
+        const grantedCap = typeof deps.memoryCap === "function" ? deps.memoryCap(k, a.jobs) : deps.memoryCap;
+        Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
+            memoryCap: Number.isFinite(grantedCap) && grantedCap > 0 ? grantedCap : memoryCapFor(k, a.jobs),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
         if (job.mode === "attached") Object.assign(job, { pid: job.by.pid, started: job.by.started, startedKey: job.by.startedKey, ...(job.by.startedUtcKey ? { startedUtcKey: job.by.startedUtcKey } : {}), ...(job.by.pgid != null ? { pgid: job.by.pgid } : {}) });
@@ -1028,6 +1236,7 @@ export function startNext(state, dir, deps = {}) {
         promised += priceAt(k, a.jobs);
         workers += a.jobs;
         if (job.kind === "batch") batches++;
+        if (job.kind === "short") shorts++;
         started.push(job);
     }
     // The most runs each running job has shared the machine with, for its footprint.
@@ -1062,11 +1271,25 @@ export function batchRefusal(state, want, dir, deps = {}, shape = null, cls = un
     return `${want === 1 ? "1 worker takes" : `${want} workers take`} ${fmtBytes(priceAt(price, want))} and, with nothing else running, the memory room is ${fmtBytes(Math.max(0, room))} above the reserve; ${most ? `ask for at most ${most}` : "not even one fits now: try later"}`;
 }
 
+/** Why a batch job asking for `maxTimeMs` is refused at submit, or null: longer than BATCH_TIME_CAP_MS, whose work
+ *  must be split into separate chunk jobs. */
+export const batchTimeRefusal = (maxTimeMs) => maxTimeMs != null && maxTimeMs > BATCH_TIME_CAP_MS
+    ? `a batch job may run at most ${BATCH_TIME_CAP_MS / 60_000} minutes; split the work into chunks and submit each chunk as its own batch job`
+    : null;
+
+/** The cap a job gets at grant: what it asked for, else its kind's usual; a batch ticket submitted under
+ *  BATCH_CAP_VERSION is at most BATCH_TIME_CAP_MS (older queued tickets keep theirs, so nothing waiting is shortened). */
+const capForGrant = (job, dir, deps) => {
+    const asked = job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir);
+    if (job.kind === "short") return Math.min(asked, SHORT_CAP_MS);
+    return job.kind === "batch" && (job.sv ?? 0) >= BATCH_CAP_VERSION ? Math.min(asked, BATCH_TIME_CAP_MS) : asked;
+};
+
 /**
  * Put a job in the queue. A detached job with the same clone, command, head, working-tree hash and recorded environment
  * (`jobEnv`; and, for batch, the same declared workers) as one still QUEUED gets that one's ticket (`shared: true`): two
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
- * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
+ * `batchTimeRefusal` or `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
  * folder's `script-version` floor is refused the same way before the queue is read or written. `maxTimeMs` replaces the
  * job's default cap (`timeCapFor`).
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
@@ -1075,6 +1298,14 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
     const floor = readFloor(dir, deps.warn);
     if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
+    if (shortCommandFor(cmd)) kind = "short";
+    else if (kind === "short") return { refused: "a short job is classified by its exact command, not by --kind", reaped: [] };
+    if (kind === "short") {
+        if (workers !== 1) return { refused: "a short build or type check runs one worker", reaped: [] };
+        if (maxTimeMs != null && maxTimeMs > SHORT_CAP_MS) return { refused: `a short build or type check may run at most ${SHORT_CAP_MS / 60_000} minutes; it is stopped over its cap and not requeued`, reaped: [] };
+    }
+    const timeRefused = kind === "batch" ? batchTimeRefusal(maxTimeMs) : null;
+    if (timeRefused) return { refused: timeRefused, reaped: [] };
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
     // things, and sharing answered the second with the first's result (the join line only said "the same tree and
     // command"). `jobEnv` is the subset a detached job is actually given, secrets excluded; sorted, so the hash does not
@@ -1121,8 +1352,9 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  duration is the cap's, and would raise the next cap. One that ends with no exit code (a signal, not a result) ends
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
- *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, state = null } = {}) {
+ *  ends `cancelled`), below a recorded `stopState` and above the derived one. `overCap` says the memory cap was hit
+ *  during the stop grace: whatever the end state, no footprint, or a leak's peak would raise later prices and caps. */
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, memoryReadFailures = null, state = null, overCap = false } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -1130,11 +1362,14 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}), ...(peak && queuePeakRss != null ? { queuePeakRss } : {}), ...(Number.isFinite(memoryReadFailures) ? { memoryReadFailures } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
-    if (rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
+    if (rec?.kind === "short") {
+        try { fs.appendFileSync(path.join(dir, "short-runs.jsonl"), `${JSON.stringify({ at: rec.endedAt, ticket: rec.ticket, waitMs: Date.parse(rec.grantedAt) - Date.parse(rec.submittedAt), durationMs: rec.durationMs, state: rec.state, exit: rec.exit, ...(rec.capMs ? { capMs: rec.capMs } : {}), ...(rec.shape ? { shape: rec.shape } : {}) })}\n`); } catch { /* unlogged */ }
+    }
+    if (!overCap && rec?.kind !== "short" && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
         try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
@@ -1162,14 +1397,14 @@ export function waitingLine({ running = [], ahead, why = null }, now = Date.now(
 }
 
 /** What a grant's price was measured from, in words. */
-const fromText = (z) => (z.from === "shape" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this command` : z.from === "class" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of commands like this one` : z.from === "kind" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this kind` : z.from === "default" ? ", unmeasured: the defaults" : "");
+const fromText = (z) => (z.from === "shape" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this command` : z.from === "class" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of commands like this one` : z.from === "kind" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this kind` : z.from === "fixed" ? ", fixed estimate for short build and type-check commands" : z.from === "default" ? ", unmeasured: the defaults" : "");
 
 /** The line a granted run prints: its workers, the memory the run is priced at and the reading they came from; when the
  *  alone rule started it below its kind's floor, that too and the figures it could not meet. */
 export function grantLine(job) {
-    const z = job.sizing, p = priceOfSizing(z);
+    const z = job.sizing, p = priceOfSizing(z), fixed = z.from === "fixed";
     const alone = z.alone ? `; started alone below its kind's ${z.floor}-worker floor: ${fmtBytes(z.room)} above the reserve, ${z.floor} workers take ~${fmtBytes(priceAt(p, z.floor))}; with nothing running it starts anyway` : "";
-    return `test-slot: ${job.jobs} worker${job.jobs === 1 ? "" : "s"} (~${fmtBytes(priceAt(p, job.jobs))} for the run: ${p.base ? `${fmtBytes(p.base)} + ` : ""}${fmtBytes(p.slope)} a worker${fromText(z)}; ${fmtBytes(z.available)} available${z.coming ? `, ${fmtBytes(z.coming)} of it promised to bench browsers and other test runs starting up` : ""}, ${fmtBytes(RESERVE_FRAC * z.total)} reserved${z.runs > 1 ? `; run ${z.runs} at once, ${z.workers} workers between them` : ""}${alone})`;
+    return `test-slot: ${job.jobs} worker${job.jobs === 1 ? "" : "s"} (~${fmtBytes(priceAt(p, job.jobs))} for the run${fixed ? "" : `: ${p.base ? `${fmtBytes(p.base)} + ` : ""}${fmtBytes(p.slope)} a worker`}${fromText(z)}; ${fmtBytes(z.available)} available${z.coming ? `, ${fmtBytes(z.coming)} of it promised to bench browsers and other test runs starting up` : ""}, ${fmtBytes(RESERVE_FRAC * z.total)} reserved${z.runs > 1 ? `; run ${z.runs} at once, ${z.workers} workers between them` : ""}${alone})`;
 }
 
 /** `--max-time`'s minutes as milliseconds: a whole number from 1 to MAX_TIME_MAX_MIN, else NaN. */
@@ -1179,16 +1414,109 @@ const maxTimeFromEnv = (env = process.env) => (env.TEST_SLOT_MAX_TIME ? parseMax
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Sample this process tree's resident memory every 2 s; returns a function giving `{ peakRss, peakAtMs }`, the
- *  peak so far and the offset from `since` of the sample that set it (null until a sample is read). Logging only:
- *  the price reads `peakRss`. */
-function samplePeak(pid = process.pid, since = Date.now()) {
-    let peak = 0, peakAt = null;
-    const read = () => { try { const v = treeRss(processTable(), pid); if (v > peak) { peak = v; peakAt = Math.max(0, Date.now() - since); } } catch { /* unread */ } };
-    read();
-    const t = setInterval(read, 2000);
-    t.unref();
-    return () => { read(); clearInterval(t); return { peakRss: peak, peakAtMs: peakAt }; };
+/** Interval before the next sample: MEMORY_SAMPLE_FAR_MS while the tree is under half its cap and grew less than
+ *  MEMORY_GROWTH_NEAR since the previous sample; otherwise MEMORY_SAMPLE_NEAR_MS. */
+export function memorySampleMs(previous, current, cap) {
+    const half = Number.isFinite(cap) ? cap / 2 : Infinity;
+    const grew = previous == null ? 0 : current - previous;
+    return current < half && grew < MEMORY_GROWTH_NEAR ? MEMORY_SAMPLE_FAR_MS : MEMORY_SAMPLE_NEAR_MS;
+}
+
+/** Whether a platform has a real footprint reader, so a null reading from `footprintTable` is a failure; on
+ *  RSS-only platforms null means RSS is the reading and is not failed. */
+export function footprintReaderExpected(platform = process.platform) {
+    return platform === "darwin" || platform === "linux";
+}
+
+/** Sample this process tree's real footprint (compressed and swapped pages included) with one footprint call for the
+ *  whole tree, on `memorySampleMs`'s adaptive interval, recording descendants it sees into `track` (once each, with
+ *  start identity) and, when `queueDir` is given, also summing every running queue job's tree from the same call.
+ *  Returns a function giving `{ peakRss, peakAtMs, queuePeakRss, memoryReadFailures }`, the peak so far, the offset from
+ *  `since` of the sample that set it, the sum of all running queue trees at that sample, and how many samples could
+ *  not be read. A failed reading (or an RSS fallback where a footprint reader is expected) sets the next interval to
+ *  MEMORY_SAMPLE_NEAR_MS until a reading succeeds, keeps the last good figure for the growth test, and is counted
+ *  but never stored as lastOwn. When `cap` is set, `onCap` is called once with `{ peak, cap, atMs, queuePeakRss }` the
+ *  first sample at or above it. The price reads `peakRss`. */
+export function samplePeak(pid = process.pid, since = Date.now(), {
+    cap = null, onCap = null, track = null, read = null, readQueue = null, queueDir = null,
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+    platform = process.platform, readTable = processTable, readFootprint = footprintTable,
+} = {}) {
+    let peak = 0, peakAt = null, peakQueue = null, hit = null, timer = null, stopped = false, lastOwn = null, nextMs = MEMORY_SAMPLE_FAR_MS, failedReads = 0;
+    const failedReading = (fig = {}) => ({ own: fig.own ?? 0, queue: fig.queue ?? null, failed: true });
+    const measure = () => {
+        try {
+            if (read) {
+                const r = read(pid);
+                if (r == null) return failedReading();
+                if (typeof r === "number") return { own: r, queue: readQueue ? readQueue(pid) : null, failed: false };
+                if (r.failed === true) return failedReading(r);
+                return { own: r.own ?? 0, queue: r.queue ?? null, failed: false };
+            }
+            let table;
+            try { table = readTable(); } catch { return failedReading(); }
+            if (!table || table.size === 0) return failedReading();
+            if (track) {
+                for (const p of treePids(table, pid)) {
+                    // Skip `ps`, which built the table from under this very process and is gone by now.
+                    if (p === pid || track.has(p) || !alive(p)) continue;
+                    const st = startTime(p);
+                    if (st) track.set(p, { started: st, startedKey: startKey(st), startedUtcKey: startKey(st) });
+                }
+            }
+            let roots = [pid];
+            if (queueDir) {
+                try {
+                    const running = readState(queueDir).jobs.filter((j) => j.state === "running" && Number.isInteger(j.pid) && j.pid > 1);
+                    roots = [...new Set([pid, ...running.map((j) => j.pid)])];
+                } catch { roots = [pid]; }
+            }
+            const trees = roots.map((root) => treePids(table, root).filter(alive));
+            // A descendant seen earlier that has left the tree (reparented or its own session) still counts while
+            // it is alive at the identity recorded for it.
+            const tracked = [], inOwn = new Set(trees[0]);
+            if (track) for (const [p, id] of track) if (p !== pid && id && !inOwn.has(p) && procLive(p, id.started, undefined, id.startedKey, id.startedUtcKey)) tracked.push(p);
+            const ownPids = [...new Set([...trees[0], ...tracked])];
+            const all = [...new Set([...ownPids, ...trees.slice(1).flat()])];
+            if (!all.length) return { own: 0, queue: 0, failed: false };
+            const fp = readFootprint(all);
+            if (fp) {
+                const sum = (pids) => pids.reduce((a, p) => a + (fp.get(p) ?? 0), 0);
+                return { own: sum(ownPids), queue: sum(all), failed: false };
+            }
+            const rss = (pids) => pids.reduce((a, p) => a + (table.get(p)?.rss ?? 0), 0);
+            return { own: rss(ownPids), queue: rss(all), failed: footprintReaderExpected(platform) };
+        } catch { return failedReading(); }
+    };
+    const sample = () => {
+        const { own, queue, failed } = measure();
+        const prev = lastOwn;
+        if (failed) failedReads++;
+        else lastOwn = own;
+        if (own > peak) { peak = own; peakAt = Math.max(0, now() - since); peakQueue = queue; }
+        if (cap != null && Number.isFinite(cap) && own >= cap && !hit) {
+            hit = { peak: own, cap, atMs: Math.max(0, now() - since), queuePeakRss: queue };
+            if (onCap) { try { onCap(hit); } catch { /* the caller stops itself */ } }
+        }
+        nextMs = failed ? MEMORY_SAMPLE_NEAR_MS : memorySampleMs(prev, own, cap);
+        return own;
+    };
+    const schedule = () => {
+        if (stopped) return;
+        timer = setTimer(() => { if (stopped) return; sample(); schedule(); }, nextMs);
+        if (timer && typeof timer.unref === "function") timer.unref();
+    };
+    const done = () => {
+        sample();
+        stopped = true;
+        if (timer) clearTimer(timer);
+        return { peakRss: peak, peakAtMs: peakAt, queuePeakRss: peakQueue ?? hit?.queuePeakRss ?? null, memoryReadFailures: failedReads };
+    };
+    sample();
+    schedule();
+    done.sample = sample;
+    done.hit = () => hit;
+    return done;
 }
 
 /** Spawn the attached supervisor: a child of this process in a process group of its own, with this process's stdio
@@ -1210,21 +1538,118 @@ function spawnSupervisor({ cwd, env, dir }) {
     };
 }
 
+/** Environment names and prefixes that change what a test run IS, so a box job named only by job+sha would not match
+ *  it: those runs stay on the laptop. Empty values count as unset. */
+const AUTO_ROUTE_ENV_NAMES = new Set(["LIVE", "NODE_OPTIONS"]);
+const AUTO_ROUTE_ENV_PREFIXES = ["E2E_", "WML_", "BENCH_", "REVIEW_LOAD_", "OPENWEBUI_"];
+
+/** The sorted names in `env` that select or alter tests and therefore forbid automatic box routing. */
+export function autoRouteEnvRefusal(env = process.env) {
+    const hit = [];
+    for (const [name, value] of Object.entries(env ?? {})) {
+        if (value === undefined || value === null || value === "") continue;
+        if (AUTO_ROUTE_ENV_NAMES.has(name) || AUTO_ROUTE_ENV_PREFIXES.some((p) => name.startsWith(p))) hit.push(name);
+    }
+    return hit.sort();
+}
+
+/** Whether a command may be routed, its environment matches the box job, and the fixed switch is set; a synchronous
+ *  gate so acquire does not yield when routing is off. */
+export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", env = process.env, deps = {} } = {}) {
+    if (boxJobFor({ cmd, cwd, kind }) !== "unit") return false;
+    if (autoRouteEnvRefusal(env).length) return false;
+    return deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir());
+}
+
+/**
+ * Send an eligible named job to the box first when the fixed switch is set and the box reports a free slot in its
+ * queue, also when the laptop could start it now. Returns the box result (`{ jobs: null, ticket: box <job> <sha>,
+ * supervised: true, code, box: true, summary, rawLogPath }`) or null so the caller takes the laptop queue once; a
+ * full box or a run already waiting takes the laptop silently, and the box not answering inside the request timeout
+ * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
+ * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
+ * and does nothing when environment variables that alter the tests are set.
+ */
+export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
+    const boxJob = boxJobFor({ cmd, cwd, kind });
+    if (!boxJob) return null;
+    if (autoRouteEnvRefusal(env).length) return null;
+    const configDir = deps.autoRouteConfigDir ?? autoRouteConfigDir();
+    const enabled = deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(configDir);
+    if (!enabled) return null;
+    const dir = slotDir(env);
+    const floor = readFloor(dir, log);
+    if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
+    const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
+    const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
+        job: boxJob, sha, cwd, configDir, logDir: boxLogDir(env), signal,
+        ...(deps.boxAttemptOptions ?? {}),
+        requireFreeSlot: true,
+    });
+    if (boxed.cancelled) throw signal?.reason ?? new Error("test-slot: box job cancelled");
+    if (boxed.ok) {
+        out(boxed.summary);
+        if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath };
+    }
+    if (boxed.busy) return null;
+    if (!boxed.refused) log(boxFailureLine(boxed.reason));
+    return null;
+}
+
 /**
  * Wait in THIS process for the slot, then hold it until the supervised command exits: what test.mjs, Playwright's
  * config and `run` call. Resolves `{ jobs, ticket, supervised: true, code }` after the command ends, or
  * `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`, inside a job, where
- * `TEST_SLOT_JOBS` is the job's workers). The command runs in a detached supervisor whose group is recorded as the
- * ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
+ * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit command is sent to the box
+ * first when the fixed auto_route switch is set, no test-selecting environment variable is set, and the box `tests`
+ * queue reports a free slot; a full box takes the laptop at once without enqueueing: a box result prints its summary
+ * and raw log path and resolves with `box: true` and the label `box <job> <sha>`; a box failure prints the fixed
+ * fallback line and then takes the laptop queue once; a signal while the box run is awaited stops the client's own box
+ * run and resolves supervised with the signal's exit code. The command runs in a
+ * detached supervisor whose group is
+ * recorded as the ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
  * `signal` gives up the wait while queued (a test's deadline): the ticket is cancelled and the abort reason thrown.
- * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap.
- * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, log?: (s: string) => void, env?: object, signal?: AbortSignal }} o
+ * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap. `deps` is for tests.
+ * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, log?: (s: string) => void, out?: (s: string) => void, env?: object, signal?: AbortSignal, deps?: object }} o
  */
-export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, log = (s) => console.error(s), env = process.env, maxTimeMs = maxTimeFromEnv(env), signal = null }) {
+export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, maxTimeMs = maxTimeFromEnv(env), signal = null, deps = {} }) {
     const skipped = skipReason(env);
     if (skipped) {
         if (skipped === "off") log("test-slot: TEST_SLOT=off, not queueing: other runs on this machine are not waited for");
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
+    }
+    if (autoRouteCandidate({ cmd, cwd, kind, env, deps })) {
+        let boxSignal = signal;
+        let ownAbort = null;
+        let caughtSignal = null;
+        const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+        const handlers = {};
+        if (!boxSignal) {
+            ownAbort = new AbortController();
+            boxSignal = ownAbort.signal;
+            for (const sig of Object.keys(signalCode)) {
+                handlers[sig] = () => { if (!caughtSignal) { caughtSignal = sig; ownAbort.abort(); } };
+                process.on(sig, handlers[sig]);
+            }
+        }
+        let boxed;
+        try {
+            boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
+        } catch (e) {
+            if (caughtSignal) {
+                log("test-slot: box job cancelled");
+                return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+            }
+            throw e;
+        } finally {
+            if (ownAbort) for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
+        }
+        if (boxed) return boxed;
+        if (caughtSignal) {
+            log("test-slot: box job cancelled");
+            return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+        }
     }
     const dir = slotDir(env);
     const sup = spawnSupervisor({ cwd, env, dir });
@@ -1247,7 +1672,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
             if (q.job?.state === "running") {
                 if (!handlersOn) { for (const s of Object.keys(handlers)) process.on(s, handlers[s]); handlersOn = true; }
                 // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
-                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt }); } catch { /* supervisor gone */ }
+                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt, memoryCap: memoryCapOf(q.job) }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 const end = await sup.exited;
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
@@ -1270,29 +1695,56 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
  *  queue's cap) is forwarded to the other members and escalated after the grace. Losing the parent (SIGKILL included)
  *  ends the group. */
 async function runSupervise() {
-    let go = null, started = false, ended = false, stopping = null, peak = null, seenSignal = null;
+    let go = null, started = false, ended = false, stopping = null, peak = null, seenSignal = null, memoryHit = null;
+    let goSignal = null, stopRequested = false, graceKill = null;
     const parentSignals = new Set();
-    const members = () => groupMembers(process.pid);
+    const known = new Map();
+    const members = () => ownTreeMembers({ root: process.pid, pgid: process.pid, known });
     const sendMembers = (sig) => { for (const pid of members()) { try { process.kill(pid, sig); } catch { /* gone */ } } };
-    const stopped = () => { stopping ??= stopOwnGroup({ pgid: process.pid }); return stopping; };
+    const stopped = () => { stopping ??= stopOwnGroup({ root: process.pid, pgid: process.pid, known }); return stopping; };
+    const stopMemory = (hit) => {
+        if (memoryHit) return;
+        memoryHit = hit;
+        if (ended || stopRequested) {
+            // A cancel, timeout or the direct child's exit already began the stop grace: keep the first cause, kill
+            // the tree at once at the cap, and let finishAndExit record it with the memory line added.
+            if (!graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+            return;
+        }
+        ended = true;
+        void (async () => {
+            await stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+            const p = peak ? peak() : null;
+            const used = Math.max(hit?.peak ?? 0, p?.peakRss ?? 0);
+            const cap = hit?.cap ?? go?.memoryCap ?? null;
+            if (go) finish(go.ticket, 137, { dir: go.dir, peak: used, peakAtMs: p?.peakAtMs ?? hit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? hit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state: "failed" });
+            console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${go?.ticket ?? "?"}, memory cap)`);
+            process.exit(137);
+        })();
+    };
     const finishAndExit = async (code, signal, state = null) => {
         if (ended) return;
         ended = true;
         await stopped();
+        peak?.sample?.();
+        if (graceKill) await graceKill;
         const p = peak ? peak() : null;
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
+        if (graceKill) await graceKill;
+        const used = Math.max(p?.peakRss ?? 0, memoryHit?.peak ?? 0);
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: used || null, peakAtMs: p?.peakAtMs ?? memoryHit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? memoryHit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state, overCap: !!memoryHit }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
-        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        else if (rec?.termAt) console.error(rec.kind === "short" ? `test-slot: stopped over its cap: this short build or type check ran past its ${mins(rec.capMs)} cap and is not requeued` : `test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
+        if (memoryHit) console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(memoryHit.cap ?? go?.memoryCap ?? null)} (${go?.ticket ?? "?"}, memory cap)`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
         if (goSignal && out == null) out = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[goSignal];
         process.exit(out ?? 1);
     };
-    let goSignal = null;
     const onSignal = (sig) => {
         goSignal ??= sig;
         seenSignal = sig;
+        if (started) stopRequested = true;
         setTimeout(() => { if (!ended && !parentSignals.has(sig)) sendMembers(sig); }, 25);
         if (started) setTimeout(() => { if (!ended) sendMembers("SIGKILL"); }, KILL_GRACE_MS);
     };
@@ -1302,8 +1754,13 @@ async function runSupervise() {
         if (m.type === "signal" && m.sig) parentSignals.add(m.sig);
         if (m.type === "go" && !started) {
             started = true;
-            go = { ticket: m.ticket, dir: m.dir };
-            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now());
+            let rec = null;
+            if (!Number.isFinite(m.memoryCap) && m.dir) { try { rec = look(m.ticket, { dir: m.dir }).job; } catch { rec = null; } }
+            const cap = Number.isFinite(m.memoryCap) ? m.memoryCap : rec ? memoryCapOf(rec) : null;
+            go = { ticket: m.ticket, dir: m.dir, memoryCap: cap };
+            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now(), { cap, onCap: stopMemory, track: known, queueDir: m.dir });
+            // The first sample can be over the cap (in tests with a small one): stop without spawning the command.
+            if (memoryHit) return;
             // A signal that arrived before go is remembered: never start a command already cancelled.
             if (goSignal) { finishAndExit(null, seenSignal, "cancelled"); return; }
             let child;
@@ -1368,22 +1825,66 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
     }
 }
 
-/** The body of a detached job: run the ticket's command with its output in the log, then record how it ended. */
+/** The body of a detached job: run the ticket's command with its output in the log, then record how it ended. A stop
+ *  signal (a cancel, the time cap) does not end this process: it stays, sampling against the memory cap, until its
+ *  tree is gone, and SIGKILLs what is left after the grace. */
 async function runJob(ticket) {
+    let stopSignal = null, childEnded = false;
+    const known = new Map();
+    const killTree = () => stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
+        if (stopSignal) return;
+        stopSignal = sig;
+        // The queue signals the whole group; this repeat is for a child spawned just after that signal, or a signal
+        // sent to this pid alone. Unref'd: a timer must not hold the process once the job is recorded.
+        setTimeout(() => {
+            if (!childEnded) for (const pid of ownTreeMembers({ root: process.pid, pgid: process.pid, known })) { try { process.kill(pid, sig); } catch { /* gone */ } }
+        }, 25).unref();
+        setTimeout(() => { void killTree(); }, KILL_GRACE_MS).unref();
+    });
     const dir = slotDir();
     const { job } = look(ticket, { dir });
     if (!job || job.state !== "running") return;
     const fd = fs.openSync(job.log, "a");
     fs.writeSync(fd, `test-slot: ${ticket} in ${job.cwd} at ${job.head ?? "?"}${job.dirty ? ` (dirty ${job.dirty})` : ""}: ${cmdText(job.cmd)}\n${grantLine(job)}\n\n`);
-    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now());
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
-    const end = await new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
-    // The direct child is gone; stop whatever it left in this job's group before the ticket ends and its slot is freed.
-    await stopOwnGroup({ pgid: process.pid });
-    fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
-    fs.closeSync(fd);
+    const cap = memoryCapOf(job);
+    let capHit = null, capResolve = null, inGrace = false, graceKill = null;
+    const capP = new Promise((r) => { capResolve = r; });
+    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => {
+        capHit ??= hit;
+        // A stop or the direct child's exit already began the grace: that first cause stays the ticket's end state.
+        if (inGrace || stopSignal) graceKill ??= killTree();
+        else capResolve(hit);
+    }, track: known, queueDir: dir });
+    const exitP = new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
+    const end = await Promise.race([exitP, capP]);
+    childEnded = true;
+    // A command that catches the stop signal and exits 0 was still stopped: that code is not a result.
+    const stoppedBy = stopSignal;
+    if (capHit && !graceKill) {
+        await killTree();
+        const p = peak();
+        const used = Math.max(capHit.peak, p.peakRss);
+        fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
+        try { fs.closeSync(fd); } catch { /* closed */ }
+        finish(ticket, 137, { dir, peak: used, peakAtMs: p.peakAtMs ?? capHit.atMs, queuePeakRss: p.queuePeakRss ?? capHit.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0, state: "failed" });
+        return;
+    }
+    // The direct child is gone; stop whatever it left in this job's group or tree before the ticket ends and its slot
+    // is freed. Sampling stays on through that grace: a sample at the cap kills the tree at once and adds the memory
+    // line, while the end state stays the direct child's own exit.
+    inGrace = true;
+    await stopOwnGroup({ pgid: process.pid, known });
+    peak.sample();
+    if (graceKill) await graceKill;
     const p = peak();
-    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs });
+    if (graceKill) await graceKill;
+    const used = Math.max(p.peakRss ?? 0, capHit?.peak ?? 0);
+    if (capHit) fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
+    fs.writeSync(fd, `\ntest-slot: ${stoppedBy ? `stopped by ${stoppedBy}: not a result` : end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
+    fs.closeSync(fd);
+    finish(ticket, stoppedBy ? null : end.code, { dir, peak: used || p.peakRss, peakAtMs: p.peakAtMs ?? capHit?.atMs ?? null, queuePeakRss: p.queuePeakRss ?? capHit?.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0, overCap: !!capHit });
 }
 
 function printStatus(dir = slotDir()) {
@@ -1402,6 +1903,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const dash = rest.indexOf("--"), cmd = dash >= 0 ? rest.slice(dash + 1) : [];
     const opts = dash >= 0 ? rest.slice(0, dash) : rest;
     const kind = opts.includes("--kind") ? opts[opts.indexOf("--kind") + 1] : "unit";
+    const boxArg = opts.includes("--box") ? opts[opts.indexOf("--box") + 1] ?? "" : null;
+    const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
     const wArg = opts.includes("--workers") ? opts[opts.indexOf("--workers") + 1] ?? "" : null;
     const workers = wArg == null ? 1 : /^\d+$/.test(wArg) ? Number(wArg) : 0;
     const tArg = opts.includes("--max-time") ? opts[opts.indexOf("--max-time") + 1] ?? "" : null;
@@ -1411,13 +1914,50 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     else if (op === "submit" || op === "run") {
         if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
+        if (!["unit", "e2e", "batch"].includes(kind)) { console.error("test-slot.mjs: --kind must be unit, e2e or batch"); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
+        if ((boxArg != null || commitArg != null) && op !== "run") {
+            console.error("test-slot.mjs: --box and --commit are for run only");
+            process.exit(2);
+        }
         if (op === "submit") {
             const { ticket, shared, refused } = submit({ cmd, kind, workers, maxTimeMs: maxTime });
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
-            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}`);
+            const capNote = shortCommandFor(cmd) ? `\ncap:  ${Math.round((maxTime ?? SHORT_CAP_MS) / 60_000)} min (a short build or type check is stopped over its 2 min cap; not requeued)` : kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : "";
+            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${capNote}`);
         } else {
-            const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
+            if (boxArg != null || commitArg != null) {
+                if (boxArg == null || commitArg == null) {
+                    console.error("test-slot.mjs: refused: --box <build|unit> and --commit <full sha> must be given together");
+                    process.exit(2);
+                }
+                const ac = new AbortController();
+                let signalName = null;
+                const onSignal = (name) => { signalName ??= name; ac.abort(); };
+                const onInt = () => onSignal("SIGINT");
+                const onTerm = () => onSignal("SIGTERM");
+                process.once("SIGINT", onInt);
+                process.once("SIGTERM", onTerm);
+                let boxed;
+                try {
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd(), signal: ac.signal });
+                } finally {
+                    process.removeListener("SIGINT", onInt);
+                    process.removeListener("SIGTERM", onTerm);
+                }
+                if (boxed.cancelled || signalName) {
+                    console.error("test-slot.mjs: box job cancelled");
+                    process.exit(signalName === "SIGTERM" ? 143 : 130);
+                }
+                if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
+                if (boxed.ok) {
+                    console.log(boxed.summary);
+                    console.error(`raw log: ${boxed.rawLogPath}`);
+                    process.exit(boxed.exit);
+                }
+                console.error(boxFailureLine(boxed.reason));
+            }
+            const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
             if (r.supervised) process.exit(r.code);
             const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(r.jobs ? { TEST_SLOT_JOBS: String(r.jobs) } : {}) } });
             // The wrapper still exits 128 for a signalled child; the RECORD is null, so the queue's cool-off sees one.
@@ -1426,6 +1966,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "wait" && rest[0]) {
         const job = await waitFor(rest[0]);
         console.error(`test-slot: ${job.ticket} ${job.state}${job.exit != null ? `, exit ${job.exit}` : ""}`);
+        if (job.state === "timedout" && job.kind === "short") console.error(`test-slot: stopped over its cap: this short build or type check ran past its ${mins(job.capMs ?? SHORT_CAP_MS)} cap and is not requeued`);
         process.exit(job.state === "done" ? (job.exit ?? 1) : job.state === "timedout" ? 124 : 1);
     } else if (op === "cancel" && rest[0]) {
         const was = cancel(rest[0]);
@@ -1435,5 +1976,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
 }

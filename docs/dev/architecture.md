@@ -43,7 +43,7 @@ look at all:
 | --- | --- |
 | `sw-llm.ts` | the per-format request builders `API_FORMATS`, `getConfig`, capability probes, `fetchLLM`/`streamLLM`/`streamAgentTurn` + `prepareRequest`, model-list / `setModel` / unload |
 | `sw-fetch.ts` | the ml.fetch GET, the rendered background-tab fetch, the credentialed Sheets pull — the security-sensitive guards `SHEET_URL_OK` + the response-header safelist |
-| `sw-cdp.ts` | the `chrome.debugger`/CDP layer: attach lifecycle + `cdpClick`/`cdpEval`/`cdpScreenshot`/`cdpShadowResolve`/`cdpKeyType` |
+| `sw-cdp.ts` | the `chrome.debugger`/CDP layer: attach lifecycle + `cdpClick`/`cdpClickAimed`/`cdpEval`/`cdpScreenshot`/`cdpShadowResolve`/`cdpKeyType` |
 | `sw-consent.ts` | WHO IS ALLOWED TO ASK: the pending approval gates, the per-tab grant ledgers, `senderTrust` |
 | `sw-runs.ts` | WHAT THE WORKER KNOWS ABOUT A RUN: `bgRuns`/`activeRuns`, the storage snapshot + rehydration, the replay buffer, the session pointer store |
 | `sw-values.ts` | the value store's worker side: what is stored, who holds it, when it goes, how large it may grow |
@@ -187,7 +187,9 @@ A worker-hosted run is snapshotted to `ml_bgrun_<runId>` as it goes (`persistRun
 call, while a call runs, between two calls. The rule the resume keeps: **what the model is sent never holds a tool call
 without a result after it**, and the model is never told a call ran when it may not have.
 
-- **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, at a step's thought, as each
+- **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, with the turn's own message as
+  the model is sent it (`turnUserMessage`; the page's re-adopt brings an empty task, so a message missing here is lost)
+  and without a first turn's system prompt, which a resume builds anew; at a step's thought; as each
   call starts to run with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was
   emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
   gate: a call waiting at its approval card, refused there, or answered by the read-only try (which changes nothing)
@@ -196,6 +198,10 @@ without a result after it**, and the model is never told a call ran when it may 
   others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
   both, the DONE (which lacked the result) and each streamed-output chunk included. A step with text and one call now
   writes three snapshots and two histories, against two and two plus two per streamed chunk.
+- **A snapshot with no history** (one an older build stored before a first turn's reply) runs its stored task and images
+  again only when the worker itself resumes it with no message and no image (`unsent`, sw-run-host.ts); a site's task
+  keeps its marker as the page's message. A resume a page relays never runs the stored task: it would be told as what
+  that page, or the person in it, says now.
 - **The step and seq a snapshot carries** are past every step and seq the turn has emitted so far (`reachedP`,
   sw-run-host.ts). With the turn-start bases, a resurrected turn numbered its steps over the cut turn's, and the reducer,
   which patches a row by seq, overwrote them.

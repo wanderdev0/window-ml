@@ -2,6 +2,7 @@
 // served over the `ml-sessions` port to extension pages (session-server.ts). background.ts feeds it from the same
 // places that feed the DevTools panel, so the index holds what a panel would show for every tab at once
 // (docs/dev/chat-page.md §The local index).
+import { holdSessionsPort, inputMadeCommand, inputMarkBackOn } from "./trusted-window";
 import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
@@ -9,6 +10,8 @@ import { thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
+import { deleteSessionFile, renameSessionFile } from "./sw-files-manage";
+import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
@@ -52,7 +55,7 @@ import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscr
 import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
-import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
+import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
@@ -175,7 +178,7 @@ function localRuntime(): RuntimeInfo {
         // backend behind it); `pythonBench` is MEASURED, because a checkout without the wheels builds a bundle whose
         // bench would fail at run time. `localSettings`: this browser's pages may edit its settings, which only the
         // extension's own pages can (a phone over the hub reports the capability and holds nothing to edit with).
-        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
+        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, filePreview: true, manageFiles: true, readFiles: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
         // This browser's own pages hold every scope.
         grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }],
     };
@@ -492,7 +495,10 @@ export function configureSessionCommands(run: RunDeps): void {
         listFiles: listSessionFiles,
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
-        previewFile: (hash, path, max) => previewSessionFile(hash, path, max),
+        previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),
+        deleteFile: (hash, path) => deleteSessionFile(hash, path),
+        renameFile: (hash, from, to) => renameSessionFile(hash, from, to),
+        readFile: (hash, path, offset, length, version) => readSessionFile(hash, path, offset, length, version),
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
         listModels: async () => {
@@ -713,7 +719,7 @@ export function configureSessionCommands(run: RunDeps): void {
         title: shownTitle,
         captureTab: async (tabId, opts) => {
             for (let attempt = 0; ; attempt++) {
-                try { return await captureOwnTab(tabId, opts); }
+                try { return await captureOwnTab(tabId, opts, null); }
                 catch (err) {
                     if ((err as Error)?.message === NOT_SHOWING) return null;
                     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/i.test((err as Error)?.message || "") && attempt < CAPTURE_RETRIES) {
@@ -806,6 +812,9 @@ defineState({
     describe: "What a saved session would be continued from, as stored: one record per message in `history` and the payload in `runmeta` (form 2), or still on the session's row (form 1, until the upgrade moves it).",
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
+
+// The attached files of a chat that settled before this worker started are named by its saved session alone.
+setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
 
 // A run's Python loss the session's record holds and the model was not told (TABLESS_RUN.md, "As built, part 6"): read
 // at each of its cells, so a release whose offscreen document then closed is still told, once (`nsToldAt`).
@@ -1628,7 +1637,20 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         try { port.disconnect(); } catch { /* already gone */ }
         return;
     }
-    sessionServer.attach(port);
+    holdSessionsPort(port);
+    sessionServer.attach({
+        postMessage: (m) => port.postMessage(m), disconnect: () => port.disconnect(), onDisconnect: port.onDisconnect,
+        // A mark coming back, and a command our own UI in a tab sent by the input the worker is sending there, end here.
+        onMessage: { addListener: (fn) => port.onMessage.addListener((m: { type?: unknown; id?: unknown; command?: { type?: unknown }; made?: unknown }) => {
+            if (m?.type === "mark") { inputMarkBackOn(port, m.id); return; }
+            const notTheirs = m?.type === "cmd" ? inputMadeCommand({ cmd: m.command?.type, made: m.made }, port.sender) : undefined;
+            if (notTheirs) {
+                port.postMessage({ type: "result", id: m.id, result: { ok: false, error: { code: "conflict", message: notTheirs } } });
+                return;
+            }
+            fn(m);
+        }) },
+    });
     attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }

@@ -16,7 +16,7 @@ import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
-import type { StepAsk } from "../contract";
+import type { StepAsk, TaskStopAnswer } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
@@ -78,8 +78,9 @@ export interface TaskExecutor {
      * cancels it at the turn's end. Absent reads as false: the task runs on after the answer (rule 4b).
      */
     turnBound?: boolean;
-    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise). */
-    cancel(): Promise<{ confirmed: boolean; text: string }>;
+    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise), and, when it
+     *  decided what is left of the run's Python names, that sentence as `names`: a stop with words of its own ends with it. */
+    cancel(): Promise<{ confirmed: boolean; text: string; names?: string }>;
     /**
      * The output so far, or null when the executor cannot read it while the call runs (said so, never a fake ""). `asked`
      * is true for `task tail`, where the model chose the length; false for the tail nobody asked for (`ml.current.tasks`),
@@ -110,6 +111,8 @@ export interface TaskSpec {
     /** One line of what the call runs, as the call named it (the command line; the cell's or the script's first non-blank
      *  line): scrubbed and cut by {@link summaryText} before it is kept, and only ever shown in the person's task list. */
     what?: string;
+    /** The task this one waits for: nothing of it has run ({@link StoredTask.queuedBehind}). */
+    queuedBehind?: string;
     /** The step seq the call was made in, when the executor has one. */
     step?: number;
     /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
@@ -136,6 +139,15 @@ const cellOf = (v: unknown): string | undefined => (typeof v === "string" && v.l
 /** What the person's Stop really does to a task (the task list's words for each are the chat page's). */
 export type TaskStopCost = "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
 
+/** What a cancel of a task that was still queued says. */
+export const TASK_NOT_STARTED = "it had not started; nothing of it ran.";
+
+/**
+ * What the model reads of a queued call that is not started.
+ * @param reason why, with no full stop
+ */
+export const notRunText = (reason: string): string => `Not run: ${reason}. Nothing of it ran; send it again if you still need it.`;
+
 /** Every {@link TaskStopCost}, for reading a stored row. */
 const STOP_COSTS: readonly TaskStopCost[] = ["kills-process", "may-reset-python", "aborts-request", "stops-waiting"];
 
@@ -156,6 +168,10 @@ export interface StoredTask {
     kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
     cuts?: RedactionCut[];
+    /** The task of the same run it waits for before it starts (a queued python_exec cell): nothing of it has run, and `startedMs`
+     *  is when it was queued. Removed as it starts ({@link taskStarted}), before its cell is sent, so a stored row that has it
+     *  never ran. Absent on every other row. */
+    queuedBehind?: string;
     /** Set when a release (the closed tab's deadline, the person's Stop) kept this ended row and cleared its `result` pointer. */
     releasedAt?: number;
     /** What it runs, one line, scrubbed for a page and of registered values, at most {@link SUMMARY_MAX} characters. Absent on
@@ -174,6 +190,9 @@ export interface StoredTask {
     /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
      *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
     personStopped?: true;
+    /** Its site lost the agent level and its cancel was sent. Stored only while the task runs, so a worker that starts before
+     *  the cancel answered sends it again; absent on every row stored before it, read as not lost. */
+    levelLost?: true;
     /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
     onAsk?: "refuse";
     /** The person answered one of its asks with Deny the rest: its later calls that would ask are refused. Stored only while
@@ -207,6 +226,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     localStep?: number;
     /** The person pressed Stop on it: its end, however it comes, starts no turn. */
     personStopped?: boolean;
+    /** {@link StoredTask.levelLost}: its end, however it comes, starts no turn. */
+    levelLost?: boolean;
     /** The person's Stop in flight: a second Stop gets its answer. */
     stopping?: Promise<{ confirmed: boolean }>;
     id: string;
@@ -524,6 +545,27 @@ async function keepSummary(runId: string, t: Task, what: string | undefined): Pr
     if (tasks.get(runId)?.get(t.id) === t) persist(runId);
 }
 
+/**
+ * A queued task starts: its row no longer waits, and its time counts from now. Called in the step that sends its cell, before
+ * the send, so the stored row never says nothing ran of a cell that did; called again when the sandbox reports the start.
+ * @param runId the run
+ * @param id the task
+ */
+export function taskStarted(runId: string, id: string): void {
+    const t = tasks.get(runId)?.get(id);
+    if (!t || t.status !== "running") return;
+    delete t.queuedBehind;
+    t.startedMs = Date.now();
+    persist(runId);
+}
+
+/**
+ * The mark of the run's last lost agent level, to compare with a later read: a queued cell whose mark changed while it
+ * waited does not start.
+ * @param runId the run
+ */
+export function levelLossMark(runId: string): number | undefined { return levelLost.get(runId); }
+
 /** Collect a running task's outcome when its executor settles. */
 function watch(runId: string, t: Task): void {
     void t.exec.settled.then((o) => finish(runId, t, o), (e) => finish(runId, t, { status: "failed", text: `${t.tool} failed: ${(e as Error)?.message || String(e)}`, result: null }));
@@ -562,10 +604,11 @@ function rowOf(t: Task): StoredTask {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
-        ...(t.ref ? { ref: t.ref } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.ref ? { ref: t.ref } : {}), ...(t.queuedBehind !== undefined && t.status === "running" ? { queuedBehind: t.queuedBehind } : {}), ...(t.cell !== undefined && t.status === "running" && storableCell(t.cell) ? { cell: t.cell } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
         ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
+        ...(t.levelLost && t.status === "running" ? { levelLost: true as const } : {}),
         ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
         ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
     };
@@ -595,6 +638,18 @@ export function taskCounts(runId: string): TaskCounts {
  * @param f the listener; one that throws does not stop the others
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
+
+/**
+ * Whether the run has a task still running, or a result no turn has read (which may start a turn), stored rows included.
+ * Rejects when the stored rows cannot be read, so "cannot tell" is never taken for "none".
+ * @param runId the run
+ */
+export async function hasOpenTasks(runId: string): Promise<boolean> {
+    await hydrateTasks(runId);
+    if (unread.has(runId)) throw new Error("the run's stored task table could not be read");
+    const c = taskCounts(runId);
+    return c.running + c.waiting > 0;
+}
 
 /** How a task ended, as a waiting ask of it records it: its own end, a cancel, its turn's or run's end, or the run's page changing. */
 export type TaskEndKind = "finished" | "cancelled" | "run-ended" | "page-left";
@@ -786,6 +841,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
             ...(r.personStopped === true ? { personStopped: true } : {}),
+            ...(r.levelLost === true && r.status === "running" ? { levelLost: true } : {}),
             ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
             ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
             ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
@@ -800,6 +856,19 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
+        if (typeof r.queuedBehind === "string") {
+            // It waited for another cell and was never sent: its approval was this worker's memory, so it is not started later.
+            let settle!: (o: TaskOutcome) => void;
+            const settled = new Promise<TaskOutcome>((res) => { settle = res; });
+            const t: Task = { ...base, exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: TASK_NOT_STARTED }), tail: () => null, tailAbsent: TASK_NOT_STARTED, settled } };
+            mine.set(r.id, t);
+            watch(runId, t);
+            // A Stop or a lost level the dead worker had not finished ends it as it would have; otherwise the model is told.
+            if (t.personStopped) void stopClaimed(runId, t);
+            else if (t.levelLost) void stopClaimed(runId, t, LEVEL_LOST_STOP);
+            else settle({ status: "failed", result: null, text: notRunText("the extension's service worker restarted while it was queued") });
+            continue;
+        }
         if (r.ref?.kind === "sh") {
             orphan("worker-restart", "the service worker restarted and this call's connection to the host was lost, so its outcome is not known.");
             continue;
@@ -828,6 +897,9 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         } else if (t.personStopped) {
             // The person stopped it and the worker died before the cancel left: send it now, as the Stop would have.
             void stopClaimed(runId, t);
+        } else if (t.levelLost) {
+            // Its site lost the agent level and the worker died before the cancel answered: sent again.
+            void stopClaimed(runId, t, LEVEL_LOST_STOP);
         }
     }
     return changed;
@@ -898,7 +970,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
     // turn is started now (`startTurnFor`), unless the person asked only to be told, the chain is at its cap, or there is nothing to start it on.
     // A task the person pressed Stop on starts no turn, whichever end came first: a stop never wakes the model.
-    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
+    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped && !t.levelLost) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
     // Queued only: it is delivered, and drawn, when the loop drains it (`taskDrained`). A turn that ends first leaves it
     // undelivered, and the next turn queues it again.
     inbox.queue.push(inboxItem(t));
@@ -1274,14 +1346,22 @@ export function taskCallEnded(runId: string, id: string): boolean {
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
  * as the answer of an await waiting on it). A second Stop gets the first one's answer. A task that already ended, or whose
  * own end is being written, is left as it is (its status stands) and starts no turn either.
+ * The list polls, so a row it shows as queued may have started. A client that skipped the Python confirm for that reason
+ * says `ifQueued`, and the worker decides here, on the state after the read-back and in the same step as the claim: a task
+ * that started is left entirely alone and answers `owed`, for the client to ask and Stop again without the flag. Without
+ * the flag (an older client, or a Stop the person confirmed) the task is stopped as it stands.
  * @param runId the run, as the task list named it
  * @param id the task
- * @returns whether the stop is confirmed, or null when the run holds no such task
+ * @param o `ifQueued`: stop a running task only while it is still queued
+ * @returns whether the stop is confirmed (and `owed` when nothing was stopped for the confirm's sake), or null when the run
+ *   holds no such task
  */
-export async function stopTaskByPerson(runId: string, id: string): Promise<{ confirmed: boolean } | null> {
+export async function stopTaskByPerson(runId: string, id: string, o?: { ifQueued?: boolean }): Promise<TaskStopAnswer | null> {
     await hydrateTasks(runId);
     const t = tasks.get(runId)?.get(id);
     if (!t) return null;
+    // No await between this read and the claim below: a queued cell cannot start in between.
+    if (o?.ifQueued && t.status === "running" && !t.ending && !t.claimed && !t.stopping && t.queuedBehind === undefined) return { confirmed: false, owed: "may-reset-python" };
     t.personStopped = true;
     if (t.stopping) return t.stopping;
     if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
@@ -1301,15 +1381,16 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
  */
 function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promise<{ confirmed: boolean }> {
     t.claimed = true;
+    if (why === LEVEL_LOST_STOP) t.levelLost = true;
     taskEnded(runId, t.id, "cancelled");
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
     persist(runId);
     t.stopping = (async () => {
-        const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
+        const c: Awaited<ReturnType<TaskExecutor["cancel"]>> = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
         t.status = c.confirmed ? "cancelled" : "orphaned";
         t.endedMs = Date.now();
-        t.text = c.confirmed ? why.text : why.unconfirmed;
+        t.text = !c.confirmed ? why.unconfirmed : c.names ? `${why.text.replace(/\.$/, "")}; ${c.names}` : why.text;
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: why.reason, ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
         if (tasks.get(runId)?.get(t.id) !== t) return { confirmed: c.confirmed };
         if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text: t.text, result: null }); return { confirmed: c.confirmed }; }
@@ -1455,6 +1536,7 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
             t.waiter = (x) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); resolve(x); };
         });
         if (o) return answered(t, `task ${t.id} ${o.status} after ${secs(Date.now() - t.startedMs)}: `, "", o.text, o.cuts);
+        if (t.queuedBehind !== undefined) return `task ${t.id} has not started: it is queued behind task ${t.queuedBehind}. Await or cancel that one, or cancel this one.`;
         const still = `task ${t.id} is still running, ${secs(Date.now() - t.startedMs)} after it started; `;
         if (ranOut && given > TASK_AWAIT_MAX_MS) {
             const next = t.exec.turnBound === true ? "It ends when you answer: await again if you need its result."
@@ -1481,7 +1563,7 @@ const COLUMNS = ["id", "kind", "tool", "status", "started", "elapsed_ms", "lease
  */
 function rowsOf(runId: string, now: number, tails?: ReadonlyMap<string, string | null>): (string | number | null)[][] {
     return [...(tasks.get(runId)?.values() ?? [])].map((t) => [
-        t.id, "call", t.tool, t.status, t.startedMs, now - t.startedMs, t.leaseMs, t.expectMs,
+        t.id, "call", t.tool, ...(t.status === "running" && t.queuedBehind !== undefined ? ["queued", null, null] : [t.status, t.startedMs, now - t.startedMs]), t.leaseMs, t.expectMs,
         t.status === "running" ? tails?.get(t.id) ?? null : null, t.result,
     ]);
 }

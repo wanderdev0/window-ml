@@ -26,6 +26,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { webBuildOptions, chromeRefs } from "../scripts/build-web.mjs";
+import { IDBFactory } from "fake-indexeddb";
 import { HUB, LIVE, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
 
 const require = createRequire(import.meta.url);
@@ -54,6 +55,7 @@ const asJson = (x) => JSON.parse(JSON.stringify(x ?? null));
 async function boot({ tabs = [7], config = {}, local = {} } = {}) {
     const urlOf = (id) => (id === 7 ? SITE_URL : SITE_B);
     const bg = loadBackground({
+        indexedDB: new IDBFactory(),
         config: { chatUrl: "http://host/api/chat/completions", apiKey: KEY, model: "m", apiFormat: "openai", debugMode: "off", ...config },
         openTabs: tabs.map((id, i) => ({ id, windowId: 3, active: i === 0, url: urlOf(id), title: "Site" })),
         local: { ml_site_always: ["https://site.example"], ...local },
@@ -543,6 +545,9 @@ test("RED TEAM (TASK_TAIL): a read leaves waiting, the stored task table, the ru
         tabs: w.bg.tabMessages.length,
         rows: (await w.list()).rows,
     });
+    // A write before the reads (the detach, the finish) tells the run's tab its task counts asynchronously; let that
+    // settle before the snapshot, so the window holds only what the reads cause.
+    for (let i = 0; i < 40; i++) await tick();
     const before = await snap();
 
     // Two more rounds of reads: the same answers each time, and nothing in the worker moved.
@@ -555,7 +560,9 @@ test("RED TEAM (TASK_TAIL): a read leaves waiting, the stored task table, the ru
     assert.deepEqual(asJson(b4), asJson(aEnd), "reading an ended task twice gave different answers");
     assert.deepEqual(asJson(b1), asJson(aRun));
     assert.deepEqual(asJson(b2), asJson(aEnd));
-    assert.deepEqual(await snap(), before, "a TASK_TAIL read changed the worker's state");
+    const now = await snap();
+    const added = w.bg.tabMessages.slice(before.tabs).map(([t, m]) => [t, m?.type]);
+    assert.deepEqual(now, before, `a TASK_TAIL read changed the worker's state; tab messages added: ${JSON.stringify(added)}`);
     // Named explicitly so the failure says which invariant broke.
     const after = await w.rowOf(tEnd.id);
     assert.equal(after.waiting, true, "reading the ended result cleared its waiting mark");

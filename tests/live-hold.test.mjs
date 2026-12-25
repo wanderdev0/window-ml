@@ -3,6 +3,7 @@
 
 import { test, before } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
@@ -64,7 +65,7 @@ const mountHeld = async (st, slot = 1) => { render(null, host); render(h(hold.He
 test("a pending step waits for the live call's time on screen, then appears; a settled step does not wait", async () => {
     reset();
     hold.liveMounted(0, Date.now() - (hold.LIVE_MIN_MS - 150));  // owed about 150 ms more; the step is the call after it, which has no cell of its own
-    assert.equal(await mountHeld(step()), null, "pending: not drawn yet");
+    sameNodeLoose(await mountHeld(step()), null, "pending: not drawn yet");
     await wait(250);
     assert.ok(host.querySelector("#step"), "drawn once the time was served");
     assert.ok(await mountHeld(step({ pending: false, result: "ok" })), "a step that already finished is drawn at once");
@@ -75,13 +76,13 @@ test("a pending step waits for the live call's time on screen, then appears; a s
 test("a pending step also waits for ITS OWN cell to leave the page, and a step that has only just started waits too", async () => {
     reset();
     hold.liveMounted(0, Date.now() - 5000);                       // its time is served; the cell is still drawn
-    assert.equal(await mountHeld(step(), 0), null, "its cell is still on the page");
+    sameNodeLoose(await mountHeld(step(), 0), null, "its cell is still on the page");
     hold.liveUnmounted(0);
     assert.ok(await mountHeld(step(), 0), "the cell has gone: drawn");
     hold.liveMounted(0, Date.now() - 5000);
     render(null, host);
     render(h(hold.HeldStep, { st: step(), slot: 0, young: true }, h("b", { id: "step" }, "the step")), host); await wait(20);
-    assert.equal(host.querySelector("#step"), null, "only just started, and not yet said whether it will ask: the cell stays");
+    sameNodeLoose(host.querySelector("#step"), null, "only just started, and not yet said whether it will ask: the cell stays");
     hold.liveUnmounted(0);
     render(null, host);
 });
@@ -99,7 +100,7 @@ test("a held live stream folds away when no step opens to take it, and stays gon
     await wait(220);                                              // the time is served
     assert.ok(host.querySelector(".live-leaving #live"), "served, and no step opens: it folds, still drawn while it does");
     await wait(hold.LIVE_LEAVE_MS + 120);
-    assert.equal(host.querySelector("#live"), null, "gone once it has folded");
+    sameNodeLoose(host.querySelector("#live"), null, "gone once it has folded");
     hold.liveUnmounted(0);
     render(null, host);
 });
@@ -146,7 +147,7 @@ test("a stream that starts right after a collapse waits a beat; one already on s
     hold.noteFold(60);                                            // a call has just folded (it takes 60 ms here)
     assert.ok(hold.foldPauseOwed() > 400, "the fold and a beat more");
     render(view(mk(2, "hello")), host); await wait(20);
-    assert.equal(host.querySelector("#live"), null, "the next turn's words are not drawn yet");
+    sameNodeLoose(host.querySelector("#live"), null, "the next turn's words are not drawn yet");
     await wait(hold.FOLD_PAUSE_MS + 120);
     assert.equal(host.querySelector("#live")?.textContent, "hello", "then they are, with what has arrived meanwhile");
     hold.noteFold(60);
@@ -178,7 +179,7 @@ test("the calls that have no step yet stay where they are drawn, while the first
     const second = host.querySelector('.cell[data-i="1"]');
     have = 1; render(tree(null, true), host); await wait(30);
     assert.deepEqual([...host.querySelectorAll(".cell")].map((e) => e.dataset.i), ["1"], "the first's cell has gone, the second stays");
-    assert.equal(host.querySelector('.cell[data-i="1"]'), second, "the second cell was not drawn again");
+    sameNodeLoose(host.querySelector('.cell[data-i="1"]'), second, "the second cell was not drawn again");
     // The second's step lands: nothing is left to hold.
     have = 2; render(tree(null, true), host); await wait(hold.LIVE_LEAVE_MS + 80);
     assert.equal(host.querySelectorAll(".cell").length, 0, "both have a step: the block is gone");

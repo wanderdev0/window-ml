@@ -3,6 +3,7 @@
 // count resolves, what a click does, where the form stays text, and that exports and old replies keep it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme)
@@ -32,15 +33,28 @@ const { ReplyBubble } = await import("../src/sidebar/transcript/reply.tsx");
 const BASE = services();
 /** Poll until `cond` holds (the panel's effects run on a timer in jsdom, so nothing here counts ticks). */
 async function until(cond, cap = 3000) { for (const end = Date.now() + cap; !cond();) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 5)); } return true; }
+/** Wait for `cond` (expected value or counted signal), yielding timer turns; throws with `what()` after `max` turns. */
+async function waitFor(cond, what, max = 4000) {
+    for (let i = 0; i < max; i++) {
+        if (cond()) return true;
+        await new Promise((r) => setTimeout(r, 0));
+    }
+    if (cond()) return true;
+    throw new Error(typeof what === "function" ? what() : what);
+}
+/** Wait for a scroll to a drawn element matching `pred`; throws with the drawn finals after the counted bound. */
+async function scrolledTo(pred, what) {
+    await waitFor(() => scrolled.some(pred), () => `scrolledTo timed out: wanted ${what}, got [${scrolled.map((el) => el.getAttribute("data-final")).join(", ")}]`);
+}
 const yes = () => true;
 
 // --- the form, drawn by markdown() ---
 
-const BTN = /<button type="button" class="md-link md-msg" data-msg="(\d+)">/;
+const BTN = /<span role="button" tabindex="0" class="md-link md-msg" data-msg="(\d+)">/;
 
 test("msg:-N is a button with the option, never an anchor", () => {
     const html = markdown("see [the table](msg:-2) there", { msg: yes });
-    assert.match(html, /<button type="button" class="md-link md-msg" data-msg="2">the table<\/button>/);
+    assert.match(html, /<span role="button" tabindex="0" class="md-link md-msg" data-msg="2">the table<\/span>/);
     assert.doesNotMatch(html, /<a[\s>]|href=/);
 });
 
@@ -51,31 +65,31 @@ test("without the option the form stays the text it was written as", () => {
 
 test("inside a > quote and inside inline code it stays text, as a window-ml: link does", () => {
     assert.match(markdown("not quoted [x](msg:-1)", { msg: yes }), BTN, "the same form outside a quote is a button");
-    assert.doesNotMatch(markdown("> quoted [x](msg:-1)", { msg: yes }), /<button/);
+    assert.doesNotMatch(markdown("> quoted [x](msg:-1)", { msg: yes }), /<button|role="button"/);
     assert.match(markdown("> quoted [x](msg:-1)", { msg: yes }), /\[x\]\(msg:-1\)/);
     const code = markdown("write `[x](msg:-1)` literally", { msg: yes });
-    assert.doesNotMatch(code, /<button/);
+    assert.doesNotMatch(code, /<button|role="button"/);
     assert.match(code, /<code>\[x\]\(msg:-1\)<\/code>/);
-    assert.doesNotMatch(markdown("```\n[x](msg:-1)\n```", { msg: yes }), /<button/);
+    assert.doesNotMatch(markdown("```\n[x](msg:-1)\n```", { msg: yes }), /<button|role="button"/);
 });
 
 test("only a whole count from 1 to 999 without a leading zero is the form", () => {
     for (const t of ["msg:-0", "msg:-01", "msg:-1000", "msg:1", "msg:-1x", "msg:-", "msg:--1", "msg:-1.5", "msg:- 1",
         "msg:3fa91c2e/-1", "msg:local:3fa91c2e/-1", "MSG:-1", "msg:-1/tab", "msg:-1#x"]) {
         const html = markdown(`a [x](${t}) b`, { msg: yes });
-        assert.doesNotMatch(html, /<button|<a[\s>]/, t);
+        assert.doesNotMatch(html, /<button|role="button"|<a[\s>]/, t);
         assert.match(html, /\[x\]\(/, `${t} is the text it was written as`);
     }
     for (const n of ["1", "9", "10", "99", "100", "999"]) assert.match(markdown(`[x](msg:-${n})`, { msg: yes }), new RegExp(`data-msg="${n}"`), n);
 });
 
 test("an image written in the form stays text", () => {
-    assert.doesNotMatch(markdown("![x](msg:-1)", { msg: yes }), /<button|<img/);
+    assert.doesNotMatch(markdown("![x](msg:-1)", { msg: yes }), /<button|role="button"|<img/);
 });
 
 test("a count the surface cannot resolve draws its label as text", () => {
     const html = markdown("see [the table](msg:-5) and [two](msg:-2)", { msg: (n) => n === 2 });
-    assert.equal(html, '<p>see the table and <button type="button" class="md-link md-msg" data-msg="2">two</button></p>');
+    assert.equal(html, '<p>see the table and <span role="button" tabindex="0" class="md-link md-msg" data-msg="2">two</span></p>');
 });
 
 test("the label is escaped, and emphasis in it still works", () => {
@@ -88,10 +102,10 @@ test("a link, a window-ml: button or an image inside the label is drawn as text,
     const addr = () => "Opens somewhere";
     const label = "see [x](https://e.com) and [y](window-ml:settings/extension/models) and ![i](https://e.com/a.png) and `code`";
     const html = markdown(`[${label}](msg:-1)`, { msg: yes, addr });
-    const inside = html.match(/<button type="button" class="md-link md-msg" data-msg="1">([\s\S]*?)<\/button>/);
+    const inside = html.match(/<span role="button" tabindex="0" class="md-link md-msg" data-msg="1">([\s\S]*?)<\/span>/);
     assert.ok(inside, html);
     assert.equal(inside[1], "see [x](https://e.com) and [y](window-ml:settings/extension/models) and ![i](https://e.com/a.png) and code");
-    assert.equal((html.match(/<button/g) || []).length, 1, "no nested button");
+    assert.equal((html.match(/<button|role="button"/g) || []).length, 1, "no nested button");
     assert.doesNotMatch(html, /<a[\s>]|<img/, "no link, no image");
     // the same label with no resolved count is the same text, not a button
     assert.equal(markdown("[see [x](https://e.com)](msg:-1)", { msg: () => false }), "<p>see [x](https://e.com)</p>");
@@ -203,6 +217,8 @@ document.addEventListener(STEP_GONE_EVENT, () => gone.push(1));
 function pagedHost(hash, firstLoaded, per, reply) {
     let from = firstLoaded;
     const state = { more: from > 1, pages: 0 };
+    /** Resolve once `n` pages have been loaded; throws after the counted bound naming what was wanted and drawn. */
+    state.waitPages = (n) => waitFor(() => state.pages >= n, () => `waitPages timed out: wanted ${n}, got ${state.pages}`);
     installServices({
         ...BASE, earlierMore: () => state.more,
         loadEarlier: async () => {
@@ -232,9 +248,9 @@ test("click: an answer outside the drawn window is revealed (the window grows), 
     chatSession("cw", 60, (i) => i === 60 ? "Back to [the fifth](msg:-55)." : `reply ${i}`);
     const m = mount("cw");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")), "the button is drawn: the target is held");
-        assert.equal(m.root.querySelector('[data-final="cw/tcw-5"]'), null, "turn 5 is outside the drawn window");
-        m.root.querySelector("button.md-msg").click();
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")), "the button is drawn: the target is held");
+        sameNode(m.root.querySelector('[data-final="cw/tcw-5"]'), null, "turn 5 is outside the drawn window");
+        m.root.querySelector("span.md-msg").click();
         assert.ok(await until(() => pulsed().includes("cw/tcw-5")), "the transcript scrolled to turn 5");
         assert.ok(m.root.querySelector('[data-final="cw/tcw-5"]'), "and it is drawn now");
         assert.deepEqual(gone, []);
@@ -247,9 +263,11 @@ test("click: a target older than what is loaded is found after paging, through t
     const host = pagedHost("cp", 41, 20, (i) => `reply ${i}`);
     const m = mount("cp");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")), "drawn: older history can still be paged");
-        m.root.querySelector("button.md-msg").click();
-        assert.ok(await until(() => pulsed().includes("cp/tcp-15")), "turn 15 is the 45th final message back");
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")), "drawn: older history can still be paged");
+        m.root.querySelector("span.md-msg").click();
+        await host.waitPages(2);
+        await scrolledTo((el) => el.getAttribute("data-final") === "cp/tcp-15", "cp/tcp-15");
+        assert.ok(pulsed().includes("cp/tcp-15"), "turn 15 is the 45th final message back");
         assert.equal(host.pages, 2, "two pages, no more than the paging needed");
     } finally { m.stop(); }
 });
@@ -260,11 +278,11 @@ test("click: a count that outruns the whole history raises the gone notice, once
     pagedHost("cg", 41, 20, (i) => `reply ${i}`);
     const m = mount("cg");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")), "drawn while history can still be paged");
-        m.root.querySelector("button.md-msg").click();
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")), "drawn while history can still be paged");
+        m.root.querySelector("span.md-msg").click();
         assert.ok(await until(() => gone.length === 1), "STEP_GONE_EVENT");
         assert.deepEqual(scrolled, [], "nothing scrolled");
-        assert.ok(await until(() => !m.root.querySelector("button.md-msg")), "and the link is text once nothing more can be paged");
+        assert.ok(await until(() => !m.root.querySelector("span.md-msg")), "and the link is text once nothing more can be paged");
         assert.match(m.root.textContent, /Far back\./);
     } finally { m.stop(); }
 });
@@ -274,8 +292,8 @@ test("a count that reaches the start of a fully loaded session is text from the 
     chatSession("ct", 3, (i) => i === 3 ? "Over [there](msg:-5) and [here](msg:-2)." : `reply ${i}`);
     const m = mount("ct");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")));
-        const buttons = [...m.root.querySelectorAll("button.md-msg")];
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")));
+        const buttons = [...m.root.querySelectorAll("span.md-msg")];
         assert.equal(buttons.length, 1);
         assert.equal(buttons[0].textContent, "here");
         assert.match(m.root.textContent, /Over there and here\./);
@@ -292,8 +310,8 @@ test("click: an agent run's answer links to the answer before the one before it,
         agentSay("ac", "and now", T0 + 60, "s3"), agentResult("ac", "third, after [the first](msg:-2)", T0 + 70)]);
     const m = mount("ac");
     try {
-        assert.ok(await until(() => m.root.querySelector(".msg.asst button.md-msg")));
-        m.root.querySelector(".msg.asst button.md-msg").click();
+        assert.ok(await until(() => m.root.querySelector(".msg.asst span.md-msg")));
+        m.root.querySelector(".msg.asst span.md-msg").click();
         assert.ok(await until(() => pulsed().includes(`ac/a${T0 + 10}`)), "the first answer, not the failed turn or the steer");
         assert.equal(scrolled.length, 1);
     } finally { m.stop(); }
@@ -312,9 +330,9 @@ test("a user message, a tool's output and arguments and a page's text draw the f
         agentResult("ag", `second answer, back to [the first](msg:-1)`, T0 + 30)]);
     const m = mount("ag");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")));
-        assert.equal(m.root.querySelectorAll("button.md-msg").length, 1, "only the answer's own link is a button");
-        assert.ok(m.root.querySelector(".msg.asst button.md-msg"));
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")));
+        assert.equal(m.root.querySelectorAll("span.md-msg").length, 1, "only the answer's own link is a button");
+        assert.ok(m.root.querySelector(".msg.asst span.md-msg"));
         assert.ok(m.root.textContent.includes(form) || m.root.textContent.includes("msg:-1"), "the written form is still on screen elsewhere");
     } finally { m.stop(); }
 });
@@ -323,7 +341,7 @@ test("a reply bubble given no linker draws the form as written, and a click on i
     const root = document.createElement("div");
     document.body.appendChild(root);
     render(h(ReplyBubble, { content: "see [x](msg:-1) there", status: "ok", model: "m", profile: null, ts: T0 }), root);
-    assert.equal(root.querySelector("button.md-msg"), null);
+    sameNode(root.querySelector("span.md-msg"), null);
     assert.match(root.textContent, /see \[x\]\(msg:-1\) there/);
     scrolled.length = 0;
     root.querySelector(".md").click();
@@ -348,10 +366,10 @@ test("outside the body: the collapsed preview, the HUD card's answer, an agent's
     try {
         sessionMap.set("hq", { hash: "hq", kind: "agent", steps: [], turns: [], answers: [{ text: "a", ts: 1, atStep: 0, status: "ok" }, { text, ts: 2, atStep: 0, status: "ok" }], status: "ok", createdTs: 1, lastTs: 2, config: {} });
         render(h(AnswerBody, { text, run: sessionMap.get("hq") }), root);
-        assert.equal(root.querySelector("button.md-msg"), null, "the HUD card");
+        sameNode(root.querySelector("span.md-msg"), null, "the HUD card");
         assert.match(root.textContent, /\[the table\]\(msg:-1\)/);
         render(h(TurnProse, { text }), root);
-        assert.equal(root.querySelector("button.md-msg"), null, "an agent's prose");
+        sameNode(root.querySelector("span.md-msg"), null, "an agent's prose");
         assert.match(root.textContent, /\[the table\]\(msg:-1\)/);
         assert.equal(mdInline(text), "Earlier: [the table](msg:-1) done.", "a tooltip or note");
     } finally { render(null, root); root.remove(); sessionMap.delete("hq"); }
@@ -364,10 +382,10 @@ test("outside the body: a search snippet and a session row's title draw it as wr
     document.body.appendChild(root);
     try {
         render(h(Snippet, { text: "before «[x](msg:-1)» after" }), root);
-        assert.equal(root.querySelector("button, a"), null);
+        sameNode(root.querySelector("button, [role=button], a"), null);
         assert.equal(root.textContent, "before [x](msg:-1) after");
         render(h(SessionRow, { s: { hash: "r1", title: "[x](msg:-1)", turns: [], lastTs: T0, createdTs: T0, status: "ok", config: {}, tag: "session" }, profile: null }), root);
-        assert.equal(root.querySelector(".row-title button, .row-title a"), null);
+        sameNode(root.querySelector(".row-title button, .row-title [role=button], .row-title a"), null);
         assert.match(root.querySelector(".row-title").textContent, /\[x\]\(msg:-1\)/);
     } finally { render(null, root); root.remove(); }
 });
@@ -380,10 +398,10 @@ test("a click on a msg button scrolls and nothing else: no navigation, no window
     chatSession("cu", 3, (i) => i === 3 ? "Back to [one](msg:-2)." : `reply ${i}`);
     const m = mount("cu");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")));
-        const btn = m.root.querySelector("button.md-msg");
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")));
+        const btn = m.root.querySelector("span.md-msg");
         assert.equal(btn.hasAttribute("href"), false);
-        assert.equal(btn.closest("a"), null);
+        sameNode(btn.closest("a"), null);
         const at = dom.window.location.href;
         const seen = [];
         document.addEventListener("click", (e) => seen.push(e.defaultPrevented), { once: true });
@@ -421,8 +439,8 @@ test("mid-run prose: the form in an agent's streaming bubble is a button whose c
         { kind: "agent-stream", id: "ap", ts: T0 + 30, save: false, session, step: 1, content: prose }]);
     const m = mount("ap");
     try {
-        assert.ok(await until(() => m.root.querySelector(".msg.streaming button.md-msg")), "a button while the step streams");
-        const btn = m.root.querySelector(".msg.streaming button.md-msg");
+        assert.ok(await until(() => m.root.querySelector(".msg.streaming span.md-msg")), "a button while the step streams");
+        const btn = m.root.querySelector(".msg.streaming span.md-msg");
         assert.equal(btn.hasAttribute("href") || !!btn.closest("a"), false);
         const at = dom.window.location.href;
         for (const init of [{}, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
@@ -434,7 +452,7 @@ test("mid-run prose: the form in an agent's streaming bubble is a button whose c
         feed([{ kind: "agent-step", id: "ap", ts: T0 + 40, save: false, session, step: 1, seq: 1, thought: prose, tool: "read_page", arguments: {}, result: "ok" }]);
         assert.ok(await until(() => m.root.querySelector(".aturn-prose")), "the step settled");
         assert.match(m.root.querySelector(".aturn-prose").textContent, /\[the first\]\(msg:-1\)/);
-        assert.equal(m.root.querySelector("button.md-msg"), null, "and nothing draws it as a link");
+        sameNode(m.root.querySelector("span.md-msg"), null, "and nothing draws it as a link");
     } finally { m.stop(); }
 });
 
@@ -447,8 +465,8 @@ test("an answer streamed as an `answer` call: the form in its live bubble is a b
         { kind: "agent-stream", id: "ac", ts: T0 + 30, save: false, session: { hash: "ac", turn: 1 }, step: 1, calls: [{ index: 0, name: "answer", args, chars: args.length, fragments: 1 }] }]);
     const m = mount("ac");
     try {
-        assert.ok(await until(() => m.root.querySelector(".live-answer button.md-msg")), "a button in the live answer");
-        m.root.querySelector(".live-answer button.md-msg").click();
+        assert.ok(await until(() => m.root.querySelector(".live-answer span.md-msg")), "a button in the live answer");
+        m.root.querySelector(".live-answer span.md-msg").click();
         assert.ok(await until(() => pulsed().includes(`ac/a${T0 + 10}`)), "and it scrolls to the first answer");
     } finally { m.stop(); }
 });
@@ -470,19 +488,19 @@ test("a reply fed token by token is text until its closing parenthesis, then a b
             const closed = full.slice(0, k).endsWith("(msg:-2)");
             if (closed) break;
             assert.ok(await until(() => lastReply()?.textContent.trim().length > 0), `drawn at ${k}`);
-            states.push(lastReply().querySelectorAll("button.md-msg").length);
+            states.push(lastReply().querySelectorAll("span.md-msg").length);
         }
         assert.ok(states.length > 20 && states.every((n) => n === 0), "text through every state up to the `)`");
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")), "the button when `)` lands");
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")), "the button when `)` lands");
         const during = targetNow();
         assert.equal(during, "tcs-2");
         onDebug({ kind: "chat-result", id, ts: T0 + 9000, save: false, session: { hash: "cs", turn: 4 }, content: full, model: "m", sources: null, structured: false, reasoning: null, usage: null });
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")?.textContent === "the second"));
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")?.textContent === "the second"));
         assert.equal(targetNow(), during, "settled");
         feed([...chatTurn("cs", 5, "later"), ...chatTurn("cs", 6, "later still")]);
         assert.equal(targetNow(), during, "after more events");
         scrolled.length = 0;
-        m.root.querySelector("button.md-msg").click();
+        m.root.querySelector("span.md-msg").click();
         assert.ok(await until(() => pulsed().includes("cs/tcs-2")));
     } finally { m.stop(); }
 });
@@ -515,9 +533,9 @@ test("upgrade: a reply stored before this build, holding msg:-2, draws as a link
     feed(stored);
     const m = mount("cx");
     try {
-        assert.ok(await until(() => m.root.querySelector("button.md-msg")));
-        assert.equal(m.root.querySelector("button.md-msg").textContent, "Paris");
-        m.root.querySelector("button.md-msg").click();
+        assert.ok(await until(() => m.root.querySelector("span.md-msg")));
+        assert.equal(m.root.querySelector("span.md-msg").textContent, "Paris");
+        m.root.querySelector("span.md-msg").click();
         assert.ok(await until(() => pulsed().includes("cx/tcx-1")), "the second answer back is turn 1");
     } finally { m.stop(); }
 });

@@ -4,6 +4,7 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
 import { runAgentLoop } from "../src/agent/agent-loop.ts";
@@ -126,7 +127,7 @@ test("a task's result is drawn both ways in the transcript, and the calm view's 
     const line = say.querySelector(":scope > .task-line");
     assert.equal(line.querySelector(".disc-label").textContent, "✓ task t1a2b3c finished · 47 s · exit 0", "the line reads the event's facts, not the text");
     assert.ok(say.querySelector(":scope > .task-dev .msg.user.from-task"), "the dev view's labelled bubble");
-    assert.equal(line.querySelector(".msg.user, .umsg-acts"), null, "the calm line carries a bubble or its Copy/Edit");
+    sameNode(line.querySelector(".msg.user, .umsg-acts"), null, "the calm line carries a bubble or its Copy/Edit");
     line.querySelector(".disc-head").click();
     await s.flush();
     assert.equal(line.querySelector(".task-line-raw").textContent, RESULT, "opening the line shows exactly what the model got");

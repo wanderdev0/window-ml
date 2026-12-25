@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNodes } from "./same-node.mjs";
 import { readFileSync } from "node:fs";
 import { addressTip, addressHash, onAddressClick } from "../src/sidebar/links.ts";
 import { parseAddress } from "../src/link-address.js";
@@ -155,7 +156,7 @@ test("the tip says where a link goes, from the resolved address", () => {
 
 test("a resolved link in the model's reply is a button with the address and the tip; never an <a>", () => {
     const html = markdown("Open [**Programs**](window-ml:settings/extension/advanced/shell).", { addr });
-    assert.equal(html, '<p>Open <button type="button" class="md-link md-addr tt" data-addr="settings/extension/advanced/shell" data-tip="Opens Settings → Advanced → Programs (ml.sh)"><strong>Programs</strong></button>.</p>');
+    assert.equal(html, '<p>Open <span role="button" tabindex="0" class="md-link md-addr tt" data-addr="settings/extension/advanced/shell" data-tip="Opens Settings → Advanced → Programs (ml.sh)"><strong>Programs</strong></span>.</p>');
     assert.doesNotMatch(html, /<a /);
 });
 
@@ -182,17 +183,17 @@ test("every other non-http(s) destination stays text, with or without addr", () 
     for (const d of ["javascript:alert(1)", "data:text/html,x", "chrome-extension://abc/chat.html#/settings", "chrome://settings", "window-ml:setting/apiKey?x=1", "window-ml:setting/apiKey#frag", "window-ml:./setting"]) {
         for (const o of [{}, { addr }]) {
             const html = markdown(`[x](${d})`, o);
-            assert.doesNotMatch(html, /<a |<button/, `${d} ${JSON.stringify(Object.keys(o))}`);
+            assert.doesNotMatch(html, /<a |<button|role="button"/, `${d} ${JSON.stringify(Object.keys(o))}`);
         }
     }
 });
 
 test("an image of a window-ml address is not turned into a link", () => {
-    assert.doesNotMatch(markdown("![x](window-ml:setting/apiKey)", { addr }), /<button/);
+    assert.doesNotMatch(markdown("![x](window-ml:setting/apiKey)", { addr }), /<button|role="button"/);
 });
 
 test("mdInline with addr draws the button too (Prose's margin notes)", () => {
-    assert.match(mdInline("[x](window-ml:setting/cdp)", addr), /^<button type="button" class="md-link md-addr tt" data-addr="setting\/cdp"/);
+    assert.match(mdInline("[x](window-ml:setting/cdp)", addr), /^<span role="button" tabindex="0" class="md-link md-addr tt" data-addr="setting\/cdp"/);
 });
 
 // --- the upgrade: transcripts written before links, and links read by an older build ---
@@ -207,7 +208,7 @@ test("a reply with a link, read by an older build, showed the literal text; this
     assert.match(UPGRADE.withLink.oldHtml, /\[Let scripts run programs\]\(window-ml:setting\/shellEnabled\)/);
     assert.equal(markdown(UPGRADE.withLink.text, { math: true }), UPGRADE.withLink.oldHtml);
     const now = markdown(UPGRADE.withLink.text, { math: true, addr });
-    assert.match(now, /<button[^>]+data-addr="setting\/shellEnabled"[^>]*>Let scripts run programs<\/button>/);
+    assert.match(now, /<span role="button"[^>]+data-addr="setting\/shellEnabled"[^>]*>Let scripts run programs<\/span>/);
     assert.match(now, /<blockquote><p>\[quoted\]\(window-ml:setting\/apiKey\)<\/p><\/blockquote>/, "the quoted one stays text");
 });
 
@@ -246,7 +247,7 @@ test("a window-ml: destination never becomes an <a href>, and a click opens the 
             if (!parseAddress(d)) assert.doesNotMatch(html, /md-addr/, `an unresolvable window-ml:${d} was drawn as a link`);
         }
         // A click on a link's inner element (the label's <strong>) opens the ROUTE the grammar parsed, not the text.
-        const inner = { closest: (sel) => (sel === "button.md-addr" ? { getAttribute: () => "settings/extension/advanced/shell" } : null) };
+        const inner = { closest: (sel) => (sel === "span.md-addr" ? { getAttribute: () => "settings/extension/advanced/shell" } : null) };
         assert.equal(click("unused", inner), true, "the click was not recognised as a link's");
         assert.equal(prevented, 1, "the click was not swallowed");
         assert.deepEqual(opened, [{ tab: "advanced", section: "shell" }], "the click opened something other than the parsed route");
@@ -313,4 +314,58 @@ test("agent_api_docs' programs section points at an address the renderer accepts
     const tool = apiDocsTool((d) => d, { invocation: async () => null, config: async () => null });
     assert.match(await tool.run({}), /"Running programs"/);
     for (const term of ["process host", "ml.sh", "install"]) assert.match(await tool.run({ search: term }), /## Running programs on the person's machine/, term);
+});
+
+// --- the keys of a link: a span with the button role gets none from the browser ---
+
+test("each form carries only its own attributes; Enter acts once as it goes down, Space once as it comes up, and nothing else acts", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { linkKeys } = await import("../src/sidebar/links.ts");
+    const { window } = new JSDOM("<body></body>");
+    const view = window.document.createElement("div");
+    window.document.body.appendChild(view);
+    view.innerHTML = markdown("[**one** x](window-ml:tasks) [two](msg:-1) [three](/files/agent/a.txt) [web](https://a.test/)",
+        { addr: () => "tip", msg: () => true, file: () => ({ path: "agent/a.txt", tip: "/files/agent/a.txt" }) }) + "<p id=text>text</p>";
+    let clicks = [];
+    view.addEventListener("click", (e) => { e.preventDefault(); clicks.push(e.target); });
+    view.addEventListener("keydown", linkKeys.onKeyDown);
+    view.addEventListener("keyup", linkKeys.onKeyUp);
+    /** Send one key event; whether the page's own answer to it (a scroll) was stopped. */
+    const key = (el, type, k, more = {}) => { const e = new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...more }); el.dispatchEvent(e); return e.defaultPrevented; };
+    const links = [...view.querySelectorAll("span.md-link")];
+    assert.equal(links.length, 3);
+    // the whole list for each form: no href, no target and nothing else a browser navigates by (LINKS.md, rule 4)
+    assert.deepEqual(links.map((el) => el.getAttributeNames().sort()), [["class", "data-addr", "data-tip", "role", "tabindex"],
+        ["class", "data-msg", "role", "tabindex"], ["class", "data-file", "data-tip", "role", "tabindex"]]);
+    for (const el of links) {
+        assert.equal(el.getAttribute("role"), "button");
+        assert.equal(el.tabIndex, 0);
+        clicks = [];
+        assert.equal(key(el, "keydown", "Enter"), true);
+        sameNodes(clicks, [el], "Enter acts as it goes down");
+        key(el, "keydown", "Enter", { repeat: true }); key(el, "keydown", "Enter", { repeat: true }); key(el, "keyup", "Enter");
+        assert.equal(clicks.length, 1, "held, it acts once");
+        clicks = [];
+        assert.equal(key(el, "keydown", " "), true, "no scroll");
+        assert.equal(key(el, "keydown", " ", { repeat: true }), true, "nor while it is held");
+        assert.deepEqual(clicks, [], "Space waits for the key to come up");
+        key(el, "keyup", " ");
+        sameNodes(clicks, [el]);
+        key(el, "keyup", " ");
+        assert.equal(clicks.length, 1, "a second release acts on nothing");
+        clicks = [];
+        for (const mod of ["ctrlKey", "metaKey", "altKey"]) for (const k of ["Enter", " "]) { assert.equal(key(el, "keydown", k, { [mod]: true }), false, `${mod} ${k} is the browser's`); key(el, "keyup", k, { [mod]: true }); }
+        for (const k of ["a", "Tab", "Escape", "ArrowDown"]) { assert.equal(key(el, "keydown", k), false, k); key(el, "keyup", k); }
+        assert.deepEqual(clicks, []);
+    }
+    const [a, b] = links;
+    key(a, "keydown", " "); key(b, "keyup", " ");
+    assert.deepEqual(clicks, [], "pressed on one link and let go on another: neither");
+    key(a, "keydown", " "); a.dispatchEvent(new window.FocusEvent("blur")); key(a, "keyup", " ");
+    assert.deepEqual(clicks, [], "the focus left while it was down");
+    for (const el of [view.querySelector("a"), view.querySelector("#text")]) for (const k of ["Enter", " "]) {
+        assert.equal(key(el, "keydown", k), false, "a web link and plain text keep the browser's own keys");
+        key(el, "keyup", k);
+    }
+    assert.deepEqual(clicks, []);
 });

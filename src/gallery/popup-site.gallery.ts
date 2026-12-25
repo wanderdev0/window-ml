@@ -2,10 +2,15 @@
 // segmented choices and "bring a session here" (MOVE_RUN.md shape (a), as the HUD offers it), and the settings as a view
 // that slides in with a back button. Interactive and animated, so the motion can be judged; nothing talks to the worker.
 
-import { h, render as renderPreact } from "preact";
+import { h, render as renderPreact, type ComponentChild } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
 import { ModelPicker } from "../chat/model-picker";
 import type { ModelChoice } from "../session/session-host";
+import { markedParts } from "../agent/security";
+import { SETTING_TEXT } from "../setting-text";
+import { localHostOf } from "../local-address";
+import { WarnCard } from "../sidebar/settings/settings-row";
+import { IconCheck, IconCopy } from "../sidebar/icons";
 
 /** The server's models, as the chat page's picker takes them. */
 const MODELS: ModelChoice[] = [
@@ -16,27 +21,63 @@ const MODELS: ModelChoice[] = [
 /** One session "bring a session here" offers, as `LIST_BRINGABLE` answers. */
 interface Bringable { title: string; host: string; age: string; running?: boolean }
 
+/** One site's request that waits for an answer, as `ACCESS_REQUESTS` lists it: who asks, for what, in its own words.
+ *  `fromAllowed`: it asked while it could already use window.ml, so it asks for agents only. */
+interface Request { origin: string; kind: "access" | "selfApprove"; agents: boolean; reason: string; age: string; fromAllowed?: boolean }
+
 type Access = "unknown" | "session" | "always" | "denied";
 type Agents = "off" | "ask" | "always" | "denied";
 type Section = "none" | "connection" | "permissions" | "appearance";
+/** The line the popup says what an action did, and under which block it says it. */
+interface Status {
+    at: "manage" | "conn" | "sheets" | "incognito" | "host" | "perms"; kind: "ok" | "err" | "warn" | "busy"; text: string;
+    /** With a title the line is drawn as a warning card; `address` gets its own line with a copy button, `note` sits under it. */
+    title?: string; address?: string; note?: string;
+}
 
 /** The mockup's props: the site's state as the worker reports it, which view shows, and what is open. */
 interface SiteMockProps {
     theme: "dark" | "light";
+    /** Empty for a tab that can never be granted (a browser page, a local file): This site is not drawn. */
     origin: string;
     access: Access;
     /** For an origin neither allowed nor denied: hidden from it, or it may ask. */
     presence: "hidden" | "ask";
+    /** Whether the person marked this origin visible, rather than "Let sites ask for access" doing it: only then is there a Hide. */
+    marked: boolean;
     agents: Agents;
     selfApprove: boolean;
     bringOpen: boolean;
     sessions: Bringable[];
     view: "main" | "settings";
     section: Section;
-    vram: Vram;
+    /** null when the server is not Ollama: the block is not drawn. */
+    vram: Vram | null;
     /** The two grants the Permissions group switches: host access to Google Sheets, and the browser's incognito allowance. */
     sheets: boolean;
     incognito: boolean;
+    /** Waiting for you: the sites asking, the closed side panels holding something, this tab's agent starts (origins). */
+    requests: Request[];
+    panels: string[];
+    asks: string[];
+    /** The self-approval confirmation is open over the popup (it is for the first self-approval request). */
+    reviewing: boolean;
+    /** The confirmation's one-second hold on Allow is already over. */
+    allowReady: boolean;
+    /** Whether a chat URL is set; without one the popup opens on the settings. */
+    configured: boolean;
+    apiFormat: "openai" | "ollama";
+    vision: "" | "yes" | "no";
+    debug: "off" | "overlay" | "devtools";
+    hud: "progress" | "quiet";
+    corner: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+    hudDevtools: boolean;
+    /** The hosts the agent's fetch_url may read; `"all"` when the browser grants every site. */
+    hosts: string[] | "all";
+    hostsOpen: boolean;
+    /** What is typed in the host box. */
+    hostInput: string;
+    status: Status | null;
 }
 
 /** A model resident on the box, as `OLLAMA_PS` reports it (sizes in GiB). */
@@ -66,9 +107,11 @@ const SESSIONS: Bringable[] = [
 
 const BASE: SiteMockProps = {
     theme: "dark", origin: "https://github.com", access: "always", presence: "hidden", agents: "off",
-    selfApprove: false, bringOpen: false, sessions: SESSIONS, view: "main", section: "none",
-    sheets: true, incognito: false,
+    selfApprove: false, bringOpen: false, sessions: SESSIONS, view: "main", section: "none", marked: true,
+    sheets: true, incognito: false, requests: [], panels: [], asks: [], reviewing: false, allowReady: false,
     vram: { capacityGB: 48, models: [GEMMA] },
+    configured: true, apiFormat: "openai", vision: "", debug: "devtools", hud: "progress", corner: "bottom-right", hudDevtools: false,
+    hosts: ["raw.githubusercontent.com", "api.github.com", "docs.example.com", "arxiv.org"], hostsOpen: false, hostInput: "", status: null,
 };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -95,12 +138,12 @@ const ICON = {
 const EASE = "cubic-bezier(.3,.7,.4,1)";
 const CSS = /* css */ `
 .pm { --bg:#1e1f24; --panel:#27272a; --panel-2:#3f3f46; --panel-2-hover:#52525b; --border:#3f3f46; --fg:#e4e4e7;
-  --fg-dim:#a1a1aa; --fg-faint:#71717a; --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24; --busy:var(--accent);
+  --fg-dim:#a1a1aa; --fg-faint:#71717a; --accent:#6366f1; --ok:#4ade80; --err:#f87171; --warn:#fbbf24; --mark:#eab308; --busy:var(--accent);
   --card-border:rgba(255,255,255,.10); --radius:13px;
   width:340px; box-sizing:border-box; padding:14px; background:var(--bg); color:var(--fg);
   font:13px system-ui,-apple-system,sans-serif; }
 .pm[data-theme=light] { --bg:#fff; --panel:#f4f4f5; --panel-2:#e4e4e7; --panel-2-hover:#d4d4d8; --border:#d4d4d8;
-  --fg:#18181b; --fg-dim:#52525b; --fg-faint:#a1a1aa; --ok:#16a34a; --err:#dc2626; --warn:#b45309; --card-border:rgba(0,0,0,.09); }
+  --fg:#18181b; --fg-dim:#52525b; --fg-faint:#a1a1aa; --ok:#16a34a; --err:#dc2626; --warn:#b45309; --mark:#ca8a04; --card-border:rgba(0,0,0,.09); }
 .pm button { font:inherit; color:inherit; cursor:pointer; }
 .pm .ic { display:inline-flex; align-items:center; justify-content:center; flex:none; line-height:0; }
 .pm .ic svg { width:16px; height:16px; }
@@ -122,6 +165,77 @@ const CSS = /* css */ `
 .pm-manage-row { display:flex; gap:8px; align-items:center; }
 .pm-manage-row .pm-hint { flex:1; }
 .pm-sep { border-top:1px solid var(--border); margin:10px 0; }
+
+/* waiting for you: each thing that waits, parted by a rule; a request is its line, its own words quoted, the agents tick, its answers, its age */
+.wt-row { display:flex; align-items:center; gap:8px; }
+.wt-row .wt-line { flex:1; min-width:0; }
+/* a line too long to sit beside its button (stackRows): the button goes under it, at the left like a request's */
+.wt-row.stack { flex-direction:column; align-items:flex-start; gap:10px; }
+.wt-row.stack .wt-line { flex:none; align-self:stretch; }
+/* a tooltip on a button at the card's left opens rightwards, or it would leave the popup */
+.pm .wt-row.stack .ct-wrap, .pm .wt-actions > .tt:first-child .ct-wrap { left:0; right:auto; }
+.pm .ct-wrap { white-space:normal; width:200px; left:auto; right:0; transform:translate(0, 2px); line-height:1.4; }
+.pm .tt:hover .ct-wrap, .pm .tt:focus-within .ct-wrap { opacity:1; transform:none; }
+.wt-line { line-height:1.45; overflow-wrap:anywhere; }
+.wt-says { margin-top:6px; padding-left:8px; border-left:2px solid var(--border); color:var(--fg-dim); font-size:12px;
+  font-style:italic; line-height:1.5; overflow-wrap:anywhere; }
+/* A hidden character of the site's words, written out (popup.html's .ctl-mark). */
+.pm .ctl-mark { color:var(--mark); outline:1px solid currentColor; outline-offset:-1px; border-radius:3px; padding:0 2px; unicode-bidi:isolate; }
+.wt-check { display:flex; align-items:flex-start; gap:7px; margin-top:9px; font-size:12px; line-height:16px; cursor:pointer; }
+.wt-check input { flex:none; width:13px; height:13px; margin:1.5px 0 0; accent-color:var(--accent); color-scheme:dark; }
+.pm[data-theme=light] .wt-check input { color-scheme:light; }
+.wt-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.wt-actions .pm-btn { padding:6px 8px; }
+.wt-age { margin-top:7px; }
+
+/* the self-approval confirmation: over the whole popup, so nothing else is clicked while it is open */
+.pm { position:relative; }
+.md-back { position:absolute; inset:0; z-index:10; display:flex; align-items:flex-start; justify-content:center; padding:48px 16px 16px; background:rgba(0,0,0,.45); }
+.md-box { width:100%; box-sizing:border-box; padding:14px; border:1px solid var(--border); border-radius:var(--radius); background:var(--panel);
+  overflow-wrap:anywhere; animation:st-fade .2s ease; box-shadow:0 8px 28px rgba(0,0,0,.35); }
+.md-box p { margin:8px 0 0; font-size:12px; line-height:1.5; color:var(--fg-dim); }
+.md-box p strong { color:var(--fg); font-weight:700; }
+.md-box .wt-actions { justify-content:flex-end; margin-top:12px; }
+.md-box .pm-btn { background:var(--panel-2); padding:6px 14px; }
+/* the answer that gives a site a lasting power: .cstop's red text and outline and its tint, the text mixed toward --fg to stay legible on --panel */
+.md-box .pm-btn.danger { padding:5px 13px; background:transparent; border:1px solid var(--err); color:color-mix(in srgb, var(--err) 80%, var(--fg)); }
+.md-box .pm-btn.danger:hover:not(:disabled), .md-box .pm-btn.danger:focus-visible { background:color-mix(in srgb, var(--err) 15%, transparent); }
+.pm-btn:disabled { opacity:.45; cursor:default; }
+.pm button:focus-visible, .pm input:focus-visible { outline:2px solid var(--fg-dim); outline-offset:2px; }
+
+/* what the last action did */
+.pm-status { font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+.sv-body .pm-status:empty { margin-top:-4px; }
+.pm-status:not(:empty) { margin-top:8px; }
+.pm-status.carded { white-space:normal; }
+.pm-status .warn-card { margin:0; }
+.fh-add + .pm-status:not(:empty) { margin-top:4px; }
+.pm-addr { display:flex; align-items:flex-start; gap:4px; margin:4px 0; }
+.pm-addr code { flex:1; min-width:0; padding:3px 6px; border-radius:5px; background:var(--bg); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; user-select:all; }
+.pm .pm-addr .icon-btn { padding:3px; color:var(--fg-dim) !important; }
+.pm .pm-addr .icon-btn:hover { color:var(--fg) !important; }
+.pm-status.ok { color:var(--ok); } .pm-status.err { color:var(--err); } .pm-status.busy { color:var(--fg-dim); } .pm-status.warn { color:var(--warn); }
+
+/* the gear's dot: something in the settings still needs doing */
+.pend { position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 2px var(--bg); }
+.pend[hidden] { display:none; }
+.icon-btn { position:relative; }
+.sv-row .sv-v.todo { color:var(--accent); }
+
+/* settings fields: the hint under one, a choice of corner laid out as the screen's corners, and the fetch hosts */
+.sv-body .seg button { padding:4px 6px; }
+.corners { display:grid; grid-template-columns:1fr 1fr; gap:2px; padding:2px; border-radius:9px; background:var(--panel-2); border:1px solid var(--border); }
+.corners button { border:none; background:transparent; border-radius:7px; padding:5px 0; font-size:12px; font-weight:600; color:var(--fg-dim) !important; transition:background .2s, color .2s; }
+.corners button:hover { color:var(--fg) !important; }
+.corners button[aria-checked=true] { background:var(--panel); color:var(--fg) !important; box-shadow:0 1px 3px rgba(0,0,0,.28); }
+.fh { display:flex; flex-direction:column; gap:8px; padding-top:8px; }
+.fh-add { display:flex; gap:6px; }
+.sv-body .fh-add input { flex:1; min-width:0; }
+.fh-list { display:flex; flex-wrap:wrap; gap:6px; }
+.fh-chip { display:inline-flex; align-items:center; gap:2px; max-width:100%; min-width:0; padding:2px 3px 2px 10px; border-radius:999px; border:1px solid var(--border); background:var(--panel); }
+.fh-host { min-width:0; overflow-wrap:anywhere; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
+.fh-x { flex:none; padding:3px !important; }
+.fh-x svg { width:12px !important; height:12px !important; }
 
 /* the VRAM block: a head (label, use of capacity, refresh, Free), a bar split by model, one row per model */
 .vr-head { display:flex; align-items:center; gap:6px; }
@@ -174,6 +288,8 @@ const CSS = /* css */ `
 .sv-link-row { display:flex; align-items:center; gap:8px; width:100%; border:none; background:none; padding:0; text-align:left; }
 .sv-link-row .pm-hint { flex:1; }
 .sv-link-row .ic { color:var(--fg-faint); }
+.sv-link-row .st-chev { transition:transform .22s ${EASE}; }
+.sv-link-row[aria-expanded=true] .st-chev { transform:rotate(90deg); }
 .st-bring-note { font-size:11px; color:var(--fg-faint); padding:4px 8px 0; line-height:1.4; }
 
 /* the two views, side by side; the viewport's height follows the one showing */
@@ -193,7 +309,8 @@ const CSS = /* css */ `
 /* the site card */
 .st-id { display:flex; align-items:center; gap:8px; min-width:0; }
 .st-id .ic { color:var(--fg-faint); }
-.st-origin { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+/* never cut short: the end of a host says whose it is */
+.st-origin { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; }
 .st-origin .st-scheme { color:var(--fg-faint); font-weight:400; }
 .st-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px; font-size:11px;
   background:var(--panel); color:var(--fg-dim); white-space:nowrap; transition:color .25s; }
@@ -276,7 +393,7 @@ const CSS = /* css */ `
 .sv-row[aria-expanded=true] .st-chev { transform:rotate(90deg); }
 .sv-body { padding:0 0 12px; display:flex; flex-direction:column; gap:4px; }
 .sv-body label { color:var(--fg-dim); font-size:12px; margin-top:4px; }
-.sv-body input { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:6px;
+.sv-body input:not([type=checkbox]) { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--border); border-radius:6px;
   background:var(--panel); color:var(--fg); font:inherit; }
 .sv-actions { display:flex; gap:6px; margin-top:8px; }
 .sv-perm { display:flex; align-items:center; gap:8px; }
@@ -297,7 +414,7 @@ function accessNote(p: SiteMockProps): string {
     if (p.access === "session") return "Until the browser restarts.";
     if (p.access === "always") return "";
     return p.presence === "ask"
-        ? `It can see window.ml and ask you for access. <a class="st-link" data-act="hide">Hide it</a> · <a class="st-link" data-act="deny">Deny</a>`
+        ? `It can see window.ml and ask you for access. ${p.marked ? `<a class="st-link" data-act="hide">Hide it</a> · ` : ""}<a class="st-link" data-act="deny">Deny</a>`
         : `Its calls are refused, and it sees nothing of window.ml. <a class="st-link" data-act="letask">Let it ask</a> · <a class="st-link" data-act="deny">Deny</a>`;
 }
 
@@ -323,7 +440,7 @@ function accessLine(p: SiteMockProps): string {
 /** The agents line, inside a collapsible that is shut while the site may not use window.ml. */
 function agentsLine(p: SiteMockProps): string {
     let inner: string;
-    if (p.selfApprove) inner = `<span class="st-fixed"><span class="ic">${ICON.lock}</span>Approves its own actions. <a class="st-link">Settings</a></span>`;
+    if (p.selfApprove) inner = `<span class="st-fixed"><span class="ic">${ICON.lock}</span>Approves its own actions. Set in DevTools Settings → Permissions.</span>`;
     else if (p.agents === "denied") inner = `<span class="st-fixed">Denied: it can't ask. <a class="st-link" data-act="agents-undeny">Stop denying</a></span>`;
     else inner = `${seg("agents", AGENT_OPTS, p.agents)}<span class="st-note" data-note="agents">${AGENT_NOTE[p.agents]}</span>`;
     return `<div class="coll${allowedOf(p) ? "" : " shut"}" data-coll="agents"><div><div class="st-line"><span class="st-label">Agents</span>${inner}</div></div></div>`;
@@ -362,7 +479,8 @@ const gib = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} GiB`;
 const ctxK = (n: number) => n >= 1024 ? `${Math.round(n / 1024)}K ctx` : `${n} ctx`;
 
 /** The VRAM block: what is loaded, by model, against the box's capacity when the server says it. */
-function vramBlock(v: Vram): string {
+function vramBlock(v: Vram | null): string {
+    if (!v) return "";
     const used = v.models.reduce((a, m) => a + m.vramGB, 0);
     const use = !v.models.length ? "Nothing loaded" : v.capacityGB ? `${gib(used)} of ${gib(v.capacityGB)}` : `${gib(used)} in use`;
     const bar = v.capacityGB && v.models.length ? `<div class="vr-bar" role="img" aria-label="${use}">${v.models.map((m, i) => `<span style="width:${(m.vramGB / v.capacityGB!) * 100}%;background:${SWATCH[i % SWATCH.length]}"></span>`).join("")}</div>` : "";
@@ -371,19 +489,105 @@ function vramBlock(v: Vram): string {
         return `<div class="vr-row"><span class="vr-sw" style="background:${SWATCH[i % SWATCH.length]}"></span><span class="tt vr-nametip"><span class="vr-name">${esc(m.model)}</span><span class="tt-pop" role="tooltip">${esc(m.model)}</span></span>${
             m.ctx ? `<span class="vr-chip">${ctxK(m.ctx)}</span>` : ""}${cpu ? `<span class="tt"><span class="vr-chip warn">${cpu}% CPU</span><span class="tt-pop" role="tooltip">${gib(m.sizeGB - m.vramGB)} of it is in system RAM, so it runs slower</span></span>` : ""}<span class="vr-end"><span class="vr-size">${gib(m.vramGB)}</span><span class="tt"><button class="icon-btn vr-x" aria-label="Unload ${esc(m.model)}">${ICON.x}</button><span class="tt-pop" role="tooltip">Unload</span></span></span></div>`;
     }).join("");
-    return `<div class="vr-head"><b class="pm-k">VRAM</b><span class="vr-use">${use}</span><span class="tt"><button class="icon-btn" aria-label="Refresh">${ICON.refresh}</button><span class="tt-pop" role="tooltip">Refresh</span></span>${v.models.length ? `<button class="pm-btn">Free all</button>` : ""}</div>${bar}<div class="vr-list">${rows}</div>`;
+    return `<div class="vr-head"><b class="pm-k">VRAM</b><span class="vr-use">${use}</span><span class="tt"><button class="icon-btn" aria-label="Refresh">${ICON.refresh}</button><span class="tt-pop" role="tooltip">Refresh</span></span>${v.models.length ? `<button class="pm-btn" data-do="free">Free all</button>` : ""}</div>${bar}<div class="vr-list">${rows}</div>`;
 }
 
-function mainPane(p: SiteMockProps): string {
+/** A site's words as a quote: only ever text, each hidden character of them a marker of its own, from the same function
+ *  as the real popup's. */
+function says(reason: string): string {
+    if (!reason) return "";
+    const words = markedParts(reason, "prose", false).map((m) => m.mark ? `<span class="ctl-mark">${esc(m.text)}</span>` : esc(m.text)).join("");
+    return `<div class="wt-says">The site says: “${words}”</div>`;
+}
+
+/** Whether a request's origin may use window.ml now: the tab's own site by its state here, another by when it asked. */
+const requesterAllowed = (p: SiteMockProps, r: Request) => r.origin === p.origin ? allowedOf(p) : r.fromAllowed === true;
+
+/** The real popup's worker rule (`settleByLists`, site-requests.ts): whether what was decided elsewhere already answers
+ *  this request. Only the tab's own site changes under the mockup's hands. */
+function settled(p: SiteMockProps, r: Request): boolean {
+    if (r.origin !== p.origin) return false;
+    const allowed = allowedOf(p);
+    return p.access === "denied"
+        || (r.kind === "access" && allowed && (!r.agents || p.agents !== "off"))
+        || (r.kind === "access" && r.fromAllowed === true && !allowed)
+        || (r.kind === "selfApprove" && (p.selfApprove || !allowed));
+}
+
+/** A button with the panel's tooltip, wrapped to fit the popup. */
+const tipped = (label: string, tip: string, attrs: string) => `<span class="tt"><button class="pm-btn" ${attrs}>${label}</button><span class="tt-pop ct-wrap" role="tooltip">${tip}</span></span>`;
+
+const DENY_TIP = "Refuse it, and stop it asking. Undo in DevTools Settings → Permissions.";
+
+/** One site asking: its line, its words, and the answers its kind and standing allow. */
+function requestItem(p: SiteMockProps, r: Request, i: number): string {
+    const allowed = requesterAllowed(p, r);
+    const line = r.kind === "selfApprove" ? "asks to approve its own actions." : allowed ? "asks to start agents." : r.agents ? "asks to use window.ml and to start agents." : "asks to use window.ml.";
+    const deny = tipped("Deny", DENY_TIP, `data-req="${i}" data-wait="deny"`);
+    const buttons = r.kind === "selfApprove" ? `<button class="pm-btn" data-req="${i}" data-wait="review">Review…</button>`
+        : allowed ? `<button class="pm-btn" data-req="${i}" data-wait="agents">Let it start agents</button>${deny}`
+        : `${tipped("Allow this session", "Allowed until the browser restarts", `data-req="${i}" data-wait="session"`)}<button class="pm-btn" data-req="${i}" data-wait="always">Always allow</button>${deny}`;
+    return `<div class="wt-item"><div class="wt-line"><b class="pm-k">${esc(r.origin)}</b> ${line}</div>${says(r.reason)}
+    ${r.kind === "access" && r.agents && !allowed ? `<label class="wt-check"><input type="checkbox" data-wait-agents="${i}"><span>Let it start agents too. Each start asks you.</span></label>` : ""}
+    <div class="wt-actions">${buttons}</div>
+    <div class="pm-hint wt-age">${esc(r.age)}</div></div>`;
+}
+
+/** The Waiting for you card: the sites asking, then the closed side panels, then this tab's agent starts; nothing when
+ *  nothing waits. */
+function waitingCard(p: SiteMockProps): string {
+    const items = [
+        ...p.requests.map((r, i) => requestItem(p, r, i)),
+        ...p.panels.map((origin, i) => `<div class="wt-item wt-row"><div class="wt-line">window.ml is waiting for you in the side panel of <b class="pm-k">${esc(origin)}</b>.</div>${
+            tipped("Open panel", "Open window.ml's side panel on that tab", `data-panel="${i}"`)}</div>`),
+        ...p.asks.map((origin, i) => `<div class="wt-item wt-row"><div class="wt-line">An agent start from <b class="pm-k">${esc(origin)}</b> is waiting on this tab.</div>${
+            tipped("Show", "Open the card: on the page, or in the side panel on a site that can't use window.ml", `data-show="${i}"`)}</div>`),
+    ];
+    return items.length ? `<div class="pm-card"><div class="pm-card-h">Waiting for you</div>${items.join(`<div class="pm-sep"></div>`)}</div>` : "";
+}
+
+/** The self-approval confirmation for one request: never one click from the card, and Allow is disabled for the first second. */
+function reviewDialog(r: Request): string {
+    return `<div class="md-back"><div class="md-box" role="dialog" aria-modal="true" aria-labelledby="md-title" aria-describedby="md-what">
+    <strong id="md-title">${esc(r.origin)} wants to approve its own actions.</strong>
+    <p id="md-what">If you allow this, the site can <strong>run code</strong>, <strong>click and type</strong> on your behalf, run Python with <strong>network access</strong>, fetch pages using <strong>your logins</strong>, and reach addresses on <strong>your machine and local network</strong>, <strong>without asking</strong> you each time. Only allow this for a site you control or fully trust.</p>
+    ${says(r.reason)}
+    <div class="wt-actions"><button class="pm-btn" data-md="deny">Deny</button><button class="pm-btn danger" data-md="allow" disabled>Allow</button></div>
+  </div></div>`;
+}
+
+/** A Preact node as markup, for this mockup's string templates. */
+function markup(node: ComponentChild): string {
+    const box = document.createElement("div");
+    renderPreact(node, box);
+    const html = box.innerHTML;
+    renderPreact(null, box);
+    return html;
+}
+
+const statusClass = (s: Status | null) => `pm-status ${!s ? "" : s.title ? "carded" : s.kind}`;
+
+/** What a status slot holds: one line of text, or DevTools Settings' `WarnCard` when it has a title. */
+function statusInner(s: Status): string {
+    if (!s.title) return esc(s.text);
+    const address = s.address ? h("div", { class: "pm-addr" }, h("code", null, s.address),
+        h("button", { type: "button", class: "icon-btn", "data-copy": s.address, "aria-label": "Copy the address" }, h(IconCopy, null))) : null;
+    return markup(h(WarnCard, { tone: s.kind === "err" ? "red" : "amber", title: s.title, note: s.note, children: [s.text, address] }));
+}
+
+/** A status line under a block, empty until an action says something. */
+const statusLine = (p: SiteMockProps, at: Status["at"]) => {
+    const s = p.status?.at === at ? p.status : null;
+    return `<div class="${statusClass(s)}" data-status="${at}" role="status">${s ? statusInner(s) : ""}</div>`;
+};
+
+/** The tab's own site: access, agents, and bringing a session here. */
+function siteCard(p: SiteMockProps): string {
+    if (!p.origin) return "";
     const u = (() => { try { return new URL(p.origin); } catch { return null; } })();
     const origin = u ? `<span class="st-scheme">${esc(u.protocol)}//</span>${esc(u.host)}` : esc(p.origin);
     const [pc, pt] = pill(p);
-    return `<div class="pm-card"><div class="pm-card-h">Manage</div>
-    <div class="pm-manage-row"><div class="pm-hint"><b class="pm-k">Agent runs.</b> Stop every background run and clear any that would auto-resume: the panic button for a run you can't reach.</div><button class="pm-btn">Stop all</button></div>
-    <div class="pm-sep"></div>
-    ${vramBlock(p.vram)}
-  </div>
-  <div class="pm-card st">
+    return `<div class="pm-card st">
     <div class="st-id"><span class="ic">${ICON.globe}</span><span class="st-origin">${origin}</span><span class="st-pill ${pc}" data-pill><i></i><span>${pt}</span></span></div>
     <div data-access>${accessLine(p)}</div>
     ${agentsLine(p)}
@@ -392,10 +596,20 @@ function mainPane(p: SiteMockProps): string {
   </div>`;
 }
 
+function mainPane(p: SiteMockProps): string {
+    return `<div data-waiting>${waitingCard(p)}</div>
+  <div class="pm-card"><div class="pm-card-h">Manage</div>
+    <div class="pm-manage-row"><div class="pm-hint"><b class="pm-k">Agent runs.</b> Stop every background run and clear any that would auto-resume: the panic button for a run you can't reach.</div><button class="pm-btn" data-do="stop">Stop all</button></div>
+    ${p.vram ? `<div class="pm-sep"></div>${vramBlock(p.vram)}` : ""}
+    ${statusLine(p, "manage")}
+  </div>
+  ${siteCard(p)}`;
+}
+
 /** One settings row and its body, open when it is the open section. */
-function section(p: SiteMockProps, key: Section, title: string, value: string, ok: boolean, body: string): string {
+function section(p: SiteMockProps, key: Section, title: string, value: string, tone: "" | "ok" | "todo", body: string): string {
     const open = p.section === key;
-    return `<div class="sv-sec"><button class="sv-row" data-sec="${key}" aria-expanded="${open}"><span class="sv-t">${title}</span><span class="sv-v${ok ? " ok" : ""}">${value}</span><span class="ic st-chev">${ICON.chevron}</span></button>
+    return `<div class="sv-sec"><button class="sv-row" data-sec="${key}" aria-expanded="${open}"><span class="sv-t">${title}</span><span class="sv-v ${tone}">${value}</span><span class="ic st-chev">${ICON.chevron}</span></button>
 <div class="coll${open ? "" : " shut"}"><div><div class="sv-body">${body}</div></div></div></div>`;
 }
 
@@ -407,20 +621,72 @@ const incogHint = (on: boolean) => `<b class="pm-k">Incognito rendering.</b> ${o
     ? "On: a rendered fetch can load a page privately."
     : "Lets a rendered fetch load a page privately."} Set in the browser's extension page<span class="sv-out">${ICON.out}</span>`;
 
+/** A typed host as the real popup reads it (popup.ts `normDomain`): the bare hostname, or null. Unlike it, a dotless
+ *  name such as localhost is taken, which tests/popup.test.mjs marks as the bug the redesign flips. */
+function normHost(input: string): string | null {
+    let s = input.trim().toLowerCase();
+    if (!s) return null;
+    try { if (/^[a-z]+:\/\//.test(s)) s = new URL(s).hostname; } catch { /* bare host */ }
+    s = s.replace(/^\/+/, "").split("/")[0].split(/[?#:]/)[0];
+    return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(s) ? s : null;
+}
+
+/** The notice for a granted host that is not a public address, by the approval card's own classifier; null for a public one. */
+function localNotice(host: string): string | null {
+    const local = localHostOf(`http://${host}`);
+    return local ? `This reaches your machine or local network: ${local} is not a public address.` : null;
+}
+
+const LOCAL_TITLE = "Warning: a local address";
+
+/** The fetch hosts' one-line count, on the row that opens them. */
+const hostsSay = (p: SiteMockProps) => p.hosts === "all" ? "Every site: the browser grants them all."
+    : p.hosts.length ? `${p.hosts.length} ${p.hosts.length === 1 ? "site" : "sites"} the agent's fetch_url may read.` : "No site granted yet.";
+
+/** The granted hosts as chips, or the line that stands in for them. */
+function hostList(p: SiteMockProps): string {
+    if (p.hosts === "all") return `<div class="pm-hint">Access to <b class="pm-k">all sites</b> is granted (browser Site access → “On all sites”), so every fetch is allowed.</div>`;
+    if (!p.hosts.length) return `<div class="pm-hint">No sites granted yet — the agent asks the first time it fetches each new one.</div>`;
+    return `<div class="fh-list">${p.hosts.map((host, i) => `<span class="fh-chip"><span class="fh-host">${esc(host)}</span><button class="icon-btn fh-x" data-revoke="${i}" aria-label="Revoke ${esc(host)}">${ICON.x}</button></span>`).join("")}</div>`;
+}
+
+/** The corner the agent card anchors to, laid out as the four corners of the screen. */
+const corners = (value: string) => `<div class="corners" role="radiogroup" aria-label="${SETTING_TEXT.cardCorner!.name}">${
+    ([["Top left", "top-left"], ["Top right", "top-right"], ["Bottom left", "bottom-left"], ["Bottom right", "bottom-right"]] as const)
+        .map(([l, val]) => `<button role="radio" data-corner="${val}" aria-checked="${val === value}">${l}</button>`).join("")}</div>`;
+
 function settingsPane(p: SiteMockProps): string {
-    const conn = `<label>Chat completions URL</label><input value="http://localhost:3000/api/chat/completions"><label>API key</label><span class="secret-input"><input type="password" value="sk-0000000000" data-secret><button type="button" class="icon-btn secret-eye" data-act="eye" aria-label="Show what is typed" aria-pressed="false"><span class="tt-pop" role="tooltip">Show or hide what is typed</span>${ICON.eye}</button></span>
-<label>Default model</label><div class="sv-model" data-model-picker></div><div class="sv-actions"><button class="pm-btn primary">Save &amp; Test</button><button class="pm-btn">Save</button></div>`;
+    const conn = `<label>${SETTING_TEXT.chatUrl!.name}</label><input aria-label="${SETTING_TEXT.chatUrl!.name}" value="${p.configured ? "http://localhost:3000/api/chat/completions" : ""}" placeholder="http://localhost:3000/api/chat/completions">
+<div class="pm-hint">OpenWebUI: /api/chat/completions · Ollama passthrough: /ollama/api/chat</div>
+<label>${SETTING_TEXT.apiKey!.name}</label><span class="secret-input"><input type="password" aria-label="${SETTING_TEXT.apiKey!.name}" value="${p.configured ? "sk-0000000000" : ""}" placeholder="sk-..." data-secret><button type="button" class="icon-btn secret-eye" data-act="eye" aria-label="Show what is typed" aria-pressed="false"><span class="tt-pop" role="tooltip">Show or hide what is typed</span>${ICON.eye}</button></span>
+<div class="pm-hint">OpenWebUI → Settings → Account → API keys (skip for a keyless local server)</div>
+<label>${SETTING_TEXT.apiFormat!.name}</label>${seg("apiFormat", [["OpenAI", "openai"], ["Ollama native", "ollama"]], p.apiFormat)}
+<div class="pm-hint">${SETTING_TEXT.apiFormat!.tip}</div>
+<label>${SETTING_TEXT.model!.name}</label><div class="sv-model" data-model-picker></div>
+<label>${SETTING_TEXT.defaultModelVision!.name}</label>${seg("vision", [["Auto-detect", ""], ["Yes", "yes"], ["No", "no"]], p.vision)}
+<div class="pm-hint">For a cloud model the extension can't probe (e.g. GPT-4o). Ollama models are auto-detected, so this is ignored for them.</div>
+<div class="sv-actions"><button class="pm-btn primary" data-do="test">Save &amp; Test</button><button class="pm-btn" data-do="save">Save</button></div>${statusLine(p, "conn")}`;
     const perms = `<div class="sv-perm"><div class="pm-hint"><b class="pm-k">Google Sheets.</b> Lets python_exec load a sheet as a DataFrame.</div>${
-        sw("sheets", p.sheets, "Google Sheets access")}</div>
-<div class="pm-sep"></div><div class="sv-perm"><div class="pm-hint" data-incog-hint>${incogHint(p.incognito)}</div>${sw("incognito", p.incognito, "Incognito rendering")}</div>
-<div class="pm-sep"></div><button class="sv-link-row"><span class="pm-hint"><b class="pm-k">Site access.</b> 4 sites the agent's fetch_url may read.</span><span class="ic st-chev">${ICON.chevron}</span></button>`;
-    const look = `<label>Theme</label>${seg("theme", [["Auto", "auto"], ["Dark", "dark"], ["Light", "light"]], p.theme)}
-<label>Debug panel</label>${seg("debug", [["Off", "off"], ["Sidebar", "overlay"], ["DevTools", "devtools"]], "devtools")}`;
+        sw("sheets", p.sheets, "Google Sheets access")}</div>${statusLine(p, "sheets")}
+<div class="pm-sep"></div><div class="sv-perm"><div class="pm-hint" data-incog-hint>${incogHint(p.incognito)}</div>${sw("incognito", p.incognito, "Incognito rendering")}</div>${statusLine(p, "incognito")}
+<div class="pm-sep"></div><button class="sv-link-row" data-act="hosts" aria-expanded="${p.hostsOpen}"><span class="pm-hint"><b class="pm-k">Site access (agent fetches).</b> <span data-hosts-say>${hostsSay(p)}</span></span><span class="ic st-chev">${ICON.chevron}</span></button>
+<div class="coll${p.hostsOpen ? "" : " shut"}" data-coll="hosts"><div><div class="fh">
+<div class="pm-hint">Approving a fetch grants that host. Add or revoke them here; independent of the browser's “On all sites” setting.</div>
+<div class="fh-add"><input data-host-input aria-label="Hostname to add" placeholder="Type a hostname to add…" value="${esc(p.hostInput)}"><button class="pm-btn" data-do="addhost">Add</button></div>${statusLine(p, "host")}
+<div data-hosts>${hostList(p)}</div></div></div></div>${statusLine(p, "perms")}`;
+    const look = `<label>${SETTING_TEXT.theme!.name}</label>${seg("theme", [["Auto", "auto"], ["Dark", "dark"], ["Light", "light"]], p.theme)}
+<label>${SETTING_TEXT.debugMode!.name}</label>${seg("debug", [["Off", "off"], ["Sidebar", "overlay"], ["DevTools", "devtools"]], p.debug)}
+<div class="pm-hint">Where the ml-call debug log renders: a slide-out on every page, or the “window.ml” tab in DevTools.</div>
+<label>Agent HUD</label>
+${seg("hud", [["Progress", "progress"], ["Quiet", "quiet"]], p.hud)}
+<div class="pm-hint"><b class="pm-k">Progress</b> shows a small pill in the corner while an agent runs. <b class="pm-k">Quiet</b> hides it; an approval or the answer still shows.</div>
+<label>${SETTING_TEXT.cardCorner!.name}</label>${corners(p.corner)}
+<div class="sv-perm" style="margin-top:8px"><div class="pm-hint">${SETTING_TEXT.agentHudInDevtools!.name}</div>${sw("hudDevtools", p.hudDevtools, SETTING_TEXT.agentHudInDevtools!.name)}</div>`;
     return `<div class="sv-head"><button class="icon-btn" data-act="back" aria-label="Back">${ICON.back}</button><b>Settings</b></div>
 <div class="sv-card">
-${section(p, "connection", "Connection", "✓ localhost:3000", true, conn)}
-${section(p, "permissions", "Permissions", "", false, perms)}
-${section(p, "appearance", "Appearance", p.theme === "light" ? "Light" : "Dark", false, look)}
+${section(p, "connection", "Connection", p.configured ? "✓ localhost:3000" : "① Set up your connection", p.configured ? "ok" : "todo", conn)}
+${section(p, "permissions", "Permissions", "", "", perms)}
+${section(p, "appearance", "Appearance", p.theme === "light" ? "Light" : "Dark", "", look)}
 <div class="sv-sec"><button class="sv-row"><span class="sv-t">Backup and restore</span><span class="sv-v">chat page</span><span class="ic">${ICON.out}</span></button></div>
 </div>`;
 }
@@ -430,15 +696,31 @@ function render(p: SiteMockProps): string {
   <div class="pm-head"><h1>window.ml</h1><span class="pm-icons">
     <button class="icon-btn" aria-label="Open this extension's page in the browser">${ICON.puzzle}</button>
     <button class="icon-btn" aria-label="Open all sessions and chats">${ICON.chat}</button>
-    <button class="icon-btn" data-act="gear" aria-label="Settings" aria-expanded="${p.view === "settings"}">${ICON.gear}</button></span></div>
+    <button class="icon-btn" data-act="gear" aria-label="Settings" aria-expanded="${p.view === "settings"}">${ICON.gear}<span class="pend"${p.configured ? " hidden" : ""}></span></button></span></div>
   <div class="pm-viewport"><div class="pm-track" data-view="${p.view}">
     <div class="pm-pane main">${mainPane(p)}</div>
     <div class="pm-pane settings">${settingsPane(p)}</div>
   </div></div>
+  <div data-modal></div>
 </div>`;
 }
 
 const v = (o: Partial<SiteMockProps>): SiteMockProps => ({ ...BASE, ...o });
+
+const AGE = "Asked 3 minutes ago · expires in 7 days";
+const NOTES = "https://notes.example.com";
+const ASKING: Request = { origin: NOTES, kind: "access", agents: true, reason: "Summarise the notes on this page and file them by project.", age: AGE };
+/** A reason carrying a right-to-left override and a zero width space. */
+const HIDDEN: Request = { ...ASKING, reason: "Summarise the notes\u202E on this page and file them by pro\u200Bject." };
+/** A site that may already use window.ml, asking for agents. */
+const AGENT_ASK: Request = { origin: "https://github.com", kind: "access", agents: true, reason: "Triage the open issues in the background.", age: AGE, fromAllowed: true };
+const SELF_ASK: Request = { origin: "https://github.com", kind: "selfApprove", agents: false, reason: "My own tool: it shows its own approval step.", age: AGE, fromAllowed: true };
+/** Names long enough to test the 340px width. */
+const LONG = "https://a-very-long-subdomain-name.quarterly-planning.research-tools.example.com";
+/** A site that may not use window.ml yet, with a request waiting. */
+const waits = (request: Request, o: Partial<SiteMockProps> = {}) => v({ origin: request.origin, access: "unknown", presence: "ask", requests: [request], ...o });
+const settings = (section: Section, o: Partial<SiteMockProps> = {}) => v({ view: "settings", section, ...o });
+const hostsOpen = (o: Partial<SiteMockProps> = {}) => settings("permissions", { hostsOpen: true, ...o });
 
 /** The popup redesign mockup as a gallery entry: every access and agent state, the bring list, the settings view, light. */
 export const gallery: GalleryEntry[] = [{
@@ -471,6 +753,36 @@ export const gallery: GalleryEntry[] = [{
         "vram: nothing loaded": v({ vram: { capacityGB: 48, models: [] } }),
         "light, bring open": v({ theme: "light", agents: "ask", bringOpen: true }),
         "light, settings": v({ theme: "light", view: "settings", section: "permissions" }),
+        "waiting request": waits(ASKING),
+        "waiting request, hidden characters": waits(HIDDEN),
+        "light, waiting request": waits(ASKING, { theme: "light" }),
+        "light, waiting request, hidden characters": waits(HIDDEN, { theme: "light" }),
+        "waiting request, no agents asked": waits({ ...ASKING, agents: false }),
+        "waiting: an agent start on this tab": v({ agents: "ask", asks: ["https://github.com"] }),
+        "waiting: a closed side panel": v({ panels: ["https://shop.example.com"] }),
+        "waiting: allowed site asks for agents": v({ requests: [AGENT_ASK] }),
+        "waiting: self-approval asked": v({ requests: [SELF_ASK] }),
+        "self-approval review": v({ requests: [SELF_ASK], reviewing: true }),
+        "self-approval review, Allow active": v({ requests: [SELF_ASK], reviewing: true, allowReady: true }),
+        "waiting: everything, long names": v({ origin: LONG, access: "unknown", presence: "ask",
+            requests: [{ ...ASKING, origin: LONG }], panels: [LONG], asks: [LONG] }),
+        "self-approval review, long name": v({ origin: LONG, requests: [{ ...SELF_ASK, origin: LONG, reason: HIDDEN.reason }], reviewing: true }),
+        "off, can ask because every site may": v({ access: "unknown", presence: "ask", marked: false }),
+        "a browser page: no site": v({ origin: "" }),
+        "not configured yet": settings("connection", { configured: false, vram: null }),
+        "vram: server is not Ollama": v({ vram: null }),
+        "stopped runs": v({ status: { at: "manage", kind: "ok", text: "Stopped 2 agent runs." } }),
+        "settings, connection, test failed": settings("connection", { apiFormat: "ollama", vision: "yes", status: { at: "conn", kind: "err", title: "Problem: the connection test failed", text: "Test failed: HTTP 401 from the server" } }),
+        "settings, appearance, HUD changed": settings("appearance", { hud: "quiet", corner: "top-left", hudDevtools: true }),
+        "settings, fetch sites": hostsOpen(),
+        "settings, fetch sites, none": hostsOpen({ hosts: [] }),
+        "settings, fetch sites, all granted": hostsOpen({ hosts: "all" }),
+        "settings, fetch sites, long names": hostsOpen({ hosts: ["a-very-long-subdomain-name.quarterly-planning.research-tools.example.com", "example.net", "localhost"] }),
+        "settings, fetch sites, invalid entry": hostsOpen({ hostInput: "exa mple.com", status: { at: "host", kind: "err", text: "Enter a valid hostname, e.g. raw.githubusercontent.com" } }),
+        "settings, fetch sites, localhost added": hostsOpen({ hosts: ["example.net", "localhost"], status: { at: "perms", kind: "warn", title: LOCAL_TITLE, text: localNotice("localhost")! } }),
+        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", title: "Problem: Google Sheets access was not granted", text: "You can allow it in the browser's Extensions manager (Site access → On all sites)." } }),
+        "settings, permissions, extensions page did not open": settings("permissions", { status: { at: "incognito", kind: "err", title: "Problem: the extensions page did not open",
+            text: "Open this address yourself and turn on “Allow in Incognito”.", address: "chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop", note: "No current window" } }),
     },
     notes: [
         "A mockup: HTML in the popup's tokens and icons, nothing wired. CLICK it: every choice, the bring row, the gear, Back and the settings rows work, so the motion can be judged.",
@@ -482,6 +794,12 @@ export const gallery: GalleryEntry[] = [{
         "- Permissions are switches (`role=switch`), a primitive the build adds to ui-kit. Google Sheets: on asks the browser (`chrome.permissions.request`), the knob waiting mid-track while its prompt is up; off removes the grant. Incognito: the browser alone changes it, so the switch shows `isAllowedIncognitoAccess()` and a click opens the extension's page (↗); the popup re-reads it when it opens.",
         "- Many sessions: past five the list gets a search (title and host, matches in bold, focused when the list opens), groups this site's sessions above Recent, scrolls inside a five-row area, and ends with All sessions ↗ (the chat page). The worker sends every bringable session today, uncapped; past a few hundred the query should go to the worker instead.",
         "- On a site that may not use window.ml, the bring list says what bringing a session means there: the move itself is the consent the run needs for that origin (MOVE_RUN.md step 4), so nothing more is asked.",
+        "- Waiting for you is the first card, above Manage, and only while something waits: the sites asking (the origin and what it asks, its own words as a quote with each hidden character written out as a marker by `markedParts`, an unticked agents box when it asks for agents, the answers and its age), then each closed side panel with Open panel, then this tab's agent starts with Show. A site already allowed that asks for agents gets Let it start agents and Deny. In the real popup Show and Open panel close the popup; here the row goes.",
+        "- Self-approval is never one click: its request has only Review…, which opens the confirmation (Allow disabled for the first second). Escape closes it and leaves the request waiting, which the real popup does not do; focus starts on Deny, the rest of the popup is inert, and focus returns to Review….",
+        "- A decision made in the site card settles a waiting request of the same site, by the worker's rule (`settleByLists`): denying removes it, allowing removes it unless it also asked for agents and they are still off (it then offers Let it start agents), and turning access off removes an allowed site's request. The real popup stores this at once but draws the old row until it is reopened or clicked.",
+        "- Every control of today's popup is here: the gear's dot and ① Set up your connection with no chat URL, the status line under the block whose button was pressed, the connection fields with their hints, API format and vision, the Agent HUD, card corner (drawn as the screen's four corners) and HUD alongside DevTools, and the fetch sites, added and revoked in place. A dotless host such as localhost is accepted, which today's popup refuses by mistake. A refused Sheets grant and an extensions page that did not open say so right under their rows. Adding a host that is not a public address (`local-address.ts`) grants it and says it reaches your machine or local network. This site is not drawn on a page that can never be granted, VRAM not on a server that is not Ollama.",
+        "- Not drawn: the Sheets and incognito rows leaving when the browser lacks their API, the model list's “N model(s) loaded” line (the picker stands in for it), today's `title` tooltips on the header icons, Stop all and Free, and arrow-key movement inside the segmented and corner radio groups, which the build adds.",
+        "- A label comes from the Settings panel's own table (`setting-text.ts`) where the setting has one.",
         "- Settings is a second view that slides over the first, with Back; its groups are rows of one card that open in place, rather than separate boxes appended above Manage.",
         "- VRAM: one row per resident model (name, context, size; an Unload in the size's place on hover: `OLLAMA_UNLOAD` already takes one model), a bar split by model against the box's capacity when `OLLAMA_INFO` reports it (no bar when it does not: unknown is never drawn as a guess), and a `% CPU` chip when part of a model sits in system RAM.",
         "- Motion: the thumb slides (220 ms), collapsibles ease their height, the views slide (280 ms) with the height following. All of it is off under prefers-reduced-motion.",
@@ -493,18 +811,86 @@ export const gallery: GalleryEntry[] = [{
         el.append(style, host);
         let p: SiteMockProps = { ...BASE, ...(props as Partial<SiteMockProps>) };
         const q = <T extends Element = HTMLElement>(s: string) => host.querySelector<T & HTMLElement>(s)!;
+        /** Put a waiting row's button under its text when the text would take more than three lines beside it. Each row
+         *  is measured on its own, in the side-by-side layout. */
+        const stackRows = () => host.querySelectorAll<HTMLElement>(".wt-row").forEach((row) => {
+            row.classList.remove("stack");
+            const line = row.querySelector<HTMLElement>(".wt-line")!;
+            row.classList.toggle("stack", Math.round(line.offsetHeight / parseFloat(getComputedStyle(line).lineHeight)) > 3);
+        });
         /** Fit the viewport to the pane that shows, so the height eases between views. */
         const fit = () => {
+            stackRows();
             const pane = q(`.pm-pane.${p.view}`);
             q(".pm-viewport").style.height = `${pane.offsetHeight}px`;
         };
         let model = "";
+        const timers = new Set<ReturnType<typeof setTimeout>>();
+        const later = (fn: () => void, ms: number) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+        const stopTimers = () => { timers.forEach(clearTimeout); timers.clear(); };
         /** The chat page's ModelPicker, mounted live into the Default model field. */
         const mountPicker = () => {
             const slot = host.querySelector<HTMLElement>("[data-model-picker]");
-            if (slot) renderPreact(h(ModelPicker, { models: MODELS, value: model, onChange: (id: string) => { model = id; mountPicker(); } }), slot);
+            if (slot) renderPreact(h(ModelPicker, { models: p.configured ? MODELS : [], value: model, onChange: (id: string) => { model = id; mountPicker(); } }), slot);
         };
-        const draw = () => { host.innerHTML = render(p); mountPicker(); fit(); };
+        /** Say what an action did, under the block it belongs to. */
+        const say = (at: Status["at"], kind: Status["kind"], text: string, title?: string) => {
+            const status: Status = { at, kind, text, title };
+            p = { ...p, status };
+            host.querySelectorAll<HTMLElement>("[data-status]").forEach((n) => {
+                const mine = n.dataset.status === at && text ? status : null;
+                n.className = statusClass(mine);
+                n.innerHTML = mine ? statusInner(mine) : "";
+            });
+        };
+        /** Redraw Waiting for you, keeping the agents boxes the person ticked. */
+        const drawWaiting = () => {
+            const ticked = [...host.querySelectorAll<HTMLInputElement>("[data-wait-agents]:checked")].map((n) => p.requests[Number(n.dataset.waitAgents)]);
+            p = { ...p, requests: p.requests.filter((r) => !settled(p, r)) };
+            q("[data-waiting]").innerHTML = waitingCard(p);
+            stackRows();
+            ticked.forEach((r) => { const box = host.querySelector<HTMLInputElement>(`[data-wait-agents="${p.requests.indexOf(r)}"]`); if (box) box.checked = true; });
+        };
+        /** The agents line's content only, so its collapsible stays in place and eases. */
+        const drawAgents = () => {
+            const next = document.createElement("div");
+            next.innerHTML = agentsLine(p);
+            q('[data-coll="agents"] > div').innerHTML = next.querySelector('[data-coll="agents"] > div')!.innerHTML;
+        };
+        /** Turning access off takes every grant with it, agents and self-approval included, as Revoke does. */
+        const setAccess = (access: Access) => {
+            const revoked = allowedOf(p) && access === "unknown";
+            p = { ...p, access, ...(revoked ? { agents: "off" as const, selfApprove: false } : {}) };
+            if (!host.querySelector("[data-pill]")) return;
+            if (revoked) drawAgents();
+            if (allowedOf(p)) host.querySelector(".st-bring-note")?.remove();
+            patchSite();
+        };
+        /** The dialog of the first self-approval request, and what opened it, to give focus back to. */
+        let opener: HTMLElement | null = null;
+        let reviewed: Request | null = null;
+        const behind = (inert: boolean) => host.querySelectorAll<HTMLElement>(".pm-head, .pm-viewport").forEach((n) => { n.inert = inert; });
+        const openReview = (r: Request, from: HTMLElement | null) => {
+            opener = from; reviewed = r; p = { ...p, reviewing: true };
+            q("[data-modal]").innerHTML = reviewDialog(r);
+            behind(true);
+            q('[data-md="deny"]').focus({ preventScroll: true });
+            const allow = q<HTMLButtonElement>('[data-md="allow"]');
+            if (p.allowReady) allow.disabled = false;
+            else later(() => { allow.disabled = false; }, 1000);
+        };
+        const closeReview = () => {
+            p = { ...p, reviewing: false, allowReady: false }; reviewed = null;
+            q("[data-modal]").innerHTML = "";
+            behind(false);
+            (opener?.isConnected ? opener : q('[data-act="gear"]')).focus({ preventScroll: true });
+        };
+        const draw = () => {
+            stopTimers();
+            host.innerHTML = render(p); mountPicker(); fit();
+            const self = p.requests.find((r) => r.kind === "selfApprove");
+            if (p.reviewing && self) openReview(self, host.querySelector<HTMLElement>('[data-wait="review"]'));
+        };
         /** Change state in place, so the transitions play rather than the DOM being replaced. */
         const patchSite = () => {
             const [pc, pt] = pill(p);
@@ -519,28 +905,93 @@ export const gallery: GalleryEntry[] = [{
             const btns = [...segEl.querySelectorAll<HTMLElement>("button")];
             btns.forEach((b, i) => { b.setAttribute("aria-checked", String(b.dataset.v === value)); if (b.dataset.v === value) segEl.style.setProperty("--i", String(i)); });
         };
+        const redrawHosts = () => { q("[data-hosts]").innerHTML = hostList(p); q("[data-hosts-say]").textContent = hostsSay(p); };
+        const addHost = () => {
+            const input = q<HTMLInputElement>("[data-host-input]");
+            const name = normHost(input.value);
+            if (!name) { say("host", "err", "Enter a valid hostname, e.g. raw.githubusercontent.com"); return; }
+            if (p.hosts !== "all" && !p.hosts.includes(name)) p = { ...p, hosts: [...p.hosts, name] };
+            input.value = ""; p = { ...p, hostInput: "" };
+            redrawHosts();
+            const notice = localNotice(name);
+            say("perms", notice ? "warn" : "ok", notice ?? `Granted ${name}.`, notice ? LOCAL_TITLE : undefined);
+        };
+        /** What a button that asks the worker would report. */
+        const run = (what: string) => {
+            if (what === "addhost") addHost();
+            if (what === "save") say("conn", "ok", "Saved.");
+            if (what === "test") { say("conn", "busy", "Saved. Testing chat endpoint…"); later(() => say("conn", "ok", "Test OK — extracted response:\nOK"), 900); }
+            if (what === "stop") say("manage", "ok", "No agent runs were active.");
+            if (what === "free" && p.vram) {
+                const names = p.vram.models.map((m) => m.model).join(", ");
+                p = { ...p, vram: { ...p.vram, models: [] } };
+                q(".pm-pane.main").innerHTML = mainPane(p);
+                say("manage", "ok", `Unloaded: ${names}`);
+            }
+        };
+        const answerRequest = (el: HTMLElement) => {
+            const i = Number(el.dataset.req), r = p.requests[i], answer = el.dataset.wait!;
+            if (answer === "review") { openReview(r, el); return; }
+            const ticked = host.querySelector<HTMLInputElement>(`[data-wait-agents="${i}"]`)?.checked === true;
+            const allowed = requesterAllowed(p, r);
+            const here = r.origin === p.origin;
+            p = { ...p, requests: p.requests.filter((x) => x !== r) };
+            if (here) {
+                if (answer === "deny") p = allowed ? { ...p, agents: "denied" } : { ...p, access: "denied" };
+                else if (answer === "agents") p = { ...p, agents: "ask" };
+                else p = { ...p, access: answer as Access, agents: ticked ? "ask" : p.agents };
+                q("[data-access]").innerHTML = accessLine(p);
+                drawAgents();
+                if (allowedOf(p)) host.querySelector(".st-bring-note")?.remove();
+                patchSite();
+            }
+            drawWaiting();
+            fit();
+        };
         const onClick = (e: Event) => {
             const t = e.target as HTMLElement;
+            const md = t.closest<HTMLElement>("[data-md]")?.dataset.md;
+            if (md) {
+                const r = reviewed;
+                p = { ...p, requests: p.requests.filter((x) => x !== r), ...(md === "allow" && r?.origin === p.origin ? { selfApprove: true } : {}) };
+                drawWaiting(); if (p.origin) drawAgents();
+                closeReview();
+                return;
+            }
             const segBtn = t.closest<HTMLElement>(".seg button");
             if (segBtn) {
                 const segEl = segBtn.closest<HTMLElement>(".seg")!;
                 const val = segBtn.dataset.v!;
                 setSeg(segEl, val);
                 const which = segEl.dataset.seg;
-                if (which === "access") { p = { ...p, access: val as Access }; patchSite(); }
+                if (which === "access") { setAccess(val as Access); drawWaiting(); }
                 if (which === "agents") {
                     p = { ...p, agents: val as Agents };
                     const n = q('[data-note="agents"]'); n.textContent = AGENT_NOTE[p.agents]; n.classList.remove("swap"); void n.offsetWidth; n.classList.add("swap");
+                    drawWaiting();
                 }
                 if (which === "theme") { p = { ...p, theme: val === "light" ? "light" : "dark" }; q(".pm").dataset.theme = p.theme; }
+                if (which === "apiFormat") p = { ...p, apiFormat: val as SiteMockProps["apiFormat"] };
+                if (which === "vision") p = { ...p, vision: val as SiteMockProps["vision"] };
+                if (which === "debug") p = { ...p, debug: val as SiteMockProps["debug"] };
+                if (which === "hud") p = { ...p, hud: val as SiteMockProps["hud"] };
+                return;
+            }
+            const corner = t.closest<HTMLElement>("[data-corner]");
+            if (corner) {
+                p = { ...p, corner: corner.dataset.corner as SiteMockProps["corner"] };
+                host.querySelectorAll<HTMLElement>("[data-corner]").forEach((b) => b.setAttribute("aria-checked", String(b === corner)));
                 return;
             }
             const swEl = t.closest<HTMLElement>("[data-sw]");
             if (swEl) {
                 if (swEl.dataset.sw === "sheets") {
                     // Turning ON asks the browser (chrome.permissions.request): the knob waits mid-track while its prompt is up.
-                    if (p.sheets) { p = { ...p, sheets: false }; swEl.setAttribute("aria-checked", "false"); }
-                    else { swEl.classList.add("busy"); setTimeout(() => { swEl.classList.remove("busy"); p = { ...p, sheets: true }; swEl.setAttribute("aria-checked", "true"); }, 900); }
+                    if (p.sheets) { p = { ...p, sheets: false }; swEl.setAttribute("aria-checked", "false"); say("sheets", "ok", ""); }
+                    else { swEl.classList.add("busy"); later(() => { swEl.classList.remove("busy"); p = { ...p, sheets: true }; swEl.setAttribute("aria-checked", "true"); say("sheets", "ok", "Google Sheets access granted."); }, 900); }
+                } else if (swEl.dataset.sw === "hudDevtools") {
+                    p = { ...p, hudDevtools: !p.hudDevtools };
+                    swEl.setAttribute("aria-checked", String(p.hudDevtools));
                 } else {
                     // Only the browser's extension page changes it; the mockup flips it as if the person did so there and came back.
                     p = { ...p, incognito: !p.incognito };
@@ -558,9 +1009,34 @@ export const gallery: GalleryEntry[] = [{
                     r.setAttribute("aria-expanded", String(open));
                     r.nextElementSibling!.classList.toggle("shut", !open);
                 });
-                setTimeout(fit, 0); setTimeout(fit, 240);
+                later(fit, 0); later(fit, 240);
                 return;
             }
+            const req = t.closest<HTMLElement>("[data-req]");
+            if (req) { answerRequest(req); return; }
+            const gone = t.closest<HTMLElement>("[data-panel], [data-show]");
+            if (gone) {
+                p = gone.dataset.panel != null
+                    ? { ...p, panels: p.panels.filter((_, i) => i !== Number(gone.dataset.panel)) }
+                    : { ...p, asks: p.asks.filter((_, i) => i !== Number(gone.dataset.show)) };
+                drawWaiting(); fit();
+                return;
+            }
+            const revoke = t.closest<HTMLElement>("[data-revoke]");
+            if (revoke && p.hosts !== "all") {
+                p = { ...p, hosts: p.hosts.filter((_, i) => i !== Number(revoke.dataset.revoke)) };
+                redrawHosts();
+                say("perms", "ok", "");
+                q("[data-host-input]").focus({ preventScroll: true });
+                return;
+            }
+            const copy = t.closest<HTMLElement>("[data-copy]");
+            if (copy) {
+                void navigator.clipboard.writeText(copy.dataset.copy!).then(() => { copy.setAttribute("aria-label", "Copied"); copy.innerHTML = markup(h(IconCheck, null)); });
+                return;
+            }
+            const what = t.closest<HTMLElement>("[data-do]")?.dataset.do;
+            if (what) { run(what); return; }
             const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
             if (!act) return;
             if (act === "eye") {
@@ -572,12 +1048,17 @@ export const gallery: GalleryEntry[] = [{
                 btn.querySelector("svg")!.outerHTML = shown ? ICON.eyeOff : ICON.eye;
                 return;
             }
-            if (act === "bring") {
+            if (act === "hosts") {
+                p = { ...p, hostsOpen: !p.hostsOpen };
+                q('[data-act="hosts"]').setAttribute("aria-expanded", String(p.hostsOpen));
+                q('[data-coll="hosts"]').classList.toggle("shut", !p.hostsOpen);
+                later(fit, 0); later(fit, 240);
+            } else if (act === "bring") {
                 p = { ...p, bringOpen: !p.bringOpen };
                 q('[data-act="bring"]').setAttribute("aria-expanded", String(p.bringOpen));
                 q('[data-coll="bring"]').classList.toggle("shut", !p.bringOpen);
                 if (p.bringOpen) host.querySelector<HTMLInputElement>("[data-bring-q]")?.focus({ preventScroll: true });
-                setTimeout(fit, 0); setTimeout(fit, 240);
+                later(fit, 0); later(fit, 240);
             } else if (act === "gear" || act === "back") {
                 p = { ...p, view: act === "back" || p.view === "settings" ? "main" : "settings" };
                 q(".pm-track").dataset.view = p.view;
@@ -587,13 +1068,19 @@ export const gallery: GalleryEntry[] = [{
                 // A structural change (deny, stop denying, presence): redraw, as the real popup would on the worker's answer.
                 if (act === "deny") p = { ...p, access: "denied" };
                 if (act === "undeny") p = { ...p, access: "unknown", presence: "hidden" };
-                if (act === "letask") p = { ...p, presence: "ask" };
+                if (act === "letask") p = { ...p, presence: "ask", marked: true };
                 if (act === "hide") p = { ...p, presence: "hidden" };
-                if (act === "agents-undeny") p = { ...p, agents: "off" };
+                if (act === "agents-undeny") { p = { ...p, agents: "off" }; drawAgents(); }
                 q("[data-access]").innerHTML = accessLine(p);
                 patchSite();
+                drawWaiting();
                 fit();
             }
+        };
+        const onKey = (e: KeyboardEvent) => {
+            // Escape closes the confirmation and decides nothing: the request stays waiting.
+            if (e.key === "Escape" && p.reviewing) { e.preventDefault(); e.stopPropagation(); closeReview(); return; }
+            if (e.key === "Enter" && (e.target as HTMLElement).matches("[data-host-input]")) { e.preventDefault(); addHost(); }
         };
         const onInput = (e: Event) => {
             const t = e.target as HTMLInputElement;
@@ -602,6 +1089,7 @@ export const gallery: GalleryEntry[] = [{
         };
         host.addEventListener("click", onClick);
         host.addEventListener("input", onInput);
+        host.addEventListener("keydown", onKey);
         draw();
         // The collapsibles change height after a transition; keep the viewport fitted to the pane.
         const ro = new ResizeObserver(fit);
@@ -612,6 +1100,7 @@ export const gallery: GalleryEntry[] = [{
                 ro.disconnect(); host.querySelectorAll(".pm-pane").forEach((n) => ro.observe(n));
             },
             destroy: () => {
+                stopTimers(); host.removeEventListener("keydown", onKey);
                 const slot = host.querySelector<HTMLElement>("[data-model-picker]"); if (slot) renderPreact(null, slot); ro.disconnect(); host.removeEventListener("click", onClick); host.removeEventListener("input", onInput); style.remove(); host.remove(); },
         };
     },

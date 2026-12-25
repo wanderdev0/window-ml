@@ -13,11 +13,12 @@ import { useEffect } from "preact/hooks";
  * @gallery none a backdrop over the whole page; drawn by the file preview and the image lightbox
  * @param label the dialog's accessible name
  * @param name the file's name, shown at the left of the bar; absent, the bar is only its controls
+ * @param steps a group between the name and the controls (the file preview's previous and next); only with a `name`
  * @param controls the buttons at the right of the bar, before nothing: the caller puts Close last
  * @param onClose called by Esc and by a click on the backdrop
  * @param notice one line under the bar (a read that stopped short), plain text
  */
-export function OverlayShell({ label, name, controls, onClose, notice, children }: { label: string; name?: string; controls: ComponentChildren; onClose: () => void; notice?: string | null; children: ComponentChildren }) {
+export function OverlayShell({ label, name, steps, controls, onClose, notice, children }: { label: string; name?: ComponentChildren; steps?: ComponentChildren; controls: ComponentChildren; onClose: () => void; notice?: string | null; children: ComponentChildren }) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
         addEventListener("keydown", onKey);
@@ -29,6 +30,7 @@ export function OverlayShell({ label, name, controls, onClose, notice, children 
             {named ? (
                 <div class="chat-overlay-bar" onClick={(e) => e.stopPropagation()}>
                     <span class="chat-overlay-name">{name}</span>
+                    {steps}
                     <div class="chat-overlay-ctl">{controls}</div>
                 </div>
             ) : (

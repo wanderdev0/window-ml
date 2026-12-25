@@ -5,6 +5,8 @@ import { withoutModelNotes } from "./model-notes";
 import { ViewDrawn, ViewFallback } from "./view-drawn";
 import { codeOf } from "./summaries";
 import { drawViewEmbed, findViewRecord, stepOrigin, viewNotInSession, viewPastCap, viewTooLargeToDraw, type EmbedDraw } from "../../view/view-embed";
+import { tableOfRender } from "../../table/table-data";
+import type { TableSource } from "../../view/view-table";
 import { VIEW_EMBEDS_PER_ANSWER } from "../../view/view-node";
 import type { ComponentChildren } from "preact";
 import { h } from "preact";
@@ -17,8 +19,9 @@ import type { AnswerSegment } from "../../pointers/answer-tokens";
 import type { Session, AgentStep } from "../store";
 import { focusMode } from "../store";
 import { pretty, markdown, inlineMarkdown } from "../format";
-import { linkTipFor } from "../links";
+import { linkKeys, linkTipFor } from "../links";
 import { linkClick, msgOpt, type MsgLinker } from "./msg-links";
+import { fileOpt } from "./file-links";
 import { reveal } from "./transcript-window";
 import { IconChevron, IconEye, IconCheck, IconJumpUp } from "../icons";
 import { ClickableImg, SheetChip, cursorTipOn, cursorTipPlain } from "../ui-kit";
@@ -120,7 +123,7 @@ function tokenRender(d: RenderDescriptor | undefined, rawText: string, ctx?: Cod
     const j = tryPrettyJson(rawText);
     if (j) return { node: <ValueOut text={j} />, block: true };
     const block = !!rawText && (rawText.length > 80 || /\n/.test(rawText));
-    return { node: block ? <ValueOut text={rawText} /> : <code class="tok-val"><LinkedLine line={rawText} /></code>, block };
+    return { node: block ? <ValueOut text={rawText} /> : <code class="tok-val"><LinkedLine line={rawText} visible="prose" /></code>, block };
 }
 
 // One embedded @tool citation, resolved to the step it cites — rendered as the ACTUAL (focused) output, with a
@@ -203,7 +206,7 @@ function TokenRef({ seg, run, scope, standalone, viewAt, atStep }: { seg: Extrac
     const { node, block } = imgSrc
         ? { node: <ClickableImg src={imgSrc} alt={label || "image"} />, block: true }
         : isRaw
-            ? { node: rawBlock ? <ValueOut text={rawText} /> : <code class="tok-val"><LinkedLine line={rawText} /></code>, block: rawBlock }
+            ? { node: rawBlock ? <ValueOut text={rawText} /> : <code class="tok-val"><LinkedLine line={rawText} visible="prose" /></code>, block: rawBlock }
             : isLatex
                 // Use EXPLICIT delimiters, not `$…$` — single-`$` inline math only typesets when the content
                 // carries a math signal, so a bare value like `5` would render as the literal text "$5$". The
@@ -223,7 +226,7 @@ function TokenRef({ seg, run, scope, standalone, viewAt, atStep }: { seg: Extrac
         const hash = run.hash.slice(run.hash.lastIndexOf(":") + 1);
         // The copy the compile read (the pointer's fuller capture, `fullerOutCopy`), not the model's cut of it, so an
         // output past the model's cap still draws. A step without one has its result.
-        const saved = viewSavedCopy(step);
+        const saved = viewSource(step);
         const rec = (viewAt ?? 0) < VIEW_EMBEDS_PER_ANSWER ? findViewRecord(run.steps ?? [], hash, seg.view, atStep) : null;
         const out: EmbedDraw = (viewAt ?? 0) >= VIEW_EMBEDS_PER_ANSWER ? { why: viewPastCap(seg.view) }
             : !rec ? { why: viewNotInSession(seg.view) }
@@ -257,6 +260,20 @@ export function viewSavedCopy(step: AgentStep): string {
     const d = step.renderOut;
     const full = fullerOutCopy(d);
     return withoutModelNotes(full !== undefined && full.length > (step.result ?? "").length ? full : (step.result ?? ""));
+}
+
+/**
+ * What a view over this step draws against: the table its render carries, which its pointer was typed and made from
+ * ({@link tableOfRender}), else its saved text ({@link viewSavedCopy}). A render that is no table it can read counts as none.
+ * @param {AgentStep} step The cited step.
+ * @returns {string | TableSource} The table, or the saved copy.
+ */
+export function viewSource(step: AgentStep): string | TableSource {
+    try {
+        const t = tableOfRender(step.renderOut);
+        if (t) return { columns: t.columns, rows: t.rows, rowCount: t.shape[0] };
+    } catch { /* a page's envelope can carry any shape: read as text below */ }
+    return viewSavedCopy(step);
 }
 
 /** A BARE view embed, `![caption](@view:<id>)`: the view's record from this run's steps, under the same check the `| view:`
@@ -333,8 +350,8 @@ function TokBlock({ node, label, tip, name, onJump }: { node: ComponentChildren;
  *  @gallery embedded code {"text": "The script:\n\n![the script that counted](@tool:abcdef5:in)\n\nThat is all.", "run": {"hash": "g2", "steps": [{"seq": 1, "step": 1, "tool": "python_exec", "token": "abcdef5", "result": "42", "renderIn": {"type": "python-in", "mode": "script", "code": "q = [1, 2, 3]\nreturn sum(q) * 7"}}]}}
  */
 export function AnswerBody({ text, run, cls = "card-answer", scope, atStep, msg }: { text: string; run: Session; cls?: string; scope?: readonly AgentStep[]; atStep?: number; msg?: MsgLinker }) {
-    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor, msg: msgOpt(msg) }) });
-    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={linkClick(msg)} dangerouslySetInnerHTML={mdHtml(text)} />;
+    const mdHtml = (t: string) => ({ __html: markdown(t, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }) });
+    if (!hasTokens(text, aliasOf(run))) return <div class={`${cls} md`} onClick={linkClick(msg)} {...linkKeys} dangerouslySetInnerHTML={mdHtml(text)} />;
     const segs = splitAnswer(text, aliasOf(run));
     // A citation is STANDALONE (a display block) when it sits ALONE on its own source line — only whitespace
     // between it and a newline/boundary on each side. A citation that SHARES its line with prose
@@ -362,7 +379,7 @@ export function AnswerBody({ text, run, cls = "card-answer", scope, atStep, msg 
         toks.push({ seg, standalone: standaloneAt(i), ...(seg.view ? { viewAt: views++ } : {}) });
         src += `${toks.length - 1}`;
     });
-    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg) }), toks, run, scope, atStep ?? run.answers?.at(-1)?.atStep)}</div>;
+    return <div class={`${cls} md answer-rendered`} onClick={linkClick(msg)} {...linkKeys}>{hydrateAnswer(markdown(src, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }), toks, run, scope, atStep ?? run.answers?.at(-1)?.atStep)}</div>;
 }
 
 // Splice real <TokenRef> components into rendered answer markdown at the sentinel positions its tokens left

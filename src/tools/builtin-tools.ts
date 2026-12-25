@@ -1083,6 +1083,17 @@ const WORKER_VERIFIES = Symbol("verifyInWorker");   // a symbol, so the per-call
 export function verifyInWorker(ctx: ToolContext): void { (ctx as unknown as Record<symbol, boolean>)[WORKER_VERIFIES] = true; }
 /** Whether a call's verify is the worker's to take (its context was marked by {@link verifyInWorker}). */
 export const verifiesInWorker = (ctx: ToolContext | undefined): boolean => !!ctx && (ctx as unknown as Record<symbol, boolean>)[WORKER_VERIFIES] === true;
+
+/**
+ * What describeElement, click and type say of a `>>>` path into a sealed shadow root in a run the worker does not drive:
+ * the same words whether or not anything is there.
+ * @param selector the call's `>>>` selector
+ * @returns the tool's result
+ */
+export function sealedRefused(selector: string): string {
+    return `"${selector}" points inside a sealed (closed or declarative) shadow root that this run's tools cannot enter.`;
+}
+
 /** The verify after an action: a clean crop of the area around `center` (the viewport when null), inline for a driver
  *  that sees, else the host's reader describes it; with the DOM legend of that area. */
 export async function captureVerify(host: VisionHost, ctx: ToolContext | undefined, center: { x: number; y: number } | null, verb: string, mutated = false): Promise<Partial<ToolResult>> {
@@ -1279,6 +1290,7 @@ export const buildClickTool = (ml: MlApi): MlTool => {
                 // (closed/declarative) shadow host is in the `>>>` path. The page can't enter it, so hand the
                 // background a cdpShadowClick signal — it CDP-resolves the selector (piercing the closed root) and
                 // clicks the resolved coordinate. Gated background-side on the `cdp` flag + the same approval.
+                if (firstHopSealed(selector) && !verifiesInWorker(ctx)) return sealedRefused(selector);
                 if (firstHopSealed(selector)) return { content: `"${selector}" targets content inside a sealed (closed/declarative) shadow root a page selector can't enter — resolving and clicking it via the debugger.`, cdpShadowClick: { selector, index, verify: verify || undefined } };
                 return `No element matches "${selector}"${index ? ` at index ${index}` : ""}.`;
             }
@@ -1377,6 +1389,7 @@ export const buildTypeTool = (ml: MlApi): MlTool => {
             if (s === "@focus" || s === "") return { content: `Typing "${truncate(text, 60)}" into the page's current focus via trusted keyboard (CDP).`, cdpType: { text, submit: submit || undefined, verify: verify || undefined, verifyFocus: verify || undefined } };
             if (POINT_RE.test(s)) { const pt = resolvePoint(s)!; return { content: `Typing "${truncate(text, 60)}" into the target at (${pt.x}, ${pt.y}) via trusted keyboard (CDP).`, cdpType: { x: pt.x, y: pt.y, text, submit: submit || undefined, verify: verify || undefined } }; }
             const sealed0 = queryAll(selector)[index];
+            if (!sealed0 && firstHopSealed(selector) && !verifiesInWorker(ctx)) return sealedRefused(selector);
             if (!sealed0 && firstHopSealed(selector)) return { content: `Typing "${truncate(text, 60)}" into "${selector}" inside a sealed shadow root via the debugger.`, cdpType: { selector, index, text, submit: submit || undefined, verify: verify || undefined } };
             const el = queryAll(selector)[index]!;   // precheck confirmed it matches
             // A <canvas> has no value / contenteditable — the normal path below would set a meaningless

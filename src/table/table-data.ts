@@ -16,6 +16,7 @@ import { brandTable, brandStored, brandEditable, brandCut, isCutTable, storedRea
 // read, an agent output) and `agent_api_docs` is generated from that file, so a type defined here would be
 // invisible to the model that has to use it. This module owns the PARSERS; contract.ts owns the shape.
 import type { TableLike, TableCell, TableDtype, Table } from "../contract/contract-fetch";
+import type { RenderDescriptor } from "../contract/contract-render";
 import { StoredReadPlan } from "./table-plan";
 export type { TableLike, TableCell, TableDtype, Table };
 
@@ -127,6 +128,15 @@ export function tableOf(columns: string[], rows: TableCell[][], rowCount?: numbe
         columns, rows, shape: [total, columns.length], dtypes: dtypesOf(columns, rows),
         ...(total > rows.length ? { truncated: true } : {}),
     };
+}
+
+/** The table a step's render carries, as the pointer the step mints holds it: a `table` render, or the DataFrame a
+ *  `python_exec` returned; undefined for any other. The run loop types the pointer by this and the panel draws a view
+ *  over the step by this, so the two read one table. Pure. */
+export function tableOfRender(r: RenderDescriptor | undefined): TableLike | undefined {
+    if (r?.type === "python-out" && r.df) return tableOf(r.df.columns, r.df.rows, r.df.rowCount);
+    if (r?.type === "table") return { ...tableOf(r.columns, r.rows, r.rowCount), ...(r.delimiter ? { delimiter: r.delimiter } : {}), ...(r.headerless ? { headerless: true } : {}) };
+    return undefined;
 }
 
 /** Header labels made usable as keys, the way pandas does it: a blank becomes `Unnamed: <position>`, and a
@@ -278,7 +288,7 @@ export function tableShape(t: TableLike): string {
  *
  *  Deliberately NOT pandas' aligned repr: alignment is padding, and padding is pure context cost on a
  *  model-facing string (AGENTS.md). The rows are CSV-dense and quoted where a cell needs it. Pure. */
-export function tablePreview(t: TableLike, opts: { rows?: number; source?: string } = {}): string {
+export function tablePreview(t: TableLike, opts: { rows?: number; source?: string; stored?: boolean } = {}): string {
     const n = Math.max(0, opts.rows ?? PREVIEW_ROWS);
     const shown = t.rows.slice(0, n);
     const [nrows, ncols] = t.shape;
@@ -295,10 +305,9 @@ export function tablePreview(t: TableLike, opts: { rows?: number; source?: strin
         `dtypes: ${dtypes}`,
         ...(t.headerless ? ["NOTE: no header row was detected, so the columns are numbered by position (as read_csv(header=None)). Nothing was dropped. If the first row IS a header, re-fetch with \"header\": true."] : []),
         ...(t.truncated ? [`NOTE: only the first ${t.rows.length.toLocaleString("en-US")} rows were parsed; the source has more.`] : []),
-        // What python_exec gets from the cache is what was KEPT. Past the cap that is a prefix, and the hint must say
-        // so rather than promise every row the shape counts.
-        ...(opts.source ? [t.truncated
-            ? `Cached: in python_exec, \`df = ml.table(${opts.source})\` reads the first ${t.rows.length.toLocaleString("en-US")} rows as a DataFrame (a prefix of the ${nrows.toLocaleString("en-US")}; no refetch, no read_csv).`
+        // Past the parse cap the whole table is read only from its stored copy (`stored`); without one, ml.table refuses.
+        ...(opts.source ? [t.truncated && !opts.stored
+            ? `The whole table is not held, so \`ml.table(${opts.source})\` refuses it: only these first rows can be read.`
             : `Whole table cached: in python_exec, \`df = ml.table(${opts.source})\` reads all ${nrows.toLocaleString("en-US")} rows as a DataFrame (no refetch, no read_csv).`] : []),
     ].join("\n");
 }

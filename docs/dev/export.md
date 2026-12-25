@@ -167,6 +167,14 @@ before. The rows are a
 snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
 so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
 
+**Schema widening, 2026-12-22 (no version bump).** `ExportSession.pageTools` (`{origin, tools}`) is new and optional: the
+tools the run's page offered it (`ml.offerTools`) and the origin of the document that offered them, as the worker stored
+them (registered secrets replaced). The offer's id never leaves the worker. Absent when the page offered none and on every
+session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
+tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
+
+**A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it. The reason on a `change_setting` card and on a `propose_files_rule` card is written the same way, with the card's other sentences and paths.
+
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
 (`session.resume`) shows as a divider in the log, a `---` + `**→ resumed on …**` in `run.md`, and
 `session.resumes[]` in `run.json`. It is a fact about the SESSION rather than something in a turn, so it is

@@ -47,14 +47,16 @@ export interface SidebarServices {
      *  approval, where there is nothing to explain. */
     /** Answer the gate of step `seq`, or the nested ask `ask` inside it. `files`: on approving a python_install card, the
      *  rows it showed, which the worker compares with the rows it froze (a surface that cannot carry them denies). */
-    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean): void;
+    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean, by?: import("../input-made").Made | null): void;
     /** Answer a site's start card (docs/spec/SITE_ACCESS_SLICE3.md 1.1). Only the surfaces that may show the card have
      *  it: the HUD card, the overlay and the DevTools panel (Q7). Absent elsewhere, and the card is then not drawn. */
-    answerStart?(requestId: string, decision: "allow" | "always" | "deny"): void;
+    answerStart?(requestId: string, decision: "allow" | "always" | "deny", by?: import("../input-made").Made | null): void;
     /** Add a program to `shellRevealsAllow`, as the person's own action on a card's "Always allow" (PROGRAM_MANIFEST.md,
      *  ruling 31); resolves once it is written. Only the extension's own frames have it: absent, the card draws the two
      *  answers only (the chat page and the phone). */
     revealsAllow?(program: string): Promise<void>;
+    /** Whether a decision this frame carries out itself may be the person's (made.ts `mayDecide`); absent where no worker sends input to the frame's tab. */
+    mayDecide?(by: import("../input-made").Made | null): Promise<boolean>;
     /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
      *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
     reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
@@ -174,8 +176,10 @@ export interface SidebarServices {
      *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
      *  runtime does not report tasks, and nothing polls. */
     tasks?: (() => Promise<import("../contract/contract-debug").TaskFeed>) | null;
-    /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed. */
-    cancelTask?: ((session: string, run: string, id: string) => Promise<{ confirmed: boolean }>) | null;
+    /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed.
+     *  `ifQueued` says the confirm was skipped because the row showed the task queued; a runtime that finds it started
+     *  stops nothing and answers `owed`, and the list asks (`TaskStopAnswer`). */
+    cancelTask?: ((session: string, run: string, id: string, o?: { ifQueued?: boolean }) => Promise<import("../contract/contract-debug").TaskStopAnswer>) | null;
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
     taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
@@ -194,7 +198,7 @@ export interface SidebarServices {
      * The extension's own frames pass the document to a real TAB through the background, because `window.print()`
      * is suppressed inside docked DevTools; a plain page prints it in an offscreen iframe of its own.
      */
-    printDoc: ((html: string) => void) | null;
+    printDoc: ((html: string, by?: import("../input-made").Made | null) => void) | null;
     /** The version of whatever is hosting these views, stamped into a JSON export. Null where there is no such
      *  number — a page served from a build has its commit (`BUILD_INFO`) and nothing else. */
     appVersion: string | null;

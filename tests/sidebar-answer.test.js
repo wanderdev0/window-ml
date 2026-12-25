@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, agentSay, openRun } = require("./sidebar-helpers");
 
@@ -316,7 +317,7 @@ test("DevTools panel: a follow-up answer's tool-NAME @tool alias resolves whole-
     const w = await loadSidebarWorld();
     await xTurnCitedRun(w, "xturn");
     await openRun(w);
-    assert.equal(w.shadow.querySelector(".tok-unresolved"), null,
+    sameNodeLoose(w.shadow.querySelector(".tok-unresolved"), null,
         "the latest answer's @tool:python_exec resolves (its own turn ran no python_exec — was 'unresolved')");
     assert.ok(w.shadow.querySelector(".msg.asst .answer-rendered .tok-ref"),
         "the cross-turn citation renders as a resolved tool-output block in the panel");
@@ -327,7 +328,7 @@ test("HUD card: the SAME cross-turn tool-name citation resolves (parity with the
     await w.raw({ __mlSidebarSurface: "card" });   // off-mode corner card
     await xTurnCitedRun(w, "xturnC");
     await w.tick();
-    assert.equal(w.shadow.querySelector(".tok-unresolved"), null,
+    sameNodeLoose(w.shadow.querySelector(".tok-unresolved"), null,
         "the HUD resolves the same cross-turn tool-name citation");
     assert.ok(w.shadow.querySelector(".answer-rendered .tok-ref"),
         "the citation renders as a resolved block on the corner card");
@@ -516,8 +517,8 @@ test("answer render (sidebar): `| img` is HARDENED against abuse (external/js/ht
     for (const v of hostile) {
         const tok = await citeImg(v);
         assert.ok(tok, `citation still renders (as text) for: ${v.slice(0, 28)}`);
-        assert.equal(tok.querySelector("img"), null, `NO <img> for hostile value: ${v.slice(0, 28)}`);
-        assert.equal(tok.querySelector("script"), null, "never a <script> element");
+        sameNodeLoose(tok.querySelector("img"), null, `NO <img> for hostile value: ${v.slice(0, 28)}`);
+        sameNodeLoose(tok.querySelector("script"), null, "never a <script> element");
     }
     // Positive control: a clean raster data URL DOES render as an image.
     const ok = await citeImg("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
@@ -622,7 +623,7 @@ test("answer render: an inline latex citation has NO wrapping <p> (KaTeX flows i
     await openRun(w);
     const tok = w.shadow.querySelector(".msg.asst .answer-rendered .tok-ref");
     assert.ok(tok?.classList.contains("tok-inline"), "a mid-sentence auto-latex cite is inline");
-    assert.equal(tok.querySelector("p"), null, "NO block <p> wrapper — the KaTeX flows in the sentence");
+    sameNodeLoose(tok.querySelector("p"), null, "NO block <p> wrapper — the KaTeX flows in the sentence");
     assert.ok(tok.querySelector(".katex") && !tok.querySelector(".katex-display"), "inline-mode KaTeX (not display)");
 });
 

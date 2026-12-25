@@ -9,9 +9,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { misplacedRefusal } from "../src/sw/reply-asks.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { aimAnswer, jsonResponse, loadBackground } = require("./helpers");
+/** The canvases of these pages by selector, as the worker finds them, each topmost at its centre. */
+const CANVASES = { "#cv": { x: 100, y: 25 }, "#q": { x: 110, y: 25 } };
 
 const T = { timeout: 20000 };
 const SITE = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Site" };
@@ -78,7 +81,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     bg = loadBackground({
         config: config({ model, ...cfg }), openTabs: [tab],
         onCaptureTab: async () => SHOT,
-        onDebuggerCommand: (m) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : undefined),
+        onDebuggerCommand: (m, params) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : aimAnswer(m, params, CANVASES[params?.arguments?.[0]?.value?.[0]])),
         onFetch: async (call) => {
             // The server's model list: a handed-over run's reader is used only when the server offers it (run-vision.ts).
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: Object.keys(CAPS).map((id) => ({ id })) });
@@ -175,7 +178,7 @@ test("a worker-built run's navigate verify is taken by the worker on the destina
 
 test("CDP ring-backs of a worker-built run are the worker's: a debugger click and a trusted type send no verifyAt/verifyElement/verifyFocus to the page", T, async () => {
     const w = await run({ cfg: { cdp: true }, calls: [
-        { name: "click", args: { selector: "@pt:0000abcd", verify: true } },
+        { name: "click", args: { selector: "#cv", verify: true } },
         { name: "type", args: { selector: "#q", text: "hi", verify: true } },
         { name: "type", args: { selector: "@focus", text: "hi", verify: true } },
     ], page: (p) => p.name === "click" ? { result: "The target is a canvas.", cdpClick: { x: 100, y: 25, verify: true } }
@@ -197,7 +200,7 @@ test("a trusted type's element verify names the call's own field: a page-chosen 
 
 test("whether a debugger click or type is verified is the model's word: a page's verify flag on a call without verify buys no capture", T, async () => {
     const w = await run({ model: "text-driver", cfg: { cdp: true }, calls: [
-        { name: "click", args: { selector: "@pt:0000abcd" } },
+        { name: "click", args: { selector: "#cv" } },
         { name: "type", args: { selector: "@focus", text: "hi" } },
     ], page: (p) => p.name === "click" ? { result: "The target is a canvas.", cdpClick: { x: 100, y: 25, verify: true } } : { result: "Typing.", cdpType: { text: "hi", verify: true, verifyFocus: true } } });
     assert.deepEqual(w.toolMessages(), ["Clicked the reserved target at (100, 25) via the debugger. Re-run look to see the result.",
@@ -206,15 +209,16 @@ test("whether a debugger click or type is verified is the model's word: a page's
     assert.equal(w.subs.length, 0);
 });
 
-test("a debugger click's or type's point is the page's word: a non-finite one skips the verify with the fixed note", T, async () => {
+test("a debugger click's or type's point is the page's word: a non-finite one is refused, with no action and no verify", T, async () => {
     const w = await run({ cfg: { cdp: true }, calls: [
-        { name: "click", args: { selector: "@pt:0000abcd", verify: true } },
+        { name: "click", args: { selector: "#cv", verify: true } },
         { name: "type", args: { selector: "@pt:0000abcd", text: "hi", verify: true } },
     ], page: (p) => p.name === "click" ? { result: "The target is a canvas.", cdpClick: { x: 100, y: "25", verify: true } } : { result: "Typing.", cdpType: { x: 110, y: NaN, text: "hi", verify: true } } });
     const [click, type] = w.toolMessages();
-    assert.ok(click.endsWith(VERIFY_REFUSED), click);
-    assert.ok(type.endsWith(VERIFY_REFUSED), type);
+    assert.equal(click, misplacedRefusal("click"));
+    assert.equal(type, misplacedRefusal("type"));
     assert.ok(!w.runCalls().some((p) => p.geometry));
+    assert.deepEqual(w.bg.debuggerCalls.filter((c) => /^Input\./.test(String(c[2]))), [], "no debugger input was sent");
 });
 
 // --- document pinning ---

@@ -365,6 +365,18 @@ four characters each. No run of two spaces (`tests/token-pipe.test.mjs`).
 
 - No bench run gated it (the bench is paused). The links-prompt bench is the model to copy for measuring it.
 
+## A link to a file of the session: `FILE_LINKS_CLAUSE` (2026-12-23)
+
+The model may link a file of its session as `[label](/files/agent/<name>)` (LINKS.md, "Slice 4a"). One sentence, its own
+constant after `MSG_LINKS_CLAUSE`, on unless a bench build defines `__ML_FILE_LINKS_SENTENCE__` as `"off"`. Not measured
+on a backend: the figure is characters and an estimate of tokens at four characters each.
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| `FILE_LINKS_CLAUSE` | every call of a run with the default prompt and `python_exec`, or `exec` when attended; not a page-hosted run, a site's own `system` or a chat | 97 | 24 |
+
+- No bench run gated it (the bench is paused).
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered
@@ -446,6 +458,18 @@ description, the fields a setting rule reads, and `"setting"` in the `consumer` 
 1,200, held there by shortening "a function over the call returning a boolean" to "a predicate" and the field lists'
 "For act"/"true for navigate" to "Act"/"a navigate". The `usage.prompt_tokens` delta is measured at the next prompt
 review with the rest.
+
+## `propose_policy` names consumer `sh` in a run with the shell (2026-12-22)
+
+`propose_policy` gains consumer `sh` (POLICIES.md, "An `sh` proposal") only in a run that has `ml.sh`: one clause in the
+description, the facts and the two extra forms an `sh` rule may use, and `"sh"` in the `consumer` enum. In such a run it
+is 1,410 characters as sent (name, description, parameters), from 1,244; the test's measure (description and parameters)
+is 1,359 under a cap of 1,360 for this form. In a run without the shell the text is unchanged, byte for byte, under its
+cap of 1,200.
+
+`usage.prompt_tokens` was measured on an earlier wording, 121 characters longer than the form without the shell where
+the final one is 166 longer: +37 on dsv4-flash:q4kxl, +39 on gemma4:31b, +36 on qwen4:latest and +36 on
+qwen3.8-flash-next:latest (one request each way per model, `num_ctx` 16384). The final wording is not measured.
 
 ## Round 3, first finding: glm-4.7-flash's csv-total was the tool, not the prompt (2026-10-14)
 
@@ -757,9 +781,8 @@ a task's 64 is counted apart from its step's. Each is paid only by a call refuse
 (the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
 every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
 
-`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
-parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
-entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+`OPTION_REFUSED` is reachable only where `on_ask` is offered on the detaching call; the parameter and the detach
+sentence have their own entry (2026-12-24, `on_ask`). What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
 reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
 
 ## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
@@ -817,6 +840,42 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
   compile_view's details for a run that has no docs tool.
 
+## 2026-12-23: the tools a page offered (`src/sw/page-tool-text.ts`, FUNCTION_SURFACE.md, "Page-offered tools")
+
+Paid only with `functionSurface` on, by a run the person starts on an approved page that offered tools. Every other run:
+zero characters, the same bytes. Measured with the origin `https://shop.example.com` (24 characters).
+
+| Text | Who pays | Characters | Tokens (÷4) |
+| --- | --- | ---: | ---: |
+| The prompt line, one tool named `add_to_basket` | every call of such a run | 287 | ~72 |
+| The prompt line, five tools | the same | 333 | ~83 |
+| The prompt line at its bound (32 names of 64 characters, 256 tools), without the origin | the same | 2,376 | ~594 |
+| The first line of the listing, and of one tool's help | one listing call | 151 | ~38 |
+| The listing at its bound, in UTF-8 bytes | one listing call | 8,219 | ~2,055 |
+| One tool's help at its bound, in UTF-8 bytes, its closing note included | one listing call | 8,215 | ~2,054 |
+| A refusal (`PAGE_REFUSAL`, a tool named `search`) | one refused call | 100 to 172 | 25 to 43 |
+
+The page chooses the names, so it chooses the line's length up to the bound: that is why the line has a bound of its own
+and carries no description. Descriptions and parameters are paid only when code lists them, and `exec`'s own result limit
+(500 characters unless the call asks for more) applies to what it returns of them.
+
+### A page tool's cut answer, told in the step's result (`answerCuts`)
+
+`exec` and `python_exec` add one line for each page tool answer the worker cut before the code received it, after every
+cut of the result itself. Without it the only total the model could read was the cut string's own length.
+
+| | chars |
+| --- | --- |
+| nothing cut | 0 |
+| one answer, `("@page.fares" answered 14167 chars; this code received its start, cut to 12000.)` | 81 |
+| one thrown text, `("@page.fares" threw 14167 chars; this code received its start, cut to 12000.)` | 78 |
+| three named and the rest counted, `(2 more page tool answers were cut the same way.)` | 295 |
+
+- It moves no cap: not the system prompt, a tool definition, `exec`'s output limit or the 12,000-character answer cap. The
+  lines are added past the output limit, as the clamp note is.
+- A tool's name is cut to 64 characters, so a line with a printable name is at most about 143 characters, and all
+  the lines of one result at most about 480.
+
 ## 2026-12-22: `compile_view` takes an optional `name` (docs/spec/PROVENANCE_TEMPLATES.md, "A view's name")
 
 The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
@@ -832,3 +891,50 @@ after the parameter.
   goes from 150 to 175.
 - The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
   `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
+
+## 2026-12-24: `on_ask` on `exec` and `python_exec` (docs/spec/ASYNC_CALLS.md, "The option: `on_ask`")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `exec`'s definition | 3,066 chars, ~767 tokens | 3,457 chars, ~864 tokens | 391 chars, ~98 tokens |
+| `python_exec`'s definition | 4,622 chars, ~1,156 tokens | 5,013 chars, ~1,253 tokens | 391 chars, ~98 tokens |
+| tool definitions | 32,749 chars | 33,531 chars | 782 chars, ~196 tokens |
+
+- Paid on every request of an attended run the worker drives. An unattended run, and a page-built run the worker does not
+  drive, are not offered it and pay nothing.
+- The description is 319 characters; the rest is its schema. It is the same on both tools.
+- The detach text gains one sentence, paid once per detach: 89 characters for "ask", 80 for "refuse", 75 in a run with
+  nobody to ask.
+
+## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
+
+One paragraph in the system prompt, straight after the shell clause: 552 characters, ~138 tokens, on every request of a
+run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is unchanged.
+
+- It says "heavy computation", so short sums stay in `python_exec`, as the Python clause asks.
+- The route it names is the argv in and stdout back. `ml.sh.run` takes no stdin, and the `/files/` a cell reads is the
+  browser's own, not a folder on the host's disk. When a session's folder backs `/files`, this sentence changes with it.
+- One sentence (82 characters) names `timeoutMs` and the host's default, which `SH_HOST_TIMEOUT_MS` copies (the worker
+  sends no limit for a call that names none, so a change of the host's needs one here): the work this clause sends to a
+  program is the work that default would stop. It takes the text past 500 characters, so the bound in
+  `tests/agent-start.test.mjs` is 600.
+- It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
+
+## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
+
+Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
+in its JSDoc. The texts below are paid once, by the call they answer.
+
+- The detach text's sentence on a further `python_exec` says one more can wait: 20 characters longer.
+- A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
+  the `on_ask` sentence a detached cell's text also has.
+- A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
+only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).

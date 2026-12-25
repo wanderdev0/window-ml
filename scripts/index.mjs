@@ -14,7 +14,7 @@
 //   node scripts/index.mjs '' --kind style --mobile   # every documented React Native style (a StyleSheet key)
 //
 // The checks (each exits 1 on a finding, and each is run by the pre-commit hook and CI's `tools` job):
-//   node scripts/index.mjs --new [ref] [--staged]     # THE RATCHET: what this change ADDS with nothing to search on
+//   node scripts/index.mjs --new [ref] [--also <ref>] [--staged] # THE RATCHET: what this change ADDS with nothing to search on
 //   node scripts/index.mjs --new-css [ref]            # …the CSS half alone
 //   node scripts/index.mjs --undocumented             # every undocumented export, repo-wide (a survey, ships red)
 //   node scripts/index.mjs --headerless               # source files with no header comment
@@ -424,23 +424,31 @@ function documentedAncestor(cls, docs) {
 if (flag("new-css") || flag("new")) {
     const { execFileSync } = await import("node:child_process");
     const base = opt("new-css") || opt("new") || "origin/main";
+    const also = flag("staged") && flag("new") ? opt("also") : undefined;
     // `--staged` compares the base to the INDEX, which is the only thing a pre-commit hook may ask about:
     // `base...HEAD` diffs COMMITS, so the hook passed cleanly with an undocumented class staged — it was checking
     // the state before the change it was called to check. CI wants the commit range; the hook wants what is about
     // to become one, and they are not the same diff.
-    const range = flag("staged") ? ["diff", "--cached", "--unified=0", base] : ["diff", "--unified=0", `${base}...HEAD`];
-    let diff, srcDiff = "";
-    try {
-        diff = execFileSync("git", [...range, "--", ...CSS_FILES.filter((f) => existsSync(path.join(ROOT, f)))], { cwd: ROOT, encoding: "utf8" });
-        // `-U0` with a file header per hunk, so an added declaration can be attributed to its file.
-        if (flag("new")) srcDiff = execFileSync("git", [...range, "--", ...SRC_ROOTS], { cwd: ROOT, encoding: "utf8" });
-    }
-    catch {
-        // No such ref (a shallow clone, a fork with no origin/main). SKIP rather than fail: a ratchet that blocks a
-        // build because it could not find a baseline teaches people to pass --no-verify, and then it enforces nothing.
-        console.log(`index: cannot diff against ${base} — skipping the CSS ratchet.`);
-        process.exit(0);
-    }
+    //
+    // With `--also <ref>` (the hook passes HEAD and MERGE_HEAD during a merge), a thing this change ADDS must be
+    // added against BOTH refs: what the other side of the merge brought in is not this commit's addition.
+    const diffAgainst = (ref) => {
+        const range = flag("staged") ? ["diff", "--cached", "--unified=0", ref] : ["diff", "--unified=0", `${ref}...HEAD`];
+        try {
+            const diff = execFileSync("git", [...range, "--", ...CSS_FILES.filter((f) => existsSync(path.join(ROOT, f)))], { cwd: ROOT, encoding: "utf8" });
+            // `-U0` with a file header per hunk, so an added declaration can be attributed to its file.
+            const srcDiff = flag("new") ? execFileSync("git", [...range, "--", ...SRC_ROOTS], { cwd: ROOT, encoding: "utf8" }) : "";
+            return { diff, srcDiff };
+        } catch {
+            // No such ref (a shallow clone, a fork with no origin/main). SKIP rather than fail: a ratchet that blocks a
+            // build because it could not find a baseline teaches people to pass --no-verify, and then it enforces nothing.
+            console.log(`index: cannot diff against ${ref} — skipping the CSS ratchet.`);
+            process.exit(0);
+        }
+    };
+    const first = diffAgainst(base);
+    const second = also ? diffAgainst(also) : null;
+    const diff = first.diff, srcDiff = first.srcDiff;
     // A FALSELY CLEAN answer is the worst thing this check can do, and there is one way to get one: `--new <base>`
     // without `--staged` diffs COMMITS, so work that is staged-but-uncommitted is invisible and the check passes
     // having looked at nothing. That is not hypothetical — it happened twice inside ten minutes while this tool was
@@ -455,12 +463,17 @@ if (flag("new-css") || flag("new")) {
             + ` Pass --staged to check what is about to be committed.`);
     }
     const docs = cssClassDocs();
-    const added = new Set();
-    for (const line of diff.split("\n")) {
-        if (!line.startsWith("+") || line.startsWith("+++")) continue;
-        const m = /^\+(\.[a-z][a-z0-9-]*)(?:[,\s{:])/.exec(line);
-        if (m && docs.get(m[1]) === false && !documentedAncestor(m[1], docs)) added.add(m[1]);
-    }
+    const cssAdded = (text) => {
+        const set = new Set();
+        for (const line of text.split("\n")) {
+            if (!line.startsWith("+") || line.startsWith("+++")) continue;
+            const m = /^\+(\.[a-z][a-z0-9-]*)(?:[,\s{:])/.exec(line);
+            if (m && docs.get(m[1]) === false && !documentedAncestor(m[1], docs)) set.add(m[1]);
+        }
+        return set;
+    };
+    let added = cssAdded(diff);
+    if (second) { const other = cssAdded(second.diff); added = new Set([...added].filter((c) => other.has(c))); }
     // Exported symbols this change ADDS, matched against the index by name and file: the index already knows which
     // carry a docstring, so the diff only has to say which ones are new. A declaration that merely MOVED lines is
     // caught too, which is correct — a symbol with no docstring is unfindable wherever it sits.
@@ -469,17 +482,24 @@ if (flag("new-css") || flag("new")) {
         const undoc = new Map();
         for (const r of records) if (r.exported && !r.doc && r.kind !== "css" && r.kind !== "file") undoc.set(`${r.where.split(":")[0]}\t${r.name}`, r);
         // (`style` rows are in `records` as exported, so an undocumented new style key is caught here too.)
-        let file = "";
-        for (const line of srcDiff.split("\n")) {
-            const f = /^\+\+\+ b\/(.+)$/.exec(line);
-            if (f) { file = f[1]; continue; }
-            if (!line.startsWith("+") || line.startsWith("+++")) continue;
-            const m = /^\+export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(line)
-                // A React Native style key, indented inside a StyleSheet.create: the index knows which lines are keys.
-                ?? (file.startsWith(MOBILE) ? /^\+\s+([A-Za-z_$][\w$]*)\s*:/.exec(line) : null);
-            const hit = m && undoc.get(`${file}\t${m[1]}`);
-            if (hit && !bad.includes(hit)) bad.push(hit);
-        }
+        const exportHits = (text) => {
+            const hits = new Set();
+            let file = "";
+            for (const line of text.split("\n")) {
+                const f = /^\+\+\+ b\/(.+)$/.exec(line);
+                if (f) { file = f[1]; continue; }
+                if (!line.startsWith("+") || line.startsWith("+++")) continue;
+                const m = /^\+export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(line)
+                    // A React Native style key, indented inside a StyleSheet.create: the index knows which lines are keys.
+                    ?? (file.startsWith(MOBILE) ? /^\+\s+([A-Za-z_$][\w$]*)\s*:/.exec(line) : null);
+                const key = m && `${file}\t${m[1]}`;
+                if (key && undoc.has(key)) hits.add(key);
+            }
+            return hits;
+        };
+        let hits = exportHits(srcDiff);
+        if (second) { const other = exportHits(second.srcDiff); hits = new Set([...hits].filter((k) => other.has(k))); }
+        for (const k of hits) bad.push(undoc.get(k));
     }
     if (added.size || bad.length) {
         for (const c of added) console.log(`css\t${c}\t— NO COMMENT (added on this branch)`);

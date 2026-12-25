@@ -204,7 +204,7 @@ test("HOST: a key that is a registered value lists as its fake in a compile from
         (at) => `const r = await ml.view.compile("({ data }) => <Text>{data.missing}</Text>", "@tool:${at.id}");
             const s = JSON.stringify(r);
             return { raw: s.includes(${JSON.stringify(SECRET.slice(0, 10))} + ${JSON.stringify(SECRET.slice(10))}), plain: s.includes("plain"), keys: /keys: /.test(s), compiled: !!r.view };`,
-    ], { between: (i, { bg }) => { if (i === 0) bg.setLocal({ ml_secret_registry: [{ name: "gh", value: SECRET }] }); } });
+    ], { between: (i, { bg }) => { if (i === 0) bg.setLocal({ ml_secret_registry: [{ name: "GH", value: SECRET }] }); } });
     assert.deepEqual(answerOf(r.results[0]), { raw: false, plain: true, keys: true, compiled: false }, r.results[0]);
 });
 
@@ -230,7 +230,7 @@ test("HOST: a compile that throws with the server URL, the API key and the model
     ], { configExtra: { apiKey: KEY, modelFilter: FILTER }, between: (i, { bg }) => {
         if (i !== 0) return;
         // A registered value, so the compile's faking walks the value (with no forms there is nothing to fake).
-        bg.setLocal({ ml_secret_registry: [{ name: "other", value: `sk_live_${"Qw9".repeat(10)}` }] });
+        bg.setLocal({ ml_secret_registry: [{ name: "OTHER", value: `sk_live_${"Qw9".repeat(10)}` }] });
         // The worker's realm's own Object (its built-ins are not properties of the sandbox object).
         const RealmObject = vm.runInContext("Object", bg.context), keys = RealmObject.keys;
         RealmObject.keys = function (o) { if (o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };

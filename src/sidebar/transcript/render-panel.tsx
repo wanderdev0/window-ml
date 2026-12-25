@@ -4,7 +4,7 @@
 // Extracted from app.tsx; leans on the shared primitives in ./ui-kit.
 import type { ComponentChildren } from "preact";
 import { GLYPH, RESOLVED_LABEL, rungLabel, rungMeta } from "../export/fetch-ladder";
-import { IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconRows, IconSummary } from "../icons";
+import { IconBack, IconCheck, IconClose, IconCopy, IconExpand, IconEye, IconEyeOff, IconForward, IconRows, IconSummary } from "../icons";
 import { scrollToStepSeq, revisionStepSeq } from "./step-scroll";
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/hooks";
 import { signal } from "@preact/signals";
@@ -20,6 +20,8 @@ import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
 import { summarizeColumns, summarizeRows, type ColumnSummary } from "../../table/table-summary";
+import { MAX_STORED_READ_CELLS } from "../../table/table-data";
+import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
@@ -39,6 +41,11 @@ import {
 import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
+import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import { RuleCardRender } from "../card/rule-card-view";
+import { RuleDeck } from "../card/rule-deck";
+import { deckRules } from "../card/rule-seen";
+import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
@@ -74,8 +81,8 @@ export function RenderElements({ items }: { items: { path: string; text?: string
                         onPointerLeave={() => { tip?.onPointerLeave?.(); clearHighlight(); }}
                         onContextMenu={isTok ? undefined : menu}>
                         {single ? null : <span class="r-el-idx">#{it.index ?? i}</span>}
-                        {it.text ? <span class="r-el-text">«{it.text}»</span> : null}
-                        <code class="r-el-path">{it.path}</code>
+                        {it.text ? <span class="r-el-text">«<SurfaceText text={it.text} line />»</span> : null}
+                        <code class="r-el-path"><SurfaceText text={it.path} line /></code>
                     </div>
                 );
             })}
@@ -117,10 +124,11 @@ function FetchAsk({ ask, answeredBy }: { ask: string; answeredBy?: string }) {
     rev.value;   // reactive: re-read when sessions change
     const driver = view.value.name === "detail" ? sessionMap.get(view.value.hash)?.model : undefined;
     const reader = answeredBy || "a reader model";
+    const mark = useSurfaceText();
     const tip = driver && driver === answeredBy
         ? `${driver} wrote this question and sent the fetched page to a SEPARATE call of itself with it. That call read the page; this conversation got back only its answer.`
         : `${driver || "The model running this session"} wrote this question and sent the fetched page to ${reader} with it. It never read the page itself, only the answer below.`;
-    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipPlain(tip)}>Model asked:</span>{" "}<q class="r-action-ask-q">{ask}</q></div>;
+    return <div class="r-action-ask"><span class="r-action-ask-lbl" {...cursorTipPlain(mark(tip))}>Model asked:</span>{" "}<q class="r-action-ask-q"><SurfaceText text={ask} /></q></div>;
 }
 
 function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> }) {
@@ -144,13 +152,12 @@ function LocateRender({ d }: { d: Extract<RenderDescriptor, { type: "locate" }> 
     );
 }
 
-// `python_exec`'s In slot: a notebook-cell header — the run mode (hover explains what
-// `script`/`cast:pt`/`cast:box` mean), the input screenshot the script saw, and the source.
-const PY_MODE = {
-    script: { label: "script", tip: "General scripting — the return comes back as text." },
+// `python_exec`'s In slot: a notebook-cell header — what a cast makes of the return (hover explains `cast: pt` and
+// `cast: box`; a plain script has no line), the input screenshot the script saw, and the source.
+const PY_CAST: Partial<Record<string, { label: string; tip: string }>> = {
     pt: { label: "cast: pt", tip: "The return is validated as a point ([x,y]/{x,y}) and minted as a clickable @pt." },
     box: { label: "cast: box", tip: "The return is validated as a box and minted as an @box region." },
-} as const;
+};
 // A Jupyter/DataFrame-style preview of the injected `df`: a numbered index gutter, sticky
 // header, zebra rows + vertical rules, right-aligned monospace numbers — plus click-to-sort
 // (cycles asc→desc→none, preserving the pandas index), drag-to-resize columns, collapse, and
@@ -248,6 +255,22 @@ function ColumnTip({ name, dtype, rows, col, total }: { name: string; dtype?: st
     );
 }
 
+/** Which page of the grid is on screen, and how it is sorted. */
+type GridAt = { sort: { c: number; dir: 1 | -1 } | null; page: number };
+
+/** The page control under a grid longer than one page, at its right: what the rows on screen are, then `<` and `>`. A
+ *  `null` handler draws that button disabled. `tip` may carry an error message or a column name, so it is shown as
+ *  plain text. */
+function PageControl({ text, tip, onPrev, onNext }: { text: string; tip?: string; onPrev: (() => void) | null; onNext: (() => void) | null }) {
+    return (
+        <div class="r-df-pages">
+            <span class="r-df-range" aria-live="polite" {...(tip ? cursorTipPlain(tip) : {})}>{text}</span>
+            <button class="r-df-btn" aria-label="Previous page" {...cursorTipOn("Previous page")} disabled={!onPrev} onClick={() => onPrev?.()}><IconBack /></button>
+            <button class="r-df-btn" aria-label="Next page" {...cursorTipOn("Next page")} disabled={!onNext} onClick={() => onNext?.()}><IconForward /></button>
+        </div>
+    );
+}
+
 /** A stored table read whole, as column arrays. */
 type WholeTable = { rowCount: number; columns: Record<string, (string | number | boolean | null)[]> };
 // Whole tables read this session, by value key, so reopening a step or flipping its view does not decode the table
@@ -331,15 +354,25 @@ function TableSummary({ summary, basis, style }: { summary: ColumnSummary[]; bas
  *  Two modes (docs/spec/TABLE_VIEW.md): ROWS, and a per-column SUMMARY that is the default once the table is larger than
  *  the rows the grid draws, since past that the rows on screen are a prefix nobody chose. `value` is the value-store key
  *  of the whole table when `rows` is its preview: the summary is then computed over every row, and the copy control
- *  copies (or saves) all of them. Without it, both work over the preview and say so. */
-export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimiter, headerless, value }: { columns: string[]; rows: (string | number | boolean | null)[][]; noCollapse?: boolean; rowCount?: number; dtypes?: Record<string, string>; delimiter?: string; headerless?: boolean; value?: string }) {
+ *  copies (or saves) all of them. Without it, both work over the preview and say so. `truncated` without a `rowCount`
+ *  says the source is longer by an unknown amount, so no count is printed.
+ *
+ *  ROWS mode draws one page of {@link PY_DF_ROWS}; a longer table gets a {@link PageControl}. Turning past the rows held,
+ *  or sorting a partial table, reads the whole table from the value store first. Where that cannot be done the control
+ *  says the pages and the sort cover only the rows held. The page and the sort are this component's state alone. */
+export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimiter, headerless, value, truncated }: { columns: string[]; rows: (string | number | boolean | null)[][]; noCollapse?: boolean; rowCount?: number; dtypes?: Record<string, string>; delimiter?: string; headerless?: boolean; value?: string; truncated?: boolean }) {
+    const mark = useSurfaceText();
     const cols = columns.length ? columns : (rows[0] || []).map((_, i) => String(i));
     const [collapsed, setCollapsed] = useState(false);
-    const [sort, setSort] = useState<{ c: number; dir: 1 | -1 } | null>(null);
+    // `pending` is a page or sort waiting for the whole table: the rows stay as they are until it is read. Keyed by
+    // `value`, as `whole` is below, so neither a request nor an answer lands on another table.
+    const [view, setView] = useState<GridAt & { key?: string; pending?: GridAt }>({ key: value, sort: null, page: 0 });
+    const at: GridAt & { pending?: GridAt } = view.key === value ? view : { sort: null, page: 0 };
     const [widths, setWidths] = useState<Record<number, number>>({});
     const [copied, setCopied] = useState(false);
     const [mode, setMode] = useState<"rows" | "summary">((rowCount ?? rows.length) > PY_DF_ROWS ? "summary" : "rows");
-    const [whole, setWhole] = useState<{ data?: WholeTable; error?: string; loading?: boolean }>({});
+    const [read, setWhole] = useState<{ key?: string; data?: WholeTable; error?: string; loading?: boolean }>({});
+    const whole: typeof read = read.key === value ? read : {};
     // FIND and HEIGHT, as the output cell has them: Ctrl/Cmd+F in the focused table searches the grid on screen (the rows,
     // or in summary mode the column names and their values), and a grip under it drags the 320px cap taller.
     const body = useRef<HTMLDivElement>(null);
@@ -365,49 +398,52 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
     };
     const scrollStyle = dragH != null ? { maxHeight: `${dragH}px` } : undefined;
 
-    // Sort a [originalIndex, row] view so the gutter keeps the pandas index (like sort_values);
-    // numbers compare numerically, strings by locale, nulls (NaN) always sink to the bottom.
-    let view = rows.map((r, i) => [i, r] as [number, (string | number | null)[]]);
-    if (sort) view = [...view].sort(([, a], [, b]) => {
-        const x = a[sort.c], y = b[sort.c];
-        if (x == null) return y == null ? 0 : 1;
-        if (y == null) return -1;
-        return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
-    });
-    const shown = view.slice(0, PY_DF_ROWS);
-
-    const cycleSort = (c: number) => setSort(s => !s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null);
     // What the panel actually HOLDS. A fetched table ships at most RENDER_TABLE_ROWS rows here, so `rows` is
     // frequently a prefix of a much larger table — and a control that says "copy CSV" while producing a
     // prefix hands the user a file that claims to be the table. It leaves the panel and gets used elsewhere,
     // which makes it the worst place to be quietly approximate.
+    const unknownCount = rowCount == null && !!truncated;
     const total = rowCount ?? rows.length;
-    const partial = total > rows.length;
+    const partial = unknownCount || total > rows.length;
     // Past a few thousand rows the clipboard is the wrong sink — it is slow, it is silently size-limited in
     // some browsers, and what you want with a table that size is a file. Hand over a file instead.
     const CLIPBOARD_MAX_ROWS = 5000;
     // The WHOLE table, when the value store holds it and this host can reach the store. Read on demand (a summary shown,
     // a copy asked for), shared across views of the same value.
-    const reachable = partial && !!value && !!services().storedTable && !whole.error;
+    // The read finds a column by its name, so a table with two of one name would get the first one's cells for both.
+    const twice = cols.find((c, i) => cols.indexOf(c) !== i);
+    const cells = unknownCount ? 0 : total * cols.length;
+    const blocked = !partial ? null
+        : !value ? "the whole table is not stored"
+        : !services().storedTable ? "this view cannot read the value store"
+        : twice !== undefined ? `two columns are named "${mark(twice, true)}", and the read finds a column by its name`
+        : cells > MAX_STORED_READ_CELLS ? `it has ${cells.toLocaleString("en-US")} cells, and one read returns at most ${MAX_STORED_READ_CELLS.toLocaleString("en-US")}`
+        : whole.error ?? null;
+    const reachable = partial && !blocked;
     const loadWhole = (): Promise<WholeTable | null> => {
         const p = reachable ? readWholeTable(value!, { columns: cols, ...(delimiter ? { delimiter } : {}), ...(headerless ? { headerless: true } : {}) }) : null;
         if (!p) return Promise.resolve(whole.data ?? null);
-        if (!whole.data) setWhole({ loading: true });
-        return p.then((data) => { setWhole({ data }); return data; }, (e) => { setWhole({ error: String((e as Error)?.message ?? e) }); return null; });
+        if (!whole.data) setWhole({ key: value, loading: true });
+        const settle = (next: typeof read) => setWhole((cur) => cur.key === value ? next : cur);
+        return p.then((data) => { settle({ key: value, data }); return data; }, (e) => { settle({ key: value, error: String((e as Error)?.message ?? e) }); return null; });
     };
+    const data = whole.data;
     useEffect(() => {
         if (mode === "summary" && !collapsed && reachable && !whole.data && !whole.loading) void loadWhole();
     }, [mode, collapsed, value]);
     const summary = useMemo(() => mode !== "summary" ? null
-        : whole.data ? summarizeColumns(cols, cols.map((c) => whole.data!.columns[c] ?? []), dtypes)
+        : data ? summarizeColumns(cols, cols.map((c) => data.columns[c] ?? []), dtypes)
         : summarizeRows(cols, rows, dtypes), [mode, whole.data, rows, cols.join("\u0000")]);
     const fmtN = (n: number) => n.toLocaleString("en-US");
-    const basis = whole.data ? `Summary of all ${fmtN(whole.data.rowCount)} rows.`
+    // The source's row count, or null where it is not known and so is not printed.
+    const count = data ? data.rowCount : unknownCount ? null : total;
+    const ofCount = count === null ? "" : ` of ${fmtN(count)}`;
+    const basis = data ? `Summary of all ${fmtN(data.rowCount)} rows.`
         : !partial ? `Summary of all ${fmtN(total)} rows.`
-        : whole.loading ? `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows, while the whole table loads…`
-        : whole.error ? `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows only. The whole table could not be read: ${whole.error}`
-        : `Summary of the first ${fmtN(rows.length)} of ${fmtN(total)} rows only: the whole table is not stored.`;
-    const asFile = (reachable ? total : rows.length) > CLIPBOARD_MAX_ROWS;
+        : whole.loading ? `Summary of the first ${fmtN(rows.length)}${ofCount} rows, while the whole table loads…`
+        : whole.error ? `Summary of the first ${fmtN(rows.length)}${ofCount} rows only. The whole table could not be read: ${whole.error}`
+        : `Summary of the first ${fmtN(rows.length)}${ofCount} rows only: ${blocked ?? "the whole table is not stored"}.`;
+    const asFile = (reachable ? count ?? Infinity : rows.length) > CLIPBOARD_MAX_ROWS;
     const csvOf = (n: number, cell: (r: number, j: number) => unknown) =>
         [cols.map(csvField).join(","), ...Array.from({ length: n }, (_, r) => cols.map((_, j) => csvField(cell(r, j))).join(","))].join("\n");
     const deliver = (text: string, n: number) => {
@@ -422,14 +458,60 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
         }
         deliver(csvOf(rows.length, (r, j) => rows[r][j]), rows.length);
     };
-    const copyLabel = copied ? "Copied ✓" : reachable ? `${asFile ? "save" : "copy"} all ${fmtN(total)} rows`
+    const allRows = count === null ? "all rows" : `all ${fmtN(count)} rows`;
+    const copyLabel = copied ? "Copied ✓" : reachable ? `${asFile ? "save" : "copy"} ${allRows}`
         : partial ? `${asFile ? "save" : "copy"} ${fmtN(rows.length)} rows` : asFile ? "save CSV" : "copy CSV";
     const copyTip = reachable
-        ? `Reads the whole table (${fmtN(total)} rows) from the value store and ${asFile ? "saves it as a .csv file" : "copies it as CSV"}.`
+        ? `Reads the whole table${count === null ? "" : ` (${fmtN(count)} rows)`} from the value store and ${asFile ? "saves it as a .csv file" : "copies it as CSV"}.`
         : partial
-        ? `The panel holds the first ${fmtN(rows.length)} of ${fmtN(total)} rows, so this is a PREFIX — not the table.${whole.error ? ` The whole table could not be read: ${whole.error}` : ""} For all of it, pass the source to python_exec.`
+        ? `The panel holds the first ${fmtN(rows.length)}${ofCount} rows, so this is a PREFIX — not the table.${whole.error ? ` The whole table could not be read: ${whole.error}` : ""} For all of it, pass the source to python_exec.`
         : asFile ? "Saves the whole table as a .csv file (too large for the clipboard)." : "Copies the whole table as CSV.";
     const modeTip = mode === "summary" ? "Show the rows." : `Summarise each column: dtype, nulls, distinct values, and a glance at the values${partial ? (value ? ", over the whole table" : ", over the rows the panel holds") : ""}.`;
+    // ONE PAGE. A sort orders an array of row numbers, and only the rows on screen are built from them.
+    const held = data ? data.rowCount : rows.length;
+    const cellAt = (r: number, j: number) => data ? data.columns[cols[j]]?.[r] ?? null : rows[r][j];
+    const order = useMemo(() => {
+        if (!at.sort) return null;
+        const { c, dir } = at.sort;
+        // Numbers compare numerically, strings by locale, nulls (NaN) always sink to the bottom.
+        return Array.from({ length: held }, (_, i) => i).sort((a, b) => {
+            const x = cellAt(a, c), y = cellAt(b, c);
+            if (x == null) return y == null ? 0 : 1;
+            if (y == null) return -1;
+            return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+        });
+    }, [data, rows, at.sort?.c, at.sort?.dir, cols.join("\u0000")]);
+    const page = Math.min(at.page, Math.max(0, Math.ceil(held / PY_DF_ROWS) - 1));
+    const start = page * PY_DF_ROWS;
+    // Each row with its index in the source, which the gutter shows whatever the order (like sort_values).
+    const shown = Array.from({ length: Math.max(0, Math.min(PY_DF_ROWS, held - start)) }, (_, i) => {
+        const r = order ? order[start + i] : start + i;
+        return [r, cols.map((_, j) => cellAt(r, j))] as const;
+    });
+    /** Turn to a page or sort, reading the whole table first when the rows held cannot answer it. */
+    const go = (next: GridAt) => {
+        const needsWhole = reachable && !data && (!!next.sort || (next.page > 0 && (next.page + 1) * PY_DF_ROWS > rows.length));
+        if (!needsWhole) { setView({ key: value, ...next }); return; }
+        setView({ key: value, sort: at.sort, page: at.page, pending: next });
+        // A failed read applies it too, over the rows held, and the control then says so.
+        void loadWhole().then(() => setView((cur) => cur.key === value && cur.pending ? { key: value, ...cur.pending } : cur));
+    };
+    const cycleSort = (c: number) => {
+        const s = at.pending ? at.pending.sort : at.sort;
+        go({ sort: !s || s.c !== c ? { c, dir: 1 } : s.dir === 1 ? { c, dir: -1 } : null, page: 0 });
+    };
+    useLayoutEffect(() => { const el = scroller(); if (el) el.scrollTop = 0; }, [page, at.sort?.c, at.sort?.dir]);
+    const long = total > PY_DF_ROWS || (unknownCount && rows.length >= PY_DF_ROWS);
+    const lastRow = data ? data.rowCount : reachable ? count ?? Infinity : rows.length;
+    const heldOnly = partial && !data && !reachable;
+    const onScreen = shown.length ? `${fmtN(start + 1)}-${fmtN(start + shown.length)}` : "0";
+    // Rows held with the rest unreadable: one page of them is said once, more than one says which page as well.
+    const heldRows = `first ${fmtN(rows.length)}`, onePage = rows.length <= PY_DF_ROWS;
+    const heldText = at.sort ? `${onePage ? "" : `${onScreen}, `}sorted within the ${heldRows}${ofCount}`
+        : onePage ? `${heldRows}${ofCount} rows` : `${onScreen} of the ${heldRows}${count === null ? "" : ` (${fmtN(count)} in all)`}`;
+    const range = at.pending ? "reading the whole table…" : heldOnly ? heldText : `${onScreen}${ofCount}`;
+    const rangeTip = heldOnly && !at.pending ? `The whole table cannot be read: ${blocked}. The pages and the sort cover only the rows the panel holds.` : undefined;
+    const more = (count ?? rows.length) - shown.length;
     const startResize = (c: number, e: any) => {
         e.stopPropagation();
         const th = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
@@ -479,8 +561,8 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                         <thead><tr>
                             <th class="r-df-idx"></th>
                             {cols.map((c, j) => (
-                                <th key={j} style={widths[j] ? { width: `${widths[j]}px` } : undefined} onClick={() => cycleSort(j)} {...cursorTipOn(<ColumnTip name={c} dtype={dtypes?.[c]} rows={rows} col={j} total={total} />)}>
-                                    {c}{sort && sort.c === j ? <span class="r-df-sort">{sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
+                                <th key={j} style={widths[j] ? { width: `${widths[j]}px` } : undefined} onClick={() => cycleSort(j)} {...cursorTipOn(<ColumnTip name={mark(c, true)} dtype={dtypes?.[c]} rows={rows} col={j} total={total} />)}>
+                                    <SurfaceText text={c} line />{at.sort && at.sort.c === j ? <span class="r-df-sort">{at.sort.dir === 1 ? " ▲" : " ▼"}</span> : null}
                                     <span class="r-df-resize" aria-label="Drag to resize this column" {...cursorTipOn("Drag to resize this column.")} onPointerDown={(e: any) => startResize(j, e)} onClick={(e: any) => e.stopPropagation()} />
                                 </th>
                             ))}
@@ -502,7 +584,7 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                                             flattened it to an empty object) versus one that arrived here and
                                             could not be serialised (circular, a Map, a Set). Naming the wrong
                                             cause sends the reader looking in the wrong half of the system. */}
-                                        {text ?? <span class="tok-unresolved r-td-unrend"
+                                        {text != null ? <SurfaceText text={text} /> : <span class="tok-unresolved r-td-unrend"
                                             {...cursorTipPlain(markedType(c)
                                                 ? `This cell holds a ${dfCellType(c)}, which has no JSON form — without this marker it would show as an empty object, which is a value it is not. The run itself is unaffected; only this preview cannot show it.`
                                                 : `This cell holds a ${dfCellType(c)} that could not be serialised for display (circular, or not JSON-representable). The model received the value itself; only this preview cannot show it.`)}>unrenderable {dfCellType(c)}</span>}
@@ -512,7 +594,14 @@ export function PyDfTable({ columns, rows, noCollapse, rowCount, dtypes, delimit
                         ))}</tbody>
                     </table>
                 </div>
-                {(rowCount ?? rows.length) > shown.length ? <div class="dim r-py-more">… {((rowCount ?? rows.length) - shown.length).toLocaleString("en-US")} more rows</div> : null}
+                {long ? <PageControl text={range} tip={rangeTip}
+                    onPrev={!at.pending && page > 0 ? () => go({ sort: at.sort, page: page - 1 }) : null}
+                    onNext={!at.pending && start + PY_DF_ROWS < lastRow ? () => go({ sort: at.sort, page: page + 1 }) : null} />
+                    : <>
+                        {more > 0 ? <div class="dim r-py-more">… {fmtN(more)} more rows</div> : null}
+                        {/* A short table can still be held in part (a page's rows cut to the cell cap). */}
+                        {heldOnly && at.sort ? <div class="dim r-py-more">{heldText}</div> : null}
+                    </>}
                 </>}
             </div>
             {!noCollapse && (overflows || dragH != null) ? <div class="r-outgrip" role="separator" aria-label="Drag to resize this table" {...cursorTipOn("Drag to resize this table")} onPointerDown={onGrab} /> : null}
@@ -538,7 +627,7 @@ function PyInTable({ fold, label, children }: { fold: boolean; label: ComponentC
     return (
         <details class={`r-py-table r-py-sec${fold ? " focus-fold" : ""}${touched ? " touched" : ""}`} open={open}
             onToggle={(e: any) => setOpen(!!e.currentTarget.open)}>
-            <summary class="r-py-lbl">{label}</summary>
+            <summary class="r-py-lbl"><span class="r-py-lbltext">{label}</span></summary>
             {children}
         </details>
     );
@@ -676,6 +765,7 @@ function RevisionSwitch({ views, picked, narrow, onPick }: { views: [RevisionVie
  *  @gallery failed step opens on the diff {"revision":{"ref":"9d3822f","tool":"exec","seq":1,"before":"const n = 1;\nreturn n;"},"after":"const n = 2;\nreturn nn;","lang":"javascript","failed":true}
  */
 export function CodeDiff({ revision, after, lang, hash, failed, view: initial, splitMinPx = SPLIT_MIN_PX, children }: { revision: CodeRevision; after: string; lang: string; hash?: string; failed?: boolean; view?: RevisionView; splitMinPx?: number; children?: ComponentChildren }) {
+    const mark = useSurfaceText();
     // THE DIFF IS WHERE IT OPENS ONLY WHEN THE STEP FAILED. That is when "what did I change" is the question you
     // are actually asking — a retry that WORKED is a step whose output you want, and a diff in front of the
     // code answers a question nobody asked. The code is one click away, and the header still says what it
@@ -731,9 +821,9 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
                     so `the q1+q2 totals` is not mistaken for a step title — and the raw pointer when it did
                     not, because an id you can copy beats a name we invented. */}
                 <PointerChip cls="r-diff-ref"
-                    label={revision.label ? `${revision.tool}: ${revision.label}` : revision.ref}
+                    label={mark(revision.label ? `${revision.tool}: ${revision.label}` : revision.ref, true)}
                     onClick={() => scrollToStepSeq(revisionStepSeq(revision.ref, sessionMap.get(hash || "")?.steps), hash, "in")}
-                    tip={<>Go to the {revision.tool} call this revises{revision.label ? <> — the model called it "{revision.label}"</> : null}.</>} />
+                    tip={<>Go to the {revision.tool} call this revises{revision.label ? <> — the model called it "{mark(revision.label, true)}"</> : null}.</>} />
                 {rows
                     ? <span class="r-diff-stat"><b class="r-diff-add">+{stat.added}</b> <b class="r-diff-del">−{stat.removed}</b></span>
                     : <span class="r-diff-same">no change — the source is identical</span>}
@@ -754,7 +844,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
                 ? <Dialog onClose={() => setMaxed(false)} labelledBy={`rev-max-${revision.ref}`}>
                     <div class="r-max">
                         <div class="r-max-head">
-                            <h2 class="r-max-title" id={`rev-max-${revision.ref}`}>Revises {revision.label ? `${revision.tool}: ${revision.label}` : revision.ref} · {mshown}</h2>
+                            <h2 class="r-max-title" id={`rev-max-${revision.ref}`}>Revises {mark(revision.label ? `${revision.tool}: ${revision.label}` : revision.ref, true)} · {mshown}</h2>
                             <span class="r-diff-tools">
                                 {rows ? <RevisionSwitch views={viewsFor(false)} picked={picked} narrow={false} onPick={setPicked} /> : null}
                                 <button type="button" class="icon-btn" aria-label="Close" onClick={() => setMaxed(false)} {...cursorTipOn("Close (Esc).")}><IconClose /></button>
@@ -787,27 +877,27 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
     }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
+    const cast = PY_CAST[d.mode];
     return (
         <div class="r-python r-py-in">
-            <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{PY_MODE[d.mode].label}</span><span class="tt-pop left" role="tooltip">{PY_MODE[d.mode].tip}</span></span></div>
+            {cast ? <div class="r-py-mode">Mode: <span class="tt"><span class="r-py-modeval">{cast.label}</span><span class="tt-pop left" role="tooltip">{cast.tip}</span></span></div> : null}
             {d.image ? <div class="r-image r-py-img"
                 {...(d.imageToken ? { onPointerEnter: () => highlightToken(d.imageToken!), onPointerLeave: clearHighlight } : {})}>
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
             {(d.tables || []).map((t, i) => {
                 const src = tableSourceDesc(t.source);
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 // A SECTION, like the Out block's, so focus mode can fold the input data once the step has
                 // settled — what a reader wants from a python step is the code and the answer, and the
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var">{t.name}</b>{t.rows ? ` (${t.rows.length} × ${cols})` : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({previewSize({ ...t, rows: t.rows })})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */
-                            : <span class="tt r-py-src"><span class="r-py-srcval">{src.short}</span><span class="tt-pop left" role="tooltip">{src.tip}</span></span>}
+                            : <span class="tt r-py-src"><span class="r-py-srcval"><SurfaceText text={src.short} line /></span><span class="tt-pop left" role="tooltip"><SurfaceText text={src.tip} line /></span></span>}
                 </>}>
-                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} />
+                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} truncated={t.truncated === true} />
                         : <div class="dim r-py-more">loaded via pd.read_html (no clean row preview)</div>}
                 </PyInTable>;
             })}
@@ -861,17 +951,19 @@ export { timeForOffset, alignedMarks, elideHour, fmtDelta } from "../timestamps"
  *  tab through `services().openLink` and never navigates the panel, as an approval's URL does; `href`, `target` and
  *  `rel` stay for the platform's own context menu. The tip names the HOST first, from the URL parser, and is JSX
  *  (a string would be rendered as Markdown, and the address is the program's to choose). A line with no link is the
- *  bare string, so nothing about the text nodes (the find, a selection) differs from before.
+ *  bare string, so nothing about the text nodes (the find, a selection) differs from before. With `visible`, control,
+ *  direction and invisible characters are shown (visible-text.tsx), in a link's text too; its address stays exact.
  *  @group transcript
  *  @gallery a linked line {"line":"Open this URL to continue in your web browser: https://github.com/login/device"}
  *  @gallery userinfo stays text {"line":"looks like good.com but goes to evil.com: https://good.com@evil.com/login"} */
-export function LinkedLine({ line }: { line: string }) {
+export function LinkedLine({ line, visible }: { line: string; visible?: MarkForm }) {
+    const shown = (t: string) => (visible ? <VisibleText text={t} form={visible} /> : t);
     const segs = outputLinks(line);
-    if (segs.length === 1 && typeof segs[0] === "string") return <>{line}</>;
-    return <>{segs.map((seg, i) => typeof seg === "string" ? seg
+    if (segs.length === 1 && typeof segs[0] === "string") return <>{shown(line)}</>;
+    return <>{segs.map((seg, i) => typeof seg === "string" ? shown(seg)
         : <a key={i} class="out-link" href={seg.url} target="_blank" rel="noopener noreferrer"
             onClick={(e) => { e.preventDefault(); services().openLink(seg.url); }}
-            {...cursorTipOn(<>{outputLinkTip(seg)}</>)}>{seg.text}</a>)}</>;
+            {...cursorTipOn(<>{outputLinkTip(seg)}</>)}>{shown(seg.text)}</a>)}</>;
 }
 
 /** Plain captured output (no timestamp gutter). With no http(s) link in it and no recorded cut, the code block it always
@@ -881,15 +973,15 @@ export function LinkedLine({ line }: { line: string }) {
  *  @group sidebar/transcript
  *  @gallery a recorded cut and a forged one {"text":"token: [REDACTED:GITHUB_TOKEN]\nprinted by the page: [REDACTED:GITHUB_TOKEN]","cuts":[[7,"GITHUB_TOKEN"]]}
  *  @gallery plain {"text":"ok\n3 rows"} */
-export function PlainOutput({ text, cuts }: { text: string; cuts?: unknown }) {
+export function PlainOutput({ text, cuts, visible }: { text: string; cuts?: unknown; /** see {@link LinkedLine}; not applied to output with recorded cuts */ visible?: MarkForm }) {
     const parts = cuts ? splitCuts(text, cuts) : null;
     if (parts && parts.some((p) => "mark" in p)) return <CutOutput parts={parts} />;
-    if (!hasOutputLink(text)) return <Code text={text} lang="text" />;
+    if (!hasOutputLink(text)) return <Code text={text} lang="text" visible={visible} />;
     const lines = text.split("\n");
     if (!codeLineNumbers.value || !text.replace(/\n+$/, "").includes("\n"))
-        return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} />])}</code></pre>;
+        return <pre class="code"><code class="hljs">{lines.flatMap((l, i) => [i ? "\n" : "", <LinkedLine key={i} line={l} visible={visible} />])}</code></pre>;
     return <pre class="code numbered"><code class="hljs">{lines.map((l, i) =>
-        <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} />{l ? "" : " "}</span></span>)}</code></pre>;
+        <span class="cline" key={i}><span class="lno">{i + 1}</span><span class="lcode"><LinkedLine line={l} visible={visible} />{l ? "" : " "}</span></span>)}</code></pre>;
 }
 
 /** THE LINE UNDER A STEP'S OUT whose script was handed text the scrub had cut (`strippedInside`): how many, and each
@@ -930,8 +1022,8 @@ function CutOutput({ parts }: { parts: MarkPart[] }) {
  *  An http(s) address in the output is a link (see {@link LinkedLine}).
  *  @gallery links in output {"text":"fetched https://example.com/docs/api?page=2 (200)\nsee [https://en.wikipedia.org/wiki/Foo_(bar)].\nlook-alike https://good.com@evil.com/ stays text\nnot a link: javascript:alert(1)","marks":[[0,1700000000000],[60,1700000001000]]}
  *  @gallery links, no gutter {"text":"docs at https://example.com/a and https://example.org/b, thanks\ndone"} */
-export function TimedOutput({ text, marks, groups, groupKeys, headWidth }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number }) {
-    if (!showOutTimes.value || !marks || !marks.length) return <PlainOutput text={text} />;
+export function TimedOutput({ text, marks, groups, groupKeys, headWidth, visible }: { text: string; marks?: [number, number][]; groups?: readonly string[]; groupKeys?: readonly string[]; headWidth?: number; /** see {@link LinkedLine}; only the block with no gutter takes it */ visible?: MarkForm }) {
+    if (!showOutTimes.value || !marks || !marks.length) return <PlainOutput text={text} visible={visible} />;
     const lines = text.split("\n");
     // `hourNow` is a SIGNAL, not Date.now(): a single timer bumps it at each hour boundary, so every gutter on
     // screen widens from mm:ss to hh:mm:ss the moment eliding stops being true — a long session left open
@@ -990,9 +1082,10 @@ export function TimedOutput({ text, marks, groups, groupKeys, headWidth }: { tex
 /** Captured output with the tail the MODEL NEVER RECEIVED marked. A tool clips its model-facing result
  *  to a context budget while the UI keeps far more, so without this you would read the surplus as "what
  *  the model saw". Everything past `seen` renders dimmed under an explicit label. */
-export function SeenSplit({ text, seen, live, marks, lang }: { text: string; seen?: number; live?: boolean; marks?: [number, number][];
-    /** Highlight both halves as this language instead of as timestamped output (a returned JSON value). */ lang?: string }) {
-    const part = (t: string, m?: [number, number][]) => lang ? <Code text={t} lang={lang} /> : <TimedOutput text={t} marks={m} />;
+export function SeenSplit({ text, seen, live, marks, lang, visible }: { text: string; seen?: number; live?: boolean; marks?: [number, number][];
+    /** Highlight both halves as this language instead of as timestamped output (a returned JSON value). */ lang?: string;
+    /** Show control, direction and invisible characters in both halves, in this form (a returned value; a console has none). */ visible?: MarkForm }) {
+    const part = (t: string, m?: [number, number][]) => lang ? <Code text={t} lang={lang} visible={visible} /> : <TimedOutput text={t} marks={m} visible={visible} />;
     if (seen == null || seen >= text.length) return part(text, marks);
     return (
         <>
@@ -1414,7 +1507,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             // the bare number. Two characters is a poor hit target, and the reference is the semantic unit:
             // what you are clicking is the FRAME, so that is what should look clickable.
             const m = /^(\s*)(File "<python_exec>", line )(\d+)(.*)$/.exec(r0);
-            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}>{r0}{"\n"}</span>;
+            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}><VisibleText text={r0} />{"\n"}</span>;
             const line = Number(m[3]);
             // As DRAWN, for the same reason ExecError does it: the block above is reflowed, so the
             // traceback's own number names a row that is not the one it means. The raw view keeps the
@@ -1423,7 +1516,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             const at = shownLine(map, line);
             return (
                 <span class={`tbline${i === deepest ? " tb-fail" : ""}`} key={i}>
-                    {m[1]}
+                    <VisibleText text={m[1]} />
                     {/* The panel's own tooltip, not the native one: `title` waits about a second before it
                         appears, which on something you are hovering to decide whether to click is long
                         enough to have moved on. */}
@@ -1434,7 +1527,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
                             : `Line ${at}. Click to show it in the code above.`)
                             + (at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : "")}</span>
                     </span>
-                    {m[4]}
+                    <VisibleText text={m[4]} />
                     {changed === i ? <span class="tb-changed" role="status"> — that line has changed since this ran</span> : null}
                     {"\n"}
                 </span>
@@ -1560,7 +1653,7 @@ function PyOutBody({ id, d, marks, lineMap, fill, live }: { id: PyOutSectionId; 
         case "stdout": return <OutputCell text fill={fill} tail={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
         case "error": return <OutputCell fill={fill} tail><Traceback text={d.error!} map={lineMap} /></OutputCell>;
         case "image": return <div class="r-image"><ClickableImg src={d.image!} alt="output image" /><div class="r-image-label">returned image</div></div>;
-        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code>;
+        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code>;
         case "df": return <PyDfTable columns={d.df!.columns} rows={d.df!.rows} rowCount={d.df!.rowCount} value={d.df!.value} noCollapse={fill} />;
         // A sympy return auto-flagged `latex` → typeset the value (display mode), not a raw code block.
         case "latex": return <div class="md" dangerouslySetInnerHTML={{ __html: markdown(`\\[${d.value}\\]`, { math: true }) }} />;
@@ -1719,7 +1812,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}} */
-export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
     // source it will draw is derived here rather than assumed to be `d.text`.
@@ -1731,25 +1824,37 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
-    // A several-rule proposal draws one section per rule. `text` stays the whole proposal (the raw view and the export
-    // read it); the sections are the same rules, each under its own effect and its own measured note.
+    // A several-rule proposal is a deck, one card at a time, where there is a step to keep what was shown under and each
+    // rule has a card; otherwise one section per rule, all at once. `text` stays the whole proposal (the raw view and the
+    // export read it); either way these are the same rules, each under its own effect and its own measured note.
+    const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
+    if (deckGate && deckRules(d)) return (
+        <div class="code-block rule-sections" data-cite="in">
+            <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} args={args} />
+        </div>
+    );
     if (d.rules && d.rules.length > 1) return (
         <div class="code-block rule-sections" data-cite="in">
             {d.rules.map((r, i) => (
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
-                    <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
-                    <div class="rp-note">{r.note}</div>
+                    {r.card
+                        ? <RuleCardRender card={r.card} args={args}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
+                        : <>
+                            <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
+                            <div class="rp-note"><SurfaceText text={r.note} /></div>
+                        </>}
                 </section>
             ))}
         </div>
     );
-    const inner = <>
-            {ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null}
+    const tools = ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null;
+    // The toolbar sits over the block's first line; on a rule card that line is the title, so it goes over the code instead.
+    const body = <>
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note ? <div class="rp-note">{d.note}</div> : null}
+            {d.note && !d.card ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
@@ -1761,6 +1866,9 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                     : "This line failed."}
                 notes={notesForBlock(ctx, rv)} />
     </>;
+    const inner = d.card
+        ? <RuleCardRender card={d.card} args={args}><div class="code-body">{tools}{body}</div></RuleCardRender>
+        : <>{tools}{body}</>;
     return (
         <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
             ref={block} tabIndex={0} onKeyDown={find.onKey}>
@@ -1782,7 +1890,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
  *  received. No line → the message verbatim, which is what it always was. */
 function ExecError({ text, line, map }: { text: string; line?: number; map?: number[] | null }) {
     const m = line != null ? /^([\s\S]*)\(line (\d+)\)([\s\S]*)$/.exec(text) : null;
-    if (!m) return <Code text={text} lang="text" />;
+    if (!m) return <Code text={text} lang="text" visible="prose" />;
     // THE NUMBER SHOWN IS THE ROW ABOVE. The model was told its own line, and that is what the raw view (and
     // its context) keeps — but the block beside this one is REFLOWED, so repeating the model's number here
     // points the reader at a line that is not the one that failed. The remap belongs to the human-facing
@@ -1791,14 +1899,14 @@ function ExecError({ text, line, map }: { text: string; line?: number; map?: num
     const at = shownLine(map, line!);
     return (
         <pre class="code tb"><code class="hljs"><span class="tbline tb-fail">
-            {m[1]}
+            <VisibleText text={m[1]} />
             <span class="tt tb-line-wrap">
                 {/* The whole `(line 9)`, for the same reason the python frame is: the number alone is a
                     two-character target, and what you are clicking is the reference. */}
                 <button class="tb-line" onClick={(e: MouseEvent) => jumpToLine(line!, true, e.currentTarget as Element)}>(line {at})</button>
                 <span class="tt-pop wrap" role="tooltip">Line {at} — where it failed. Click to show it in the code above.{at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : ""}</span>
             </span>
-            {m[3]}
+            <VisibleText text={m[3]} />
         </span></code></pre>
     );
 }
@@ -1874,7 +1982,8 @@ export function ValueOut({ text, fill, seen, after, treeFirst }: { text: string;
     }, [asTree, text, seen]);
     // A value that is not JSON but holds an http(s) address draws as plain output, so the address is a link (an embedded
     // sign-in link is the case). JSON keeps its highlighting.
-    const asText = <SeenSplit text={text} seen={partial ? seen : undefined} lang={loose || !hasOutputLink(text) ? "json" : undefined} />;
+    // The text marks what the tree marks: the JSON form when the value is JSON.
+    const asText = <SeenSplit text={text} seen={partial ? seen : undefined} lang={loose || !hasOutputLink(text) ? "json" : undefined} visible={loose ? "json" : "prose"} />;
     // A value that is not JSON has no tree, but it is still a value you may want out: copy stays, the toggle goes.
     if (!loose) return <OutputCell fill={fill} corner={<CopyBtn text={text} tip="copy the value" />}>{asText}{after}</OutputCell>;
     const dropped = loose.droppedChars;
@@ -1920,7 +2029,7 @@ function ExecOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }: {
                     {d.stdoutNotes?.length ? <PrintNotes notes={d.stdoutNotes} /> : null}</OutputCell>
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}
-            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code></PyOutSection> : null}
+            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code></PyOutSection> : null}
             {d.error ? <PyOutSection label="error" cls="r-py-err"><OutputCell text><ExecError text={d.error} line={d.errorLine} map={lineMap} /></OutputCell></PyOutSection> : null}
             {d.value != null && !d.error ? <PyOutSection label="value" cls="r-py-val"><ValueOut text={d.value} seen={d.valueSeen} treeFirst={focusMode.value}
                 after={d.valueNotes?.length ? <PrintNotes notes={d.valueNotes} /> : null} /></PyOutSection> : null}
@@ -1970,9 +2079,9 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
                     <div class={`r-lad-row${a.outcome === "skipped" ? " r-lad-unused" : ""}`} key={`${a.strategy}-${i}`}>
                         <span class="r-lad-rail">{last ? "└─" : "├─"}</span>
                         <span class={`r-lad-glyph r-lad-${a.outcome}`}>{GLYPH[a.outcome] || "·"}</span>
-                        <span class="r-lad-label">{rungLabel(a)}</span>
-                        {meta ? <span class="r-lad-meta">{meta}</span> : null}
-                        {a.note ? <span class="r-lad-note">{a.note}</span> : null}
+                        <span class="r-lad-label"><SurfaceText text={rungLabel(a)} line /></span>
+                        {meta ? <span class="r-lad-meta"><SurfaceText text={meta} line /></span> : null}
+                        {a.note ? <span class="r-lad-note"><SurfaceText text={a.note} line /></span> : null}
                     </div>
                 );
             })}
@@ -1992,24 +2101,24 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
             // outlines that point/region on the page — same overlay setup.
             const th = tokenHover(d.label);
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
-                <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label">{d.label}</div> : null}</div>;
+                <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
-        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
         case "files-rule": return <FilesRuleCardRender d={d} />;
         // The SAME grid a DataFrame gets (scroll-capped, sticky header, sort, copy-CSV, hide) — answer-render
         // already made this call for a cited df, and a fetched CSV is the same kind of object. The bare
         // alternative had no max-height, so a 200-row fetched table rendered as an unbroken wall in the step.
-        case "table": return <PyDfTable columns={d.columns} rows={d.rows} rowCount={d.rowCount} dtypes={d.dtypes} delimiter={d.delimiter} headerless={d.headerless} value={d.value} />;
-        case "keyval": return <div class="r-keyval">{d.pairs.map(([k, v], i) => <div class="r-kv" key={i}><span class="r-k">{k}</span><span class="r-v">{v}</span></div>)}</div>;
+        case "table": return <PyDfTable columns={d.columns} rows={d.rows} rowCount={d.rowCount} dtypes={d.dtypes} delimiter={d.delimiter} headerless={d.headerless} value={d.value} truncated={d.truncated} />;
+        case "keyval": return <div class="r-keyval">{d.pairs.map(([k, v], i) => <div class="r-kv" key={i}><span class="r-k"><SurfaceText text={k} line /></span><span class="r-v"><SurfaceText text={v} /></span></div>)}</div>;
         case "elements": return <RenderElements items={d.items} />;
         case "action":
             // DEBUG In view (overlay/devtools + HUD "show work"): a hoverable ELEMENT reference when the action
@@ -2024,14 +2133,14 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                 return (
                     <div class="r-action">
                         <div>
-                            <span class="r-action-verb">{d.verb}</span>{" "}
-                            {d.input ? <><b class="r-action-input">“{truncate(d.input, 120)}”</b>{" "}</> : null}
+                            <span class="r-action-verb"><SurfaceText text={d.verb} line /></span>{" "}
+                            {d.input ? <><b class="r-action-input">“<SurfaceText text={truncate(d.input, 120)} line />”</b>{" "}</> : null}
                             <span class="r-action-target" {...cursorTipOn("Right-click to open this or copy it.")}
                                 onContextMenu={e => openCtxMenu(e, [
                                     { label: "Open in new tab", run: () => { try { window.open(target, "_blank", "noopener"); } catch { /* popup blocked */ } } },
                                     { label: "Copy URL", run: () => { try { void navigator.clipboard?.writeText(target); } catch { /* no clipboard */ } } },
-                                ])}>{target}</span>
-                            {d.note ? <span class="r-action-note"> · {d.note}</span> : null}
+                                ])}><SurfaceText text={target} line /></span>
+                            {d.note ? <span class="r-action-note"> · <SurfaceText text={d.note} line /></span> : null}
                         </div>
                         {local ? <LocalAddressLine host={local} /> : null}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
@@ -2040,7 +2149,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                         {/* fetch `ask` mode: the question gets its own line (FULL, never truncated), then who answered
                             it + the tokens that reader sub-call spent — so the distill is legible, not a squeezed note. */}
                         {d.ask ? <FetchAsk ask={d.ask} answeredBy={d.answeredBy} /> : null}
-                        {d.answeredBy ? <div class="r-action-meta">Answered by: <span class="r-action-model">{d.answeredBy}</span>{d.tokens ? <> · {d.tokens.toLocaleString()} tokens</> : null}</div> : null}
+                        {d.answeredBy ? <div class="r-action-meta">Answered by: <span class="r-action-model"><SurfaceText text={d.answeredBy} line /></span>{d.tokens ? <> · {d.tokens.toLocaleString()} tokens</> : null}</div> : null}
                         {/* The in-the-middle step: the RAW content the reader model actually saw before answering.
                             Collapsed (it can be large), like locate's per-substep prompt — open it to audit the distill. */}
                         {d.askBody ? <details class="r-py-sec r-action-body-sec"><summary class="r-py-lbl">content read by the model{d.askBodyTruncated ? " (truncated)" : ""} · {d.askBody.length.toLocaleString()} chars</summary>

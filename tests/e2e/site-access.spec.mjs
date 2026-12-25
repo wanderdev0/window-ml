@@ -368,7 +368,7 @@ test.describe("@security a run the user started on an unapproved page", () => {
 // navigates onto a site nobody approved is handed to the worker at the browser's commit. The types it used to be lent,
 // by name, and the page request type each is sent as (a fire-and-forget ABORT_TASK has no answer to read, and is in the
 // vm suite, tests/redteam.test.js "(g)").
-const FORMER_RUN_TAB_TYPES = ["FETCH_LLM", "MODEL_CAPS", "GET_MODEL", "GET_CONFIG", "CAPTURE_TAB", "FETCH_IMAGE_B64", "FETCH_URL", "PYTHON_EXEC", "FETCH_SHEET", "LIST_SERVER_TOOLS", "SERVER_TOOL_EXEC", "CDP_SHADOW_RESOLVE"];
+const FORMER_RUN_TAB_TYPES = ["FETCH_LLM", "MODEL_CAPS", "GET_MODEL", "GET_CONFIG", "CAPTURE_TAB", "FETCH_IMAGE_B64", "FETCH_URL", "PYTHON_EXEC", "FETCH_SHEET", "LIST_SERVER_TOOLS", "SERVER_TOOL_EXEC"];
 const DRAIN = FORMER_RUN_TAB_TYPES.map((t) => {
     const req = Object.entries(HANDLE_MAP).find(([, v]) => v.type === t)?.[0];
     if (!req) throw new Error(`no page request type relays ${t}`);
@@ -1201,12 +1201,11 @@ test.describe("@security attack 17: the shell's shadow roots", () => {
         } finally { await close(); }
     });
 
-    test("17c: an approved page that renames our host cannot read our closed root through the CDP shadow resolver", async () => {
-        // CDP pierces closed roots, and an approved page reaches the resolver through window.ml: describeElement asks it
-        // (CDP_SHADOW_RESOLVE) for a `>>>` selector whose first hop is a sealed custom element. Our host's id is an
-        // attribute in the page's document, so the page can change it before it asks. And since step 2b the window route
-        // (a raw CDP_SHADOW_RESOLVE_REQUEST, which this test used to send) reaches nothing: describeElement is the route.
-        // Our hosts are plain <div>s, which never count as sealed, so the page lists a sealed element of its own beside
+    test("17c: a page resolves nothing in a sealed root through the debugger, and no run's selector enters our closed roots, a renamed host's included", async () => {
+        // A page resolves nothing in a sealed root through the debugger: describeElement says it cannot enter one, its own
+        // included, and the retired window request is unanswered. A run the person started does resolve there, so our roots
+        // are held against that too. Our host's id is an attribute in the page's document, so the page can change it first.
+        // Our hosts are plain <div>s, which never count as sealed, so a sealed element of the page's own is listed beside
         // ours in the first hop and the resolver walks into both. Its describe function runs on each match, so a builtin
         // the page patched would be handed the node itself if that ran in the page's main world.
         const { fake, site, ext, close } = await setup({ cdp: true });
@@ -1223,41 +1222,46 @@ test.describe("@security attack 17: the shell's shadow roots", () => {
             await expect.poll(() => highlightBox(page)).not.toBeNull();
             const hlTag = await highlightTag(page);
             const out = await page.evaluate(async (hlTag) => {
-                // The window route first: an approved page's raw request is unanswered too.
                 const viaWindow = await window.__raw("CDP_SHADOW_RESOLVE_REQUEST", { selector: "#ml-sb-card >>> *" }, 3000);
-                // Every node a patched builtin is handed while the resolver runs.
-                const grabbed = [];
-                const filter = Array.prototype.filter;
-                Array.prototype.filter = function (...a) { if (this && typeof this.length === "number") for (let i = 0; i < this.length; i++) if (this[i] instanceof Node) grabbed.push(this[i]); return filter.apply(this, a); };
-                // A sealed root of the page's own: declarative, so the shadow patch never captured it and only the resolver
-                // reads it. Through it, the control: its one button is listed, so an answer of one for a probe is about
-                // our roots, not a resolver that never ran.
+                // Every node a patched builtin is handed from here on.
+                window.__grabbed = [];
+                const filter = window.__filter = Array.prototype.filter;
+                Array.prototype.filter = function (...a) { if (this && typeof this.length === "number") for (let i = 0; i < this.length; i++) if (this[i] instanceof Node) window.__grabbed.push(this[i]); return filter.apply(this, a); };
+                // A sealed root of the page's own: declarative, so the shadow patch never captured it. Its one button is
+                // the control: a count of one for a probe is about our roots, not a resolver that never ran.
                 const box = document.createElement("div");
                 box.setHTMLUnsafe('<x-sealed><template shadowrootmode="closed"><button class="in">Go</button></template></x-sealed>');
                 document.body.append(box.firstElementChild);
                 const describe = window.ml.domTools.find((t) => t.name === "describeElement");
-                /** How many elements describeElement reports inside sealed roots for `selector` (0 when it found none). */
-                const count = async (selector) => {
-                    const r = await describe.run({ selector });
-                    const text = typeof r === "string" ? r : String(r?.content ?? JSON.stringify(r));
-                    const m = text.match(/(\d+) elements? inside a sealed shadow root/);
-                    return m ? Number(m[1]) : text.includes("found nothing there") ? 0 : text.slice(0, 160);
-                };
-                const control = await count("x-sealed >>> *");
-                const host = document.getElementById("ml-sb-card");
-                const byId = await count("x-sealed, #ml-sb-card >>> *");
-                host.id = "renamed";
-                const renamed = await count("x-sealed, #renamed >>> *");
-                host.removeAttribute("id");
-                const noId = await count("x-sealed, html > div:not([id]) >>> *");
-                const hl = await count(`x-sealed, ${hlTag} >>> *`);
-                Array.prototype.filter = filter;
-                const ours = filter.call(grabbed, (n) => { const r = n.getRootNode(); return r instanceof ShadowRoot && r.host.localName !== "x-sealed"; }).length;
-                return { viaWindow, control, byId, renamed, noId, hl, grabbed: ours };
+                const said = [];
+                for (const s of ["x-sealed >>> *", "x-sealed, #ml-sb-card >>> *", `x-sealed, ${hlTag} >>> *`]) {
+                    const r = await describe.run({ selector: s });
+                    said.push(String(r?.content ?? r).replace(s, "S"));
+                }
+                return { viaWindow, said };
             }, hlTag);
-            expect(out.control, "the resolver reads a sealed root of the page's own").toBe(1);
+            const refused = '"S" points inside a sealed (closed or declarative) shadow root that this run\'s tools cannot enter.';
+            expect(out).toEqual({ viaWindow: { timeout: true }, said: [refused, refused, refused] });
+            /** How many elements a run the person started is told are inside sealed roots for `selector`, after `before` ran. */
+            const count = async (selector, before = () => {}) => {
+                await page.evaluate(before);
+                fake.setScript([{ tool: "describeElement", args: { selector } }, { content: "described" }]);
+                const h = await userStartsRun(ext, idx, page, "describe it");
+                expect(await idx.settled(h)).toBe("done");
+                const text = String(fake.calls().at(-1).messages.filter((m) => m.role === "tool").at(-1)?.content ?? "");
+                return Number(text.match(/(\d+) elements? inside a sealed shadow root/)?.[1] ?? NaN) || text.slice(0, 160);
+            };
+            expect(await count("x-sealed >>> *"), "control: the resolver reads a sealed root in a run the person started").toBe(1);
             // Each probe lists the page's own button and nothing from our roots.
-            expect(out).toEqual({ viaWindow: { timeout: true }, control: 1, byId: 1, renamed: 1, noId: 1, hl: 1, grabbed: 0 });
+            expect(await count("x-sealed, #ml-sb-card >>> *")).toBe(1);
+            expect(await count("x-sealed, #renamed >>> *", () => { document.getElementById("ml-sb-card").id = "renamed"; })).toBe(1);
+            expect(await count("x-sealed, html > div:not([id]) >>> *", () => { document.getElementById("renamed").removeAttribute("id"); })).toBe(1);
+            expect(await count(`x-sealed, ${hlTag} >>> *`)).toBe(1);
+            const ours = await page.evaluate(() => {
+                Array.prototype.filter = window.__filter;
+                return window.__grabbed.filter((n) => { const r = n.getRootNode(); return r instanceof ShadowRoot && r.host.localName !== "x-sealed"; }).length;
+            });
+            expect(ours, "no node of ours reached a builtin the page patched").toBe(0);
         } finally { await close(); }
     });
 
