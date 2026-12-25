@@ -4353,6 +4353,10 @@ pre.code.dlines > code.hljs { display: block; }
 /* A collapsed running step's elapsed time. Dimmer than the word beside it: "running" is the fact, the
    number is the detail you look at only when it starts feeling long. */
 .astep-elapsed { font-variant-numeric: tabular-nums; opacity: 0.75; }
+/* A collapsed running step's time outside its preview: the reading view's, which hides the preview, and a preview that
+   is showing output. */
+.astep-time { display: none; color: var(--fg-faint); white-space: nowrap; flex: 0 0 auto; }
+.astep-time.always, html[data-focus] .astep-time { display: inline; }
 
 /* --- the Python bench, docked as a bottom drawer -------------------------------------------------
    A SIBLING of the scroll container, not content inside it, so the transcript keeps its own scroll

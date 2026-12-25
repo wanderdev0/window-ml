@@ -41,6 +41,8 @@ export interface HostReadings {
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
     crashReload?: { here(runtime: RuntimeId): boolean; send(hash: string): Promise<{ ok: true } | { error: string }> };
+    /** The `detachedTaskMaxMin` setting of THIS browser, where the entry can read it (the extension's own chat page). */
+    detachCapMin?(): number | undefined;
 }
 
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
@@ -186,6 +188,13 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         cancelTask: readings.tasks?.cancel ?? null,
         taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
+        // Only a runtime that is this page's own browser runs this bundle's limits.
+        detachClock: (key) => {
+            const id = idOf(key as SessionKey);
+            if (!id || !store.isLocal?.(id.runtime)) return null;
+            const capMin = readings.detachCapMin?.();
+            return capMin === undefined ? {} : { capMin };
+        },
         savePref: (key, value) => platform.prefs.set(key, value),
         saveFile: (name, data) => platform.saveFile(name, data),
         printDoc: platform.printDoc ?? null,

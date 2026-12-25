@@ -105,14 +105,6 @@ export function withExecLease<T extends { name: string; description?: string; pa
     });
 }
 
-/**
- * The model's `expect_ms`, or null when it gave none it could mean: a positive finite number of ms.
- * @param v the argument
- */
-export function execExpectMs(v: unknown): number | null {
-    return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
-}
-
 // --- the tail ---
 
 /** The last characters of a detached exec's console, at most `cap`: what `task tail` reads. */

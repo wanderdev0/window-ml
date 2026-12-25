@@ -3,6 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+import "./stub-css.mjs";
+
+const require = createRequire(import.meta.url);
 
 const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
 const win = dom.window;
@@ -13,8 +17,8 @@ globalThis.getComputedStyle = win.getComputedStyle.bind(win);
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 globalThis.localStorage = win.localStorage;
 
-const { h, render } = await import("preact");
-const { signal } = await import("@preact/signals");
+const { h, render } = require("preact");
+const { signal } = require("@preact/signals");
 const services = await import("../src/sidebar/services.ts");
 const { sessionMap } = await import("../src/sidebar/store.ts");
 const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
@@ -119,7 +123,7 @@ function show({ rows = [], background, st = step(), tasks = true, session = {} }
     render(null, root());
     sessionMap.clear();
     summaryFor.value = null; summaryTab.value = "summary";
-    const summary = { id: { runtime: "laptop", hash: "aaaa0001" }, kind: "agent", status: "done", ...(background ? { background } : {}) };
+    const summary = { id: { runtime: "laptop", hash: "aaaa0001" }, kind: "agent", status: st.pending ? "running" : "done", ...(background ? { background } : {}) };
     const store = { index: signal(new Map([[KEY, summary]])) };
     const feed = fixtureTaskService("laptop", rows);
     services.installServices(hostServices(store, webPlatform, tasks ? { tasks: { runtime: "laptop", list: feed.list, cancel: feed.cancel } } : {}));

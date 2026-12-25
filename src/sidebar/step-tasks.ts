@@ -118,14 +118,18 @@ function heardChange(session: string, change: string): void {
  * @param seq the step's `seq`
  * @param pending the step has not answered: its own dot says what is going on
  */
-export function useStepTasks(s: Session | undefined, seq: number | undefined, pending: boolean): { rows: TaskRow[]; open: (() => void) | null } {
+export function useStepTasks(s: Session | undefined, seq: number | undefined, pending: boolean): { rows: TaskRow[]; open: (() => void) | null; sign: boolean; run: TaskRow[] | null } {
     const live = !!services().tasks && !!s && seq != null;
     const there = live ? taskHost.value?.session(s.hash) ?? null : null;
     const bg = there?.background ?? s?.background;
     const results = live ? s.says?.filter((m) => m.task).length ?? 0 : 0;
-    const sign = live && (!!bg || results > 0 || !!s.taskAsks?.length || !!s.steps?.some((q) => q.tool === "task") || asked.has(s.hash));
+    const sign = live && (!!bg || results > 0 || !!s.taskAsks?.length || !!s.steps?.some((q) => q.tool === "task") || (source === services().tasks && asked.has(s.hash)));
     const change = sign ? `${bg?.running ?? 0}/${bg?.waiting ?? 0}/${results}/${s!.steps?.length ?? 0}` : null;
     useEffect(() => { if (change !== null) heardChange(s!.hash, change); }, [s?.hash, change]);
-    const rows = sign && !pending && source === services().tasks ? rowsOfStep(heard.value?.rows ?? [], s!.hash, seq!) : [];
-    return { rows, open: there ? () => there.open() : null };
+    // Read before `source` is checked, so the first draw is subscribed to the answer.
+    const last = heard.value;
+    const feed = sign && source === services().tasks ? last : null;
+    const rows = feed && !pending ? rowsOfStep(feed.rows, s!.hash, seq!) : [];
+    const run = feed ? feed.rows.filter((r) => r.owner.run === s!.hash.slice(s!.hash.lastIndexOf(":") + 1)) : null;
+    return { rows, open: there ? () => there.open() : null, sign: live ? sign : !!(s?.background || s?.says?.some((m) => m.task)), run };
 }
