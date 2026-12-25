@@ -23,7 +23,7 @@ const { forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
-const { withoutAuthor } = await import("../src/agent/message-author.ts");
+const { authoredFrom, withoutAuthor } = await import("../src/agent/message-author.ts");
 const chat = await import("../src/sw/sw-chat.ts");
 
 const VALUE = "hunter2-db-secret", MARK = "[REDACTED:DB_PASSWORD]", SECRET = { name: "DB_PASSWORD", value: VALUE };
@@ -298,6 +298,46 @@ test("a call's id and name are masked in characters and lengths a server takes, 
     register([]);
 });
 
+/** One call's id as the mask leaves it, with `value` registered under the one name. */
+const maskedId = (id, value) => {
+    register([]);
+    const check = historyCheck(registryStateNow()), messages = [{ role: "assistant", content: "", tool_calls: [{ id, name: "plain", arguments: {} }] }];
+    register([{ name: SECRET.name, value }]);
+    check(messages);
+    register([]);
+    return messages[0].tool_calls[0].id;
+};
+
+test("an id that was already longer than the limit is cut to its own length, not to the limit", () => {
+    const id = `${"y".repeat(60)}${VALUE}`, out = maskedId(id, VALUE);
+    assert.equal(out.length, id.length);
+    assert.ok(out.startsWith("y".repeat(60)), out);
+    assert.equal(maskedId(`a-${VALUE}`, VALUE), "a-REDACTED_DB_PASSWORD", "one within the limit once masked is whole");
+});
+
+test("the tag of a cut id comes from the masked text: two values of one name give the same id, so it says nothing of the value", () => {
+    const other = "X".repeat(VALUE.length), id = (v) => `call-${v}-${"x".repeat(16)}`;
+    const one = maskedId(id(VALUE), VALUE), two = maskedId(id(other), other);
+    assert.match(one, /_[0-9a-f]{8}$/, "control: it was cut");
+    assert.equal(one, two);
+    assert.notEqual(maskedId(`${id(VALUE).slice(0, -1)}y`, VALUE), one, "control: another id has another tag");
+});
+
+test("call arguments are masked as decoded text, and a field in them named like a call's id or name is no identifier", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const escaped = `{"q":"\\u0068${VALUE.slice(1)}"}`;
+    assert.equal(JSON.parse(escaped).q, VALUE, "control: the value, spelled with an escape");
+    const messages = [{ role: "assistant", content: "", tool_calls: [
+        { id: "c1", name: "plain", arguments: escaped },
+        { id: "c2", name: "plain", arguments: { id: VALUE, name: `n ${VALUE}`, tool_call_id: [VALUE] } },
+    ] }];
+    register([SECRET]);
+    check(messages);
+    assert.deepEqual(messages[0].tool_calls.map((c) => c.arguments), [JSON.stringify({ q: MARK }), { id: MARK, name: `n ${MARK}`, tool_call_id: [MARK] }]);
+    register([]);
+});
+
 test("a call stored in the older wire shape is masked in its name and its JSON-text arguments", () => {
     register([]);
     const check = historyCheck(registryStateNow());
@@ -455,6 +495,17 @@ test("a task's result, a notice and a tool's images carry the mark; what a perso
     const users = seen.filter((m) => m.role === "user");
     assert.deepEqual(users.map((m) => [m.by ?? null, m.images ? "[image]" : m.content]),
         [[null, "typed first"], ["worker", "task done"], ["worker", "two writes were lost"], [null, "typed on the way"], [null, "a plain line"], ["worker", "[image]"]]);
+});
+
+test("the mark a sender supplies decides nothing: a turn the worker holds as sent stays that turn, any other message has only the worker's mark", () => {
+    const held = [{ role: "user", content: "mine" }, { role: "user", content: "a notice", by: "worker" }];
+    assert.deepEqual(authoredFrom([
+        { role: "user", content: "mine", by: "worker" }, { role: "user", content: "mine", by: "person" },
+        { role: "user", content: "a notice", by: "person" }, { role: "user", content: "new" }, { role: "assistant", content: "said", by: "person" },
+    ], held), [
+        { role: "user", content: "mine" }, { role: "user", content: "mine" },
+        { role: "user", content: "a notice", by: "worker" }, { role: "user", content: "new", by: "worker" }, { role: "assistant", content: "said" },
+    ]);
 });
 
 test("the mark is in no snapshot a script reads and in no message given to a page", () => {
