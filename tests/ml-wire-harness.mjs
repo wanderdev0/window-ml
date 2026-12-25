@@ -41,7 +41,8 @@ export const DATA_URL = "https://data.example/report.csv";
  *   as `"5a" x 16` (`APPROVED_RUN_ID`), so the run is one a site started and `dropRevoked` can reach it;
  *   `stopped()` true once the row has stopped the run: its model is never called again, so there is no last call to wait for
  *   `answer` gives the run the answer tool, which no surface does by itself
- *   `cellsInside`: the sandbox runs every cell inside the read-only dialect, so none reaches the gate.
+ *   `cellsInside`: the sandbox runs every cell inside the read-only dialect, so none reaches the gate; a function `(bg)`
+ *   is awaited before the sandbox answers that it can (the probe the first cell waits on).
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
@@ -84,7 +85,11 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onPyRun: playCell,
-        ...(cellsInside ? { pyInside: (msg) => (msg.code === "pass" ? { ok: true, value: null, stdout: "" } : playCell(msg)) } : {}),
+        ...(cellsInside ? { pyInside: async (msg) => {
+            if (msg.code !== "pass") return playCell(msg);
+            if (typeof cellsInside === "function") await cellsInside(bg);
+            return { ok: true, value: null, stdout: "" };
+        } } : {}),
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval && !holdGates?.(msg.event)) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
