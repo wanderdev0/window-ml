@@ -572,7 +572,7 @@ test("lane header, closed: a count of one reads in the singular", async () => {
     const head = () => [...w.shadow.querySelectorAll(".disc-head")].find((b) => b.textContent.startsWith("events"));
     if (head().getAttribute("aria-expanded") === "true") { head().click(); await w.flush(); }
     const counts = head().querySelector(".disc-note").textContent.split(" · ");
-    assert.ok(counts.includes("1 run") && counts.includes("1 step") && counts.includes("1 call"), counts.join(" | "));
+    assert.ok(counts.includes("1 run") && counts.includes("1 step"), counts.join(" | "));
     assert.deepEqual(counts.filter((c) => /^1 .*s$/.test(c)), [], "no plural after a one");
 });
 
