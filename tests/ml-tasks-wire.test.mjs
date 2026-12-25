@@ -5,6 +5,7 @@
 // own rules (which waits are refused, whose claim wins) are task-from-code.test.mjs; what must NOT be reached is the red team's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STEP_BUDGET, TASK_TAIL_STEPS } from "../src/readonly-exec/limits.ts";
 import { wireRun, wireCall } from "./ml-wire-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
@@ -70,6 +71,13 @@ test("read-only code: wait and cancel answer Asks and touch nothing, tail answer
     assert.deepEqual((await call(r, c, "tasks.tail", t.id)).value, { id: t.id, status: "running", text: "line 1" });
     await t.end();
     assert.equal(S.cellEnded(wireCell(c.handle), true), "", "nothing was claimed");
+});
+
+test("read-only code's tails are bounded in number, an approved cell's are not", async () => {
+    const r = run(), t = task(r), tails = async (c, k) => { let n = 0; while (n < k && !(await call(r, c, "tasks.tail", t.id)).error) n++; return n; };
+    const n = await tails(open(r, { realm: "readonly" }), 200);
+    assert.ok(n > 90 && n <= STEP_BUDGET / TASK_TAIL_STEPS, `${n} tails were served`);
+    assert.equal(await tails(open(r), 200), 200);
 });
 
 // --- what the cell reads ---
@@ -167,7 +175,10 @@ test("a cell that waited and ended well: its result ends with the collected line
     assert.ok(r.id, "the call detached");
     assert.equal(r.waited.value?.status, "done", JSON.stringify(r.waited));
     assert.match(r.waited.value.text, /built/);
-    assert.ok(r.cell.split("\n").at(-1).startsWith(`collected task ${r.id}: done`), r.cell);
+    // Last of the cell's own text: only the step's note on why the cell asked may follow it.
+    const lines = r.cell.split("\n"), at = lines.findLastIndex((l) => l.startsWith("collected task "));
+    assert.ok(lines[at].startsWith(`collected task ${r.id}: done`), r.cell);
+    assert.ok(lines.slice(at + 1).every((l) => l.startsWith("This cell asked because ")), r.cell);
     assert.deepEqual(r.inbox, []);
 });
 

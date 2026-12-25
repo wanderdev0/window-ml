@@ -206,6 +206,9 @@ def _ml_make(_send, _codec):
 
     def _tail(id, lines=None):
         """A running task's last \`lines\` lines of output (default 20), or an ended one's text, in \`text\`."""
+        # Exact types: read-only code calls this lifted, so no method of an object the cell made may run here.
+        if type(id) is not str: raise TypeError("ml.tasks.tail takes a task id string, got " + type(id).__name__)
+        if lines is not None and type(lines) is not int: raise TypeError("ml.tasks.tail: lines is a whole number")
         return _call_sync("tasks.tail", (id,), {} if lines is None else {"lines": lines})
 
     class _Tasks:

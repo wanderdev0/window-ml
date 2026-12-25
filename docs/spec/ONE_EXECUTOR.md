@@ -63,7 +63,7 @@ Facts the design answers:
    in Python), or through `/files/agent`.
 4. **Two doors for nested asks** (the wire for Python and QuickJS, the channel for isolated exec), and none for the
    page world, which is checked by per-call grants instead.
-5. **Handles exist only for the model.** A script cannot await or cancel a task; `ml.tasks` is ruled but not built.
+5. **Only the model starts a task.** A script reads, awaits and cancels one by its id (`ml.tasks`); it cannot start one.
 
 `SHELL.md` already says "one executor, many places" and "one namespace, values that stay home", with a worker-held
 map from name to handle. No code holds that map. This spec is that map, plus the dispatch model around it.
