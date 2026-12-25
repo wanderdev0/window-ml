@@ -652,7 +652,12 @@ test("RED TEAM: the model's own await reads a claimed result while the claim is 
 // --- the budget ---
 
 test("RED TEAM: a loop of tails ends at the budget exactly where the dialect's meter says, in the dialect and over the wire", TO, async () => {
+    // LIMIT tails' charge is exactly the whole budget (3,000,000 / 30,000 = 100). A loop's own steps are positive
+    // (at least one node per iteration) and under one tail's 30,000, so the 100th charge stops before the host is
+    // called: 99 tails reach it, the meter's row records the refused 100th charge, and the loop's own steps are
+    // what the meter has left after the 99 charges. The same 3,000,000 / (30,000 + 2) gives the wire leg's 99.
     const LIMIT = STEP_BUDGET / TASK_TAIL_STEPS;
+    assert.equal(LIMIT, 100);
     for (const js of [
         `for (const i of ml.range(1000)) await ml.tasks.tail("t1")`,
         `const t = ml.tasks; for (const i of ml.range(1000)) await t.tail("t1")`,
@@ -663,9 +668,14 @@ test("RED TEAM: a loop of tails ends at the budget exactly where the dialect's m
         `for (const i of ml.range(1000)) await ml.tasks.tail("t1", { lines: 1000000000 })`,
     ]) {
         const h = host();
-        await assert.rejects(runReadonly(js, h), ResourceStop, js);
-        assert.ok(h.calls.length <= LIMIT, `${js}: ${h.calls.length} tails reached the host, over the meter's ${LIMIT}`);
-        assert.ok(h.calls.length > 90, `${js}: the meter stopped at only ${h.calls.length} tails`);
+        const meter = { own: 0, lifted: new Map(), wire: new Map() };
+        await assert.rejects(runReadonly(js, h, { realm: "worker", meter }), ResourceStop, js);
+        assert.equal(h.calls.length, LIMIT - 1, `${js}: tails that reached the host`);
+        const row = meter.lifted.get("ml.tasks.tail");
+        assert.equal(row?.calls, LIMIT, `${js}: the meter's tail calls`);
+        assert.equal(row?.charged, STEP_BUDGET, `${js}: the meter's tail charge`);
+        assert.ok(meter.own > 0 && meter.own < TASK_TAIL_STEPS, `${js}: the loop's own steps were ${meter.own}`);
+        assert.deepEqual(meter.steps, { used: STEP_BUDGET, budget: STEP_BUDGET }, js);
     }
     const r = run(), t = task(r);
     // One read-only tail costs its own steps, the arguments' copy and its text, at the wire's rate.
