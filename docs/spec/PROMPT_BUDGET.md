@@ -932,3 +932,15 @@ in its JSDoc. The texts below are paid once, by the call they answer.
 - A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 99,022 | 101,087 | +2,065 chars, ~+516 tok |
+
+- It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
+- A refused wait or cancel costs one sentence, paid by the call it answers.
