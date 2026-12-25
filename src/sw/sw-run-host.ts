@@ -3,6 +3,7 @@
 // This is design A, and it is the whole of it: the router in background.ts only hands a START_RUN / RESUME_RUN
 // over and keeps the channel open until the run finishes.
 
+import { withoutAuthor } from "../agent/message-author";
 import { SURVEY_HINTS } from "../tools/survey-hints";
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent, resumableHistory, type TurnFailure } from "../agent/agent-host";
@@ -19,7 +20,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { registryNeedsRepair, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, registryListNow, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -1550,6 +1551,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media, { stopped: turnStopped }));
         }
         let historyScrubbed = false;   // the resumed history has crossed `forModel` (callModel's first call)
+        // Each request's history, masked again when the registry changed since the last one (`historyCheck`). A resumed one was
+        // masked under a list nobody kept, so its first request masks it. Run right before every send, retries included.
+        let stepAsked = 0;   // the step whose request is being sent
+        const checkHistory = historyCheck(resumeMessages?.length ? null : registryListNow(), (count) =>
+            recordRunLog(runId, { subsystem: "secrets", kind: "history-masked", detail: { step: stepAsked, messages: count } }));
         /**
          * A python_exec cell, tried INSIDE the read-only dialect before the gate (docs/spec/PYTHON_DIALECT.md, "Membership
          * replaces `mode`"): run under the fork's gate in the worker, it is the call's result with no card. Refused (a
@@ -1776,6 +1782,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
             {
                 callModel: async (messages, opts) => {
+                    stepAsked = stepBase + ((opts?.step as number) || 0);
                     // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
                     // before each request, so the step's synchronous reads find it.
                     if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");
@@ -1837,13 +1844,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // throttled; they are continuous.
                                 if (acc.phaseChanged) emitTurn(rawStep, acc.phases);
                                 if (Date.now() - last >= STREAM_EMIT_MS) flush(acc);
-                            }, abortCtl.signal);
+                            }, abortCtl.signal, checkHistory);
                         // Final: land the last delta even if throttled. The calls as last written go too, so the preview holds until
                         // the step that runs them replaces it rather than blinking out in the gap before it.
                         flush({ reasoning: r.reasoning || "", content: r.content || "", ...(calls ? { calls } : {}) });
                         return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                     }
-                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
+                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal, checkHistory) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
                     return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                 },
                 // Every result crosses into the model's context here, without the config's secrets; the text as the tool
@@ -2966,7 +2973,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // A turn the page started whose run was handed to the worker meanwhile (a revoke, nav-handover.ts): the page
                 // waiting on this answer is the one that lost the run, so it is told so and given nothing the worker did.
                 if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
-                sendResponse({ data: { ...res, answerMedia }, messages, stepCount: runMaxStep, seqCount: runMaxSeq });
+                sendResponse({ data: { ...res, answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq });
             })
             .catch((err) => {
                 // Kept resumable as a turn that ended is, from the history the failed turn reached: without it a first turn

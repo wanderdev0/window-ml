@@ -1,5 +1,6 @@
 // sw-scrub.ts — the worker's crossings for text that leaves it: a page's answer (its error strings: the config's secrets, and each registered value as a bare `[REDACTED]`), a page-started model request (every message, bare `[REDACTED]`), a run's model input, a script's input, the run's stored renders and pointers (the config's secrets and each registered value as `[REDACTED:<NAME>]`), the live output and the run log's key (registered values only), and what a person or a page sends where it becomes a turn (`forTurn`: registered values and the extension's own key). `GET_CONFIG`'s data is not among them (SECRET_HANDLES.md, Known limits).
 
+import { isSentTurn } from "../agent/message-author";
 import { getConfig } from "./sw-llm";
 import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
@@ -707,6 +708,53 @@ export async function forModelHistory(messages: NeutralMessage[], users?: TurnSc
         if (r.changed) { messages[i] = { ...m, content: r.text }; changed++; }
     }
     return changed;
+}
+
+/** What runs right before each send of a live history: masks `messages` in place when the registry's list is another than
+ *  the one they were last masked under, and answers whether any message changed. Synchronous, so a sender that calls it
+ *  and then sends has nothing between the two. */
+export type SendCheck = (messages: NeutralMessage[]) => boolean;
+
+/** The registry's list now, by identity: every change of the registry makes another one. */
+export const registryListNow = (): unknown => registrySubsNow();
+
+/**
+ * The {@link SendCheck} of one live history (SECRET_HANDLES.md, "a live run's or worker chat's history"). It masks by
+ * registered value the content, the reasoning and the call arguments of every message but a turn a person or a page sent
+ * (a user-role message without the worker's mark), which stays as its own scrub left it. Changed messages are replaced,
+ * never edited, so a copy of the array keeps what it held; images are not read.
+ * @param under the list the history was last masked under ({@link registryListNow}); null when that is not known, which
+ *  masks at the first send
+ * @param masked told how many messages one check changed, when any did
+ * @returns the check
+ */
+export function historyCheck(under: unknown, masked?: (count: number) => void): SendCheck {
+    return (messages) => {
+        const subs = registrySubsNow();
+        if (subs === under) return false;
+        const scrub = (t: string): string => scrubRegistry(t, subs).text;
+        let count = 0;
+        for (let i = 0; i < messages.length; i++) {
+            const m = messages[i];
+            if (isSentTurn(m)) continue;
+            const next: NeutralMessage = { ...m };
+            if (typeof m.content === "string") next.content = scrub(m.content);
+            if (typeof m.reasoning === "string") next.reasoning = scrub(m.reasoning);
+            let calls = false;
+            if (Array.isArray(m.tool_calls)) next.tool_calls = m.tool_calls.map((tc) => {
+                const args = scrubArgs(tc.arguments, scrub) as ToolCall["arguments"];
+                if (args === tc.arguments) return tc;
+                calls = true;
+                return { ...tc, arguments: args };
+            });
+            if (!calls && next.content === m.content && next.reasoning === m.reasoning) continue;
+            messages[i] = next;
+            count++;
+        }
+        under = subs;
+        if (count) masked?.(count);
+        return count > 0;
+    };
 }
 
 /**

@@ -45,7 +45,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, redactedNote, forRow, forRowText, forStored } from "./sw-scrub";
+import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, registryListNow, forRow, forRowText, forStored } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -354,9 +354,9 @@ export function configureSessionCommands(run: RunDeps): void {
     // says why that is not the double-feed AGENTS.md warns about).
     configureBackgroundChats({
         emit: (event) => ingestSessionEvent(event, { trusted: true }),
-        call: async (req, signal) => await fetchLLM(req, signal) as import("../contract").LlmResult,
+        call: async (req, signal, check) => await fetchLLM(req, signal, check) as import("../contract").LlmResult,
         // Streamed, so a chat started from the chat page shows its answer as it is written, as an agent run does.
-        stream: async (req, onDelta, signal) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning })),
+        stream: async (req, onDelta, signal, check) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning }), check),
         load: async (hash) => {
             const key = `ml_session_${hash}`;
             try { return ((await chrome.storage.local.get(key)) as Record<string, never>)[key] ?? null; } catch { return null; }
@@ -399,9 +399,10 @@ export function configureSessionCommands(run: RunDeps): void {
             const caps = target ? await modelCapabilities(config, target) : null;
             return Array.isArray(caps) && caps.includes("tools");
         },
-        callTools: async (req, onLive, signal) => await streamAgentTurn(
+        callTools: async (req, onLive, signal, check) => await streamAgentTurn(
             { messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), model: req.model, think: req.think, hint: req.hint },
-            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal),
+            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal, check),
+        masking: { now: registryListNow, since: (under) => historyCheck(under) },
         readHeld: (key, session) => readStoredText(key, session),
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });

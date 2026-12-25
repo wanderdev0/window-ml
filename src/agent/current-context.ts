@@ -6,6 +6,7 @@
 // reconstruct it afterwards. This module ASSEMBLES a snapshot from those records on request. The dialect READS it.
 // Nothing here holds state or touches a page, so the worker and the page share it and it is tested directly.
 
+import { withoutAuthor } from "./message-author";
 import type { NeutralMessage } from "../contract/contract-chat";
 import type { PromptSurface } from "../contract/contract-run";
 import type { LogLevel } from "../log/housekeeping";
@@ -267,7 +268,7 @@ export function snapshotCurrent(src: {
     log?: readonly RunLogEvent[];
     now: number;
 }): CurrentSnapshot {
-    const messages = structuredClone(src.messages) as NeutralMessage[];
+    const messages = structuredClone(src.messages).map(withoutAuthor);
     const meta = messages.map((m, i): MessageMeta => {
         const r = src.recorded[i] ?? UNRECORDED;
         const prev = i > 0 ? (src.recorded[i - 1] ?? UNRECORDED).ts : null;
