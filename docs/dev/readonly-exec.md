@@ -297,7 +297,7 @@ The curated facades are exempt, and must be: on `ml`, a missing name is a delibe
 instances, and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be
 written: `o[k] = v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …)
 need an owned receiver. **A result is marked the script's own only when the call is listed as one that builds a new
-container** (`BUILDS` in `policy.ts`); every other call hands back something that already existed, or a primitive
+container** (`BUILDS` in `result-marks.ts`); every other call hands back something that already existed, or a primitive
 (`KEEPS_MARK`, with the reason per name), and its result keeps the mark it had. So `rows.at(0).seen = 1` runs unasked
 when `rows[0]` is the script's own literal and asks when it is not. Only the outer container is marked: an object inside
 `JSON.parse`'s result asks, by `[0]` and by `.at(0)` alike. A listed builder whose result can be

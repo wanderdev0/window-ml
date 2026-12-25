@@ -7,8 +7,9 @@ import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_T
 import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
+import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { buildsResult, isSet, isMap, isStringObject, isRegExpObject, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -574,7 +575,7 @@ export class Evaluator {
         }
     }
     // Containers the SCRIPT created: plain object/array literals, `new`, and what an admitted method BUILT (BUILDS in
-    // policy.ts: .map/.filter/.slice/Object.entries/JSON.parse/…). ONLY these may be mutated (assignment +
+    // result-marks.ts: .map/.filter/.slice/Object.entries/JSON.parse/…). ONLY these may be mutated (assignment +
     // push/sort/…). A value reached by reading a property, or handed back by a method that returns something that
     // already existed (KEEPS_MARK: .at/.find/.reduce/Map.get/…), is not marked by that: it is here only if the script
     // built it earlier.
@@ -1382,7 +1383,7 @@ export class Evaluator {
             // value — pass it straight through WITHOUT yielding, so they work inside a `.map`/`.filter` callback
             // (the sync driver can't honour a yield). Yielding those unconditionally was why `cs.map(s =>
             // ml.queryAll(s).length)` fell out of dialect.
-            // The result is the script's own only when this method BUILT it (`buildsResult`, policy.ts), so
+            // The result is the script's own only when this method BUILT it (`buildsResult`, result-marks.ts), so
             // `arr.filter(…).push(x)` and the accumulator idioms work. Any other result keeps the mark it had: an
             // element `.at(0)` hands back is writable when the script built it, and is the page's when it did not.
             const done = <T>(v: T): T => { const sized = this.sized(v); return buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };

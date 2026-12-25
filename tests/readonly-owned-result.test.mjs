@@ -1,13 +1,14 @@
 // readonly-owned-result.test.mjs — a script that was not asked about changes only what it built.
 //
-// The result of an admitted call is the script's own to write only when that call BUILT it (BUILDS in policy.ts). A call
+// The result of an admitted call is the script's own to write only when that call BUILT it (BUILDS in result-marks.ts). A call
 // that hands back something that already existed leaves the mark as it was (KEEPS_MARK). These rows are the completeness
 // walk over the two tables, the page's object reached by every form, and the script's own values, which stay writable.
 import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalReadonly, NotInDialect, Denied, ResourceStop } from "../src/readonly-exec.ts";
-import { METHODS_BY_KIND, BUILDS, KEEPS_MARK, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, mlFacade, buildsResult } from "../src/readonly-exec/policy.ts";
+import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
+import { BUILDS, KEEPS_MARK, buildsResult } from "../src/readonly-exec/result-marks.ts";
 
 const asks = (e) => e instanceof Denied || e instanceof NotInDialect;
 
@@ -38,7 +39,7 @@ test("every admitted method, member, constructor and root is in BUILDS or KEEPS_
             if (!b && !k) undecided.push(`${kind}.${m}`);
             if (b && k) both.push(`${kind}.${m}`);
         }
-    assert.deepEqual(undecided, [], "a call added to the whitelist needs a decision in BUILDS or KEEPS_MARK (policy.ts)");
+    assert.deepEqual(undecided, [], "a call added to the whitelist needs a decision in BUILDS or KEEPS_MARK (result-marks.ts)");
     assert.deepEqual(both, []);
     assert.ok(ADMITTED.ml.includes("fetch") && ADMITTED.ml.includes("table") && ADMITTED.ml.includes("embed"), "the walk sees the members bound outside ML_READONLY_METHODS");
 });
