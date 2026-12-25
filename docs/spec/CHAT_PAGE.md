@@ -539,7 +539,8 @@ the runtime's sessions, as it is; the tab's empty state stays "No background tas
 **A task's detail.** The chevron at a row's right opens it in place, one at a time; a second click, or opening another, closes it.
 It shows the whole summary and the row's fields with labels: the task's id and tool, started, elapsed, the run's step, the lifetime's note, what Stop costs, "Result not read
 yet", the exit code once ended; then the output:
-- running: the last part of the task's output, asked again 1 s after each answer;
+- running: the last part of the task's output, asked again 1 s after each answer; when building an answer took the worker
+  over 100 ms, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
 Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
@@ -555,8 +556,8 @@ and `rev` is the revision the asker already holds.
 - A running task: the last part of the output that is kept, at most 49,152 characters for a Python cell or an `exec`, and
   24,576 per stream for `ml.sh`. A fetch prints nothing until it ends and answers `absent`. An ended task: its stored
   result text. What the model reads is unchanged: `task tail`, `ml.current.tasks` and the detach message keep their own
-  smaller read. The person's box may show more of the same output, and never a value the model would not also get
-  masked: every text passes through `forModel`.
+  smaller read. The person's box may show more of the same output. A value that is masked for the model
+  is masked here too: every text passes through `forModel`.
 - **A front that is missing.** When the kept output does not start where the task's output started, its first M characters
   are read by the scrub and never shown, M being the longest form a masked value can take now (the margin of
   `src/secret-registry.ts`, `SECRET_HANDLES.md`). `earlier: true` says that output before `text` is not in the answer, and
