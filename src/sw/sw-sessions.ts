@@ -17,6 +17,7 @@ import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policie
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
+import { createReadback, STILL_STARTING, WAITS_FOR_READBACK } from "../session/readback";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
 import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
@@ -297,7 +298,13 @@ const dedupe = createSendDedupe({
 
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
     const h = handler;
-    if (!h) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
+    const starting: CommandResult<CommandType> = { ok: false, error: { code: "unavailable", message: STILL_STARTING } };
+    if (!h) return starting;
+    // Before the dedupe table: a worker that dies while a keyed send waits leaves no entry, so its retry runs.
+    if (WAITS_FOR_READBACK[command.type]) {
+        const waiting = readback.wait();
+        if (waiting && (await waiting) === "late") return starting;
+    }
     return dedupe(command, from, () => h(command, from));
 }
 
@@ -955,6 +962,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
     command: runCommand,
     // Every row leaves through the latch and the by-value scrub.
     row: shownRow,
+    readback: () => readback.settling(),
     // A session's folder-on-disk mounts are held only while a page looks at it.
     unwatched: (hash) => { void panelMounts.release(hash); },
     ...(sessionStore ? {
@@ -1038,8 +1046,10 @@ if (sessionStore) {
             imageCompaction?.kick();
             return true;
         })
-        .catch(() => false);   // no storage: the list is whatever this worker sees from now on
+        .catch(() => { sessionServer.index.savedUnread = true; return false; });   // no storage: the list is whatever this worker sees from now on
 }
+/** This start's rows and runs, which a command or a subscription waits for (`runCommand`, the session server). */
+const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]));
 
 /**
  * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
