@@ -338,6 +338,54 @@ function waitForPoll(sleep, ms, signal) {
     });
 }
 
+/** The one queue whose slot governs an automatic full unit run. */
+const UNIT_QUEUE = "tests";
+
+/** A queue reply's slot counts when all three fields are non-negative integers, else null. */
+function parseQueueCounts(reply) {
+    if (!reply || typeof reply !== "object" || Array.isArray(reply)) return null;
+    const { queuedCount, runningCount, maxConcurrency } = reply;
+    if (![queuedCount, runningCount, maxConcurrency].every((v) => Number.isInteger(v) && v >= 0)) return null;
+    return { queuedCount, runningCount, maxConcurrency };
+}
+
+/** Whether a slot count snapshot means a run can start at once: no waiting runs and a free slot. */
+const queueSlotFree = ({ queuedCount, runningCount, maxConcurrency }) =>
+    queuedCount === 0 && runningCount < maxConcurrency;
+
+/**
+ * Read the box `tests` queue before sending an automatic run. A snapshot with both a free running slot and queued
+ * runs may be a newly enqueued run still counted as queued for about a second, so it is read once more after
+ * `recheckMs`; anything else is decided by the first snapshot. The whole check is bounded by `requestTimeoutMs`;
+ * failures return a fixed reason from BOX_REASONS and never carry server text.
+ */
+async function boxQueueSlot({ base, origin, key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs = 2_500, now = Date.now }) {
+    const budget = Math.max(1, Number.isFinite(requestTimeoutMs) ? requestTimeoutMs : 15_000);
+    const deadline = now() + budget;
+    const read = async () => {
+        const left = deadline - now();
+        if (left <= 0) return { ok: false, reason: "timeout" };
+        const res = await boxRequest({
+            base, origin, key, method: "GET", pathName: `/queues/${UNIT_QUEUE}`, requestTimeoutMs: left, fetchImpl, signal,
+        });
+        if (!res.ok) return res;
+        const counts = parseQueueCounts(parseJsonObject(res.text));
+        if (!counts) return { ok: false, reason: "bad reply" };
+        return { ok: true, free: queueSlotFree(counts), pending: counts.queuedCount > 0 && counts.runningCount < counts.maxConcurrency };
+    };
+    const first = await read();
+    if (!first.ok || first.cancelled) return first;
+    if (!first.pending) return { ok: true, free: first.free };
+    const left = deadline - now();
+    if (left <= 0) return { ok: false, reason: "timeout" };
+    await waitForPoll(sleep, Math.min(recheckMs, left), signal);
+    if (signal?.aborted) return { cancelled: true };
+    if (now() >= deadline) return { ok: false, reason: "timeout" };
+    const second = await read();
+    if (!second.ok || second.cancelled) return second;
+    return { ok: true, free: second.free };
+}
+
 /** Whether a returned run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
@@ -412,15 +460,17 @@ export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX
  * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
- * The raw log is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a
- * wall-clock deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
+ * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
+ * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
+ * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
+ * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
  */
 export async function attemptBoxJob({
     job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     pollMs = 15_000, maxPolls = 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
-    expectedSkipTitles = undefined,
+    expectedSkipTitles = undefined, requireFreeSlot = false, queueRecheckMs = 2_500,
 } = {}) {
     const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
@@ -437,6 +487,14 @@ export async function attemptBoxJob({
             if (!loaded.ok) return { ok: false, fallback: true, reason: "bad reply" };
             expected = loaded.titles;
         }
+    }
+    if (requireFreeSlot) {
+        const slot = await boxQueueSlot({
+            base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
+        });
+        if (slot.cancelled || signal?.aborted) return { cancelled: true };
+        if (!slot.ok) return { ok: false, fallback: true, reason: slot.reason };
+        if (!slot.free) return { ok: false, fallback: false, busy: true };
     }
     const limit = Math.max(1, Number.isFinite(maxPolls) ? Math.floor(maxPolls) : 1);
     const queuedLimit = Math.max(1, Math.min(limit, Number.isFinite(maxQueuedPolls) ? Math.floor(maxQueuedPolls) : 1));
