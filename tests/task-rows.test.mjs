@@ -4,6 +4,7 @@
 "use strict";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 
 const T = await import("../src/chat/task-rows.ts");
 const { demoTaskRows, SUMMARY_AT_CAP } = await import("../src/chat/task-fixture.ts");
@@ -302,15 +303,15 @@ test("tasks pill: draws the words and the dot while running, no dot while only w
     assert.equal(opened, 1);
     el = mount(h(L.TasksPill, { running: 0, waiting: 2, onOpen() {} }));
     assert.equal(el.querySelector(".tp-pill-text").textContent, "2 results waiting");
-    assert.equal(el.querySelector(".dot"), null);
+    sameNode(el.querySelector(".dot"), null);
     el = mount(h(L.TasksPill, { running: 0, waiting: 0, onOpen() {} }));
-    assert.equal(el.querySelector("button"), null);
+    sameNode(el.querySelector("button"), null);
 });
 
 test("task detail: no onToggle means no disclosure and no detail, even when open is passed", () => {
     const el = mount(h("ul", null, h(L.TaskRowView, { row: row(), now: NOW, open: true, output: { kind: "text", text: "x" } })));
-    assert.equal(el.querySelector(".task-disc"), null);
-    assert.equal(detail(el), null);
+    sameNode(el.querySelector(".task-disc"), null);
+    sameNode(detail(el), null);
 });
 
 test("task detail: the toggle says show/hide in the tip and aria-expanded, and calls onToggle", () => {
@@ -320,7 +321,7 @@ test("task detail: the toggle says show/hide in the tip and aria-expanded, and c
     assert.equal(b.getAttribute("aria-expanded"), "false");
     assert.equal(b.getAttribute("aria-label"), "Show this task's output");
     assert.equal(b.querySelector(".tt-pop, [role=tooltip]")?.textContent ?? "Show this task's output", "Show this task's output");
-    assert.equal(detail(el), null, "closed: no detail");
+    sameNode(detail(el), null, "closed: no detail");
     b.click();
     assert.equal(n, 1);
     el = rowView({});
@@ -352,7 +353,7 @@ test("task detail: Exit code only when ended with a code (0 included); Result no
     const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
     assert.equal(dd.nextElementSibling.textContent, "2");
     assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
-    assert.equal(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
+    sameNode(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
     assert.equal(detail(rowView({ status: "done", end: { ms: NOW, code: 0 }, waiting: true })).querySelector(".task-waiting").textContent, "Result not read yet");
 });
 
@@ -376,11 +377,11 @@ test("task detail: output, an absent sentence and the owner's words are text nod
         const el = rowView({}, { output });
         const box = outBox(el);
         assert.equal(box.textContent, hostile);
-        assert.equal(box.querySelector("b, a, img"), null);
-        assert.equal(detail(el).querySelector("b, a, img"), null);
+        sameNode(box.querySelector("b, a, img"), null);
+        sameNode(detail(el).querySelector("b, a, img"), null);
     }
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
-    assert.equal(detail(el).querySelector("i, b"), null);
+    sameNode(detail(el).querySelector("i, b"), null);
     assert.ok(detail(el).textContent.includes("<i>r</i>"));
 });
 
@@ -393,7 +394,7 @@ test("task row: what it runs, then kind and state; the id, run and step are not 
     assert.ok(!el.querySelector("li").textContent.includes("run r1"));
     assert.deepEqual([...el.querySelectorAll("button")].map((b) => b.classList.contains("task-stop") ? "stop" : "disc"), ["stop", "disc"], "Stop before the chevron, for the keyboard too");
     assert.equal(el.querySelector(".task-stop").getAttribute("aria-label"), "Stop ml.sh");
-    assert.equal(el.querySelector("[title]"), null);
+    sameNode(el.querySelector("[title]"), null);
 });
 
 test("task row: the tip holds what the row leaves out, outside text as text", async () => {
@@ -404,7 +405,7 @@ test("task row: the tip holds what the row leaves out, outside text as text", as
     const tip = document.createElement("div");
     render(cursorTip.value.node, tip);
     assert.equal(tip.querySelector(".task-tip-sum").textContent, hostile);
-    assert.equal(tip.querySelector("a, b"), null);
+    sameNode(tip.querySelector("a, b"), null);
     assert.match(tip.textContent, /Task t1 · Shell · run r1, step 2/);
     assert.match(tip.textContent, /Started /);
     render(null, tip);
@@ -450,7 +451,7 @@ test("task detail poll: asks at once and every second while open, visible and ru
         await tick(1000); assert.equal(t.fx.tailCalls.length, 2);
         await tick(1000); assert.equal(t.fx.tailCalls.length, 3);
         await t.click(t.toggles()[0]);
-        assert.equal(t.el.querySelector(".task-detail"), null, "a second click closes it");
+        sameNode(t.el.querySelector(".task-detail"), null, "a second click closes it");
         await tick(5000); assert.equal(t.fx.tailCalls.length, 3, "closed: no more asks");
     } finally { t.end(); }
 });
@@ -568,9 +569,9 @@ test("tasks pill (session): drawn only with background counts and only with a ta
     const withTasks = { ...baseServices, tasks: async () => ({ rows: [], at: 0 }) };
     const draw = (s, svc) => { SV.installServices(svc); return mount(h(SS.SessionTasksPill, { s })); };
     try {
-        assert.equal(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
+        sameNode(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
         assert.equal(showsPill(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }), false);
         const el = draw(summaryOf(key, { background: { running: 2, waiting: 1 } }), withTasks);
         assert.equal(el.querySelector(".tp-pill-text").textContent, "2 tasks", "this session's own running count");
@@ -614,7 +615,7 @@ test("queued row drawn: no elapsed time and no pulsing dot, Stop offered with it
     let stopped = 0;
     const el = mount(h("ul", null, h(L.TaskRowView, { row: row(queued()), now: NOW, onStop: () => stopped++ })));
     assert.equal(el.querySelector(".task-status").textContent, "queued behind t3");
-    assert.equal(el.querySelector(".task-elapsed"), null);
+    sameNode(el.querySelector(".task-elapsed"), null);
     assert.equal(el.querySelector(".dot").className, "dot pending hollow");
     const b = el.querySelector("button.task-stop");
     assert.equal(b.getAttribute("aria-description"), "Nothing of it has run, so nothing is lost.");
@@ -626,7 +627,7 @@ test("a row's id is drawn as text in its detail", () => {
     const el = rowView(queued({ id: "<b>t4</b>" }));
     const dt = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === "Task");
     assert.equal(dt.nextElementSibling.textContent, "<b>t4</b> · python_exec");
-    assert.equal(el.querySelector("b"), null);
+    sameNode(el.querySelector("b"), null);
 });
 
 test("queued row detail: says Queued and Behind, no Elapsed or Note, and no output box of a running call", () => {
@@ -680,7 +681,7 @@ test("single Stop answered owed opens the confirm, and confirming sends a plain 
         assert.equal(t.fx.calls.length, 2);
         assert.ok(!("ifQueued" in t.fx.calls[1]));
         assert.equal(t.fx.rows[0].status, "cancelled");
-        assert.equal(dialog(), null);
+        sameNode(dialog(), null);
     } finally { t.end(); }
 });
 
@@ -726,10 +727,10 @@ test("closing the follow-up leaves the started tasks running", async () => {
         assert.equal(dialog().querySelector("h2").textContent, "Stop 2 running tasks?");
         assert.equal(dialog().querySelector("p").textContent, "2 of them may reset Python: their runs' Python names are lost.");
         await t.click(button(dialog(), "Cancel"));
-        assert.equal(dialog(), null);
+        sameNode(dialog(), null);
         assert.deepEqual(t.fx.rows.map((r) => r.status), ["running", "running"]);
         assert.equal(t.fx.calls.length, 2);
-        assert.equal(t.el.querySelector(".task-report"), null);
+        sameNode(t.el.querySelector(".task-report"), null);
     } finally { t.end(); }
 });
 
@@ -758,7 +759,7 @@ test("the page names what a queued row waits for, from the whole feed, a filtere
     const t = await openPage([R("t3", { kind: "python", summary: "train <b>the</b> model" }), R("t4", queued())]);
     try {
         assert.equal(statusOf(t.el, "t4"), "Waiting for “train <b>the</b> model”");
-        assert.equal(t.el.querySelector(".task-status b"), null);
+        sameNode(t.el.querySelector(".task-status b"), null);
         assert.deepEqual(chipText(t.el), ["All on", "Running 1", "Waiting 1"]);
         await t.click(button(t.el, "Waiting 1"));
         assert.equal(t.el.querySelectorAll("li.task-row").length, 1);
@@ -823,4 +824,308 @@ test("filter chips: each takes the dot of the rows it counts, every filter name"
         const mine = T.taskDot(r), chip = T.chipDot(name);
         assert.deepEqual([chip.status, !!chip.warn, !!chip.hollow], [mine.status, !!mine.warn, !!mine.hollow], name);
     }
+});
+
+// --- selecting rows ---
+// docs/spec/CHAT_PAGE.md, "Selecting rows".
+
+const NAV = await import("../src/chat/nav.tsx");
+const FG = await import("../src/sidebar/transcript/file-goto.ts");
+const { LONG_PRESS_MS } = await import("../src/chat/pin-reorder.ts");
+const { signal } = nodeRequire("@preact/signals");
+const MOD = FG.isMacPlatform() ? { metaKey: true } : { ctrlKey: true };
+const running = () => [R("t1", { summary: "alpha" }), R("t2", { summary: "beta" }), R("t3", { summary: "gamma", queuedBehind: "t2" }),
+    R("t4", { summary: "delta" }), R("t9", { summary: "ended", status: "done", end: { ms: NOW, code: 0 } })];
+
+/** The tasks page over a fixture feed, timers faked; `end` puts everything back. */
+async function openTasks(fixtureRows = running(), { cancel = true, again } = {}) {
+    if (!again) mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const fx = again ?? fixtureTaskService("laptop", fixtureRows, () => NOW);
+    SV.installServices({ ...baseServices, tasks: fx.list, cancelTask: cancel ? fx.cancel : null, taskTail: fx.tail, tasksRuntime: "laptop" });
+    hiddenNow = false;
+    await act(async () => { render(null, root()); render(h(L.TasksPage, { store: { index: signal(new Map()) } }), root()); });
+    await flush();
+    const send = async (el, e) => { await act(async () => { el.dispatchEvent(e); }); await flush(); return e; };
+    const q = (s) => document.querySelector(s);
+    const li = (id) => q(`.task-row[data-task="${id}"]`);
+    const p = {
+        fx, li, q,
+        click: (el, init = {}) => send(el, new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, ...init })),
+        mod: (el) => p.click(el, MOD),
+        key: (el, k, init = {}) => send(el, new window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init })),
+        // jsdom has no `onpointerdown`, so Preact listens under the cased name; send both, only one of which is heard.
+        pointer: async (el, type, init = {}) => { for (const t of [type.toLowerCase(), type]) await send(el, Object.assign(new window.Event(t, { bubbles: true, cancelable: true }), { pointerType: "touch", clientX: 0, clientY: 0, ...init })); },
+        sum: (id) => li(id).querySelector(".task-sum"),
+        stop: (id) => li(id).querySelector(".task-stop"),
+        selected: () => [...document.querySelectorAll(".task-row.task-selected")].map((r) => r.dataset.task),
+        button: () => q(".task-stop-all").textContent,
+        chip: (word) => [...document.querySelectorAll(".task-filter")].find((b) => b.textContent.startsWith(word)),
+        search: async (text) => { const i = q(".task-find"); i.value = text; await send(i, new window.Event("input", { bubbles: true })); },
+        title: () => q("#task-all-h")?.textContent ?? null,
+        confirm: () => p.click(q(".chat-dialog .btn.destructive")),
+        calls: () => fx.calls.map((c) => c.id),
+        end: () => { render(null, root()); mock.timers.reset(); SV.installServices(baseServices); NAV.mainView.value = null; },
+    };
+    return p;
+}
+
+test("selecting: a modified click selects and deselects, a plain click selects nothing, and on Stop or the arrow it presses neither", async () => {
+    const p = await openTasks();
+    try {
+        await p.click(p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "a plain click");
+        await p.mod(p.sum("t1"));
+        assert.deepEqual(p.selected(), ["t1"]);
+        await p.mod(p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "and takes it out again");
+        const e = await p.mod(p.stop("t2"));
+        assert.equal(e.defaultPrevented, true);
+        assert.deepEqual([p.selected(), p.calls()], [["t2"], []], "Stop was not pressed");
+        await p.mod(p.li("t1").querySelector(".task-disc"));
+        assert.deepEqual(p.selected(), ["t1", "t2"]);
+        sameNode(p.q(".task-detail"), null, "the arrow was not pressed");
+        await p.click(p.li("t1").querySelector(".task-disc"));
+        assert.ok(p.q(".task-detail"), "control: a plain click opens it");
+        await p.mod(p.q(".task-detail .task-out"));
+        assert.deepEqual(p.selected(), ["t1", "t2"], "inside the open detail is not a selection");
+        await p.click(p.stop("t4"));
+        assert.deepEqual(p.calls(), ["t4"], "a plain click on Stop keeps its meaning");
+    } finally { p.end(); }
+});
+
+test("selecting: a long press selects and the click after it does nothing; a finger that moves or lifts early, a mouse and the open detail select nothing", async () => {
+    const p = await openTasks();
+    const hold = async (el, init) => { await p.pointer(el, "PointerDown", init); await tick(LONG_PRESS_MS); await p.pointer(el, "PointerUp", init); };
+    try {
+        await p.pointer(p.sum("t1"), "PointerDown");
+        await p.pointer(p.sum("t1"), "PointerMove", { clientY: 30 });
+        await tick(LONG_PRESS_MS);
+        assert.deepEqual(p.selected(), [], "a scroll");
+        await p.pointer(p.sum("t1"), "PointerDown");
+        await p.pointer(p.sum("t1"), "PointerUp");
+        await tick(LONG_PRESS_MS);
+        assert.deepEqual(p.selected(), [], "a tap");
+        await hold(p.sum("t1"), { pointerType: "mouse" });
+        assert.deepEqual(p.selected(), [], "a mouse held down");
+        await hold(p.stop("t2"));
+        assert.deepEqual(p.selected(), ["t2"]);
+        const menu = await p.key(p.sum("t2"), "Shift");
+        assert.equal(menu.defaultPrevented, false);
+        await hold(p.stop("t1"));
+        const e = await p.click(p.stop("t1"));
+        assert.equal(e.defaultPrevented, true);
+        assert.deepEqual([p.selected(), p.calls()], [["t1", "t2"], []], "the click that follows presses nothing");
+        await p.pointer(p.stop("t4"), "PointerDown");
+        await p.pointer(p.stop("t4"), "PointerUp");
+        await p.click(p.stop("t4"));
+        assert.deepEqual(p.calls(), ["t4"], "the next tap is a tap");
+        await p.click(p.li("t3").querySelector(".task-disc"));
+        await hold(p.q(".task-detail .task-out"));
+        assert.deepEqual(p.selected(), ["t1", "t2"], "a long press in the open detail");
+    } finally { p.end(); }
+});
+
+test("selecting: an ended row cannot be selected in any way, and a surface that cannot stop selects nothing", async () => {
+    const p = await openTasks();
+    try {
+        const e = await p.mod(p.sum("t9"));
+        assert.equal(e.defaultPrevented, false, "a modified click does nothing special there");
+        await p.pointer(p.sum("t9"), "PointerDown");
+        await tick(LONG_PRESS_MS);
+        const k = await p.key(p.li("t9").querySelector(".task-disc"), "Enter", MOD);
+        assert.equal(k.defaultPrevented, false);
+        assert.deepEqual([p.selected(), p.button()], [[], "Stop all"]);
+    } finally { p.end(); }
+    const none = await openTasks(running(), { cancel: false });
+    try {
+        await none.mod(none.sum("t1"));
+        assert.deepEqual(none.selected(), []);
+    } finally { none.end(); }
+});
+
+test("selecting: two of four selected are what the button and the confirm name and what is stopped; one has the singular words", async () => {
+    const p = await openTasks([...running().slice(0, 3), R("t4", { kind: "python", stopCost: "may-reset-python" })]);
+    try {
+        await p.mod(p.sum("t2"));
+        await p.mod(p.sum("t4"));
+        assert.equal(p.button(), "Stop 2 selected");
+        await p.click(p.q(".task-stop-all"));
+        assert.equal(p.title(), "Stop 2 selected tasks?");
+        assert.match(p.q("#task-all-p").textContent, /^1 of them may reset Python/, "counted over the selected rows");
+        await p.confirm();
+        assert.deepEqual(p.calls(), ["t2", "t4"]);
+        assert.deepEqual([p.selected(), p.button()], [[], "Stop all"], "the confirmed stop clears the selection");
+        await p.mod(p.sum("t1"));
+        assert.equal(p.button(), "Stop 1 selected");
+        await p.click(p.q(".task-stop-all"));
+        assert.equal(p.title(), "Stop 1 selected task?");
+        sameNode(p.q("#task-all-p"), null, "no Python line when none selected may reset it");
+    } finally { p.end(); }
+});
+
+test("selecting: a selected row hidden by a filter or by the search leaves the selection for good, and is not stopped", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await p.mod(p.sum("t3"));
+        await p.click(p.chip("Waiting"));
+        assert.equal(p.button(), "Stop 1 selected", "the selection wins over \"Stop 1 shown\"");
+        await p.click(p.chip("All"));
+        assert.deepEqual([p.selected(), p.button()], [["t3"], "Stop 1 selected"], "t1 did not come back selected");
+        await p.mod(p.sum("t2"));
+        await p.search("beta");
+        assert.equal(p.button(), "Stop 1 selected");
+        await p.search("");
+        assert.deepEqual(p.selected(), ["t2"], "nor did t3");
+        await p.click(p.q(".task-stop-all"));
+        await p.confirm();
+        assert.deepEqual(p.calls(), ["t2"]);
+    } finally { p.end(); }
+});
+
+test("selecting: a selected task that ends leaves the count, and with none left the button reads \"Stop all\"", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await p.mod(p.sum("t2"));
+        p.fx.rows[0].status = "done";
+        await tick(2000);
+        assert.equal(p.button(), "Stop 1 selected");
+        p.fx.rows[1].status = "done";
+        await tick(2000);
+        assert.equal(p.button(), "Stop all");
+        p.fx.rows[1].status = "running";
+        await tick(2000);
+        assert.deepEqual(p.selected(), [], "a row that left does not come back selected");
+    } finally { p.end(); }
+});
+
+test("selecting: a task that ends between the confirm and the click is skipped, and one that starts then is not stopped", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await p.mod(p.sum("t2"));
+        await p.click(p.q(".task-stop-all"));
+        p.fx.rows[0].status = "done";
+        p.fx.rows.push(R("t5", { summary: "new" }));
+        await tick(2000);
+        assert.equal(p.title(), "Stop 2 selected tasks?", "the confirm holds what was selected when it opened");
+        await p.confirm();
+        assert.deepEqual(p.calls(), ["t2"]);
+        sameNode(p.q(".task-report"), null, "nothing is reported for the one that ended");
+    } finally { p.end(); }
+});
+
+test("selecting: Escape clears the selection and leaves the page; in the confirm it closes only the confirm; the next one closes the page", async () => {
+    const p = await openTasks();
+    try {
+        NAV.mainView.value = "tasks";
+        await p.mod(p.sum("t1"));
+        await p.click(p.q(".task-stop-all"));
+        await p.key(document.activeElement, "Escape");
+        sameNode(p.q(".chat-dialog"), null);
+        assert.deepEqual([p.selected(), NAV.mainView.value], [["t1"], "tasks"], "the selection is kept");
+        await p.key(document.body, "Escape");
+        assert.deepEqual([p.selected(), NAV.mainView.value], [[], "tasks"]);
+        await p.key(document.body, "Escape");
+        assert.equal(NAV.mainView.value, null);
+    } finally { p.end(); }
+});
+
+test("selecting: the selection lives in the page only: the page mounted again starts with none", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        const again = await openTasks(undefined, { again: p.fx });
+        assert.ok(again.li("t1"));
+        assert.deepEqual([again.selected(), again.button()], [[], "Stop all"]);
+    } finally { p.end(); }
+});
+
+test("selecting: Ctrl or Cmd+Enter on a row's button selects and presses nothing, and the row says \"Selected\"", async () => {
+    const p = await openTasks();
+    try {
+        assert.equal((await p.key(p.stop("t1"), "Enter")).defaultPrevented, false, "a plain Enter is the button's");
+        const e = await p.key(p.stop("t1"), "Enter", MOD);
+        assert.equal(e.defaultPrevented, true, "so no click follows");
+        assert.deepEqual([p.selected(), p.calls()], [["t1"], []]);
+        assert.equal(p.li("t1").querySelector(".task-sel-word").textContent, "Selected");
+        sameNode(p.li("t2").querySelector(".task-sel-word"), null);
+        await p.key(p.stop("t1"), "Enter", { ...MOD, repeat: true });
+        assert.deepEqual(p.selected(), ["t1"], "a held key does not flicker it");
+        await p.key(p.li("t1").querySelector(".task-disc"), "Enter", MOD);
+        assert.deepEqual(p.selected(), []);
+    } finally { p.end(); }
+});
+
+test("selecting: the Stop all tooltip says how, by platform and pointer", () => {
+    assert.equal(T.selectHint(false, false), "Ctrl click tasks to stop only those.");
+    assert.equal(T.selectHint(true, false), "Cmd click tasks to stop only those.");
+    assert.equal(T.selectHint(true, true), "Long press tasks to stop only those.");
+});
+
+// A finger's tap: the pointer events a touch screen sends, then the click that ends them.
+const tapOn = async (p, el, pointerType = "touch") => {
+    await p.pointer(el, "PointerDown", { pointerType });
+    await p.pointer(el, "PointerUp", { pointerType });
+    return p.click(el);
+};
+
+test("selecting by tap: with none selected a tap selects nothing; once one is, a tap selects and a second one takes it out, until the last is gone", async () => {
+    const p = await openTasks();
+    try {
+        await tapOn(p, p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "none selected: a tap selects nothing");
+        await p.mod(p.sum("t1"));
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1", "t2"]);
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1"], "a second tap takes it out");
+        await tapOn(p, p.sum("t9"));
+        assert.deepEqual(p.selected(), ["t1"], "nothing to stop there");
+        await tapOn(p, p.sum("t2"), "mouse");
+        assert.deepEqual(p.selected(), ["t1"], "a mouse click never selects");
+        await tapOn(p, p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "the last one");
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), [], "so the next tap selects nothing");
+    } finally { p.end(); }
+});
+
+test("selecting by tap: a tap on a row's button or in its open detail does what it did and leaves the selection", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await tapOn(p, p.li("t2").querySelector(".task-disc"));
+        assert.ok(p.q(".task-detail"), "the arrow opened the detail");
+        await tapOn(p, p.q(".task-detail .task-out"));
+        await tapOn(p, p.stop("t4"));
+        assert.deepEqual([p.selected(), p.calls()], [["t1"], ["t4"]]);
+    } finally { p.end(); }
+});
+
+test("selecting by tap: the click that follows a long press does not take the row out again", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await p.pointer(p.sum("t2"), "PointerDown");
+        await tick(LONG_PRESS_MS);
+        await p.pointer(p.sum("t2"), "PointerUp");
+        await p.click(p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1", "t2"]);
+    } finally { p.end(); }
+});
+
+test("selecting: Clear is there only while a row is selected; it empties the selection, stops nothing and focuses Stop all", async () => {
+    const p = await openTasks();
+    try {
+        sameNode(p.q(".task-clear"), null, "none selected");
+        await p.mod(p.sum("t1"));
+        await p.mod(p.sum("t2"));
+        assert.equal(p.q(".task-clear").textContent, "Clear");
+        await p.click(p.q(".task-clear"));
+        assert.deepEqual([p.selected(), p.calls(), p.button()], [[], [], "Stop all"]);
+        sameNode(document.activeElement, p.q(".task-stop-all"));
+        sameNode(p.q(".task-clear"), null);
+    } finally { p.end(); }
 });

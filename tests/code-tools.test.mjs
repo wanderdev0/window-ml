@@ -4,6 +4,7 @@
 // can actually do.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -59,7 +60,7 @@ const reset = () => {
 test("no step context (an export, a preview) → no tools at all", async () => {
     reset();
     const host = await mount(PY, false);
-    assert.equal(host.querySelector(".code-tools"), null);
+    sameNodeLoose(host.querySelector(".code-tools"), null);
     assert.ok(host.querySelector("pre.code"), "the code itself still renders");
 });
 
@@ -125,7 +126,7 @@ test("a note's links and images draw as text, and its formula still draws (rulin
     const drawn = [...host.querySelectorAll(".lnote")];
     assert.equal(drawn.length, 3);
     for (const el of drawn) {
-        assert.equal(el.querySelector("a, img, button, .md-link, .md-addr"), null, el.innerHTML);
+        sameNodeLoose(el.querySelector("a, img, button, .md-link, .md-addr"), null, el.innerHTML);
     }
     assert.match(drawn[0].textContent, /\[the docs\]\(https:\/\/evil\.example\/login\)/, "a link reads as its text");
     assert.match(drawn[0].textContent, /https:\/\/evil\.example\/raw/, "a bare URL reads as text");

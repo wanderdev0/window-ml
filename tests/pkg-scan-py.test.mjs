@@ -6,7 +6,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
-import { PY_PACKAGE_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
+import { startPackages } from "../src/python/python-env.ts";
 import { scanCode } from "../src/python/pkg-scan.ts";
 import { readScan, SCAN_BOUNDS } from "../src/python/pkg-scan-note.ts";
 import { wheel } from "./fixtures/wheel-zip.mjs";
@@ -45,8 +45,7 @@ before(async () => {
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     py.setStdout({ batched: () => {} });
     py.setStderr({ batched: () => {} });
-    await py.loadPackage(PY_PACKAGE_LOADS);
-    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+    await startPackages(py);
     const site = String(py.runPython("import site\nsite.getsitepackages()[0]"));
     ({ harness } = await lockdownReadonly(py, {}));
     // After the lockdown, from JS, as python-worker.ts `installWheels` unpacks a candidate's wheels.

@@ -51,7 +51,7 @@ resumed history crosses `forModel` once before its first model call (a session s
 `tests/error-scrub.test.mjs` walks every page-started type under each backend failure.
 
 **A registered secret reaches no script and no model** (SECRET_HANDLES.md, "The scrub as built"). The person's
-registry (`ml_secret_registry` in local storage, `src/sw/sw-secret-registry.ts`, edited in Settings, Secrets, through the
+registry (`ml_secret_registry` in local storage, each value encrypted, `src/sw/sw-secret-registry.ts`, edited in Settings, Secrets, through the
 extension-only `SECRET_REGISTRY` message) rides the same `forModel`, which adds `[REDACTED:<NAME>]` and a count line;
 the matching is `src/secret-registry.ts`. The other crossings: an `ml.sh` head and `ml.sh.read` range where they enter
 the script (`sw-shell-call.ts`: a cut head holds back a tail that begins a value, a read is widened by the longest

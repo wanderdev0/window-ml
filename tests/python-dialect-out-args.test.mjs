@@ -10,6 +10,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_OUT_ARGS } from "../src/python/python-dialect-run.js";
 
@@ -28,7 +29,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py);
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
 }, { timeout: 240000 });
 
@@ -115,7 +116,8 @@ const UNLISTED_ARGS = { any: ["0, None", "0"], max: ["0"], mean: ["0, None"], su
 /** Every form of calling an unlisted method: with no argument, and with `out` bound by keyword, **, position and *. */
 const unlistedForms = (m) => [["no argument", `${M}.${m}()`], ["out=", `${M}.${m}(axis=0, out=b)`], ["out through **", `k = {"axis": 0, "out": b}\n${M}.${m}(**k)`],
     ...UNLISTED_ARGS[m].flatMap((a) => [[`(${a}, b)`, `${M}.${m}(${a}, b)`], [`*[${a}, b]`, `a = [${a}, b]\n${M}.${m}(*a)`]]),
-    ["bound to a name first", `f = ${M}.${m}\nf(axis=0, out=b)`], ["off the class", `np.ndarray.${m}(${M}, axis=0, out=b)`], ["by getattr", `getattr(${M}, "${m}")(axis=0, out=b)`]];
+    ["bound to a name first", `f = ${M}.${m}\nf(axis=0, out=b)`], ["off the class", `np.ndarray.${m}(${M}, axis=0, out=b)`], ["off its type", `type(b).${m}(${M}, axis=0, out=b)`],
+    ["bound to a name first, by position", `f = ${M}.${m}\nf(0, None, b)`], ["map over the type's method", `x = list(map(type(b).${m}, [${M}], [0], [None], [b]))`], ["by getattr", `getattr(${M}, "${m}")(axis=0, out=b)`]];
 
 /** The same methods on the array a DataFrame or Series holding `b` hands back. */
 const wrappedForms = (m) => ["values", "to_numpy()"].flatMap((via) => [
@@ -127,7 +129,7 @@ const wrappedForms = (m) => ["values", "to_numpy()"].flatMap((via) => [
 async function coldKernel() {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     const own = await loadPyodide({ indexURL: PYODIDE_DIR });
-    await own.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(own);
     assert.strictEqual(String(await own.runPythonAsync(dialectSetup(FILES))), "");
     return own;
 }
