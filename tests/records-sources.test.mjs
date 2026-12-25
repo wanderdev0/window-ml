@@ -162,8 +162,8 @@ test("dialect: records the script built are read with no ask", async () => {
 });
 
 test("dialect: a list, a record or a value the script did not build asks, and ml.table runs no code of the page", async () => {
-    // The value is reached as a page's is, by reading a property: what a method answers is the script's own. Naming it
-    // (`p[0]`) is a read the script makes before the call; what the call itself reads is judged by each trap's stack.
+    // Naming a record (`p[0]`) is a read the script makes before the call; what the call itself reads is judged by each
+    // trap's stack.
     const ran = [], seen = (name) => (...a) => { ran.push(new Error(name).stack); return Reflect[name](...a); };
     const traps = Object.fromEntries(["get", "ownKeys", "getOwnPropertyDescriptor", "getPrototypeOf", "has"].map((k) => [k, seen(k)]));
     const hostile = new Proxy({ id: 1 }, traps);
@@ -179,4 +179,12 @@ test("dialect: a list, a record or a value the script did not build asks, and ml
     delete dom.window.document.held;
     assert.deepEqual(ran.filter((stack) => /ownRecords|preflight|ml-table|records-table|convertingArgsAreData/.test(stack)), []);
     assert.ok(ran.length, "the traps do record");
+});
+
+test("dialect: a copy of the page's list still holds the page's records, so it asks", async () => {
+    for (const l of ["p.slice()", "p.map((x) => x)", "[].concat(p)", "p.filter(() => true)", "[p].flat()", "[...p]", "[p.at(0)]", "[p].at(0)"]) {
+        dom.window.document.held = [{ id: 1 }];
+        await assert.rejects(survey(`return ml.table(${l.replace(/\bp\b/g, "document.held")});`), (e) => asks(e) && /did not build/.test(e.message), l);
+    }
+    delete dom.window.document.held;
 });

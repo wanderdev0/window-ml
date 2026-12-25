@@ -330,8 +330,8 @@ promise, or calling `then` on it, marks it handled, so a later rejection of it r
 **A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
 the list, of each record and of each object held in a record, before the preflight walks the arguments and before
 `ml.table` looks at the source. One part the script did not build is `Denied`, so the person is asked and none of that
-part's properties is read. A row that tests this must hand the outside object in through a property read: the result of
-a method call is marked owned (above). `docs/spec/ML_TABLE.md`, "A JSON list of records".
+part's properties is read. A copy of an outside list (`slice`, `map((x) => x)`, `concat`) is the script's list over
+records that are not, so it asks too. `docs/spec/ML_TABLE.md`, "A JSON list of records".
 
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound
