@@ -44,10 +44,12 @@ import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python
 import { runCovered } from "./run-covered";
 import { privacyRefusal } from "./sw-privacy";
 import { pythonCellInDialect } from "../agent/python-dialect";
-import { markWireTask } from "./ml-wire-serve";
+import { markWireTask, WIRE_VALUE_CAP } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
+import { readRecords, recordsHost, RECORDS_OPTIONS } from "../table/records-table";
+import { withoutModelNotes } from "../sidebar/transcript/model-notes";
 import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import type { TableLike } from "../contract/contract-fetch";
 import { previewRows } from "../table/table-preview";
@@ -498,6 +500,13 @@ export interface TableReadDeps {
     file(ref: string): FileResolution;
     /** Whether a stored value is held by this run. */
     holds(key: string): Promise<boolean>;
+    /** The text of a stored value this run holds. */
+    stored(key: string): Promise<string>;
+    /** The language of the calling code. A refusal suggests code to Python alone: the JavaScript sandbox's `ml.table` takes
+     *  a source string and never a list, so nothing suggested there could run. */
+    lang: "js" | "python";
+    /** Whether the cell runs outside the dialect, where `open` is there to suggest. */
+    approved?: boolean;
     /** A Sheet this call was not approved for: resolves when the person allows it, throws why when not. */
     sheet(id: string, url: string): Promise<void>;
     /** The check of the turn the cell belongs to, read as the page is asked for a table: false for a detached task's cell. */
@@ -550,13 +559,29 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
     }
     if (/^\/files(\/|$)/.test(s)) {
         const path = filesTablePath(s);
-        return { source: { kind: "file", label: path, ...(deps.offersFilesRule ? { offersFilesRule: true } : {}) }, data: { kind: "file", path, ...(raw ? { raw } : {}), ...delimited } };
+        return { source: { kind: "file", label: path, ...(deps.offersFilesRule ? { offersFilesRule: true } : {}), ...(deps.approved ? { opens: true } : {}) }, data: { kind: "file", path, ...(raw ? { raw } : {}), ...delimited } };
     }
+    const notRecords = (call: string): void => { if (raw || Object.keys(delimited).length) throw new Error(`${call}: ${RECORDS_OPTIONS}`); };
     if (s.startsWith("@tool:")) {
-        notDelimited(`a pointer's table`);
         if (!deps.deref) throw new Error(`ml.table(${JSON.stringify(s)}): a pointer is read only once the run's loop holds its pointers, which it does not yet.`);
         const read = deps.deref(s);
         const t = read.meta?.table;
+        if (!t && read.meta?.kind === "json") {
+            const call = `ml.table(${JSON.stringify(s)})`, key = read.meta.value;
+            notRecords(call);
+            if (key && !(await deps.holds(key))) throw new Error(`${call}: that stored value is not held by this run.`);
+            const text = key ? await deps.stored(key) : withoutModelNotes(read.value);
+            // No code is suggested where it would fail: the cell reads the pointer with any note still in it, which
+            // `json.loads` refuses, and a value past the wire's cap comes back as a pointer (the margin is for its meta).
+            const readsWhole = (key || text === read.value.trimEnd()) && JSON.stringify(text).length + 4096 <= WIRE_VALUE_CAP;
+            const host = deps.lang === "python" && readsWhole ? recordsHost({ pointer: s }, "python") : null;
+            let value: unknown;
+            // The parser's message quotes the text it stopped at, so it is not passed on.
+            try { value = JSON.parse(text); } catch { throw new Error(`${call}: that pointer does not hold one whole JSON value, so nothing from it was used.`); }
+            const r = readRecords(value, call, host);
+            return { source: { kind: "pointer", label: `@tool:${read.meta.id}${read.meta.label ? ` (${JSON.stringify(read.meta.label)})` : ""}` }, data: { kind: "rows", columns: r.columns, rows: r.rows } };
+        }
+        notDelimited(`a pointer's table`);
         if (!t) throw new Error(read.meta ? `ml.table(${JSON.stringify(s)}): that pointer is ${read.meta.kind}, not a table. Read it with ml.dereference.` : read.value);
         const label = `@tool:${read.meta!.id}${read.meta!.label ? ` (${JSON.stringify(read.meta!.label)})` : ""}`;
         const total = t.shape?.[0];
@@ -607,8 +632,15 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         return { source, preview: t.preview as Cell[][], ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
             data: { kind: "value", key: t.key, label: cached.url, columns: t.columns, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.raw ? { raw: true } : {}) } };
     }
+    if (cached?.type === "json" && (cached.truncated || cached.json !== undefined)) {
+        const call = `ml.table(${JSON.stringify(url)})`;
+        if (cached.truncated) throw new Error(`${call}: it was not read whole, so nothing from it was used: the JSON was cut at the size a fetch reads.`);
+        notRecords(call);
+        const r = readRecords(cached.json, call, deps.lang === "python" ? recordsHost({ url }, "python") : null);
+        return { source: { kind: "fetch", label: cached.url }, data: { kind: "rows", columns: r.columns, rows: r.rows } };
+    }
     throw new Error(cached
-        ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV reads as a table.`
+        ? `ml.table(${JSON.stringify(url)}): it was fetched but is not a table (type: ${cached.type}). Only a CSV/TSV or a JSON list of records reads as a table.`
         : `ml.table(${JSON.stringify(url)}): it is not among this run's fetches held now (a fetch with credentials or rendered is never held, and none outlives a restart of the extension). Fetch it, then read it here.`);
 }
 
