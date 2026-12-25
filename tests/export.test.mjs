@@ -665,3 +665,43 @@ test("a code card with no note exports its code and nothing else under In", () =
         assert.deepEqual([...out.html.querySelectorAll("p.lbl")].map((p) => p.textContent), ["In:", "Out:"]);
     }
 });
+
+// --- a setting card's and a files rule's reason: plain text in both exports ---
+
+// A link, an image, a heading, an HTML tag and two fences, each on a line of its own.
+const MARKED_UP = "[a](https://x.example/)\n![i](x.png)\n# heading\n<b>tag</b>\n```\n\n~~~\nend";
+const SYNCED = "Applies to every browser signed in to this profile.";
+const settingCard = (o) => ({ type: "setting", key: "theme", name: "Theme", class: "guarded", from: "auto", to: "dark", synced: true, ...o });
+const filesCard = (o) => ({ type: "files-rule", effect: "show", title: "Show files to the model?", rule: "show *.env", before: [], after: [], always: false, ...o });
+const REASONS = {
+    "a setting card's reason": (v) => settingCard({ reason: v }),
+    "a setting card's why": (v) => settingCard({ why: v }),
+    "a files rule's reason": (v) => filesCard({ reason: `The model says: "${v}"` }),
+};
+
+for (const [name, make] of Object.entries(REASONS)) {
+    test(`the Markdown export writes ${name} as plain text, and the print document as text`, () => {
+        const out = exported(make(MARKED_UP)), plain = exported(make("plain"));
+        assert.match(plain.md, /Change setting|Show files to the model\?/, "control: the card is exported");
+        assert.deepEqual(elements(out.rendered), elements(plain.rendered), "markdown: no element is made from the text");
+        assert.deepEqual(elements(out.html), elements(plain.html), "pdf/html: no element is made from the text");
+        for (const [fmt, blocks] of out.sinks) {
+            const holding = blocks.filter((b) => ["[a](https://x.example/)", "![i](x.png)", "# heading", "<b>tag</b>", "```", "~~~", "end"].every((part) => b.includes(part)));
+            assert.equal(holding.length, 1, `${fmt}: the whole text is in one plain-text block`);
+        }
+    });
+}
+
+test("a setting card's sentences are all in its plain-text block, in order", () => {
+    const out = exported(settingCard({ reason: "it can reach other sites", why: "the person asked for dark", synced: true }));
+    const words = `Always asks: it can reach other sites. The agent says: "the person asked for dark" ${SYNCED}`;
+    assert.ok(out.md.includes('The agent says: "the person asked for dark"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
+});
+
+test("a files rule's reason, sentences and paths are all in its plain-text block, in order", () => {
+    const out = exported(filesCard({ reason: 'The model says: "the port is set there"', before: ["Files it matches now:"], paths: [".env", "web/.env"], after: ["and 2 more", "Everything else in these files, the model can read."] }));
+    const words = 'The model says: "the port is set there"\nFiles it matches now:\n.env\nweb/.env\nand 2 more\nEverything else in these files, the model can read.';
+    assert.ok(out.md.includes('The model says: "the port is set there"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
+});
