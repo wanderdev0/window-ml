@@ -49,6 +49,65 @@ test("every row, chip and line of a rule card is drawn, in place of the note, an
     assert.ok(el.querySelector(".rulec-warn") && el.querySelector(".rulec-also.warn"));
 });
 
+// --- the "also" box: closed only where the worker sent a closed line ----------------------------------------
+
+const CLOSED = "This also covers: runs a program (2), writes a file (1), a secret file";
+const quietCard = (effect, over = {}) => {
+    const c = card({ effect });
+    return { ...c, also: { ...c.also, title: "This also covers", closed: CLOSED, lines: [{ code: "frob", text: "no manifest describes this program", outside: true }, { text: "a secret file" }], ...over } };
+};
+const hidden = (n) => !!n.closest('[aria-hidden="true"]');
+
+test("an ask or a deny draws its box closed under the worker's line, and one click opens the whole list, on both sides", async () => {
+    for (const effect of ["ask", "deny"]) {
+        const w = await shown(`af-${effect}`, step(`af-${effect}`, {}, quietCard(effect)));
+        const box = () => w.shadow.querySelector(".rulec-also"), head = () => box().querySelector(".disc-head");
+        const inside = () => [...box().querySelectorAll(".rulec-flag, .rulec-line")].filter((n) => !n.textContent.includes("frob"));
+        const check = async (side) => {
+            assert.equal(head().textContent.trim(), CLOSED, side);
+            assert.equal(head().getAttribute("aria-expanded"), "false", side);
+            assert.equal(inside().length, 4, side);
+            assert.ok(inside().every(hidden), `${side}: the list is closed`);
+            const out = [...box().querySelectorAll(".rulec-line")].filter((n) => !hidden(n)).map((n) => n.textContent);
+            assert.deepEqual(out, ["frob: no manifest describes this program"], `${side}: outside, in full`);
+            head().click();
+            await w.flush();
+            assert.ok(inside().length === 4 && !inside().some(hidden), `${side}: open`);
+        };
+        await check("first side");
+        head().click();
+        await w.flush();
+        codeSwitch(w.shadow).click();
+        await w.flush();
+        await check("code side");
+    }
+});
+
+test("an allow's box is closed as well, in the warning's colour, with every line outside it", async () => {
+    const c = card(), closed = "This also allows: runs a program (2), writes a file (1)";
+    const w = await shown("ac1", step("ac1", {}, { ...c, also: { ...c.also, closed, lines: c.also.lines.map((l) => ({ ...l, outside: true })) } }));
+    const box = w.shadow.querySelector(".rulec-also.warn"), flags = [...box.querySelectorAll(".rulec-flag")], lines = [...box.querySelectorAll(".rulec-line")];
+    assert.equal(box.querySelector(".disc-head").textContent.trim(), closed);
+    assert.ok(flags.length === 3 && flags.every(hidden));
+    assert.ok(lines.length === 2 && !lines.some(hidden));
+    box.querySelector(".disc-head").click();
+    await w.flush();
+    assert.ok(!flags.some(hidden));
+});
+
+/** A deny's card exactly as the version before the closed line stored it. */
+const STORED = JSON.parse(String.raw`{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"git or frob","code":true},{"label":"Subcommand","value":"any subcommand"},{"label":"Argument 1","value":"log","code":true},{"label":"Arguments","value":"1 or more"},{"label":"Paths","value":"also outside your workspace folders, also secret files"},{"label":"Working folder","value":"/w/proj","code":true},{"label":"Repositories whose config can run a program","value":"matched, also when the config could not be read"},{"label":"Runs","value":"in the sandbox on this computer, on this computer without the sandbox or in a container"}],"also":{"title":"This also covers","effects":[{"label":"Writes a file","flags":["git log --output"]},{"label":"Names a path","flags":["git log --output","git log -O"]},{"label":"Runs a program","flags":["git log --ext-diff","git log --textconv","git log --show-signature"]}],"lines":[{"code":"frob","text":"no manifest describes this program, so what it can do is unknown"},{"text":"a working folder outside your workspace folders"}]},"matches":"No ml.sh calls in this run yet.","label":{"title":"The model calls this rule","text":"No log"},"sentence":"argv[0] is one of \"git\" or \"frob\", and argv[1] is \"log\", and cwd.path is \"/w/proj\"","sentenceOpen":false}`);
+
+test("a card stored before there was a closed line is drawn open, whole", async () => {
+    const w = await shown("st1", step("st1", {}, STORED));
+    const box = w.shadow.querySelector(".rulec-also"), flags = [...box.querySelectorAll(".rulec-flag")], lines = [...box.querySelectorAll(".rulec-line")];
+    assert.deepEqual(flags.map((n) => n.textContent), STORED.also.effects.flatMap((x) => x.flags));
+    assert.equal(lines.length, STORED.also.lines.length);
+    assert.ok(flags.length && lines.length && ![...flags, ...lines].some(hidden));
+    assert.equal(box.querySelector(".rulec-also-title").textContent, "This also covers");
+    assert.equal(box.querySelector(".disc-head"), null);
+});
+
 test("the card is drawn in the spec's order: what the rule does, its rows, what else it covers, the count, the model's name, the sentence", async () => {
     const w = await shown("rc2", step("rc2", {}, card({ sentenceOpen: true })));
     const el = w.shadow.querySelector(".rulec");

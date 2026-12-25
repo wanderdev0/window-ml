@@ -49,7 +49,8 @@ export function writtenText(args: unknown, place: unknown): string | undefined {
  * else it covers, how many calls it matches, the model's name for it and the rule in words. Code side: what it does and
  * what else it covers, then the rule's code; where the model's own text differs, two buttons over the block choose which of
  * the two it draws, the code that runs first. The model's text is coloured as code and has no links or tools. A card opens
- * on its first side. The warning colour of the "also" box is dropped only for an "ask" or a "deny", so an effect this version does not
+ * on its first side. The "also" box is closed under the line the worker wrote for it, beside the lines marked to stay
+ * outside; without that line it is open. The warning colour of the "also" box is dropped only for an "ask" or a "deny", so an effect this version does not
  * know keeps it.
  * @param card the worker's fields
  * @param source the rule's code, drawn highlighted when `children` is absent
@@ -60,6 +61,7 @@ export function writtenText(args: unknown, place: unknown): string | undefined {
  * @gallery allow, a program with no manifest {"source":"(c) => c.argv[0] === \"sinkhorn-bench\"","card":{"effect":"allow","title":"Run matching ml.sh calls without asking, in this session","under":["A stricter rule that matches the call still wins."],"rows":[{"label":"Program","value":"sinkhorn-bench","code":true},{"label":"Subcommand","value":"any subcommand"},{"label":"Arguments","value":"0 or more"},{"label":"Working folder","value":"anywhere","wide":true}],"also":{"title":"This also allows","effects":[],"lines":[{"code":"sinkhorn-bench","text":"no manifest describes this program, so what it can do is unknown"}]},"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Run the benchmark"},"sentence":"argv[0] is sinkhorn-bench.","sentenceOpen":false}}
  * @gallery ask {"source":"(c) => c.argv[0] === \"git\" && c.argv[1] === \"push\"","card":{"effect":"ask","title":"Ask before matching ml.sh calls, in this session","under":[],"rows":[{"label":"Program","value":"git","code":true},{"label":"Subcommand","value":"push","code":true}],"also":{"title":"This also covers","effects":[{"label":"Reaches the network","flags":["--force"]}],"lines":[]},"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Check before pushing"},"sentence":"argv[0] is git and argv[1] is push.","sentenceOpen":false}}
  * @gallery deny {"source":"(c) => c.argv[0] === \"rm\"","card":{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"rm","code":true},{"label":"Paths","value":"also outside your workspace folders"}],"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Never delete"},"sentence":"argv[0] is rm.","sentenceOpen":false}}
+ * @gallery deny, its box closed {"source":"(c) => c.argv[0] === \"git\"","card":{"effect":"deny","title":"Refuse matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"git or git-lfs","code":true},{"label":"Subcommand","value":"any subcommand"}],"also":{"title":"This also covers","closed":"This also covers: runs a program (3), writes a file (2), a secret file","effects":[{"label":"Runs a program","flags":["git -c","git diff --ext-diff","git log --textconv"]},{"label":"Writes a file","flags":["git diff --output","git log --output"]}],"lines":[{"code":"git-lfs","text":"no manifest describes this program, so what it can do is unknown","outside":true},{"text":"a secret file"}]},"matches":"Matches 0 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"No git"},"sentence":"argv[0] is one of git, git-lfs.","sentenceOpen":false}}
  * @gallery the model wrote it differently (the code side offers both) {"source":"(c) => c.argv[0] === \"git\" && c.argv[1] === \"log\"","card":{"effect":"allow","title":"Run matching ml.sh calls without asking, in this session","under":["A stricter rule that matches the call still wins."],"rows":[{"label":"Program","value":"git","code":true},{"label":"Subcommand","value":"log","code":true}],"matches":"Matches 1 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Read the git log"},"written":0,"sentence":"argv[0] is git and argv[1] is log.","sentenceOpen":false},"args":{"rules":[{"when":"(c) => c.argv[0] == 'git' && c.argv[1] == 'log' // only reads"}]}}
  * @gallery the rule in words open {"source":"(c) => c.argv[0] === \"git\" && !c.argv.includes(\"--output\")","card":{"effect":"allow","title":"Run matching ml.sh calls without asking, in this session","under":[],"rows":[{"label":"Program","value":"git","code":true}],"matches":"Matches 2 of this run's 3 ml.sh calls.","label":{"title":"The model calls this rule","text":"Git without writing files"},"sentence":"argv[0] is git and no argument is --output.","sentenceOpen":true}}
  */
@@ -69,6 +71,16 @@ export function RuleCardRender({ card, source, children, args }: { card: RuleCar
     const quiet = c.effect === "ask" || c.effect === "deny";
     const [code, setCode] = useState(false), [own, setOwn] = useState(false);
     const written = writtenText(args, c.written);
+    // Closed only under the line the worker wrote for it: a card stored before there was one stays open.
+    const folds = !!also.closed;
+    const effectRows = effects.map((e, i) => (
+        <div class="rulec-effect" key={i}>
+            <span class="rulec-effect-label"><Text v={obj(e).label} /></span>
+            <span class="rulec-flags">{arr(obj(e).flags).map((f, k) => <code class="rulec-flag" key={k}><Text v={f} /></code>)}</span>
+        </div>
+    ));
+    const lineRows = (outside: boolean) => lines.filter((l) => !!obj(l).outside === outside)
+        .map((l, i) => <div class="rulec-line" key={i}>{obj(l).code ? <><code><Text v={obj(l).code} /></code>{": "}</> : null}<Text v={obj(l).text} /></div>);
     return (
         <div class="rulec" data-effect={c.effect} onKeyDown={enterStaysOnButton}>
             <div class="rulec-head">
@@ -86,14 +98,12 @@ export function RuleCardRender({ card, source, children, args }: { card: RuleCar
             </dl>}
             {effects.length || lines.length
                 ? <div class={`rulec-also${quiet ? "" : " warn"}`}>
-                    <div class="rulec-also-title"><Text v={also.title} /></div>
-                    {effects.map((e, i) => (
-                        <div class="rulec-effect" key={i}>
-                            <span class="rulec-effect-label"><Text v={obj(e).label} /></span>
-                            <span class="rulec-flags">{arr(obj(e).flags).map((f, k) => <code class="rulec-flag" key={k}><Text v={f} /></code>)}</span>
-                        </div>
-                    ))}
-                    {lines.map((l, i) => <div class="rulec-line" key={i}>{obj(l).code ? <><code><Text v={obj(l).code} /></code>{": "}</> : null}<Text v={obj(l).text} /></div>)}
+                    {folds
+                        ? <Disclosure label={<span class="rulec-also-title"><Text v={also.closed} /></span>}>
+                            <div class="rulec-folded">{effectRows}{lineRows(false)}</div>
+                        </Disclosure>
+                        : <><div class="rulec-also-title"><Text v={also.title} /></div>{effectRows}{lineRows(false)}</>}
+                    {lineRows(true)}
                 </div>
                 : null}
             {code
