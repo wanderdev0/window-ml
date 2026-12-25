@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
+import { sameNode } from "./same-node.mjs";
 import { ChatStore } from "../src/chat/chat-store.ts";
 import { FakeHost } from "../src/chat/fake-host.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
@@ -82,7 +83,7 @@ const note = () => root.querySelector(".fp-path-err")?.textContent ?? null;
 
 test("with no roots the path bar's root segment is the plain \"Files\" button", async () => {
     await setup({ roots: [] });
-    assert.equal(rootButton(), null);
+    sameNode(rootButton(), null);
     assert.deepEqual(crumbs(), ["Files"]);
 });
 
@@ -92,12 +93,12 @@ test("the root segment opens a menu of Files and each root, the current one chec
     await click(rootButton()); await frame();
     assert.deepEqual(items().map((i) => i.querySelector(".chat-menu-label").textContent), ["Files", "work", "notes"]);
     assert.deepEqual(items().map((i) => i.getAttribute("aria-checked")), ["true", "false", "false"]);
-    assert.equal(document.activeElement, items()[0], "focus is on the current choice");
+    sameNode(document.activeElement, items()[0], "focus is on the current choice");
     await fire(items()[0], "keydown", { key: "ArrowDown" });
-    assert.equal(document.activeElement, items()[1]);
+    sameNode(document.activeElement, items()[1]);
     await fire(items()[1], "keydown", { key: "Escape" });
     assert.equal(items().length, 0, "Escape closes");
-    assert.equal(document.activeElement, rootButton(), "and gives the focus back");
+    sameNode(document.activeElement, rootButton(), "and gives the focus back");
 
     const from = host.commands.length;
     await choose("work");
@@ -122,7 +123,7 @@ test("choosing another root starts at its top with a fresh history and a fresh t
     await choose("work");
     assert.deepEqual(crumbs(), ["work"], "at its top again");
     await click(root.querySelector('[aria-label="Tree view"]')); await settle();
-    assert.equal(row("deep"), undefined, "nothing is still open");
+    sameNode(row("deep"), undefined, "nothing is still open");
 });
 
 test("a chosen root that leaves the listing goes back to the session's files and says so", async () => {
@@ -159,12 +160,12 @@ test("a root's rows offer no menu, rename, delete, drag or drop, in the tree, th
         assert.equal(root.querySelectorAll("[draggable=true]").length, 0, `${mode}: nothing is dragged`);
         assert.equal(root.querySelectorAll("[data-drop]").length, 0, `${mode}: nothing takes a drop`);
         await click(row("read.md"));
-        for (const what of ["Move to…", "Delete…", "Download"]) assert.equal(root.querySelector(`.fp-selbar [aria-label="${what}"]`), null, `${mode}: ${what}`);
+        for (const what of ["Move to…", "Delete…", "Download"]) sameNode(root.querySelector(`.fp-selbar [aria-label="${what}"]`), null, `${mode}: ${what}`);
         const from = host.commands.length;
         await fire(row("read.md"), "keydown", { key: "F2" });
         await fire(row("read.md"), "keydown", { key: "Delete" });
-        assert.equal(root.querySelector(".fp-body input"), null, `${mode}: no rename field`);
-        assert.equal(document.querySelector('[role="dialog"], [role="alertdialog"]'), null, `${mode}: no dialog`);
+        sameNode(root.querySelector(".fp-body input"), null, `${mode}: no rename field`);
+        sameNode(document.querySelector('[role="dialog"], [role="alertdialog"]'), null, `${mode}: no dialog`);
         assert.equal(host.commands.length, from, `${mode}: nothing sent`);
         render(null, root); render(null, over);
     }
@@ -181,7 +182,7 @@ test("a root's file opens in the overlay by its root: the command carries the to
     assert.match(over.textContent, /root text/);
     const sent = host.commands.filter((c) => c.type === "files.preview").at(-1);
     assert.ok(sent.mount && sent.mount !== "work");
-    for (const what of ["Download", "Delete…", "Rename…", "Move to…"]) assert.equal(over.querySelector(`[aria-label="${what}"]`), null, what);
+    for (const what of ["Download", "Delete…", "Rename…", "Move to…"]) sameNode(over.querySelector(`[aria-label="${what}"]`), null, what);
     assert.equal(previewSteps.value.mount, "work", "stepping is within the root");
     const next = over.querySelector('[aria-label="Next file"]');
     await click(next); await settle();
@@ -216,7 +217,7 @@ test("a root listed by a runtime without fileThumbnails, as over the hub, is ask
     assert.ok(row("pic.png"), "the image is listed");
     assert.equal(host.commands.filter((c) => c.type === "files.thumbnail").length, 0);
     assert.equal(row("pic.png").getAttribute("data-thumb"), "icon");
-    assert.equal(row("pic.png").querySelector("img"), null);
+    sameNode(row("pic.png").querySelector("img"), null);
     assert.ok(row("pic.png").querySelector(".fp-kind-icon"), "the kind icon");
 });
 
@@ -291,7 +292,7 @@ for (const mode of ["tree", "list"]) {
         assert.deepEqual(names(), want);
         release(); await settle();
         assert.deepEqual(names(), want, "the late answer adds nothing");
-        assert.equal(root.querySelector(".fp-error"), null);
+        sameNode(root.querySelector(".fp-error"), null);
     });
 }
 
@@ -301,9 +302,9 @@ test("renewed token: an open folder that is gone is not opened again and draws n
     await open("a"); await open("b");
     const from = host.commands.length;
     await renew(CHANGED());
-    assert.equal(row("a"), undefined);
+    sameNode(row("a"), undefined);
     assert.equal(listed(from).includes("a"), false, "it is not asked for");
-    assert.equal(root.querySelector('[data-path="a"]'), null);
+    sameNode(root.querySelector('[data-path="a"]'), null);
     assert.equal(root.querySelectorAll(".fp-error").length, 0);
     assert.equal(note(), null);
     assert.equal(root.querySelectorAll(".fp-level").length, 2, "the root's and b's alone");
