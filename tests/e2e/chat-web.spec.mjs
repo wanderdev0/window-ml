@@ -971,7 +971,8 @@ test("the two answers to an approval are both legible, measured rather than eyeb
 // it measured. What is asserted is the MECHANISM — the node carried `closing` before it was removed — not a
 // duration, which would be a flake on a loaded machine.
 test("what eases open eases shut: a think block, and the gate you just answered", async () => {
-    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`, ORDINARY_FOLD);
+    // A finished run's think blocks are drawn in the reading view only where the device asked for them.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`, { ...ORDINARY_FOLD, "view.thinking": true });
     await page.addInitScript(() => {
         globalThis.__closed = [];
         new MutationObserver((rs) => {
