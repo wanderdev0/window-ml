@@ -1272,11 +1272,22 @@ test("a run with no tab, its detached cell finished and the worker stopped: a me
         await expect(chat.locator(".chat-transcript")).toContainText("The cell is running.", { timeout: 60_000 });
         await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting", { timeout: 30_000 });
         // The browser stops an idle worker after ~30 s: the settled run leaves its memory, the row and the result stay.
+        // What the new worker answers the page's own client when it subscribes again.
+        await chat.evaluate(() => {
+            const connect = chrome.runtime.connect;
+            chrome.runtime.connect = (...args) => {
+                const port = connect.apply(chrome.runtime, args);
+                port.onMessage.addListener((m) => { if (m.type === "stream" && m.message.type === "backfilled") globalThis.readAgain = m.message; });
+                return port;
+            };
+        });
         const cdp = await ext.context.newCDPSession(chat);
         await cdp.send("ServiceWorker.enable");
         await cdp.send("ServiceWorker.stopAllWorkers");
-        // The page is back on the new worker, its row and its events read again.
-        await expect(chat.locator(".chat-transcript")).toContainText("Older events no longer exist", { timeout: 15_000 });
+        // The page is back on the new worker, its row and all of its saved events read again.
+        await expect.poll(() => chat.evaluate(() => globalThis.readAgain?.truncated), { timeout: 15_000 }).toBe(false);
+        await expect(chat.locator(".chat-transcript")).toContainText("The cell is running.");
+        await expect(chat.locator(".chat-transcript")).not.toContainText("Older events no longer exist");
         await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting");
         await chat.locator(".composer .cinput").fill("what came back?");
         await chat.locator(".composer .cinput").press("Enter");
