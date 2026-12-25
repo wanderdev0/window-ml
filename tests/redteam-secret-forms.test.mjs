@@ -46,7 +46,7 @@ const { collectSettings, planRestore, applyRestore, upgradeSettings } = await im
 const { classify } = await import("../src/backup/backup-inventory.ts");
 const { DEFAULT_CONFIG, publicConfig } = await import("../src/contract/contract-config.ts");
 const { settingDecl, modelWritable } = await import("../src/setting-class.ts");
-const { world, plain, sender, EXT_SENDER, until } = await import("./offer-tools-harness.mjs");
+const { world, plain, sender, EXT_SENDER, until, hudOn } = await import("./offer-tools-harness.mjs");
 
 /** The bytes of what is stored. */
 const stored = () => JSON.stringify(store.data[KEY]);
@@ -308,9 +308,23 @@ test("RED TEAM secret forms: the list answer over a stored half entry shows usab
     assertNoSecretText(JSON.stringify(err), "the refusal");
 });
 
-test("RED TEAM secret forms: the model reads the repair sentence and the page reads the plain one over a list holding a half entry, with nothing of any value reaching either", { timeout: 60000 }, async () => {
+test("RED TEAM secret forms: a list that turns into one holding a half entry stops a run before its next request, and the withheld result carries the repair sentence to a worker-built run alone", { timeout: 60000 }, async () => {
     const CALL = { name: `no_such_tool_${VALUE}`, args: {} };
+    const NOT_SENT = "The request was not sent.";
+    const STOPPED = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
     const toolTexts = (w) => plain(w.state.bodies.at(-1)).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+    const errorOf = (w) => w.bg.tabMessages.map(([, m]) => plain(m)?.event).filter((e) => e?.kind === "agent-result").at(-1)?.error;
+    /** Makes the list readable again and lets the person continue the stopped run; the tool results its next request carries.
+     *  A page-built run continues at the worker only once it is handed there (its site's approval cleared), which the
+     *  worker decides on the continue. */
+    async function retried(w, hash, kind) {
+        const before = w.chatCount();
+        w.bg.setLocal(kind === "page" ? { [KEY]: GOOD, ml_site_always: [], ml_site_agents: {} } : { [KEY]: GOOD });
+        await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "continue", surface: "hud" } }, hudOn(7));
+        assert.ok(await until(() => w.chatCount() > before), "the repaired run asked the model again");
+        assert.ok(await until(() => w.ended(hash)), "and ended");
+        return toolTexts(w);
+    }
     async function heldRun(kind) {
         const w = world({ local: { [KEY]: GOOD }, script: [CALL] });
         w.join(7);
@@ -318,7 +332,7 @@ test("RED TEAM secret forms: the model reads the repair sentence and the page re
             const hash = await w.startHeld();
             w.bg.setLocal({ [KEY]: OLD_STORE });
             await w.settle(hash);
-            return { w, read: toolTexts(w), answer: null };
+            return { w, hash, answer: null };
         }
         const n = w.chatCount();
         w.state.holdOn = true;
@@ -327,19 +341,30 @@ test("RED TEAM secret forms: the model reads the repair sentence and the page re
         w.bg.setLocal({ [KEY]: OLD_STORE });
         w.releaseAll();
         const answer = await run.settled();
-        return { w, read: toolTexts(w), answer };
+        return { w, hash: run.hash, answer };
     }
     for (const kind of ["worker", "page"]) {
         const r = await heldRun(kind);
-        assert.equal(r.read.length, 1, kind);
-        if (kind === "worker") assert.ok(r.read[0].startsWith(`${PLAIN} ${REPAIR}`), r.read[0]);
+        // Held: the run stops before its next request. A worker-built run's error names the repair; a page is told only
+        // that nothing was sent, and reads nothing of the list or the repair anywhere.
+        assert.equal(r.w.chatCount(), 1, `${kind}: no request while the list holds half an entry`);
+        if (kind === "worker") assert.equal(errorOf(r.w), STOPPED);
         else {
-            assert.ok(r.read[0].startsWith(PLAIN), r.read[0]);
-            const page = JSON.stringify([r.read, r.answer, r.w.bg.tabMessages]);
-            for (const word of ["Settings", "registered secrets", "HALF", "ACME_TOKEN", "LATER_KEY", LATER.value, HALF_ENTRY.value]) assert.ok(!page.includes(word), `${kind}: the page's run carries ${JSON.stringify(word)}`);
+            assert.deepEqual(r.answer, { error: NOT_SENT });
+            const page = JSON.stringify([r.answer, r.w.bg.tabMessages]);
+            for (const word of ["Settings", "registered secrets", "HALF", NAME, LATER.name, LATER.value, HALF_ENTRY.value]) assert.ok(!page.includes(word), `${kind}: the page's run carries ${JSON.stringify(word)}`);
         }
-        assertNoSecretText(r.read.join(" "), kind);
         assert.deepEqual(plain(r.w.bg.localStore[KEY]), OLD_STORE, `${kind}: the store is untouched`);
+        // Continued after the repair: the request sent carries the withheld result alone. The repair sentence reaches a
+        // worker-built run only, and the refused call's own text never reaches the model.
+        const read = await retried(r.w, r.hash, kind);
+        assert.equal(read.length, 1, `${kind}: one call, one withheld result`);
+        if (kind === "worker") assert.equal(read[0], `${PLAIN} ${REPAIR}`);
+        else assert.equal(read[0], PLAIN);
+        const sent = JSON.stringify(read);
+        assert.ok(!sent.includes(VALUE) && !sent.includes("no tool named"), `${kind}: the refusal's own text reached the model: ${read[0]}`);
+        assertNoSecretText(sent, kind);
+        assert.deepEqual(plain(r.w.bg.localStore[KEY]), GOOD, `${kind}: the person's repair is what storage holds`);
     }
 });
 
