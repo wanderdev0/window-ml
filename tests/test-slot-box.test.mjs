@@ -17,7 +17,7 @@ import {
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
     autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE,
 } from "../scripts/test-slot-box.mjs";
-import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
+import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
@@ -1476,6 +1476,65 @@ test("box-first: a queue that still has a waiting run after the recheck sends no
         assert.deepEqual(sleeps, [2500]);
         assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 0, "never waits in the box queue");
     } finally { await box.close(); }
+});
+
+test("box-first: a run that took the laptop queue after a full box never asks the box again while waiting or after it starts", { timeout: 20_000 }, async () => {
+    let reads = 0, full = true;
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") {
+            reads++;
+            queueReply(res, full ? { queuedCount: 0, runningCount: 2, maxConcurrency: 2 } : { queuedCount: 0, runningCount: 0, maxConcurrency: 2 });
+        } else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    // A stand-in npm named npm in a temp folder, so the command passes boxJobFor as a full unit suite without running it.
+    const bin = TMP();
+    const fakeNpm = path.join(bin, "npm");
+    const marker = path.join(bin, "ran");
+    fs.writeFileSync(fakeNpm, `#!/bin/sh\nprintf ran > "$MUTANT_RAN_MARKER"\n`);
+    fs.chmodSync(fakeNpm, 0o755);
+    const holder = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    const queueDir = TMP();
+    const queueFile = path.join(queueDir, "queue.json");
+    const started = startTime(holder.pid);
+    fs.writeFileSync(queueFile, JSON.stringify({
+        jobs: Array.from({ length: MAX_RUNS }, (_, i) => ({
+            ticket: `held-${i}`, mode: "attached", kind: "unit", cmd: ["x"], cwd: ROOT, key: `k${i}`, clone: ROOT,
+            by: { pid: holder.pid, started }, state: "running", sv: SCRIPT_VERSION, pid: holder.pid,
+            started, grantedAt: new Date().toISOString(), jobs: 1,
+        })),
+    }));
+    const env = autoRouteChildEnv({ TEST_SLOT_DIR: queueDir, MUTANT_RAN_MARKER: marker });
+    const readState = () => { try { return JSON.parse(fs.readFileSync(queueFile, "utf8")); } catch { return null; } };
+    try {
+        const acquiring = acquire({
+            cmd: [fakeNpm, "test"], cwd: ROOT, kind: "unit", env, log: () => {}, out: () => {},
+            deps: autoBoxDeps(dir),
+        });
+        let ticket = null;
+        for (let i = 0; i < 400; i++) {
+            ticket = readState()?.jobs?.find((j) => !String(j.ticket).startsWith("held-"));
+            if (ticket) break;
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.ok(ticket, "the full box sent the run to the laptop queue");
+        assert.equal(ticket.state, "queued", "the run waits behind the held jobs");
+        full = false; // the box queue is now free
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(reads, 1, "the waiting ticket does not read the box queue again");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["GET /queues/tests"], "no send and one read while waiting");
+        holder.kill("SIGKILL");
+        const r = await acquiring;
+        assert.equal(r.code, 0);
+        assert.equal(r.box, undefined, "the result came from the laptop run");
+        assert.equal(fs.readFileSync(marker, "utf8"), "ran", "the laptop ticket started and ran its command");
+        assert.equal(reads, 1, "the started ticket does not read the box queue again");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["GET /queues/tests"], "no send and one read after it starts");
+    } finally {
+        try { holder.kill("SIGKILL"); } catch { /* gone */ }
+        await box.close();
+    }
 });
 
 test("box-first: a box that does not answer the queue read falls back to the laptop with the fixed line", async () => {
