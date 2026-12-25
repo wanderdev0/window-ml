@@ -87,6 +87,19 @@ test("a survey in a loop the page hosts itself reads the sentence, and its own g
     assert.equal(asked.length, 0);
 });
 
+test("a page that adopts a run after a navigation holds a worker-built one as the worker's, and one a page built as the page's", T, async () => {
+    const p = loadPageWorld({ config: { autoApproveReadonly: true } });
+    const survey = (runId, rebuild) => {
+        p.ml._adoptRun(runId, { toolNames: ["exec"], ...rebuild });
+        const done = new Promise((res) => p.fromInjected((e) => { if (e.data?.type === "PAGE_TOOL_RESULT" && e.data.callId === runId) res(e.data); }));
+        p.asContent({ type: "PAGE_TOOL_RUN", callId: runId, runId, name: "exec", args: { js: "ml.current.run.id" }, readonlyTry: true });
+        return done;
+    };
+    // The page leg's own refusal is only for a run without it. The worker answers the other kind before the page is asked.
+    assert.match(JSON.stringify(await survey("adopted-page", {})), /ml\.current is not available in this run\./);
+    assert.doesNotMatch(JSON.stringify(await survey("adopted-worker", { builtBy: "worker" })), /not available in this run/);
+});
+
 // --- a run the person started has it, and one stored before the run said who started it does not ---
 
 test("a run the worker started for the person reads its own id, with no card", T, async () => {
@@ -128,4 +141,17 @@ test("agent_api_docs serves ml.current only to a run that has it; asked for by n
         assert.doesNotMatch(await ask(has, {}), /readonly current\?/);
     }
     assert.match(await ask(true, { members: ["current"] }), /readonly current\?/);
+});
+
+test("agent_api_docs' programs section names ml.current only to a run that has it", T, async () => {
+    const section = async (has) => {
+        const src = { invocation: async () => null, config: async () => null, ...(has === undefined ? {} : { hasCurrent: () => has }) };
+        const r = await apiDocsTool(defineTool, src).run({ search: "ml.sh" }, { hasTool: () => false });
+        return (typeof r === "string" ? r : r.content).match(/## Running programs on the person's machine[\s\S]*?Every call still asks them\./)[0];
+    };
+    assert.match(await section(true), /`ml\.current\.runtime\.capabilities` reports `shellHost` when one answers\. Without `shellHost` you have no `ml\.sh`/);
+    for (const has of [false, undefined]) {
+        assert.doesNotMatch(await section(has), /ml\.current|shellHost/);
+        assert.match(await section(has), /a separate program they install once\. Without it you have no `ml\.sh`: do not promise/);
+    }
 });
