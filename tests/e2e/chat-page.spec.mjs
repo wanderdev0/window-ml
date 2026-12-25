@@ -1227,8 +1227,8 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await chat.locator(".composer .cinput").fill("and once more");
         await chat.locator(".composer .cinput").press("Enter");
         await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 15_000 });
-        await expect(chat.locator(".resume-divider")).toHaveCount(1);
-        await expect(chat.locator(".resume-divider")).toContainText("resumed with no tab");
+        // The calm chat draws no line for a resume with no tab: nothing changed for the person. The model is still told.
+        await expect(chat.locator(".resume-divider")).toHaveCount(0);
         expect(JSON.stringify(fake.calls()[1].messages)).toContain("[this session was resumed with no tab");
 
         // THE CHIP PUTS IT ON A TAB, between turns, and takes no turn: the next message is the turn.
@@ -1237,7 +1237,9 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await expect(dialog.locator("h2")).toHaveText("Pick a tab");
         await dialog.getByRole("button", { name: "Attach" }).click();
         await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-        await expect(chat.locator(".resume-divider")).toHaveCount(2);
+        // The attach is a resume onto a DIFFERENT page, so that one is drawn.
+        await expect(chat.locator(".resume-divider")).toHaveCount(1);
+        await expect(chat.locator(".resume-divider")).toContainText("resumed on");
         // The run has a page now: the chip names it, and (the extension can detach) still opens the picker, whose "No tab" row detaches it.
         await expect(chip, "the run has a page, so the chip names it").not.toHaveText("page: none ▾", { timeout: 10_000 });
         // The page it names is the tab it was attached to, the only one open, by its host: never an empty or "undefined" label.
