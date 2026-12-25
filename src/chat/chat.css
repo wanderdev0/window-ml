@@ -1971,7 +1971,8 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .perm-rows { gap: 8px; }
 .chat-settings-body .perm-row { border: none; border-radius: 12px; padding: 0 12px 10px; }
 .chat-settings-body .perm-top .perm-host { padding: 12px 0; }
-.chat-settings-body .perm-top .perm-x { margin: 5px -4px 0 0; }
+/* The revoke is level with the address's first line, 22px down (the 12px padding and half a 20px line). */
+.chat-settings-body .perm-top .perm-x { margin: calc(22px - var(--x-hit) / 2) -4px 0 0; }
 .chat-settings-body .perm-ctl { min-height: 44px; }
 .chat-settings-body .perm-ctl + .perm-ctl { margin-top: 6px; }
 .chat-settings-body .perm-row .perm-ctl select { width: 180px; min-height: 44px; font-size: 1em; background-color: var(--bg); }

@@ -130,6 +130,7 @@ export function HideRuleForm({ error, onSubmit, onClose }: { error?: string; onS
 
 /**
  * {@link PolicyForm} as a modal card. Focus starts on the card, never on a button.
+ * @group settings
  * @gallery none Draws its card into a host outside its own tile: see `PolicyForm` for the fields.
  */
 export function PolicyDialog(props: Parameters<typeof PolicyForm>[0]) {
@@ -138,6 +139,7 @@ export function PolicyDialog(props: Parameters<typeof PolicyForm>[0]) {
 
 /**
  * {@link HideRuleForm} as a modal card. Focus starts on the card, never on a button.
+ * @group settings
  * @gallery none Draws its card into a host outside its own tile: see `HideRuleForm` for the fields.
  */
 export function HideRuleDialog(props: Parameters<typeof HideRuleForm>[0]) {
