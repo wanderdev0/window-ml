@@ -404,7 +404,7 @@ opt-in for programs that reveal other processes (`ps`, `lsof`, `top`, ruling 31)
 
 As for library manifests: shipped with the extension or installed by the person; never from a page, never from the
 program. A first set covers `git` (the read subcommands without their writing flags, and `rm`/`mv`), `rg`, `ls`, `cat`, `wc`, `head`,
-`tail`, `find` without its effectful flags, `jq`, `rm`, `mv`, `rmdir`, `unlink`, `gh`.
+`tail`, `find` without its effectful flags, `jq`, `rm`, `mv`, `rmdir`, `unlink`, `gh`, `pwd`.
 
 ## Registering a program (2026-10-15)
 
