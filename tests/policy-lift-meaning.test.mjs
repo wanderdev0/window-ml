@@ -35,7 +35,8 @@ const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { checkShRule, liftWhy } = await import("../src/sw/sh-proposal.ts");
 const { effectSet } = await import("../src/effects.ts");
 const { liftPolicy, CONSUMER_FIELDS, PAIR } = await import("../src/readonly-exec/policy-lift.ts");
-const { evalTree, renderPredicate, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
+const { evalTree, treeVerdict, renderPredicate, typeAt } = await import("../src/readonly-exec/policy-tree.ts");
+const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
 const { asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 // --- the generator ---
@@ -153,16 +154,11 @@ function facts(rand, root) {
     };
     return value(root);
 }
-/** The outcome of a source run as plain JavaScript over a call: its value, `"throws"`, or `"throws elsewhere"` for a throw
- *  that is not a prefix or suffix test of a missing value. */
-const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cannot read properties of undefined \(reading '(?:startsWith|endsWith)'\)$/.test(e.message) ? "throws" : "throws elsewhere"; } };
+/** The outcome of a source run as plain JavaScript over a call: its value, `"unjudged"` where a prefix or suffix test met a
+ *  missing value, or `"throws elsewhere"` for any other throw, which no tree answers. */
+const run = (fn, view) => { try { return !!fn(view); } catch (e) { return /^Cannot read properties of undefined \(reading '(?:startsWith|endsWith)'\)$/.test(e.message) ? "unjudged" : "throws elsewhere"; } };
 /** A source as a function, its const helpers in a scope of their own. */
 const compile = (src) => { const i = src.indexOf("(c) =>"); return (0, eval)(`(() => { ${src.slice(0, i)}return ${src.slice(i)}; })()`); };
-/** A source where a text test of a missing value is false: what a tree says, written without the tree. */
-const lenient = (src) => { const f = compile(src
-    .replace(/([\w$.]+(?:\[\d+\])?)\.(startsWith|endsWith)\(("[^"]*"|K)\)/g, "($1 !== undefined && $1.$2($3))")
-    .replace(/(\/\^(?:\\.|[^/\\])*\/)\.test\(([\w$.]+(?:\[\d+\])?)\)/g, "($2 !== undefined && $1.test($2))")); return (c) => run(f, c); };
-
 const TABLES = ["sh", "fetch"];
 const calls = (rand, root, n) => Array.from({ length: n }, () => asView(facts(rand, root)));
 
@@ -184,40 +180,29 @@ const made = Object.fromEntries(TABLES.map((name) => {
 
 // --- a source, the source rendered from its tree, and the tree, on every call ---
 
-/** What the comparison counts: the calls compared, and each of the three exceptions. */
-const counts = () => ({ compared: 0, "both throw": 0, "only the stored source throws": 0, "a missing value read as text": 0 });
-/** Whether a regex of the source matches the text "undefined". */
-const matchesUndefined = (src) => [...src.matchAll(/(\/\^(?:\\.|[^/\\])*\/)\.test\(/g)].some((m) => compile(`(c) => ${m[1]}`)().test("undefined"));
+/** How often each outcome was met over the calls compared, and how often in a source that holds a regex. */
+const counts = () => ({ true: 0, false: 0, unjudged: 0, "a regex on a missing argument that matches": 0 });
+/** Whether a source tests an argument the call does not have with a regex, and nothing else. */
+const REGEX_ONLY = /^\(c\) => (\/\^(?:\\.|[^/\\])*\/)\.test\(c\.argv\[(\d)\]\)$/;
 
-/** Hold a source, the source stored for it and its tree to one answer on every call, counting the exceptions. */
+/** Hold a source, the source stored for it and its tree to one outcome on every call, a call that cannot be judged being an outcome. */
 function agree({ src, tree, rendered }, root, over, count) {
-    const a = compile(src), b = compile(rendered), la = lenient(src), lb = lenient(rendered);
+    const a = compile(src), b = compile(rendered), only = REGEX_ONLY.exec(src);
     for (const c of over) {
-        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root), at = () => `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`;
-        count.compared++;
-        // With a missing value read as no match, all three are one answer on every call, no exception.
-        assert.equal(la(c), t, at());
-        assert.equal(lb(c), t, at());
-        if (x === t && y === t) continue;
-        // The exceptions: a prefix or suffix test of a missing value, which throws, or, in a regex, reads "undefined".
-        if (x === "throws" && y === "throws") count["both throw"]++;
-        else if (y === "throws" && typeof x === "boolean" && /\/\^/.test(src)) count["only the stored source throws"]++;
-        else if (x === y && x === !t && matchesUndefined(src)) count["a missing value read as text"]++;
-        else assert.fail(at());
+        const x = run(a, c), y = run(b, c), t = evalTree(tree, c, root);
+        assert.deepEqual([y, t], [x, x], `${src}\nstored as ${rendered}\non ${JSON.stringify({ ...c, effects: c.effects.unknown ? "unknown" : c.effects.pairs })}\nwritten ${x}, stored ${y}, tree ${t}`);
+        count[x]++;
+        if (only && c.argv.length <= Number(only[2]) && x === true) count["a regex on a missing argument that matches"]++;
     }
 }
 
-test("a source that lifts, the source stored for it and its tree say the same, except where a prefix or suffix test reads a missing value: both throw, only the stored source throws, or a regex reads the text undefined (the three exceptions end with the next change)", () => {
+test("a source that lifts, the source stored for it and its tree have one outcome on every call, a call that cannot be judged included", () => {
     for (const name of TABLES) {
         const { rand, root, lifted } = made[name], over = calls(rand, root, 40), count = counts();
         for (const l of lifted) agree(l, root, over, count);
         console.log(`  ${name}: ${lifted.length} sources that lift, ${JSON.stringify(count)}`);
         assert.ok(lifted.length > 2_000, `${name}: ${lifted.length}`);
-        const floors = name === "sh" ? { "both throw": 500, "only the stored source throws": 50, "a missing value read as text": 5 } : { "both throw": 500, "only the stored source throws": 50 };
-        // On fetch no fact is opaque text: a prefix of a url or a path lifts only when it ends at a segment, starting with a
-        // scheme or a slash, and a host has no prefix test at all, so no regex that lifts there matches the text "undefined".
-        if (name === "fetch") assert.equal(count["a missing value read as text"], 0);
-        for (const [k, n] of Object.entries(floors)) assert.ok(count[k] >= n, `${name}: ${k}, ${count[k]} of at least ${n}`);
+        for (const k of ["true", "false", "unjudged"]) assert.ok(count[k] >= 500, `${name}: ${k}, ${count[k]}`);
     }
 });
 
@@ -268,6 +253,60 @@ test("a text test behind the test that its value is there says the same in all t
             for (const c of over) { const t = evalTree(tree, c, root); assert.deepEqual([run(a, c), run(b, c)], [t, t], src); hit[t]++; }
         }
         assert.ok(hit.true > 100 && hit.false > 100, JSON.stringify(hit));
+    }
+});
+
+// --- a regex reads a missing argument as the text "undefined" ---
+
+/** Every prefix of the text a missing value is to a regex, the empty one and the whole word included, and two that are not. */
+const PREFIXES = [...Array.from({ length: 10 }, (_, i) => "undefined".slice(0, i)), "undefinedx", "git"];
+/** Argument lists with 0 to 3 words, each word near a prefix above. */
+const ARGVS = [[]].concat(...[1, 2, 3].map((n) => ["", "u", "un", "undefined", "undefinedx", "git", "x"].map((w) => Array.from({ length: n }, () => w))));
+
+test("a regex prefix of an argument matches a call without it exactly when it is a prefix of the text undefined, as written, stored and as a tree", () => {
+    const { rand, root } = made.sh, base = calls(rand, root, 1)[0];
+    for (const p of PREFIXES) for (const k of [0, 2]) for (const [at, wrap] of [["alone", (s) => s], ["negated", (s) => `!(${s})`], ["after another test", (s) => `(c.mode === "nowhere" || ${s})`], ["with a second prefix", (s) => s.replace(`/^${p}/`, `/^(?:zz|${p})/`)]]) {
+        const src = `(c) => ${wrap(`/^${p}/.test(c.argv[${k}])`)}`, { tree, why } = liftPolicy(src, "sh");
+        assert.ok(tree, `${src}: ${why}`);
+        const stored = renderPredicate(tree, "sh"), a = compile(src), b = compile(stored);
+        assert.doesNotMatch(stored, /startsWith/, `${src} is stored as a regex: ${stored}`);
+        let missing = 0;
+        for (const argv of ARGVS) {
+            const c = { ...base, argv }, x = run(a, c);
+            assert.deepEqual([run(b, c), evalTree(tree, c, root)], [x, x], `${src} on ${JSON.stringify(argv)}`);
+            for (const effect of ["allow", "deny", "ask"]) assert.equal(evalPolicy(stored, { ...c, effects: "unknown" }, effect).decision, x ? effect : undefined, `${effect} ${src} on ${JSON.stringify(argv)}`);
+            if (argv.length <= k) { missing++; assert.equal(x, "undefined".startsWith(p) !== (at === "negated"), `${src} on ${JSON.stringify(argv)}`); }
+        }
+        assert.ok(missing > 0);
+    }
+});
+
+test("a prefix test is stored in the form it was written in, on an argument, a path and a URL", () => {
+    for (const [name, src, stored = src] of [
+        ["sh", '(c) => c.argv[1].startsWith("--x=")'], ["sh", "(c) => /^--x=/.test(c.argv[1])"], ["sh", "(c) => /^un/.test(c.argv[1])"],
+        ["sh", '(c) => c.cwd.path.startsWith("/r/")'], ["sh", "(c) => /^\\/r\\//.test(c.cwd.path)"],
+        ["sh", "(c) => c.effects.writes.some((x) => /^\\/r\\//.test(x.path))"], ["sh", '(c) => c.effects.writes.some((x) => x.path.startsWith("/r/"))'],
+        ["sh", '(c) => c.effects.reads.some((x) => x.host.endsWith(".a.b"))'],
+        ["fetch", '(c) => c.url.startsWith("https://a.b/")'], ["fetch", "(c) => /^https:\\/\\/a\\.b\\//.test(c.url)"],
+        ["sh", 'const K = "g"; (c) => c.argv.some((K) => K.startsWith("g"))', '(c) => c.argv.some((x) => x.startsWith("g"))'],
+    ]) assert.equal(renderPredicate(liftPolicy(src, name).tree, name), stored);
+});
+
+// --- a list whose elements do not all have the value ---
+
+test("a list is judged in its order: a resource without the value stops the judging, unless an earlier one has decided", () => {
+    const { rand, root } = made.sh, base = calls(rand, root, 1)[0];
+    const file = { kind: "fs", path: "/r/x" }, other = { kind: "fs", path: "/q/x" }, net = { kind: "net", host: "a.b" };
+    const on = (writes) => ({ ...base, effects: { unknown: false, pairs: [], reads: [], writes, has: () => false, uses: () => false } });
+    const SOME = '(c) => c.effects.writes.some((r) => r.path.startsWith("/r/"))', EVERY = '(c) => c.effects.writes.every((r) => r.path.startsWith("/r/"))';
+    for (const [src, writes, want] of [
+        [SOME, [net, file], "unjudged"], [SOME, [file, net], true], [SOME, [other, net], "unjudged"], [SOME, [other], false], [SOME, [], false],
+        [EVERY, [net, other], "unjudged"], [EVERY, [other, net], false], [EVERY, [file, net], "unjudged"], [EVERY, [file], true],
+        [SOME.replace('r.path.startsWith("/r/")', "/^\\/r\\//.test(r.path)"), [net, file], true],
+    ]) {
+        const { tree } = liftPolicy(src, "sh"), c = on(writes);
+        assert.deepEqual([run(compile(src), c), run(compile(renderPredicate(tree, "sh")), c), evalTree(tree, c, root)], [want, want, want], `${src} on ${JSON.stringify(writes)}`);
+        assert.deepEqual(["allow", "deny", "ask"].map((e) => treeVerdict(tree, c, root, e)), want === "unjudged" ? [false, "unjudged", "unjudged"] : [want, want, want], src);
     }
 });
 
