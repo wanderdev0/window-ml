@@ -102,6 +102,66 @@ pressRows([
     }, control: (u) => u.button("Remove", ".pol-confirm"), msg: op("removeFiles", true) },
 ]);
 
+// --- the policy dialogs' other controls ---
+//
+// Add is the rows "a policy added" and "a hiding rule added" above, Save is "a policy's edit saved" (which also chooses
+// "What it does" in a policy dialog), and "Path or pattern" is typed in "a hiding rule added".
+
+/** The control under this label in the open dialog. */
+const boxed = (u, label) => until(() => u.$$(".chat-dialog .pol-field").find((l) => l.querySelector("span").textContent === label)?.querySelector("select, input, textarea"), `the ${label} field`);
+const changes = (u) => u.ofType("POLICIES").filter((m) => m.payload.op);
+const opened = (button, within) => async () => {
+    const u = await policies();
+    (await u.button(button, within)).click();
+    await u.el(".chat-dialog");
+    return u;
+};
+
+// An opener and a Cancel send nothing: the row holds that the person's press works them and changes no policy.
+for (const [name, world, label, within, drawn] of [
+    ["\"Add policy\" opens its dialog", policies, "Add policy", "", true],
+    ["\"Add hiding rule\" opens its dialog", policies, "Add hiding rule", "", true],
+    ["Cancel in \"Add policy\"", opened("Add policy"), "Cancel", ".chat-dialog", false],
+    ["Cancel in \"Add hiding rule\"", opened("Add hiding rule"), "Cancel", ".chat-dialog", false],
+    ["Cancel in \"Edit policy\"", opened("Edit", ".pol-row"), "Cancel", ".chat-dialog", false],
+]) {
+    for (const by of KINDS) {
+        test(`${name}, by ${spoken(by)}: no policy is changed`, T, async () => {
+            const u = await world();
+            press(u.win, await u.button(label, within), by);
+            await until(() => !!u.$(".chat-dialog") === drawn, drawn ? "the dialog" : "the dialog to close");
+            await settled(u);
+            assert.equal(changes(u).length, 0);
+            u.win.close();
+        });
+    }
+}
+
+// A field sends nothing by itself: what the person put in it goes with the Add, which says what made it.
+for (const [label, button, name, value, put] of [
+    ["Label", "Add policy", "label", "typed label", "type"],
+    ["Rule", "Add policy", "source", "(c) => c.host === \"typed.test\"", "type"],
+    ["Applies to", "Add policy", "consumer", "sh", "choose"],
+    ["What it does", "Add hiding rule", "effect", "show", "choose"],
+]) {
+    for (const by of KINDS) {
+        test(`"${label}" in "${button}", then Add by ${spoken(by)}: the Add carries it and says what made it`, T, async () => {
+            const u = await opened(button)();
+            if (button === "Add hiding rule") await u.type(await boxed(u, "Path or pattern"), "/x/*.env");
+            const field = await boxed(u, label);
+            if (put === "choose") change(u.win, field, by, (el) => { el.value = value; });
+            else { keydown(u.win, field, "a"); field.value = value; fire(field, new u.win.Event("input", { bubbles: true })); }
+            await u.w.flush();
+            const ev = press(u.win, await u.button("Add", ".chat-dialog"), by);
+            const m = await until(() => changes(u)[0], "the add");
+            assert.equal(m.payload[name], value);
+            assertMade(u.win, m, by, ev);
+            await settled(u);
+            u.win.close();
+        });
+    }
+}
+
 // The link on a page tool's ask fills the add form and decides nothing: the Add that follows is what says who made it.
 for (const by of KINDS) {
     test(`a page ask's "Make a policy from this", then Add: nothing is decided by the link, and the Add says ${spoken(by)} made it`, T, async () => {
