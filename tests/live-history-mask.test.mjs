@@ -19,7 +19,7 @@ globalThis.chrome = {
     storage: { local: { ...area0, get: async (keys) => { if (broken) throw new Error("no storage"); return area0.get(keys); } }, session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
-const { forPage, historyCheck, REQUEST_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
+const { forPage, historyCheck, REQUEST_HELD, stepHeld, turnHeld, STEP_HELD, TURN_HELD } = await import("../src/sw/sw-scrub.ts");
 const { _setRegistryForTest: register, registryStateNow, registryReady, SECRET_REGISTRY_KEY } = await import("../src/sw/sw-secret-registry.ts");
 const { fetchLLM, streamAgentTurn } = await import("../src/sw/sw-llm.ts");
 const { snapshotCurrent } = await import("../src/agent/current-context.ts");
@@ -62,6 +62,9 @@ test("a registry that was never read holds the send, for a history begun in that
     const cold = registryStateNow();
     assert.deepEqual([cold.ready, cold.bad], [false, null], "control: not read, and nothing unreadable was stored");
     assert.throws(() => historyCheck(cold)(history()), { message: REQUEST_HELD });
+    // Nothing stored needs a repair, so the person is told that trying again reads the list again.
+    assert.equal(stepHeld(), "The run stopped before its next step: the registered secrets could not be read to check what it would send. Press Retry to read them again.");
+    assert.equal(turnHeld(), "This turn stopped: the registered secrets could not be read to check what it would send. Try sending your message again.");
     broken = false;
     await registryReady();
     assert.equal(historyCheck(registryStateNow())(history()), false, "read: nothing is registered, and the send goes");
@@ -208,6 +211,7 @@ test("a registry that became unreadable holds the send, again and again, and lea
     let held = 0;
     const check = historyCheck(registryStateNow(), { held: () => `held ${++held}` }), messages = history(), before = structuredClone(messages);
     store(BAD);
+    assert.deepEqual([stepHeld(), turnHeld()], [STEP_HELD, TURN_HELD], "a stored list that cannot be read is the person's to repair");
     assert.throws(() => check(messages), { message: "held 1" });
     assert.throws(() => check(messages), { message: "held 2" });
     assert.throws(() => historyCheck(null)(messages), { message: REQUEST_HELD }, "a history of unknown standing is held too");
@@ -279,7 +283,7 @@ test("a chat's turns after a registration send masked replies, the stored chat s
         load: async (hash) => stored.get(hash) ?? null, save: async (hash, s) => { stored.set(hash, structuredClone(s)); },
         images: async () => ({ route: "model" }), read: async () => "",
         scrub: async () => ({ text: (s) => s, again: (s) => s, prior: (s) => s, deep: (v) => v, note: () => "", sentAsIs: () => [], cutsOf: () => [] }),
-        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: () => TURN_HELD }) },
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
     });
     const settled = async (n) => { for (let i = 0; i < 400 && events.filter((e) => e.kind === "chat-result").length < n; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(events.filter((e) => e.kind === "chat-result").length, n); };
     const hash = await chat.startBackgroundChat({ text: `mine ${VALUE}` });

@@ -180,7 +180,7 @@ function aimAnswer(method, params, canvas) {
     return undefined;
 }
 
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame, onPyTail }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, localFails, sessionFails = {}, onGetFrame, onPyTail }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -388,7 +388,9 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                 },
                 onChanged: { addListener: (fn) => syncListeners.push(fn) },
                 local: {
+                    // `localFails(key)`: true makes that read reject, as a storage error does.
                     get: async (key) => {
+                        if (localFails?.(key)) throw new Error("storage.local unavailable");
                         // get(null) → ALL keys (hydratePersistedRuns/purgeAllBgRuns). `holdRestore` (a promise) slows exactly this
                         // read, so a test can deliver a message to a worker that has not restored its runs yet.
                         // A copy, as the browser's storage returns: a worker that changes what it read does not change storage.

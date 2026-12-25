@@ -724,9 +724,16 @@ export interface SendCheck {
 
 /** What a held request says where nothing longer may be said: to a page. */
 export const REQUEST_HELD = "The request was not sent.";
-/** What the person reads when a run's step is held. */
+/** What the person reads when a run's step is held: what to repair, or, with nothing unreadable stored (the read itself
+ *  failed), that a retry reads them again. */
+export const stepHeld = (): string => registryNeedsRepair() ? STEP_HELD : STEP_HELD_UNREAD;
+/** {@link stepHeld} for a chat's turn. */
+export const turnHeld = (): string => registryNeedsRepair() ? TURN_HELD : TURN_HELD_UNREAD;
+const STEP_HELD_UNREAD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Press Retry to read them again.";
+const TURN_HELD_UNREAD = "This turn stopped: the registered secrets could not be read to check what it would send. Try sending your message again.";
+/** A held step, over a stored list only the person can repair. */
 export const STEP_HELD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
-/** What the person reads when a chat's turn is held. */
+/** A held chat turn, over a stored list only the person can repair. */
 export const TURN_HELD = "This turn stopped: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then send your message again.";
 
 /**

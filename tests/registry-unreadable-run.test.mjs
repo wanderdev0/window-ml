@@ -4,9 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { flush, hudOn, plain, sender, until, world, EXT_SENDER } from "./offer-tools-harness.mjs";
+import { flush, hudOn, plain, sender, storageOf, until, world, EXT_SENDER } from "./offer-tools-harness.mjs";
 
+// The CommonJS build, the one the background's IDBKeyRange comes from.
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 60000 };
 const KEY = "ml_secret_registry";
 const VALUE = "Zq9SecretValue7731";
@@ -14,6 +17,7 @@ const GOOD = [{ name: "ACME_TOKEN", value: VALUE }];
 const BAD = [...GOOD, { name: "OTHER", value: "other-secret-value", v: 2 }];
 const PLAIN = "Error: the tool failed (its message could not be checked).";
 const STOPPED = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Repair them in Settings, Secrets, then press Retry.";
+const UNREAD = "The run stopped before its next step: the registered secrets could not be read to check what it would send. Press Retry to read them again.";
 const NOT_SENT = "The request was not sent.";
 const REPAIR = "The registered secrets could not be read. The person can repair them in Settings, Secrets.";
 /** A call whose refusal quotes the value, whichever kind of run makes it. */
@@ -115,6 +119,47 @@ test("a tool's own refusal never reaches the model when the list could not be re
     assert.equal(read.length, 1);
     assert.ok(read[0].startsWith(`${PLAIN} ${REPAIR}`), read[0]);
     assert.ok(!read[0].includes("abcdef1") && !/withheld|no such|dereference/i.test(read[0]), `the refusal's own text reached the model: ${read[0]}`);
+});
+
+test("a restarted worker whose read of the list fails holds the run at each try, and one good read lets it go on, masked, with one request", T, async () => {
+    const late = "Late5ecretValue4420", indexedDB = new IDBFactory();
+    const first = world({ indexedDB, local: { [KEY]: GOOD }, script: [{ name: `no_such_tool_${late}`, args: {} }, { name: "no_such_tool", args: {} }] });
+    first.join(7);
+    const hash = await first.startHeld();
+    first.gates.shift()();
+    assert.ok(await until(() => first.chatCount() === 2));
+    assert.ok(toolTexts(first)[0].includes(late), "control: the history holds it as it was read");
+    first.bg.setLocal({ [KEY]: BAD });
+    await first.settle(hash);
+    assert.equal(errorOf(first), STOPPED);
+
+    assert.ok(await until(() => JSON.stringify(first.bg.sessionStore).includes(hash)), "the stopped run's history is stored");
+    const { local, session } = storageOf(first);
+    let broken = true, reads = 0;
+    const w = world({ indexedDB, session, local: { ...local, [KEY]: [...GOOD, { name: "LATE", value: late }] },
+        backgroundOpts: { localFails: (k) => broken && k !== null && JSON.stringify(k).includes(KEY) && !!++reads } });
+    w.join(7);
+    const held = async () => plain(await w.log()).filter((x) => x.kind === "step-held" && x.run === hash).length;
+    const goOn = () => w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "continue", surface: "hud" } }, hudOn(7));
+    const listed = () => w.port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(hash));
+    assert.ok(await until(listed), "the restarted worker lists the saved run");
+    assert.equal(plain(await w.command({ type: "session.resume", session: { runtime: "local", hash }, target: { kind: "tab", tabId: 7 } })).ok, true);
+    const before = await held();
+    for (const n of [1, 2]) {
+        const seen = reads;
+        await goOn();
+        assert.ok(await until(async () => await held() === before + n), `try ${n} is held`);
+        assert.ok(await until(() => w.ended(hash)));
+        assert.ok(reads > seen, `try ${n} read the store again`);
+        assert.equal(errorOf(w), UNREAD);
+        assert.equal(w.chatCount(), 0);
+    }
+    broken = false;
+    await goOn();
+    assert.ok(await until(() => w.chatCount() === 1 && w.ended(hash)));
+    assert.equal(w.chatCount(), 1);
+    assert.ok(toolTexts(w)[0].includes("[REDACTED:LATE]"), toolTexts(w)[0]);
+    assert.ok(!toolTexts(w).join().includes(late));
 });
 
 // --- a list that changes and can be read ---

@@ -20,7 +20,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, STEP_HELD, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -1560,7 +1560,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             masked: (count) => recordRunLog(runId, { subsystem: "secrets", kind: "history-masked", detail: { step: stepAsked, messages: count } }),
             held: () => {
                 recordRunLog(runId, { level: "warn", subsystem: "secrets", kind: "step-held", reason: "registry-unreadable", detail: { step: stepAsked } });
-                return p.builtBy === "worker" ? STEP_HELD : REQUEST_HELD;
+                return p.builtBy === "worker" ? stepHeld() : REQUEST_HELD;
             },
         });
         /**

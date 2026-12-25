@@ -45,7 +45,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, TURN_HELD } from "./sw-scrub";
+import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -402,7 +402,7 @@ export function configureSessionCommands(run: RunDeps): void {
         callTools: async (req, onLive, signal, check) => await streamAgentTurn(
             { messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), model: req.model, think: req.think, hint: req.hint },
             (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal, check),
-        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: () => TURN_HELD }) },
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
         readHeld: (key, session) => readStoredText(key, session),
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });
