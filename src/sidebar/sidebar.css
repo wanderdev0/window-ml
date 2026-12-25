@@ -3421,9 +3421,15 @@ html[data-focus] .action-verb { font-weight: 500; }
 .row-name .ctl-mark { white-space: nowrap; }
 /* A stored entry's grey facts start where its name does. */
 .pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
-/* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
-.secrets-bad { container-type: inline-size; }
-@container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }
+/* An unreadable secret's row, when narrow: the name, its chip under it (or beside it where both fit), then the buttons on
+   one line. The row wraps and the head's box goes, so the chip can sit before the buttons without moving them in the DOM. */
+.secrets-bad { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+.secrets-bad > .row-head { flex: 0 0 100%; }
+@container (max-width: 400px) {
+    .secrets-bad > .row-head { display: contents; }
+    .secrets-bad .row-name { flex: 0 1 auto; }
+    .secrets-bad .row-actions { order: 1; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+}
 /* A stored entry's chips, together under its name. */
 .row-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
