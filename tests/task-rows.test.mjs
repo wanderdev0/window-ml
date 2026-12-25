@@ -883,7 +883,7 @@ test("selecting: a modified click selects and deselects, a plain click selects n
         assert.deepEqual([p.selected(), p.calls()], [["t2"], []], "Stop was not pressed");
         await p.mod(p.li("t1").querySelector(".task-disc"));
         assert.deepEqual(p.selected(), ["t1", "t2"]);
-        assert.equal(p.q(".task-detail"), null, "the arrow was not pressed");
+        sameNode(p.q(".task-detail"), null, "the arrow was not pressed");
         await p.click(p.li("t1").querySelector(".task-disc"));
         assert.ok(p.q(".task-detail"), "control: a plain click opens it");
         await p.mod(p.q(".task-detail .task-out"));
@@ -959,7 +959,7 @@ test("selecting: two of four selected are what the button and the confirm name a
         assert.equal(p.button(), "Stop 1 selected");
         await p.click(p.q(".task-stop-all"));
         assert.equal(p.title(), "Stop 1 selected task?");
-        assert.equal(p.q("#task-all-p"), null, "no Python line when none selected may reset it");
+        sameNode(p.q("#task-all-p"), null, "no Python line when none selected may reset it");
     } finally { p.end(); }
 });
 
@@ -1012,7 +1012,7 @@ test("selecting: a task that ends between the confirm and the click is skipped, 
         assert.equal(p.title(), "Stop 2 selected tasks?", "the confirm holds what was selected when it opened");
         await p.confirm();
         assert.deepEqual(p.calls(), ["t2"]);
-        assert.equal(p.q(".task-report"), null, "nothing is reported for the one that ended");
+        sameNode(p.q(".task-report"), null, "nothing is reported for the one that ended");
     } finally { p.end(); }
 });
 
@@ -1023,7 +1023,7 @@ test("selecting: Escape clears the selection and leaves the page; in the confirm
         await p.mod(p.sum("t1"));
         await p.click(p.q(".task-stop-all"));
         await p.key(document.activeElement, "Escape");
-        assert.equal(p.q(".chat-dialog"), null);
+        sameNode(p.q(".chat-dialog"), null);
         assert.deepEqual([p.selected(), NAV.mainView.value], [["t1"], "tasks"], "the selection is kept");
         await p.key(document.body, "Escape");
         assert.deepEqual([p.selected(), NAV.mainView.value], [[], "tasks"]);
@@ -1050,7 +1050,7 @@ test("selecting: Ctrl or Cmd+Enter on a row's button selects and presses nothing
         assert.equal(e.defaultPrevented, true, "so no click follows");
         assert.deepEqual([p.selected(), p.calls()], [["t1"], []]);
         assert.equal(p.li("t1").querySelector(".task-sel-word").textContent, "Selected");
-        assert.equal(p.li("t2").querySelector(".task-sel-word"), null);
+        sameNode(p.li("t2").querySelector(".task-sel-word"), null);
         await p.key(p.stop("t1"), "Enter", { ...MOD, repeat: true });
         assert.deepEqual(p.selected(), ["t1"], "a held key does not flicker it");
         await p.key(p.li("t1").querySelector(".task-disc"), "Enter", MOD);
@@ -1119,13 +1119,13 @@ test("selecting by tap: the click that follows a long press does not take the ro
 test("selecting: Clear is there only while a row is selected; it empties the selection, stops nothing and focuses Stop all", async () => {
     const p = await openTasks();
     try {
-        assert.equal(p.q(".task-clear"), null, "none selected");
+        sameNode(p.q(".task-clear"), null, "none selected");
         await p.mod(p.sum("t1"));
         await p.mod(p.sum("t2"));
         assert.equal(p.q(".task-clear").textContent, "Clear");
         await p.click(p.q(".task-clear"));
         assert.deepEqual([p.selected(), p.calls(), p.button()], [[], [], "Stop all"]);
-        assert.equal(document.activeElement, p.q(".task-stop-all"));
-        assert.equal(p.q(".task-clear"), null);
+        sameNode(document.activeElement, p.q(".task-stop-all"));
+        sameNode(p.q(".task-clear"), null);
     } finally { p.end(); }
 });
