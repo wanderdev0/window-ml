@@ -565,7 +565,10 @@ The files a session holds, in one place, in the CALM view.
   The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
   same header again reverses it, and `aria-sort` says which; a folder row opens on a double click or Enter (a tap on
   touch; selecting is [`FILE_MANAGE.md`](FILE_MANAGE.md)'s), and a way up leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
-  extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
+  extension, with the name under it. A name takes up to two lines, broken between words where that fits and anywhere where
+  it does not. One too long for two shows its start with an ellipsis on the first line and its ending on the second, so the
+  extension stays on screen, and the tip has the whole name. The cut never halves a character or a control character's
+  marker on the second line. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
   bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
 - **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
   (pressing the bar's empty space, or its edit control) that completes the folders of the folder being typed in by
