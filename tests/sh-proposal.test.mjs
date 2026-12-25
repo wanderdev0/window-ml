@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { createRequire } from "node:module";
@@ -1067,7 +1068,7 @@ test("the model's own text of a rule is drawn only as its arguments: labelled as
         assert.ok(view?.textContent.includes("MODEL_TEXT"), "the raw view shows it");
         marked(view, "the raw view");
         assert.equal(view.previousElementSibling?.textContent, SENT, "the line stands directly above the raw view, visible without a hover");
-        assert.equal(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
+        sameNode(io.querySelector(".rp-note"), null, "the raw view stands in the derived block's place, never beside or inside it");
         assert.ok(holders().every((e) => preview.contains(e) || view.contains(e)));
         [...io.querySelectorAll(".rr-toggle button")].find((b) => b.textContent === "rendered").click();
         await w.tick();

@@ -108,7 +108,7 @@ test("RED TEAM (os subset): the module objects around os hold no door to a name 
         // os's own replaced namespace: no dunder, no computed name.
         ["import os\nreturn repr(os.__dict__.get('remove'))", /attribute __dict__/],
         ["import os\nreturn repr(getattr(os, 're' + 'move'))", /call on builtin_function_or_method/],
-        ["import os\nreturn repr(vars(os)['system'])", /call on builtin_function_or_method/],
+        ["import os\nreturn repr(vars(os)['system'])", /not in dialect: the name vars \(line 2\)/],
         // `sys` itself is outside the dialect, so `sys.modules` is not even a door to try the deeper one through.
         ["import sys\nreturn len(sys.modules['posix'].listdir('/data/t'))", /import 'sys'/],
     ]) await asks(code, door);

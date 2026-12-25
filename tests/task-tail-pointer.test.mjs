@@ -7,6 +7,7 @@
 // own side (`cite` set on output, never on a notice) is in tests/sh-lease.test.mjs and tests/python-lease.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import { wireRun, wireCall, SITE } from "./ml-wire-harness.mjs";
 
@@ -180,7 +181,7 @@ test("an answer that embedded a tail's pointer still shows the snapshot once the
         const block = w.shadow.querySelector(".msg.asst .answer-rendered .tok-block");
         assert.ok(block, "the embed draws as a block");
         assert.match(block.textContent, /1A2B-3C4D/, "it shows the snapshot the model read");
-        assert.equal(w.shadow.querySelector(".msg.asst .answer-rendered .tok-unresolved"), null, "nothing is unresolved");
+        sameNode(w.shadow.querySelector(".msg.asst .answer-rendered .tok-unresolved"), null, "nothing is unresolved");
     } finally { await closeSidebarWorlds(); }
 });
 
