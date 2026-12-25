@@ -2768,6 +2768,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
+/* A row is as tall to the finger whether or not it has a `⋮`: a folder on disk is read-only and its rows have none. 46px in the list is that
+   40px button and the cell's own padding. */
+@media (pointer: coarse) { .fp-row { min-height: 40px; } .fp-lrow > td { height: 46px; box-sizing: border-box; } }
 /* The list: one folder as a table, the header sorting by its column. */
 .fp-list-wrap, .fp-grid-wrap { min-width: 0; }
 .fp-list { width: 100%; border-collapse: collapse; font-size: .92em; }

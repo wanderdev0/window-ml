@@ -13,6 +13,7 @@ const GONE = refused(ROOT_GONE, "not-found");
 function world(live = { aaaa0001: { work: "tok-1", notes: "tok-2" } }) {
     const sent = [], w = { live, sent };
     const host = {
+        status: () => () => {}, runtimes: () => () => {}, sessions: (cb) => { w.index = cb; return () => {}; },
         send: async (c) => {
             sent.push(c);
             const mine = live[c.session.hash] ?? {};
@@ -51,9 +52,12 @@ test("a listing of a folder on disk, a later page and a refusal change no root",
     assert.deepEqual(r.names.value.get(KEY), ["a"]);
 });
 
-test("roots off their shape are left out, a repeated name keeps its first, and the number is bounded", () => {
+test("roots off their shape are left out, a repeated name keeps its first, and the number is bounded", async () => {
     const r = new FilesRoots(async () => {}), take = (mounts) => { r.take(KEY, { ok: true, data: { entries: [], mounts } }); return r.names.value.get(KEY); };
     assert.deepEqual(take([null, {}, { name: "a" }, { token: "t" }, { name: "", token: "t" }, { name: "b", token: "" }, { name: 1, token: "t" }, { name: "ok", token: "t" }, { name: "ok", token: "u" }]), ["ok"]);
+    const sent = [];
+    await r.ask(KEY, "ok", async (token) => { sent.push(token); return { ok: true, data: { entries: [] } }; });
+    assert.deepEqual(sent, ["t"], "the first one's token");
     assert.equal(take("x"), undefined);
     assert.equal(take(Array.from({ length: ROOTS_MAX + 5 }, (_, i) => ({ name: `n${i}`, token: `t${i}` }))).length, ROOTS_MAX);
 });
@@ -136,6 +140,15 @@ test("any other refusal is the answer, asked once", async () => {
         assert.deepEqual(await w.store.listFiles(KEY, "", undefined, "work"), r);
         assert.equal(w.sent.length, 1);
     }
+});
+
+test("a session removed from the index takes its roots with it, and no other session's", async () => {
+    const w = world({ aaaa0001: { work: "tok-1" }, bbbb0002: { work: "tok-9" } });
+    w.store.start();
+    await w.store.listFiles(KEY, "");
+    await w.store.listFiles(OTHER, "");
+    w.index({ type: "remove", id: { runtime: "local", hash: "aaaa0001" } });
+    assert.deepEqual([...w.store.filesRoots.value], [[OTHER, ["work"]]]);
 });
 
 test("closing the page's store drops every root", async () => {

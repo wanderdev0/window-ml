@@ -9,6 +9,7 @@ import { ChatStore } from "../src/chat/chat-store.ts";
 import { FakeHost } from "../src/chat/fake-host.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
 import { MOUNT_SENTENCE } from "../src/session/files-mount-say.ts";
+import { ROOT_GONE } from "../src/chat/files-roots.ts";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true, url: "https://chat.test/" });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot, addEventListener: dom.window.addEventListener.bind(dom.window), removeEventListener: dom.window.removeEventListener.bind(dom.window) });
@@ -40,8 +41,8 @@ const ROOTS = () => [
 let host, store, root, over;
 afterEach(() => { closeFilePreview(); if (root) render(null, root); if (over) render(null, over); store?.dispose(); filesMode.value = "tree"; });
 
-async function setup({ roots = ROOTS(), mode = "tree", pageSize } = {}) {
-    host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
+async function setup({ roots = ROOTS(), mode = "tree", pageSize, caps = {} } = {}) {
+    host = new FakeHost({ runtimes: [{ ...runtime, capabilities: { ...runtime.capabilities, ...caps } }], sessions: [{ summary }] });
     host.setFiles(KEY, SHELF());
     host.setRoots(KEY, roots);
     if (pageSize) host.filesPageSize = pageSize;
@@ -205,6 +206,20 @@ test("a root's image tile asks for its thumbnail by token", async (t) => {
     assert.ok(asked()[0].mount && asked()[0].mount !== "work");
 });
 
+test("a root listed by a runtime without fileThumbnails, as over the hub, is asked no thumbnail: its image is the kind icon", async (t) => {
+    const real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
+    t.after(() => { globalThis.IntersectionObserver = real; });
+    await setup({ mode: "grid", caps: { fileThumbnails: undefined } });
+    await choose("work");
+    await settle();
+    assert.ok(row("pic.png"), "the image is listed");
+    assert.equal(host.commands.filter((c) => c.type === "files.thumbnail").length, 0);
+    assert.equal(row("pic.png").getAttribute("data-thumb"), "icon");
+    assert.equal(row("pic.png").querySelector("img"), null);
+    assert.ok(row("pic.png").querySelector(".fp-kind-icon"), "the kind icon");
+});
+
 // --- names from disk ---
 
 test("an invisible or direction-changing character in a name is marked in rows, the path bar, the menu, tips and the overlay", async () => {
@@ -339,4 +354,5 @@ test("a runtime that forgets every token it gives is not asked for ever", async 
     await settle();
     assert.equal(host.commands.length, n, "it stops");
     assert.ok(n - from < 40, `${n - from} commands`);
+    assert.equal(root.querySelector(".fp-body .fp-error")?.textContent, ROOT_GONE, "what the person reads then");
 });

@@ -1519,6 +1519,9 @@ The chat page's half of the section above. It adds no command, wire field or hos
   person reads "this folder is not available now". Any other refusal is shown as it came and is not tried again.
   After a new token, the panel drops what it listed of that root and lists it again from its top, then the folders that
   were open and still exist, so what is shown is one folder's content and never a mix of the old and the new.
+  After 3 new tokens with no complete listing of the root's top between them, the panel stops listing that root again
+  by itself, and the person reads "this folder is not available now" where its files would be; choosing the root again
+  starts afresh.
 - **Named cost.** The suffix that tells two roots of one name apart follows the order in Settings. After the roots are
   edited there, a name can mean another folder, and an open panel then shows that folder under the same name.
 
