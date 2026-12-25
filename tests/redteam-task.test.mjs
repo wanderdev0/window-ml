@@ -6,8 +6,8 @@
 // What must not be reachable, each a row: another run's handle, under any id shape, answering differently from an id
 // that never existed and never reaching the host; a result arriving after its run's turn ended, including into a later
 // run that reuses the run's id; the server URL or the API key inside a detached call's tail, result or text; a write
-// to `ml.current.tasks` changing the table, or a page reading it at all; a `[task …]` line claimed by text alone; and a
-// second await stealing the first's answer.
+// to `ml.current.tasks` going unrefused or changing the table, or a page reading it at all; a `[task …]` line claimed by
+// text alone; and a second await stealing the first's answer.
 //
 // Every row has a plain control beside it (the same instrument on an honest task), so a fixture that cannot see a task
 // at all fails rather than passing by refusing nothing.
@@ -199,7 +199,8 @@ test("RED TEAM: the Detached text names no server, key or argv, so a script cann
 
 // --- ml.current.tasks: the run's own rows, and no one else's ---
 
-test("RED TEAM: ml.current.tasks reads this run's rows; a script's write changes the table nothing; a page has no ml.current at all", T, async () => {
+test("RED TEAM: ml.current.tasks reads this run's rows; a script's write is refused and changes the table nothing; a page has no ml.current at all", T, async () => {
+    const { CURRENT_READ_ONLY } = await import("../src/agent/current-read-only.ts");
     liveRun("rt-dialect");
     liveRun("rt-other");
     const t = fauxTask("rt-dialect", { tail: "line" });
@@ -207,8 +208,11 @@ test("RED TEAM: ml.current.tasks reads this run's rows; a script's write changes
     const read = async (js, runId) => evalReadonly(js, null, {}, undefined, { realm: "worker", current: await withTasks(snap(), runId) });
     const r = await read(`const x = ml.current.tasks; return [x.rows.length, x.rows[0][0], x.rows[0][3], x.columns.indexOf("tail")]`, "rt-dialect");
     assert.deepEqual([...r.value], [1, t.id, "running", 8], "the run's own row is not readable as ruled");
-    const wrote = await read(`const x = ml.current.tasks; x.rows[0][3] = "done"; x.rows.push(["t000000", "call", "ml.sh", "done"]); return x.rows.length`, "rt-dialect");
-    assert.equal(wrote.value, 2, "the script's copy refused its own write (the probe would not be seeing what it thinks)");
+    for (const write of [`x.rows[0][3] = "done"`, `x.rows.push(["t000000", "call", "ml.sh", "done"])`])
+        await assert.rejects(read(`const x = ml.current.tasks; ${write}; return x.rows.length`, "rt-dialect"),
+            (e) => e instanceof TypeError && e.message === CURRENT_READ_ONLY, `a script's write was not refused: ${write}`);
+    const wrote = await read(`const x = ml.current.tasks; try { x.rows[0][3] = "done"; x.rows.push(["t000000", "call", "ml.sh", "done"]); } catch (e) { return x.rows.length; } return -1`, "rt-dialect");
+    assert.equal(wrote.value, 1, "a script that caught the refused write saw a changed copy (the probe would not be seeing what it thinks)");
     assert.equal((await withTasks(snap(), "rt-dialect")).tasks.rows.length, 1, "a script's write reached the RUN's table");
     const other = await read(`return ml.current.tasks === undefined`, "rt-other");
     assert.equal(other.value, true, "another run reads a task it does not hold");
