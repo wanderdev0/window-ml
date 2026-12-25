@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { markedParts } from "../agent/security";
 import type { FileListEntry } from "../session/session-host";
 import { Dialog } from "../sidebar/dialog";
-import { VisibleText } from "../sidebar/visible-text";
+import { Name, VisibleText } from "../sidebar/visible-text";
 import { parsePath, splitTyped } from "./files-path";
 import { RowNotes, rowLabel } from "./files-rows";
 
@@ -25,10 +25,6 @@ export interface DeleteRow {
     /** how many hidden files removing this row removes, leaving out those that are selected rows (a hidden file's own row: 1) */
     hidden: number;
 }
-
-/** A name from outside, on one line of text: its control, direction and invisible characters marked, and isolated so
- *  its direction cannot reorder the words around it. */
-const Name = ({ text }: { text: string }) => <bdi><VisibleText text={text} line /></bdi>;
 
 /** Whether a key press belongs to an input method that is still composing (Enter picks a candidate, not the action). */
 const composing = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
