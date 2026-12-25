@@ -1237,14 +1237,14 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
         await expect(dialog.locator("h2")).toHaveText("Pick a tab");
         await dialog.getByRole("button", { name: "Attach" }).click();
         await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-        // The attach is a resume onto a DIFFERENT page, so that one is drawn.
-        await expect(chat.locator(".resume-divider")).toHaveCount(1);
-        await expect(chat.locator(".resume-divider")).toContainText("resumed on");
         // The run has a page now: the chip names it, and (the extension can detach) still opens the picker, whose "No tab" row detaches it.
         await expect(chip, "the run has a page, so the chip names it").not.toHaveText("page: none ▾", { timeout: 10_000 });
         // The page it names is the tab it was attached to, the only one open, by its host: never an empty or "undefined" label.
         await expect(chip).toHaveText(`${new URL(site2.url()).host} ▾`);
         await expect(chip).toHaveAttribute("aria-label", "Pick a tab for this session, or no tab");
+        // The attach names a page and no page it came from (the run was on none), so the calm chat draws no line for it
+        // either. Read once the chip has named the page, when the resume has arrived.
+        await expect(chat.locator(".resume-divider")).toHaveCount(0);
         expect(fake.calls().length).toBe(2);
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
