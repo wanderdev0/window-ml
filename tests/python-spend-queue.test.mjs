@@ -5,6 +5,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { makeSpendQueue, SWEEP_BATCH } from "../src/python/spend-queue.ts";
 import { wrapUserCode, injectInputs, hostRunScript } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
@@ -33,8 +34,7 @@ before(async () => {
     if (!hasPyodide) return;
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
-    const withArrow = fs.readdirSync(PYODIDE_DIR).some((f) => f.startsWith("pyarrow-"));
-    await py.loadPackage(["numpy", "pillow", "pandas", "beautifulsoup4", "html5lib", "sympy", ...(withArrow ? ["pyarrow"] : [])]);
+    await startPackages(py);
     ({ harness } = await lockdownReadonly(py, {}));
     onSpending(() => { spendStarted = Date.now(); });
 }, { timeout: 180000 });
