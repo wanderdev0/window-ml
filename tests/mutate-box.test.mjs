@@ -21,8 +21,8 @@ const A = "a".repeat(40), B = "b".repeat(40), KEY = "test-key-not-real";
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 /** A patch for one file, with parts replaced to break it. */
-const patchFor = (p, { to = p, index = `index ${A}..${B} 100644`, extra = [], hunk = ["@@ -1 +1 @@", "-old", "+new"] } = {}) =>
-    Buffer.from(`${[`diff --git a/${p} b/${to}`, ...extra, index, `--- a/${p}`, `+++ b/${to}`, ...hunk].join("\n")}\n`);
+const patchFor = (p, { to = p, minus = p, plus = to, index = `index ${A}..${B} 100644`, extra = [], hunk = ["@@ -1 +1 @@", "-old", "+new"] } = {}) =>
+    Buffer.from(`${[`diff --git a/${p} b/${to}`, ...extra, index, `--- a/${minus}`, `+++ b/${plus}`, ...hunk].join("\n")}\n`);
 
 // --- the patch rules ---
 
@@ -37,6 +37,9 @@ test("a patch that changes existing files under src/ and scripts/ is read, with 
 test("every refused patch shape and path gives the job's own word", () => {
     const rows = [
         ["shape", "a rename", patchFor("src/a.ts", { to: "src/b.ts" })],
+        // git apply takes the path from these two lines when they differ from the first one.
+        ["shape", "another path on the --- line", patchFor("src/a.ts", { minus: "tests/a.test.mjs" })],
+        ["shape", "another path on the +++ line", patchFor("src/a.ts", { plus: "tests/a.test.mjs" })],
         ["shape", "rename lines", patchFor("src/a.ts", { extra: ["similarity index 90%", "rename from src/a.ts"] })],
         ["shape", "a mode change", patchFor("src/a.ts", { extra: ["old mode 100644", "new mode 100755"] })],
         ["shape", "a new file", patchFor("src/a.ts", { extra: ["new file mode 100644"] })],
@@ -146,7 +149,7 @@ test("a line that is not exactly the job's is bad-line, for that mutant alone", 
     const bad = [
         line(M[0], "killed").replace("failed=1", "failed=-1"), line(M[0], "killed").replace(" files_failed=1", ""), line(M[0], "killed").replace("outcome=killed", "outcome=dead"),
         line(M[0], "killed", "timeout"), line(M[0], "timed-out", "-"), `${line(M[0], "killed")} extra=1`, line(M[0], "killed").replace("1".repeat(64), "1".repeat(63)), `MUTANT ${M[0].id}`,
-        line(M[0], "killed", "-", { failed: 0, files: 1 }), line(M[0], "survived", "-", { failed: 1 }), line(M[0], "survived", "-", { failed: 0, files: 1 }), line(M[0], "constructor", "-"),
+        line(M[0], "killed", "-", { failed: 0, files: 1 }), line(M[0], "survived", "-", { failed: 1 }), line(M[0], "survived", "-", { failed: 1, files: 0 }), line(M[0], "survived", "-", { failed: 0, files: 1 }), line(M[0], "constructor", "-"),
     ];
     for (const l of bad) assert.deepEqual(said(read(log(l, ok), M.slice(0, 2))), ["bad-line", "survived"], l);
     assert.deepEqual(said(read(log(line(M[0], "killed"), line(M[0], "survived")), [M[0]])), ["bad-line"], "printed twice");
@@ -210,7 +213,7 @@ function testTable(rel = "scripts/test-genres.mjs", seen = new Map()) {
 function repo() {
     const cwd = TMP(), git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", ...a], { cwd, encoding: "utf8" });
     git("init", "-q");
-    for (const [f, text] of [["src/a.ts", "one\ntwo\n"], ["scripts/build-web.mjs", "x\n"], [EXCLUDED_FILE, LIST], ["tests/a.test.mjs", ""], ["tests/live.test.js", ""], ["tests/e2e/b.test.mjs", ""], ...testTable()]) { fs.mkdirSync(path.join(cwd, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(cwd, f), text); }
+    for (const [f, text] of [["src/a.ts", "one\ntwo\n"], ["scripts/build-web.mjs", "x\n"], [EXCLUDED_FILE, LIST], ["tests/a.test.mjs", ""], ["tests/live.test.js", ""], ["tests/e2e/a.test.mjs", ""], ...testTable()]) { fs.mkdirSync(path.join(cwd, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(cwd, f), text); }
     git("add", "."); git("commit", "-qm", "base");
     const commit = git("rev-parse", "HEAD").trim(), dir = TMP();
     const make = (name, f, text) => {
@@ -283,11 +286,11 @@ test("a run sends one job with the exact patches and prints one line per mutant,
     } finally { await box.close(); }
 });
 
-test("a job that stopped early is partial: exit code 4 or a mutant not run", async () => {
+test("a job that stopped early is partial: exit code 4, a mutant not run, or a log cut before MUTATE DONE", async () => {
     const r = repo(), p = r.make("one.patch", "src/a.ts", "ONE\ntwo\n");
-    for (const [outcome, error, partial, code] of [["killed", "exit status 4\nlog text", "yes", 0], ["not-run", "exit status 1", "yes", 1], ["timed-out", undefined, "no", 1]]) {
+    for (const [outcome, error, partial, code, cut] of [["killed", "exit status 4\nlog text", "yes", 0], ["not-run", "exit status 1", "yes", 1], ["timed-out", undefined, "no", 1], ["killed", "exit status 1", "yes", 1, "| "]]) {
         let sent = null;
-        const box = await fakeBox({ enqueue: (b) => { sent = b; }, log: () => answer(r.commit, [outcome])(sent), status: () => ({ dagRunDetails: { statusLabel: error ? "failed" : "succeeded", nodes: [{ error }] } }) });
+        const box = await fakeBox({ enqueue: (b) => { sent = b; }, log: () => answer(r.commit, [outcome])(sent).split(cut)[0], status: () => ({ dagRunDetails: { statusLabel: error ? "failed" : "succeeded", nodes: [{ error }] } }) });
         try {
             const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", p], r, box);
             assert.match(got.out.at(-1), new RegExp(` partial=${partial} `), outcome);
@@ -307,7 +310,7 @@ test("refused before any request: bad arguments, files, patches and checkout exi
             [[], 2, /usage/], [args({ "--tests": null }), 2, /usage/], [args({ "--patch": null }), 2, /usage/], [[...args(), "--force", "x"], 2, /usage/], [[...args(), "--seconds"], 2, /usage/], [[...args(), "--commit", r.commit], 2, /usage/],
             [args({ "--commit": r.commit.slice(0, 12) }), 2, /full 40-character/], [args({ "--commit": A }), 2, /checked-out HEAD/],
             [args({ "--seconds": "9" }), 2, /10 to 600/], [args({ "--seconds": "601" }), 2, /10 to 600/], [args({ "--seconds": "1e2" }), 2, /10 to 600/],
-            [args({ "--tests": "nope.test.mjs" }), 2, /not a test file/], [args({ "--tests": "tests/e2e/b.test.mjs" }), 2, /not a test file/], [args({ "--tests": "live.test.js" }), 2, /never runs in a mutation job/], [args({ "--tests": Array.from({ length: 101 }, (_, i) => `${i}.js`).join(" ") }), 2, /at most 100/],
+            [args({ "--tests": "nope.test.mjs" }), 2, /not a test file/], [args({ "--tests": "tests/e2e/a.test.mjs" }), 2, /not a test file/], [args({ "--tests": "live.test.js" }), 2, /never runs in a mutation job/], [args({ "--tests": Array.from({ length: 101 }, (_, i) => `${i}.js`).join(" ") }), 2, /at most 100/],
             [args({ "--patch": path.join(r.cwd, "none.patch") }), 2, /cannot read the patch none\.patch/], [args({ "--patch": text }), 2, /\(shape\)/], [args({ "--patch": listed }), 2, /\(excluded\)/],
             [args({ "--patch": untracked }), 2, /\(path\)/], [args({ "--patch": stale }), 2, /\(blob\)/], [[...args(), "--patch", good], 2, /patch 2 \(one\.patch\) is the same as patch 1 \(one\.patch\)/],
         ];
