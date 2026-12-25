@@ -59,6 +59,15 @@ test("a read-only cell tails a task with no approval, and an unknown id is an er
     assert.match(g.error, /UnknownTask: this run has no task "gone"\./);
 });
 
+test("lines is a whole number above 0, said by the facade before anything is sent, read-only or approved", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    for (const inside of [true, false]) for (const lines of ["0", "-1", "True", "2.5", '"5"']) {
+        const r = await run(`ml.tasks.tail("t1", lines=${lines})`, inside);
+        assert.match(r.error, /TypeError: ml\.tasks\.tail: lines is a whole number above 0/, `${lines}: ${JSON.stringify(r)}`);
+        assert.deepStrictEqual([r.calls, r.refused], [[], ""], lines);
+    }
+});
+
 // --- wait and cancel ask, however they are spelled, with nothing sent ---
 
 test("wait and cancel ask in every spelling and never reach the wire", { timeout: 120000 }, async (t) => {

@@ -153,19 +153,27 @@ test("a closed client's open wait ends, and claims nothing when the task ends af
     assert.equal(runInboxes.get(r.runId).queue.length, 1, "its result goes to the model on its own");
 });
 
+test("tail's lines: 200 at most, a larger number is cut to it and not refused; 0 and a negative are refused", async () => {
+    const r = run(), asked = [], t = task(r, { exec: { tail: (n) => { asked.push(n); return "line 1"; } } }), c = open(r);
+    for (const lines of [200, 201, 1e9]) assert.equal((await call(r, c, "tasks.tail", t.id, { lines })).value?.text, "line 1");
+    assert.deepEqual(asked, [200, 200, 200]);
+    for (const lines of [0, -1]) assert.deepEqual((await call(r, c, "tasks.tail", t.id, { lines })).error, { code: "BadRequest", message: "ml.tasks.tail: lines is a number above 0." });
+    assert.equal(asked.length, 3);
+});
+
 // --- what the model reads, in the built worker ---
 
 const T = { timeout: 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 const PY = [{ name: "python_exec", args: { code: "ml.tasks.wait(id)" } }];
 /** A cell that detaches an `ml.sh` call, waits for it from code, and ends as `end` says. */
-async function played(end) {
+async function played(end, extra = {}) {
     const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs: 60 });
     let id, waited;
     const { asked } = await wireRun(async (wire, bg) => {
         id = (await wireCall(bg, wire, "sh.run", [["ls"], { expectMs: 1 }])).error?.task;
         waited = await wireCall(bg, wire, "tasks.wait", [id]);
-    }, { calls: PY, configExtra: ON, onNative: host.onNative, pyAnswer: () => end });
+    }, { calls: PY, configExtra: { ...ON, ...extra }, onNative: host.onNative, pyAnswer: () => end });
     const read = asked.at(-1).filter((m) => m.role !== "system").map((m) => String(m.content));
     return { id, waited, cell: asked.at(-1).filter((m) => m.role === "tool").map((m) => String(m.content))[0], inbox: read.filter((x) => x.includes(`[task ${id} `)) };
 }
@@ -180,6 +188,13 @@ test("a cell that waited and ended well: its result ends with the collected line
     assert.ok(lines[at].startsWith(`collected task ${r.id}: done`), r.cell);
     assert.ok(lines.slice(at + 1).every((l) => l.startsWith("This cell asked because ")), r.cell);
     assert.deepEqual(r.inbox, []);
+});
+
+test("with the read-only check off there is no note, and the collected line is the last line of the result", T, async () => {
+    const r = await played({ ok: true, value: "ok", stdout: "" }, { autoApproveReadonly: false });
+    assert.equal(r.waited.value?.status, "done", JSON.stringify(r.waited));
+    assert.ok(r.cell.split("\n").at(-1).startsWith(`collected task ${r.id}: done`), r.cell);
+    assert.ok(!r.cell.includes("This cell asked"), r.cell);
 });
 
 test("a cell that waited and then failed: no collected line, and the result goes to the model once on its own", T, async () => {
