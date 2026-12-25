@@ -428,11 +428,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // matplotlib figures the cell left open, drawn as that value).
         const renderHint = ns.get("_json_render");
         const render = renderHint === "latex" || renderHint === "img" || renderHint === "figure" ? renderHint : undefined;
+        // The ml.Point and ml.Box values the cell returned, for the tool that mints them; it checks them again (ml-points.ts).
+        // Sent on both paths: beside a value that is not JSON none is minted, and the tool says so.
+        const jsonPoints = ns.get("_json_points");
+        let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
-            // The ml.Point and ml.Box values in it, for the tool that mints them; it checks them again (ml-points.ts).
-            const jsonPoints = ns.get("_json_points");
-            let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
             return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
         // Fallback for a non-JSON-serializable return (rare — models return images via
@@ -440,7 +441,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.

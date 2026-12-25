@@ -855,6 +855,8 @@ What they are and what is minted: `docs/spec/ML_PYTHON.md`. How it is built:
 - **The tool does not trust it** (`readPoints`): an approved cell can change the types, the search and the report. At most
   16 entries are read, and each needs numbers in range and those same numbers at its path in the value the model is shown.
 - **Minting stops at the first refusal** (`mintPoints`): the page would refuse the rest for the same reason.
+- **Beside a value JSON cannot carry no token is minted** (`pointsLost`): the worker sends `points` with it all the same,
+  and that a list is there decides one fixed sentence in the result, nothing else.
 - An approved cell that changes the types cannot reach a later unasked one: "The outside mark", above, whose row is "after
   an outside cell, an inside cell is never posted" in tests/python-outside-mark.test.mjs. The data check is the second layer.
 

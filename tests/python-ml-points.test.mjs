@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript, injectInputs } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.js";
 import { buildPythonTool } from "../src/python/python-tool.ts";
-import { readPoints, mintPoints, POINTS_MAX_TOKENS, POINTS_MAX_VISITED, POINTS_DESCRIPTION, POINTS_CUT, POINTS_WITH_IMAGE, POINT_TYPE_ERROR, BOX_TYPE_ERROR, BOX_ORDER_ERROR, POINT_RANGE_ERROR, BOX_RANGE_ERROR, POINT_DOC, BOX_DOC, pointsOverCount } from "../src/python/ml-points.ts";
+import { readPoints, mintPoints, POINTS_MAX_TOKENS, POINTS_MAX_VISITED, POINTS_DESCRIPTION, POINTS_CUT, POINTS_NOT_JSON, POINTS_WITH_IMAGE, POINT_TYPE_ERROR, BOX_TYPE_ERROR, BOX_ORDER_ERROR, POINT_RANGE_ERROR, BOX_RANGE_ERROR, POINT_DOC, BOX_DOC, pointsOverCount } from "../src/python/ml-points.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const DATA_DIR = path.resolve(import.meta.dirname, "../notebooks/python-dialect/data");
@@ -182,6 +182,41 @@ return 1`, { inside: false });
     assert.equal(hits.value, 0);
 });
 
+row("the data check: a class whose field an approved cell pointed at another slot is refused: its own other field's, or another class's of the same name", async () => {
+    for (const other of ['P.__dict__["y"]', 'Other.__dict__["x"]']) {
+        const { ns } = await ran(`
+class Other: __slots__ = ("x",)
+P = ml.Point
+p = P(1, 2)
+keep = P.__dict__["x"]
+P.x = ${other}
+return 1`, { inside: false });
+        const r = await cell("return p", { ns });
+        // Put back before anything is asserted: the class is every later row's too.
+        await ran("P.x = keep\nreturn 1", { ns, inside: false });
+        assert.match(r.refused ?? "", /holding a Point, which the dialect cannot vouch for/, `${other}: ${r.error}`);
+        assert.equal(r.points, undefined, other);
+        assert.equal((await cell("return p", { ns })).refused, undefined, `${other}: put back, it passes`);
+    }
+});
+
+row("approved: setting or deleting a field raises and changes nothing", async () => {
+    for (const [make, name, field] of [["ml.Point(1, 2)", "Point", "x"], ["ml.Box(1, 2, 3, 4)", "Box", "top"]]) {
+        for (const change of [`p.${field} = 5`, `del p.${field}`]) {
+            const r = await cell(`p = ${make}\n${change}`, { inside: false });
+            assert.ok(r.error?.trim().endsWith(`AttributeError: a ${name} is read-only`), `${change}: ${r.error}`);
+        }
+        const kept = await ran(`
+p = ${make}
+before = repr(p)
+try: p.${field} = 5
+except AttributeError: pass
+try: del p.${field}
+except AttributeError: pass
+return repr(p) == before`, { inside: false });
+        assert.equal(kept.value, true);
+    }
+});
 
 row("inside: building one, reading its fields and keeping it in a variable run without asking", async () => {
     const r = await ran("p = ml.Point(3, 4)\nb = ml.Box(0, 1, 2, 3)\nreturn [p.x + p.y, b.left, b.top, b.right, b.bottom, [ml.Point(i, i).x for i in range(3)]]");
@@ -205,6 +240,8 @@ b = ml.Box(1, 2, 3, 4)
 return [p == ml.Point(1, 2), p == ml.Point(1.0, 2), p == ml.Point(1, 3), p != ml.Point(1, 2), p != ml.Point(1, 3), p == b, b == ml.Box(1, 2, 3, 4),
         b == ml.Box(1, 2, 3, 5), p == (1, 2), (1, 2) == p, p != (1, 2), p == None, p in [ml.Point(1, 2)], len({p, ml.Point(1.0, 2), b})]`);
     assert.deepEqual(r.value, [true, true, false, false, true, false, true, false, false, false, true, false, true, 2]);
+    const sides = await ran("b = ml.Box(1, 2, 30, 40)\nreturn [b == ml.Box(0, 2, 30, 40), b == ml.Box(1, 0, 30, 40), b == ml.Box(1, 2, 31, 40), b == ml.Box(1, 2, 30, 41)]");
+    assert.deepEqual(sides.value, [false, false, false, false]);
     const h = await ran(`
 seen = []
 class T(tuple):
@@ -259,7 +296,11 @@ row("a point kept from one cell and returned by the next is the same type, so it
 
 row("the search: a list, a tuple and a dict's values, in reading order, three containers deep and no deeper", async () => {
     const r = await ran("return {'rows': [{'b': ml.Point(1, 1)}, (ml.Point(2, 2),)], 5: ml.Box(0, 0, 3, 3), 'deep': [[[ml.Point(4, 4)]]]}");
-    assert.deepEqual(r.points.points, [[["rows", 0, "b"], [1, 1]], [["rows", 1, 0], [2, 2]], [["5"], [0, 0, 3, 3]]]);
+    // Strict: a dict's key 5 is "5" in the parsed value, and a path holding the number would not be the same place.
+    assert.deepStrictEqual(r.points.points, [[["rows", 0, "b"], [1, 1]], [["rows", 1, 0], [2, 2]], [["5"], [0, 0, 3, 3]]]);
+    const keys = await ran("return {True: ml.Point(1, 1), None: ml.Point(2, 2), 1.5: ml.Point(3, 3)}");
+    assert.deepStrictEqual(keys.points.points.map(([at]) => at), [["true"], ["null"], ["1.5"]]);
+    assert.deepStrictEqual(Object.keys(keys.value).sort(), ["1.5", "null", "true"]);
     assert.equal(r.points.total, 3);
     assert.deepEqual(r.value.deep, [[[{ x: 4, y: 4 }]]]);
 });
@@ -333,6 +374,18 @@ row("printing a point shows its numbers and lists nothing; help reads the two se
     assert.deepEqual(d.value, [POINT_DOC, BOX_DOC]);
 });
 
+row("a point beside a value JSON cannot carry is still listed, so the tool can say it got no token", async () => {
+    // cell() parses the value, which is what fails here: read the raw texts.
+    for (const [code, raw] of [["return [ml.Point(1, 2), float('nan')]", '[{"x": 1, "y": 2}, NaN]'], ["import numpy as np\nreturn {'p': ml.Point(1, 2), 'a': np.array([1, 2])}", undefined]]) {
+        const ns = namespace();
+        await cell(code, { ns }).catch((e) => { if (!(e instanceof SyntaxError)) throw e; });
+        assert.equal(ns.get("_err") ?? undefined, undefined, code);
+        assert.equal(ns.get("_ml_not_in_dialect") ?? undefined, undefined, code);
+        assert.equal(ns.get("_json_result") ?? undefined, raw, code);
+        assert.equal(JSON.parse(ns.get("_json_points")).total, 1, code);
+    }
+});
+
 // --- the extension's side trusts none of it ---
 
 test("readPoints: a forged report is held to the count, the range, the box order and the value's own numbers", () => {
@@ -342,7 +395,7 @@ test("readPoints: a forged report is held to the count, the range, the box order
     assert.deepEqual(ok, { points: [{ path: [0], pt: { x: 1, y: 2 } }, { path: [1], box: { left: 0, top: 0, right: 5, bottom: 5 } }], total: 2, cut: false });
     for (const bad of [[[0], [1, 3]], [[2], [1, 2]], [[3], [5, 0, 0, 5]], [[4], [3e6, 1]], [[5], [NaN, 1]], [[9], [1, 2]], [["length"], [6, 6]], [["__proto__"], [1, 2]],
         [[0], ["1", 2]], [[0], [1]], [[0, 0, 0, 0], [1, 2]], [[-1], [1, 2]], [[{}], [1, 2]], [0, [1, 2]], null, "x", [[0]]]) assert.equal(readPoints(pts([bad]), v), null, JSON.stringify(bad));
-    for (const junk of [undefined, null, 5, "x", [], {}, { points: "x" }, { points: { length: 3 } }]) assert.equal(readPoints(junk, v), null);
+    for (const junk of [undefined, null, 5, "x", [], {}, { points: "x" }, { points: { length: 3 } }, { points: [], total: 0, cut: "yes" }]) assert.equal(readPoints(junk, v), null);
     const many = Array.from({ length: 100 }, () => ({ x: 1, y: 2 }));
     const r = readPoints(pts(many.map((_, i) => [[i], [1, 2]]), { total: 1e12 }), many);
     assert.equal(r.points.length, POINTS_MAX_TOKENS);
@@ -427,6 +480,34 @@ test("python_exec: a refused mint gives the numbers and the reason; a cut search
     assert.equal((await a.t.run({ code: "x" })).content, "(640, 412), but no @pt token was minted: no tab");
     const b = tool(answer([{ x: 1, y: 2 }], [[[0], [1, 2]]], { cut: true }));
     assert.equal((await b.t.run({ code: "x" })).content, `["@pt:00000001 (1, 2)"]\n\n${POINTS_CUT}`);
+});
+
+test("python_exec: points listed beside a value that is not JSON mint nothing, and one line says why", async () => {
+    const entry = [[0], [1, 2]], text = '[{"x": 1, "y": 2}, NaN]';
+    for (const [more, tail] of [[{}, POINTS_NOT_JSON], [{ cut: true }, `${POINTS_NOT_JSON}\n\n${POINTS_CUT}`]]) {
+        const a = tool(answer(text, [entry], more));
+        assert.equal((await a.t.run({ code: "x" })).content, `${text}\n\n${tail}`);
+        assert.equal(a.minted.length, 0);
+    }
+    const img = tool({ ...answer(text, [entry]), imageBox: { left: 0, top: 0, scale: 1 } });
+    assert.equal((await img.t.run({ code: "x", image: "canvas" })).content, `${text}\n\n${POINTS_WITH_IMAGE}`);
+});
+
+test("python_exec: the line for points beside a value that is not JSON is this text, and nothing the sandbox listed is in it", async () => {
+    const LINE = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
+    // The two shapes such a value arrives in: the text JSON.parse refused (a NaN), and what the worker's other path makes (an array).
+    for (const [value, shown, path] of [['[{"x": 1, "y": 2}, NaN]', '[{"x": 1, "y": 2}, NaN]', [0]], [{ a: "other" }, '{"a":"other"}', ["p"]]]) {
+        const a = tool(answer(value, [[path, [1, 2]]], { total: 7 }));
+        assert.equal((await a.t.run({ code: "x" })).content, `${shown}\n\n${LINE}`);
+        assert.equal(a.minted.length, 0);
+    }
+});
+
+test("python_exec: the line for points beside a value that is not JSON is absent when they were minted, and when there are none", async () => {
+    const minted = tool(answer([{ x: 1, y: 2 }, "b"], [[[0], [1, 2]]]));
+    assert.equal((await minted.t.run({ code: "x" })).content, '["@pt:00000001 (1, 2)","b"]');
+    for (const more of [{}, { points: { points: [], total: 0, cut: false } }])
+        assert.equal((await tool({ value: "[1, NaN]", ...more }).t.run({ code: "x" })).content, "[1, NaN]");
 });
 
 test("python_exec: a refused mint of a kept point beside an image says the image sentence, never the mint's", async () => {

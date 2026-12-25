@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
-import { POINTS_DESCRIPTION } from "../../src/python/ml-points.ts";
+import { POINTS_DESCRIPTION, POINTS_NOT_JSON } from "../../src/python/ml-points.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STDLIB = join(HERE, "../../dist/pyodide/python_stdlib.zip");
@@ -43,20 +43,25 @@ test("an unasked cell's ml.Point becomes a token, one kept for the next cell too
         fake.setScript([
             { tool: "python_exec", args: { code: "p = ml.Point(200, 150)\nreturn p" } },
             { tool: "python_exec", args: { code: "return {'go': p, 'area': ml.Box(100, 100, 300, 200)}" } },
+            { tool: "python_exec", args: { code: "return [p, float('nan')]" } },
+            { tool: "python_exec", args: { code: "import numpy as np\nreturn {'p': p, 'a': np.array([1, 2])}" } },
             (body) => ({ tool: "click", args: { selector: JSON.stringify(body.messages).match(/@pt:[0-9a-f]+/g)?.at(-1) ?? "none" } }),
             { content: "done" },
         ]);
         await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "click the button", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
-        for (let i = 0; i < 900 && fake.calls().length < 4; i++) {
+        for (let i = 0; i < 900 && fake.calls().length < 6; i++) {
             for (const g of await ext.sw.evaluate(() => globalThis.__mlApprovals.list())) await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), g.key);
             await sleep(100);
         }
         await watch.close();
         const calls = fake.calls().filter((c) => c.tools?.length);
         const out = (calls.at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)));
-        expect(out.length, JSON.stringify(out)).toBe(3);
+        expect(out.length, JSON.stringify(out)).toBe(5);
         expect(out[0]).toMatch(/→ @pt:[0-9a-f]+ at \(200, 150\)/);
         expect(out[1]).toMatch(/\{"go":"@pt:[0-9a-f]+ \(200, 150\)","area":"@box:[0-9a-f]+ \(100, 100, 300, 200\)"\}/);
+        // Beside a value JSON cannot carry, no token and one line: the worker's two ways of handing such a value over.
+        for (const o of [out[2], out[3]]) { expect(o).toContain(POINTS_NOT_JSON); expect(o).not.toMatch(/@pt:/); }
+        console.log("beside a NaN:", out[2], "| beside an array:", out[3]);
         expect(events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec" && e.pending && (e.awaitingApproval || e.approvalExternal)), "no cell asked").toEqual([]);
         await expect(page).toHaveTitle("clicked");
         const described = calls[0].tools.map((t) => (t.function ?? t).description ?? "").find((d) => d.startsWith("Run SANDBOXED Python"));

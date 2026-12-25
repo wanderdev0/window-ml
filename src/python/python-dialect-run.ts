@@ -54,7 +54,7 @@ def _ml_not_inert(_roots, _cap=2000000):
     if _pl is not None:
         _scalar |= {_pl.PurePosixPath, _pl.PosixPath}
     # ml.Point and ml.Box (ml-points.ts), matched on the exact type, and only while every field holds a plain finite number:
-    # read here through the slot itself, so a field or a class an approved cell changed is refused and runs nothing.
+    # read here through the slot itself, so a field or a slot an approved cell changed is refused and runs nothing.
     _pts = _sys.modules.get("_ml_point_types")
     _ptf = {_pts.Point: ("x", "y"), _pts.Box: ("left", "top", "right", "bottom")} if type(_pts) is _t.ModuleType else {}
     def _pt_sound(_o, _k):

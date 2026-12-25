@@ -12,7 +12,7 @@ import { googleSheetCsvUrl, nonEmptyTables, clipOut, clipValue } from "../dom/do
 import { tableLiterals, staleTableArgs } from "./table-literals";
 import type { Box } from "../dom/locate";
 import { pyValueParts } from "./py-render";
-import { POINTS_DESCRIPTION, POINTS_WITH_IMAGE, mintPoints, readPoints } from "./ml-points";
+import { POINTS_CUT, POINTS_DESCRIPTION, POINTS_NOT_JSON, POINTS_WITH_IMAGE, mintPoints, pointsLost, readPoints } from "./ml-points";
 import { PY_PACKAGE_LABELS } from "./python-env";
 import { PY_LEASE_MAX_MS } from "./py-lease";
 import { outputCapParams, retryParams } from "../tools/tool-params";
@@ -237,8 +237,8 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // The cell's own `ml.Point`/`ml.Box` values (ml-points.ts). With an `image` its numbers are the image's
                 // pixels, so none is minted and the model is told how. Before `cast`, which would read a type that means viewport
                 // pixels as the image's and mint a token in the wrong place.
-                const found = readPoints((r as { points?: unknown }).points, v);
-                if (found?.points.length && hadImage) return done(`${pre}${stringify(v)}\n\n${POINTS_WITH_IMAGE}`, valueOut(v));
+                const listed = (r as { points?: unknown }).points, found = readPoints(listed, v), lost = pointsLost(listed, found);
+                if ((found?.points.length || lost) && hadImage) return done(`${pre}${stringify(v)}\n\n${POINTS_WITH_IMAGE}`, valueOut(v));
                 // Coordinates are opt-in via `cast` (auto-detecting [x,y] would mangle a general
                 // script that returns two numbers). A mismatch is an honest error, not a guess.
                 // A cast over an image projects through the rect that was cropped; with none, nothing is minted (checked once
@@ -279,6 +279,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     const proj = r.imageBox ? ` (You passed an image and cast to @box, so your IMAGE-pixel coordinates were AUTOMATICALLY projected to VIEWPORT space — this region is already in on-screen coordinates; don't re-adjust for scale/offset.)` : "";
                     return done(`${pre}→ ${t} (a ${Math.round(bx.right - bx.left)}×${Math.round(bx.bottom - bx.top)}px region).${proj} Scope into it: locate({ selector: "${t}", description: "…" }).`, { token: t });
                 }
+                if (lost) return done([`${pre}${stringify(v)}`, POINTS_NOT_JSON, ...(found?.cut ? [POINTS_CUT] : [])].join("\n\n"), valueOut(v));
                 if (found && !hadImage) {
                     const m = await mintPoints(found, v, (p) => mintVia ? mintVia(p.pt ? { pt: p.pt } : { box: p.box! }, null) : p.pt ? mintPoint(p.pt.x, p.pt.y) : mintBox(p.box!));
                     if (m.whole) return done(`${pre}${m.whole.text}`, m.whole.token ? { token: m.whole.token } : valueOut(v));

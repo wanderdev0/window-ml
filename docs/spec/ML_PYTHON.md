@@ -126,6 +126,8 @@ In both languages:
   variable, mints nothing.
 - **At most 16 tokens a call.** The first 16 in reading order are minted and the result says how many were not. The
   extension's side enforces the bound, and checks each value's numbers again, whatever the script's side reports.
+- **Only in a value that crosses as JSON.** Beside something JSON cannot carry (a NaN, a numpy array) no token is
+  minted, and the result says so.
 - **Only the types.** A pair of numbers, a plain `{x, y}`, a `DOMRect`, a string that reads like a token, a subclass
   and a look-alike are not minted. They come back as they do without these types.
 - **A point is only numbers.** It does not follow the page: one kept across a scroll or a navigation is minted where

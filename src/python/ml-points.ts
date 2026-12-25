@@ -21,6 +21,9 @@ export const pointsOverCount = (more: number): string => `Only the first ${POINT
 export const POINTS_CUT = "The result is too large to search fully, so some points in it may not have become tokens.";
 /** The result's line when the call has an `image`, whose pixels the cell's numbers are. */
 export const POINTS_WITH_IMAGE = "ml.Point and ml.Box are viewport pixels, and this cell worked on an image, so no token was minted. Return the image's pixels and set cast instead.";
+/** The result's line when the cell returned points or boxes and the value reached us as something other than plain JSON, so
+ *  none has a place a token could take. */
+export const POINTS_NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
 /** `ml.Point`'s TypeError. */
 export const POINT_TYPE_ERROR = "ml.Point takes two finite numbers, x and y, in viewport pixels";
 /** `ml.Box`'s TypeError. */
@@ -235,6 +238,17 @@ export function readPoints(raw: unknown, value: unknown): FoundPoints | null {
     const cut = r.cut === true;
     return points.length || cut ? { points, total, cut } : null;
 }
+
+/**
+ * Whether the sandbox listed points and {@link readPoints} found a place for none. Only the presence of a list is read:
+ * all it decides is whether a fixed sentence is said.
+ * @param raw the sandbox's report, or anything
+ * @param found what {@link readPoints} made of it
+ */
+export const pointsLost = (raw: unknown, found: FoundPoints | null): boolean => {
+    const listed = (raw as { points?: unknown } | null | undefined)?.points;
+    return !found?.points.length && Array.isArray(listed) && listed.length > 0;
+};
 
 /** A point or box's numbers as the model reads them, rounded as `cast` rounds: `(640, 412)`. */
 const coords = (p: FoundPoint): string => `(${(p.pt ? [p.pt.x, p.pt.y] : [p.box!.left, p.box!.top, p.box!.right, p.box!.bottom]).map((n) => Math.round(n)).join(", ")})`;
