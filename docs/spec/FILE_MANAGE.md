@@ -421,6 +421,14 @@ reason it is worth doing: on a mounted folder the person can use their own file 
 - The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
 - The model's answer for a deleted file: `'<path>' was deleted at <UTC time to the minute> by the person; its contents
   are gone.`, the path quoted as the reader's own errors quote one (`quotedPath`), with `by this run` or `by the run <run name>` when a run deleted it.
+  Where it lands, by how the path was read: a `@file:` pointer and `ml.sh.put` answer it; Python's `FileNotFoundError`
+  carries it (`open`'s `strerror`, else the failed cell's error text); `ml.fs` throws Node's plain `ENOENT`, as no text
+  crosses into the script's world, and the exec that failed on it has the sentence on the line after its result;
+  `ml.table` answers `that file was deleted at <UTC time to the minute> by the person; its contents are gone.`, with no
+  path. A path a hiding rule covers, a wrong name under the file's id and an unknown id keep the plain `ENOENT`.
+  The name in it is the one the model is shown, a registered value or a setting's secret masked, however the file was
+  asked for. While that cannot be told (the secrets are being read again after a change), the sentence names the file by
+  its pointer alone: `@file:<id> was deleted at …`.
 
 ## The person-facing strings
 

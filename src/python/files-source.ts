@@ -3,6 +3,7 @@
 import type { AttachedFile, FilesSource } from "../session/files-volume";
 import { FAKE_SHAPE, type FakedForm } from "../secret-fake";
 import type { ValueRow } from "../pointers/value-store";
+import type { DeletedFile } from "../pointers/file-pointer";
 
 const utf8 = new TextEncoder();
 
@@ -20,7 +21,7 @@ export interface FilesSourceDeps {
 
 /**
  * The `/files` reader's source. `attached` asks the service worker (FILES_ATTACHED) and stamps each file with its value
- * row's `createdAt`; a failed ask lists nothing. `blob` hands out a held row of THIS session only: a key another session
+ * row's `createdAt`; a failed ask lists nothing. `deleted` takes the records of the deleted ones from the same answer. `blob` hands out a held row of THIS session only: a key another session
  * holds, an unheld row or a missing one throws. `secretForms` asks the service worker (FILES_SECRET_FORMS) at every call
  * and keeps nothing; a failed or malformed answer throws, with nothing of the answer in its message.
  * @param deps the store and the ask
@@ -43,6 +44,13 @@ export function createFilesSource(deps: FilesSourceDeps): FilesSource {
                 if (!f || typeof f.handle !== "string" || typeof f.name !== "string" || typeof f.key !== "string") return [];
                 return [{ handle: f.handle, name: f.name, key: f.key, bytes: Number(f.bytes) || 0, sha256: String(f.sha256 ?? ""), attachedMs: created.get(f.key) ?? 0 }];
             });
+        },
+        async deleted(session): Promise<readonly DeletedFile[]> {
+            let answer: unknown;
+            try { answer = await deps.send({ type: "FILES_ATTACHED", session }); } catch { return []; }
+            const list = (answer as { deleted?: unknown } | undefined)?.deleted;
+            if (!Array.isArray(list)) return [];
+            return list.filter((d): d is DeletedFile => !!d && typeof d.id === "string" && typeof d.name === "string" && Number.isFinite(d.at) && Math.abs(d.at) <= 8.64e15);
         },
         async blob(key, session): Promise<Blob> {
             const { row, blob } = await deps.store().get(key);

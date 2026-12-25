@@ -45,7 +45,7 @@ globalThis.chrome = {
 const runs = await import("../src/sw/sw-runs.ts");
 const journal = await import("../src/sw/sw-file-deletes.ts");
 const { deleteSessionFile, finishOpenFileDeletes, setFileDeleteStore } = await import("../src/sw/sw-files-manage.ts");
-const { setSavedPayloadSource, savedOrHeldFiles } = await import("../src/sw/sw-python.ts");
+const { setSavedPayloadSource, savedOrHeldFiles, filesAttached } = await import("../src/sw/sw-python.ts");
 const { sessionFakeForms } = await import("../src/sw/sw-fake-key.ts");
 
 const sessions = new IDBFactory();
@@ -261,4 +261,26 @@ test("a name with a backslash in it is deleted through files.delete", T, async (
     const run = createCommandHandler({ runtime: "local", index, deleteFile: (h, path) => deleteSessionFile(h, path, noSend) });
     assert.deepEqual(await run({ type: "files.delete", session: { runtime: "local", hash }, path: `attached/${a.id}/${a.name}` }), { ok: true, data: OK.ok });
     assert.deepEqual([await listed(hash), await has(a)], [[], [false, false]]);
+});
+
+// --- what the offscreen document is told of the deleted ones ---
+
+test("FILES_ATTACHED carries the records of the deleted files, for a held run and a saved one; no key when there are none, and nobody else is told", T, async () => {
+    const off = { id: undefined, url: "chrome-extension://x/offscreen.html" };
+    const ask = async (h, sender = off) => filesAttached({ session: h }, sender);
+    const held = "a0000091", saved = "a0000092";
+    const a = await attach(held, 1, "a.txt"), b = await attach(held, 2, "b.txt"), c = await attach(saved, 1, "c.txt");
+    hold(held, [a, b]);
+    store.putSummary({ id: { runtime: "local", hash: saved }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "t" });
+    store.putHistory(saved, { kind: "agent", messages: [{ role: "user", content: "hi" }], payload: payload(saved, [c]) });
+    await store.flush();
+    assert.deepEqual(Object.keys(await ask(held)), ["files"]);
+    assert.deepEqual(await del(held, a), OK);
+    assert.deepEqual(await del(saved, c), OK);
+    for (const [h, gone, left] of [[held, a, [b.id]], [saved, c, []]]) {
+        const r = await ask(h);
+        assert.deepEqual(r.files.map((f) => f.handle), left);
+        assert.deepEqual(r.deleted.map((d) => [d.id, d.name, d.size, d.turn, d.by]), [[gone.id, gone.name, gone.bytes, 1, "person"]]);
+    }
+    assert.deepEqual(await ask(held, { id: "x", tab: { id: 1 }, url: "https://a.example/" }), { files: [] });
 });
