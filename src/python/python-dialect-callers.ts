@@ -1,7 +1,8 @@
 // python-dialect-callers.ts — which callables a cell inside the Python dialect may hand to something that calls them, and the names that ask when it reads them.
 
 /** Builtins that call an argument, as [name, positional index of the callable or null, keyword or null]. Each is
- *  registered with a check: the callable is None, the cell's own function, or in `DIALECT_CALLABLE_ARGS`. */
+ *  registered with a check: the callable is None, the cell's own function, in `DIALECT_CALLABLE_ARGS`, or a class in
+ *  `DIALECT_ONE_ARG_CLASSES` where the call hands it one argument. */
 export const DIALECT_CALLERS: [string, number | null, string | null][] = [
     ["map", 0, null],
     ["filter", 0, null],
@@ -19,6 +20,19 @@ export const DIALECT_CALLABLE_ARGS: Record<string, string> = {
     ord: "a code point", repr: "a new string", round: "a new number", set: "a new set of the items",
     str: "a new string", sum: "adds the items into a new value", tuple: "a new tuple of the items",
 };
+
+/** Classes of the standard library a cell may hand to a caller that passes it exactly ONE argument, each with why it is
+ *  safe there: `map` with one iterable, `key=`, and the methods in `DIALECT_ONE_VALUE_METHODS`. Matched by identity with
+ *  the class recorded when the dialect is set up. A second argument (a decimal context) would be another call, so every
+ *  other caller asks. */
+export const DIALECT_ONE_ARG_CLASSES: Record<string, string> = {
+    "decimal.Decimal": "reads the C value of a number, a string or a tuple and refuses any other type; it calls nothing of its argument, and the context flags it sets are put back",
+};
+
+/** The pandas methods that hand a function one value per call when it is their only argument, by the class of the
+ *  receiver (read in pandas 3.0.2): each element, or each category of a categorical column, used or not; never the
+ *  Series. `map` also takes `na_action`. */
+export const DIALECT_ONE_VALUE_METHODS: Record<string, string[]> = { Series: ["map", "apply"], DataFrame: ["map"] };
 
 /** pandas methods that call an argument or build with a class they are given: every callable reached in their arguments,
  *  a class included, is the cell's own function or in `DIALECT_CALLABLE_ARGS` (or dict, for to_dict's `into`). Every
@@ -168,11 +182,16 @@ def _ml_callers_before(_restricted, restricted):
         return
     _fixed = [getattr(builtins, _n) for _n in ${JSON.stringify(Object.keys(DIALECT_CALLABLE_ARGS))}]
     _pandas = frozenset(${JSON.stringify(DIALECT_PANDAS_CALLERS)})
+    # Taken here, into names only these functions hold: read at each check through restricted or a module, the class would
+    # be whatever an approved cell put there since.
+    _one_arg = tuple(getattr(_ml_std[_k.split(".")[0]], _k.split(".")[1]) for _k in ${JSON.stringify(Object.keys(DIALECT_ONE_ARG_CLASSES))})
+    _one_value = ${JSON.stringify(DIALECT_ONE_VALUE_METHODS)}
     # Filled once every library of the dialect is loaded (_ml_callers_after): the loaded classes, and those that are data.
     _known, _data = restricted._ml_known, restricted._ml_data = {}, {}
-    def _judge(_name, _f):
-        # By identity, never by ==: a full cell's object can compare equal to anything.
-        if _f is None or restricted.own_function(_f) or any(_f is _x for _x in _fixed):
+    def _judge(_name, _f, _one=False):
+        # By identity, never by ==: a full cell's object can compare equal to anything. _one: this caller hands it exactly
+        # one argument.
+        if _f is None or restricted.own_function(_f) or any(_f is _x for _x in _fixed) or _one and any(_f is _x for _x in _one_arg):
             return
         _t = type(_f)
         _said = (_ml_fact(_f, "__name__") if issubclass(_t, type) else
@@ -235,10 +254,25 @@ def _ml_callers_before(_restricted, restricted):
                                               f"({_ml_fact(type(_x), '__name__')})")
             _own = _ml_of_pandas(type(_x))
             _todo.extend((_y, _own) for _y in _held)
+    def _one_value_call(_on, _name, _args, _kw):
+        # Whether a pandas call hands a class of _one_arg one value at a time: a receiver of exactly a class in _on, the
+        # class its only positional argument, and nothing else but map's na_action, exactly None or the text "ignore".
+        if len(_args) != 2 or not any(type(_args[0]) is _c for _c in _on) or not any(_args[1] is _c for _c in _one_arg):
+            return False
+        for _n, _v in dict.items(_kw or {}):
+            if _name != "map" or type(_n) is not str or _n != "na_action" or not (_v is None or type(_v) is str and _v == "ignore"):
+                return False
+        return True
     _own_check = restricted.entry_check
     def entry_check(name, method, arguments=True):
         _inner = _own_check(name, method, arguments)
+        # The classes whose method of this name hands over one value, taken as the method is registered.
+        import sys
+        _lib = sys.modules.get("pandas")
+        _on = tuple(getattr(_lib, _k) for _k, _ns in _one_value.items() if name in _ns) if method and _lib is not None else ()
         def check(func, self, args, kwargs):
+            if _on and _one_value_call(_on, name, args if self is None else (self, *args), kwargs):
+                return
             # Before the fork's own check, which tests its arguments with isinstance, truth and a set's hash.
             _a = list(args if self is not None or not method else args[1:]) + list((kwargs or {}).values())
             for _x in _a:
@@ -279,9 +313,10 @@ def _ml_callers_after(_restricted, restricted, _admitted, _refused):
             if _at is not None and len(args) > _at:
                 if args[_at] is None and _name == "map":
                     return      # map itself raises what the cell sees
-                _judge(_name, args[_at])
+                # map hands its function one value from each iterable: one iterable, one argument.
+                _judge(_name, args[_at], _name == "map" and len(args) == 2 and not kwargs)
             if _kw is not None:
-                _judge(_name, (kwargs or {}).get(_kw))
+                _judge(_name, (kwargs or {}).get(_kw), True)
         return _check
     for _name, _at, _kw in ${JSON.stringify(DIALECT_CALLERS).replaceAll("null", "None")}:
         _restricted.allow_call(getattr(builtins, _name), False, _caller(_name, _at, _kw))

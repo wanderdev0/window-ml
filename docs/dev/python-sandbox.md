@@ -300,7 +300,12 @@ worker drives with `autoApprovePython` on:
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
    included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
    matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
-   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   not on it. **`decimal.Decimal` is accepted where the caller hands it exactly one argument** (`DIALECT_ONE_ARG_CLASSES`):
+   `map` with one iterable, `key=`, and `Series.map`, `Series.apply` and `DataFrame.map` with nothing else but `map`'s
+   `na_action=` (`DIALECT_ONE_VALUE_METHODS`). pandas 3.0.2 gives it one value per call: each element, or each category of
+   a categorical column, used or not; never the Series. A second argument would be a decimal context, so any other
+   argument asks, and so does every other caller (`filter`, `agg`, `groupby`, a list or a dict holding it). The class is
+   matched by identity with the one recorded at setup; a subclass and a class from a module loaded anew ask. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
    the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
    carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
    calls one, at any depth. A decimal context an earlier cell left asks when it is read. For what an
