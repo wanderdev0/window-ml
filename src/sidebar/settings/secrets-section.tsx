@@ -63,6 +63,8 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     // The open add dialog and the name it starts with; `id` makes each opening a new one.
     const [adding, setAdding] = useState<{ name: string; id: number } | null>(null);
     const openings = useRef(0);   // state: ui — how many times the dialog was opened
+    const opener = useRef<HTMLElement | null>(null);   // state: ui — the button the dialog was last opened from
+    const addButton = useRef<HTMLButtonElement>(null);
     const [failed, setFailed] = useState(false);
     // The `unreadable` the "Remove for good?" question was asked about: any newer answer closes the question.
     const [asking, setAsking] = useState<UnreadableRegistry | null>(null);
@@ -92,6 +94,20 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     }, [asked, view]);
     // With the whole list unreadable there is nothing to add to: an open dialog closes.
     useLayoutEffect(() => { if (view?.unreadable?.whole) setAdding(null); }, [view]);
+    // A closed dialog puts the focus back on what opened it, or on "Add secret" when that button has gone. It waits a task, so
+    // a press outside the card has moved the focus first: what the person focused since keeps it.
+    useLayoutEffect(() => {
+        if (adding || !opener.current) return;
+        const from = opener.current;
+        const timer = setTimeout(() => {
+            const add = addButton.current;
+            if (!add) return;
+            const at = (add.getRootNode() as Document | ShadowRoot).activeElement;
+            if (at && at !== add.ownerDocument.body) return;
+            (from.isConnected ? from : add).focus();
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [adding]);
     if (!view) return failed ? <WarnCard tone="red" title="Problem: this page could not load" role="alert">The stored secrets could not be read. Reload the extension.</WarnCard> : <div class="set-hint">Reading…</div>;
     const bad = view.unreadable;
     const send = (payload: Record<string, unknown>): void => {
@@ -110,10 +126,13 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         if (r?.view) { setView(r.view); setErr(null); }
         return r;
     });
-    const openAdd = (name: string): void => setAdding({ name, id: ++openings.current });
-    const enterAgain = (n: string): void => {
+    const openAdd = (name: string, from: EventTarget | null): void => {
+        opener.current = from as HTMLElement | null;
+        setAdding({ name, id: ++openings.current });
+    };
+    const enterAgain = (n: string, from: EventTarget | null): void => {
         setErr(null);
-        openAdd(n);
+        openAdd(n, from);
     };
     // Dropping what has no name asks once more, under the row: the button is gone while the question stands.
     const confirming = bad !== undefined && asking === bad;
@@ -125,7 +144,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         </>}>Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</WarnCard>
     ) : null;
     const refusal = err ? (
-        <WarnCard tone="red" title={err.added !== undefined ? "Problem: adding failed" : "Problem: removing failed"} class="secrets-err" role="alert">
+        <WarnCard tone="red" title={err.added !== undefined ? "Problem: this secret was not added" : "Problem: removing failed"} class="secrets-err" role="alert">
             {err.added !== undefined ? <><code><VisibleText text={err.added} line /></code>: </> : null}{err.text}
         </WarnCard>
     ) : null;
@@ -163,7 +182,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                             {bad?.names.map((n) => (
                                 <div class="pol-row secrets-row secrets-bad" key={`bad:${n}`} data-secret-name={n}>
                                     <RowHead name={<code><VisibleText text={n} line /></code>} actions={<>
-                                        {bad.why?.includes("key-not-given") ? null : <button class="test-btn" onClick={() => enterAgain(n)}>Enter again</button>}
+                                        {bad.why?.includes("key-not-given") ? null : <button class="test-btn" onClick={(e) => enterAgain(n, e.currentTarget)}>Enter again</button>}
                                         <button class="test-btn" onClick={() => { send({ op: "remove", name: n }); }}>Remove</button>
                                     </>} chips={<span class="pol-tag row-chip-warn">Cannot be read</span>} />
                                 </div>
@@ -177,7 +196,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                             ) : null}
                         </div>
                     ) : <div class="set-hint">No secret registered.</div>}
-                    <div class="pol-add"><button type="button" class="test-btn secrets-add" onClick={() => openAdd("")}>Add secret</button></div>
+                    <div class="pol-add"><button type="button" class="test-btn secrets-add" ref={addButton} onClick={(e) => openAdd("", e.currentTarget)}>Add secret</button></div>
                 </>
             )}
             {adding && !bad?.whole ? <AddSecretDialog key={adding.id} startName={adding.name} refusal={refusalOf} add={add}

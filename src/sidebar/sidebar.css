@@ -839,7 +839,8 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-section[open] > summary.set-group::before { transform: rotate(90deg); }
 .set-section > summary.set-group:hover { color: var(--fg); }
 .set-field { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
-.set-field > span { color: var(--fg-dim); font-size: 0.92em; }
+/* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
+.set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
 /* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */
 /* THE TEXT FIELD SKIN, one rule for the panel and the chat page's Extension tab (chat.css only sets the two size
    variables on `.chat-settings-body`, bigger for a thumb): a filled rounded box with no visible border until focus,
@@ -3460,6 +3461,10 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
 .secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
 .secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
+/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+@media (hover: none), (pointer: coarse) {
+    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+}
 /* A warning inside a stored entry's row: a tinted card, red or amber, under a short title. */
 .warn-card { --tone: var(--warn); margin: 6px 0 2px; padding: 6px 9px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
     background: color-mix(in srgb, var(--tone) 10%, transparent); font-size: 0.83em; line-height: 1.4; overflow-wrap: anywhere; }

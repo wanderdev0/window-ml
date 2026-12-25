@@ -353,7 +353,7 @@ test("a refused add is told in the dialog, a refused remove above the list, each
     await settled(() => { type(dlg().querySelector(".secrets-name"), "NEW_KEY"); type(dlg().querySelector(".secrets-value"), VALUE); });
     await click(dlg(), "Add");
     assert.ok(dlg().contains(card()), "the card is not in the dialog");
-    assert.equal(card().querySelector(".warn-title").textContent, "Problem: adding failed");
+    assert.equal(card().querySelector(".warn-title").textContent, "Problem: this secret was not added");
     assert.equal(card().querySelector(".warn-body").textContent, "no room");
     assert.ok(card().matches('.warn-card-red[role="alert"]'));
     await click(dlg(), "Cancel");
@@ -413,7 +413,7 @@ test("a save the browser failed shows the fixed sentence, and the value typed is
     await settled(() => { type(dlg().querySelector(".secrets-name"), "NEW_KEY"); type(dlg().querySelector(".secrets-value"), VALUE); });
     await click(dlg(), "Add");
     assert.deepEqual(ops(), [{ op: "add", name: "NEW_KEY", value: VALUE }], "control: the value was sent");
-    assert.equal(dlg().querySelector(".secrets-err .warn-title").textContent, "Problem: adding failed");
+    assert.equal(dlg().querySelector(".secrets-err .warn-title").textContent, "Problem: this secret was not added");
     assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, "The browser could not save the change. Try again.");
     assert.ok(!doc.body.outerHTML.includes(VALUE));
     const holding = [...doc.querySelectorAll("input")].filter((i) => i.value.includes(VALUE));
@@ -543,7 +543,7 @@ test("an add refused after the dialog closed is told on the page, with the name 
     await held[0]({ error: "no room" });
     sameNode(dlg(), null);
     const card = host.querySelector(".secrets-err");
-    assert.equal(card.querySelector(".warn-title").textContent, "Problem: adding failed");
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
     assert.equal(card.querySelector(".warn-body").textContent, "NEW_KEY: no room");
     assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
 });
@@ -565,3 +565,86 @@ for (const [how, reply] of [["refused", { error: "no room" }], ["successful", LI
         assert.equal(addBtn().disabled, false);
     });
 }
+
+for (const [how, close] of [
+    ["a successful Add", async ({ held }) => { await click(dlg(), "Add"); await held[0](LIST()); }],
+    ["Cancel", () => click(dlg(), "Cancel")],
+]) {
+    test(`after ${how} no node in the document holds the typed value, and the value field opens empty`, async (t) => {
+        const at = await showHolding(t);
+        await fillDialog(at.host);
+        await close(at);
+        sameNode(dlg(), null);
+        assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
+        assert.deepEqual([...doc.querySelectorAll("input, textarea")].filter((i) => i.value.includes(VALUE)).map((i) => i.className), []);
+        await click(at.host, "Add secret");
+        assert.equal(dlg().querySelector(".secrets-value").value, "");
+    });
+}
+
+test("each field of the dialog is named by its label", async (t) => {
+    const { host } = await showHolding(t);
+    await click(host, "Add secret");
+    const labelled = (field) => [...dlg().querySelector(field).labels].map((l) => l.textContent);
+    assert.deepEqual(labelled(".secrets-name"), ["Name"]);
+    assert.deepEqual(labelled(".secrets-value"), ["Value"]);
+});
+
+// --- the add dialog: where the focus goes when it closes ---
+
+/** Press `btn`, then let the focus be put back, which waits a task. */
+const afterFocus = async (fn) => { await settled(fn); await settled(() => new Promise((r) => setTimeout(r, 5))); await tick(); };
+
+for (const [how, close] of [
+    ["Cancel", () => button(dlg(), "Cancel").click()],
+    ["Escape", () => { doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }],
+    ["the backdrop", () => { doc.querySelector(".chat-dialog-back").dispatchEvent(new window.Event("pointerdown", { bubbles: true })); }],
+]) {
+    test(`closed by ${how}, the focus goes back to "Add secret"`, async (t) => {
+        const { host } = await showHolding(t);
+        await click(host, "Add secret");
+        await afterFocus(() => close());
+        sameNode(doc.activeElement, button(host, "Add secret"));
+    });
+}
+
+test("closed after Enter again, the focus goes back to that row's button, and to \"Add secret\" when the row has gone", async (t) => {
+    const prev = chrome.runtime.sendMessage;
+    let saved = false;
+    chrome.runtime.sendMessage = (msg, cb) => {
+        if (msg.payload.op === "add") saved = true;
+        cb({ data: saved ? { names: ["GITHUB_TOKEN", "DB_PASSWORD", "STRIPE_KEY"], count: 3 } : mixed(0) });
+    };
+    const host = doc.getElementById("root");
+    t.after(() => { render(null, host); chrome.runtime.sendMessage = prev; });
+    render(null, host);
+    await settled(() => render(h(M.SecretsSectionBody, {}), host));
+    await click(host, "Enter again");
+    await afterFocus(() => button(dlg(), "Cancel").click());
+    sameNode(doc.activeElement, button(host, "Enter again"));
+    await click(host, "Enter again");
+    await settled(() => type(dlg().querySelector(".secrets-value"), VALUE));
+    await afterFocus(() => button(dlg(), "Add").click());
+    sameNode(dlg(), null);
+    sameNode(button(host, "Enter again"), undefined);
+    sameNode(doc.activeElement, button(host, "Add secret"));
+});
+
+test("a focus the person has moved since is not taken back", async (t) => {
+    const { host, held } = await showHolding(t);
+    await fillDialog(host);
+    await click(dlg(), "Add");
+    const other = host.querySelector(".perm-x");
+    other.focus();
+    await held[0](LIST());
+    await afterFocus();
+    sameNode(dlg(), null);
+    sameNode(doc.activeElement, other);
+});
+
+test("the section unmounting with the dialog open moves no focus", async (t) => {
+    const { host } = await showHolding(t);
+    await click(host, "Add secret");
+    await afterFocus(() => render(null, host));
+    sameNode(doc.activeElement, doc.body);
+});

@@ -6,8 +6,15 @@
 export default async ({ page, tile, shot }) => {
     const variant = new URL(page.url()).href;
     await shot("page");
-    await tile.getByRole("button", { name: "Add secret" }).click();
+    const opener = tile.getByRole("button", { name: "Add secret" });
     const dialog = page.locator(".chat-dialog");
+    await opener.click();
+    await dialog.waitFor({ timeout: 5_000 });
+    await page.mouse.click(5, 5);   // a press on the backdrop closes it and gives the focus back
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    await page.waitForTimeout(50);
+    if (!(await opener.evaluate((el) => el === el.ownerDocument.activeElement))) throw new Error("the focus did not return to Add secret");
+    await opener.click();
     await dialog.waitFor({ timeout: 5_000 });
     const value = dialog.locator(".secrets-value");
     await dialog.locator(".secrets-name").fill(variant.includes("refused") ? "lower-case" : "NEW_TOKEN");

@@ -78,11 +78,17 @@ export function AddSecretDialog({ startName, refusal, add, onLateRefusal, onClos
                 <h2 id="add-secret-h">Add secret</h2>
                 <p id="add-secret-p">The name is A-Z, 0-9 and _, up to 40 characters; a name already registered is replaced.</p>
                 <div class="chat-dialog-form">
-                    <input type="text" class="chat-dialog-field secrets-name" aria-label="Secret name" placeholder="GITHUB_TOKEN" autocomplete="off" spellcheck={false}
-                        value={name} onInput={(e: any) => setName(e.target.value)} onKeyDown={onKeyDown} />
-                    <SecretInput class="chat-dialog-field secrets-value" aria-label="Secret value" placeholder="value" autocomplete="off" spellcheck={false}
-                        value={value} onInput={(e: any) => setValue(e.target.value)} onKeyDown={onKeyDown} hides={hides} />
-                    {error ? <WarnCard tone="red" title="Problem: adding failed" class="secrets-err" role="alert">{error}</WarnCard> : null}
+                    <div>
+                        <label class="chat-dialog-label" for="add-secret-name">Name</label>
+                        <input type="text" id="add-secret-name" class="chat-dialog-field secrets-name" placeholder="GITHUB_TOKEN" autocomplete="off" spellcheck={false}
+                            value={name} onInput={(e: any) => setName(e.target.value)} onKeyDown={onKeyDown} />
+                    </div>
+                    <div>
+                        <label class="chat-dialog-label" for="add-secret-value">Value</label>
+                        <SecretInput id="add-secret-value" class="chat-dialog-field secrets-value" placeholder="value" autocomplete="off" spellcheck={false}
+                            value={value} onInput={(e: any) => setValue(e.target.value)} onKeyDown={onKeyDown} hides={hides} />
+                    </div>
+                    {error ? <WarnCard tone="red" title="Problem: this secret was not added" class="secrets-err" role="alert">{error}</WarnCard> : null}
                 </div>
                 <div class="chat-dialog-actions">
                     {busy ? <span class="cspin" role="status" aria-label="Adding" /> : null}

@@ -139,6 +139,49 @@ pressRows([
     { name: "a manifest removed (MANIFESTS remove)", world: advanced, control: (u) => u.el("button[aria-label='Remove the manifest for git']"), msg: sent("MANIFESTS", (p) => p.op === "remove") },
 ]);
 
+// Enter in either box of the add dialog adds, so each box says a key made it.
+for (const [box, field] of [["Name", ".secrets-name"], ["Value", ".secrets-value"]]) {
+    test(`a secret added by Enter in the ${box} box (SECRET_REGISTRY add): by a key`, T, async () => {
+        const u = await advanced();
+        (await u.button("Add secret")).click();
+        await u.type(await u.el(".secrets-name"), "NEW_TOKEN");
+        await u.type(await u.el(".secrets-value"), "abcdefgh12345678");
+        const ev = keydown(u.win, u.$(field), "Enter");
+        assertMade(u.win, await until(() => sent("SECRET_REGISTRY", (p) => p.op === "add")(u), "the add"), "key", ev);
+        await settled(u);
+        u.win.close();
+    });
+}
+
+// "Add secret", the eye and Cancel decide nothing: the Add that follows is what says who made it.
+for (const by of KINDS) {
+    test(`Add secret, the eye and Cancel send no change, and the Add after them says ${spoken(by)} made it`, T, async () => {
+        const u = await advanced();
+        const changes = () => u.ofType("SECRET_REGISTRY").filter((m) => m.payload.op).length + u.ofType("MAY_DECIDE").length;
+        const had = changes();
+        const open = async () => {
+            press(u.win, await u.button("Add secret"), by);
+            await u.el(".chat-dialog .secrets-name");
+        };
+        await open();
+        await u.type(await u.el(".secrets-name"), "NEW_TOKEN");
+        await u.type(await u.el(".secrets-value"), "abcdefgh12345678");
+        press(u.win, await u.el(".chat-dialog .secret-eye"), by);
+        await until(() => u.$(".secrets-value").type === "text", "the eye to show the value");
+        press(u.win, await u.button("Cancel", ".chat-dialog"), by);
+        await until(() => !u.$(".chat-dialog"), "the dialog to close");
+        await turns();
+        assert.equal(changes(), had, "one of them decided something");
+        await open();
+        await u.type(await u.el(".secrets-name"), "NEW_TOKEN");
+        await u.type(await u.el(".secrets-value"), "abcdefgh12345678");
+        const ev = press(u.win, await u.button("Add", ".chat-dialog"), by);
+        assertMade(u.win, await until(() => sent("SECRET_REGISTRY", (p) => p.op === "add")(u), "the add"), by, ev);
+        await settled(u);
+        u.win.close();
+    });
+}
+
 // --- the sites waiting for an answer, and the lists of sites ---
 
 const waiting = (over) => ({ origin: "https://asker.example", domain: "asker.example", kind: "access", agents: false, at: 1, state: "pending", asks: 1, allowed: false, ...over });
