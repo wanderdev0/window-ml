@@ -1,6 +1,7 @@
 // page-ask-guard.test.mjs — the page-tool ask card's answers refuse a press that began before the layout moved (src/sidebar/transcript/ask-card.tsx, page-ask-card.tsx): the view toggle and a show-all change the card's height, so a click that began on Approve or Deny before, or on the toggle itself, answers nothing. A fresh press and the keyboard still answer.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -178,7 +179,7 @@ test("Enter or Space that toggles the tree, or opens show all, answers nothing, 
         viewToggle(card).focus();
         click(viewToggle(card), 0);
         await until(() => card.querySelector(".page-ask-args .jt-node"), "the tree");
-        assert.equal(doc.activeElement, viewToggle(card), "focus stays on the toggle, so a held key repeats on it and never on an answer");
+        sameNodeLoose(doc.activeElement, viewToggle(card), "focus stays on the toggle, so a held key repeats on it and never on an answer");
         click(viewToggle(card), 0);
         click(viewToggle(card), 0);
         await wait(30);
@@ -189,7 +190,7 @@ test("Enter or Space that toggles the tree, or opens show all, answers nothing, 
         summary.focus();
         click(summary, 0);
         await until(() => card.querySelector(".page-ask-args details").open, "the details open");
-        assert.equal(doc.activeElement, summary);
+        sameNodeLoose(doc.activeElement, summary);
         await wait(30);
         assert.deepEqual(answers, []);
     });

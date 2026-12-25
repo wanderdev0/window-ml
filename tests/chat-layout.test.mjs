@@ -2,6 +2,7 @@
 // facts it reads, and the hook that follows a live change of them. Rendered for real in jsdom over a scripted matchMedia.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -89,7 +90,7 @@ test("useLayout follows a width change and a pointer change live, on the same mo
     assert.equal(el.textContent, "compact", "a mouse that can hover came back");
     await act(() => media.set({ width: 1200 }));
     assert.equal(el.textContent, "wide", "and the window was widened again");
-    assert.equal(root.querySelector("#layout"), el, "one node throughout: nothing reloaded or remounted");
+    sameNode(root.querySelector("#layout"), el, "one node throughout: nothing reloaded or remounted");
     assert.ok(renders >= 5);
     await act(() => render(null, root));
     assert.equal(media.listeners(), 0, "unmounting leaves no listener behind");

@@ -1,6 +1,7 @@
 // visible-settings-rows.test.mjs — the Settings rows a person keeps, edits or removes an entry on (a policy, a hiding rule, a program manifest, a Python library, a secret): outside text is drawn with its control and direction characters visible, and the controls still act on the exact entry.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import "./stub-css.mjs";   // settings.tsx reaches the bundled stylesheets
@@ -130,7 +131,7 @@ test("every member of the product's own class, over 140,000 code points, is draw
 test("a manifest's tree shows such a character as a JSON escape, and its open rows still parse to the stored manifest, every key and value", async () => {
     const m = { program: "node", entrypoint: { path: "a\u202eb\u200bc", sha256: "c".repeat(64) }, command: COMMAND };
     const root = await openTree(mount(h(ManifestRow, { entry: manifest({ manifest: m }), onRemove: noop })));
-    assert.equal(root.querySelector(".pol-row pre"), null, "a tree, not a block of text");
+    sameNode(root.querySelector(".pol-row pre"), null, "a tree, not a block of text");
     assert.deepEqual([...root.querySelectorAll(".pol-tree .ctl-mark")].map((x) => x.textContent), ["\\u202e", "\\u200b"]);
     assert.deepEqual(JSON.parse(treeText(root)), m);
 });
@@ -408,7 +409,7 @@ test("a binary's failed evidence is the same card, without the script's sentence
 
 test("passed or missing evidence and the sandbox sentence are grey facts, not a card", () => {
     const none = mount(h(ManifestRow, { entry: manifest({ evidenceFailure: undefined }), onRemove: noop }));
-    assert.equal(card(none, "Problem: evidence failed"), undefined);
+    sameNode(card(none, "Problem: evidence failed"), undefined);
     assert.ok(hints(none).includes(`No evidence: no call of it was re-run. ${SANDBOX_ONLY}`));
     const passed = mount(h(ManifestRow, { entry: binary({ evidenceFailure: undefined, evidence: { calls: 2, at: 1760000000000 } }), onRemove: noop }));
     assert.equal(passed.querySelectorAll(".warn-card").length, 0);
@@ -455,7 +456,7 @@ test("the whole secrets list unreadable is an amber card, and removing it all as
     assert.deepEqual(bodies(ask), ["Remove for good? They cannot be brought back."]);
     sent.length = 0;
     await press(button(ask, "Cancel"));
-    assert.equal(card(root, "Warning: this cannot be undone"), undefined);
+    sameNode(card(root, "Warning: this cannot be undone"), undefined);
     assert.deepEqual(sent, []);
     await press(button(root, "Remove all"));
     await press(button(card(root, "Warning: this cannot be undone"), "Remove"));
@@ -467,7 +468,7 @@ test("one unreadable secret is an amber \"Cannot be read\" chip under its name, 
     const row = root.querySelector(".secrets-bad");
     assert.equal(row.querySelector(".row-name").textContent, "TOKEN");
     assert.deepEqual([...row.querySelectorAll(".row-chips > *")].map((e) => [e.textContent, e.classList.contains("row-chip-warn")]), [["Cannot be read", true]]);
-    assert.equal(row.querySelector(".warn-card"), null);
+    sameNode(row.querySelector(".warn-card"), null);
 });
 
 // --- the manifest tree: a marked key past the page, and inert ---
@@ -482,7 +483,7 @@ test("a large manifest's tree opens to a marked key however deep, past the page"
 test("a manifest's tree is inert: no hover card on a string with escapes, a cut string says how much is left, a closed object how many entries", async () => {
     const m = { program: "mytool", version: { range: "*", args: ["a\nb"], pattern: "p".repeat(300) }, command: COMMAND };
     const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
-    assert.equal(root.querySelector(".pol-tree .hc"), null);
+    sameNode(root.querySelector(".pol-tree .hc"), null);
     assert.ok(treeText(root).includes("… (60 more chars)"), treeText(root));
     await press([...root.querySelectorAll(".pol-tree .jt-branch")].find((r) => r.textContent.startsWith('"version":')));
     assert.equal(root.querySelector(".pol-tree .jt-hidden")?.textContent, "3 entries hidden");

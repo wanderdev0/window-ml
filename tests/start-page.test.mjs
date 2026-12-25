@@ -2,6 +2,7 @@
 // a strip of thumbnails, and an image alone is enough to start. What it sends is read off the fake host's commands.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -161,7 +162,7 @@ test("past eight images the strip says so and marks the ones over, the start wai
     assert.equal(send(host).disabled, true, "nothing goes with fewer images than were attached");
     host.querySelectorAll(".cthumb-x")[8].click();
     await flush();
-    assert.equal(host.querySelector(".cthumbs-why"), null);
+    sameNode(host.querySelector(".cthumbs-why"), null);
     assert.equal(send(host).disabled, false);
 });
 
