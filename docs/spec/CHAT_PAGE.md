@@ -539,8 +539,8 @@ the runtime's sessions, as it is; the tab's empty state stays "No background tas
 **A task's detail.** The chevron at a row's right opens it in place, one at a time; a second click, or opening another, closes it.
 It shows the whole summary and the row's fields with labels: the task's id and tool, started, elapsed, the run's step, the lifetime's note, what Stop costs, "Result not read
 yet", the exit code once ended; then the output:
-- running: the last part of the task's output, asked again 1 s after each answer; when building an answer took the worker
-  over 100 ms, the next ask waits ten times as long as it took, at most 5 s;
+- running: the last part of the task's output, asked again 1 s after each answer; when an answer took over 100 ms to
+  arrive, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
 Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
