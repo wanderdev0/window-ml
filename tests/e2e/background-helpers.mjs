@@ -22,8 +22,13 @@ export async function chatPage(ext, errors, hash = "") {
     return page;
 }
 
-/** The worker's task list, read as the Tasks page reads it (an extension-page message). */
-export const taskRows = async (extPage) => extPage.evaluate(async () => (await chrome.runtime.sendMessage({ type: "TASK_LIST" }))?.data?.rows ?? []);
+/** The worker's task list, read as the Tasks page reads it (an extension-page message). Throws when the worker answers with
+ *  no list, so an error never reads as "no task". */
+export async function taskRows(extPage) {
+    const answer = await extPage.evaluate(() => chrome.runtime.sendMessage({ type: "TASK_LIST" }));
+    if (!Array.isArray(answer?.data?.rows)) throw new Error(`TASK_LIST answered with no rows: ${JSON.stringify(answer)}`);
+    return answer.data.rows;
+}
 
 /** No task is left running or queued. */
 export async function expectNothingRunning(extPage) {
