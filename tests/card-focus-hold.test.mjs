@@ -9,11 +9,11 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import tsMorphCommon from "@ts-morph/common";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
-import { T, ui, STEP, gated, approval, keydown, turns, until } from "./trusted-window-ui-harness.mjs";
+import { T, ui, STEP, GRANTS, gated, approval, keydown, turns, until } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, FakeMessageChannel, FakeMessageEvent, loadBackground } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 const { ts } = tsMorphCommon;
 
@@ -496,12 +496,12 @@ for (const [what, type] of [["a key", "keydown"], ["a press", "pointerdown"], ["
     });
 
 /** The card of two runs a person started, `g1` and `g2`, each waiting at step number `seqs`; `show(n)` presses the tab of the n-th. */
-async function twoWaiting(seqs, { person2 = true } = {}) {
+async function twoWaiting(seqs, { person2 = true, pick = true } = {}) {
     const u = await ui({ card: true });
     for (const [i, h] of ["g1", "g2"].entries()) {
         await u.w.dispatch(agentStart(h, `task ${h}`));
         if (i === 0 || person2) await u.w.dispatch({ kind: "agent-person", id: h, ts: Date.now(), save: false, session: { hash: h, turn: 0 } });
-        await u.w.dispatch(agentStep(h, 1, { ...STEP, seq: seqs[i] }));
+        await u.w.dispatch(agentStep(h, 1, { ...STEP, ...GRANTS, seq: seqs[i] }));
     }
     await u.w.flush();
     const show = async (n) => {
@@ -512,9 +512,20 @@ async function twoWaiting(seqs, { person2 = true } = {}) {
         assert.ok(u.doc.querySelectorAll(".card-tabs .card-tab")[n].classList.contains("on"), "control: the tab shows its run");
     };
     const over = async (h, seq) => { await u.w.dispatch(agentStep(h, 1, { ...OVER, seq })); await u.w.flush(); };
-    await show(0);
+    if (pick) await show(0);
     u.posted.length = 0;
     return { u, show, over };
+}
+
+const CARD_KEYS = [["Enter", {}, true, false], ["Escape", {}, false, false], ["k", { metaKey: true }, true, true]];
+
+/** Presses `key` on the card with no control focused, and reads that one answer went out: `[hash, seq, decision, persist]`. */
+async function pressed(u, key, how, want, person2) {
+    u.posted.length = 0;
+    u.doc.activeElement?.blur?.();
+    keydown(u.win, u.doc.body, key, how);
+    await until(() => approval(u), `the answer to ${key}`);
+    assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision, !!m.persist]), [want], `${key}, second run ${person2 ? "the person's" : "a site's"}`);
 }
 
 for (const [what, seqs] of [["at the same step number", [0, 0]], ["at different step numbers", [0, 3]]]) {
@@ -527,14 +538,29 @@ for (const [what, seqs] of [["at the same step number", [0, 0]], ["at different 
         u.win.close();
     });
 
-    test(`Enter and Escape answer the approval that is shown, after a switch between two runs ${what}`, T, async () => {
-        for (const [key, decision] of [["Enter", true], ["Escape", false]]) {
-            const { u, show } = await twoWaiting(seqs);
-            await show(1);
-            u.doc.activeElement?.blur?.();
-            keydown(u.win, u.doc.body, key);
-            await until(() => approval(u), "the answer");
-            assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [["g2", seqs[1], decision]]);
+    test(`a key on the card answers the approval that is shown, after a switch by a tab between two runs ${what}`, T, async () => {
+        for (const [key, how, decision, persist] of CARD_KEYS) for (const person2 of [true, false]) {
+            const { u, show } = await twoWaiting(seqs, { person2 });
+            for (const [n, hash] of [[1, "g2"], [0, "g1"]]) {
+                await show(n);
+                await pressed(u, key, how, [hash, seqs[n], decision, persist], person2);
+                if (n === 1) await u.w.dispatch(agentStep("g2", 1, { ...STEP, ...GRANTS, seq: seqs[1] + 1 }));   // its next approval waits
+                await u.w.flush();
+            }
+            u.win.close();
+        }
+    });
+
+    test(`a key on the card answers the approval that is shown, when the card goes to the other run by itself, ${what}`, T, async () => {
+        for (const [key, how, decision, persist] of CARD_KEYS) for (const person2 of [true, false]) {
+            const { u, over } = await twoWaiting(seqs, { person2, pick: false });
+            const first = [...u.doc.querySelectorAll(".card-tabs .card-tab")].findIndex((t) => t.classList.contains("on"));
+            assert.ok(first >= 0, "control: one of them is shown");
+            await u.w.dispatch(agentResult(["g1", "g2"][first], "done", 1));
+            await over(["g1", "g2"][first], seqs[first]);
+            const n = [...u.doc.querySelectorAll(".card-tabs .card-tab")].findIndex((t) => t.classList.contains("on"));
+            assert.equal(n, 1 - first, "control: the card went to the other");
+            await pressed(u, key, how, [["g1", "g2"][n], seqs[n], decision, persist], person2);
             u.win.close();
         }
     });
