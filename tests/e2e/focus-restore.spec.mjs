@@ -76,6 +76,49 @@ test("the card returns focus to the page element after an approval resolves", as
     await expect.poll(() => fake.calls().length, { timeout: 15000 }).toBe(2);   // the second step answers "Done."
 });
 
+/** A page with `ids` as fields, the first focused, and its tab's id. */
+async function pageWith(ids) {
+    const page = await ext.context.newPage();
+    await page.goto(site.url + "/");
+    await waitForMl(page);
+    await page.evaluate((ids) => { for (const id of ids) document.body.appendChild(Object.assign(document.createElement("input"), { id })); document.getElementById(ids[0]).focus(); }, ids);
+    expect(await activeId(page)).toBe(ids[0]);
+    return { page, tabId: await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).filter((t) => t.url === u).at(-1)?.id, page.url()) };
+}
+
+const startRun = (tabId) => ext.sw.evaluate((t) => { void globalThis.__mlStartUserRunForTest(t, { task: "set the title with exec", surface: "hud" }, { approvalRouting: "both" }); }, tabId);
+
+test("an approval answered elsewhere gives the focus back, and the next key goes to the page's field", async () => {
+    const { page, tabId } = await pageWith(["field"]);
+    const before = fake.calls().length;
+    fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'; 'ok'" } }, { content: "Done." }]);
+    await startRun(tabId);
+    await expect.poll(() => activeId(page), { timeout: 15000 }).toBe("ml-sb-card");
+    const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
+    await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, true), gate.key);
+    await expect.poll(() => activeId(page), { timeout: 15000 }).toBe("field");
+    await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBe(2);
+    await page.keyboard.type("x");
+    expect(await page.evaluate(() => document.getElementById("field").value)).toBe("x");
+    await page.close();
+});
+
+test("an answer on the card moves no focus the page's other field has taken since", async () => {
+    const { page, tabId } = await pageWith(["field", "other"]);
+    const before = fake.calls().length;
+    fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'; 'ok'" } }, { content: "Done." }]);
+    await startRun(tabId);
+    await expect.poll(() => activeId(page), { timeout: 15000 }).toBe("ml-sb-card");
+    await page.locator("#other").click();
+    expect(await activeId(page)).toBe("other");
+    // The answer comes from the card with the focus left where it is, as when its press and another run's click meet.
+    const card = page.frames().find((f) => f.url().includes("sidebar.html"));
+    await card.evaluate(() => { document.querySelector(".appr-btn.yes:not(.remember)").click(); });
+    await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBe(2);
+    expect(await activeId(page)).toBe("other");
+    await page.close();
+});
+
 test("a gate of a run a SITE started takes no focus: Enter in the page's own field approves nothing (Q15)", async () => {
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");

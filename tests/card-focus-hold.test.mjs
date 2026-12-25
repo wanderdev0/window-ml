@@ -1,8 +1,8 @@
-// card-focus-hold.test.mjs — while the worker sends a trusted click or type, an approval card that appears does not take the keyboard from the page: the worker's hold, and what the shell and the card do under it.
+// card-focus-hold.test.mjs — while the worker sends a trusted click or type, an approval card that appears does not take the keyboard from the page: the worker's hold, and what the shell and the card do under it. And when a card that took it gives it back.
 //
 // The worker's half runs the built bundle in node:vm (`wireRun`) with a row playing the tab. The shell's half is the BUILT
 // content.js and sidebar-shell.js in jsdom, the card's the BUILT sidebar-app.js. A real page, card and keyboard:
-// tests/e2e/trusted-typing.spec.mjs.
+// tests/e2e/trusted-typing.spec.mjs (the hold) and tests/e2e/focus-restore.spec.mjs (the give-back).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -157,12 +157,13 @@ const WORKER = { id: "test" };   // this extension, no tab: what the browser sta
 
 /** The BUILT content.js and sidebar-shell.js on a page, with the card's frame open and its app's port taken. */
 async function shell() {
-    const dom = new JSDOM("<!doctype html><html><head></head><body><input id=f></body></html>", { url: "https://allowed.example/", runScripts: "outside-only", pretendToBeVisual: true });
+    const dom = new JSDOM("<!doctype html><html><head></head><body><input id=f><input id=g></body></html>", { url: "https://allowed.example/", runScripts: "outside-only", pretendToBeVisual: true });
     const w = dom.window, listeners = [], connects = [], offered = [], toApp = [], page = [], posts = [];
-    let focused = 0;
+    let focused = 0, frame = null;
     Object.defineProperty(w.HTMLIFrameElement.prototype, "contentWindow", { configurable: true,
         get() { return { postMessage: (m, _o, ports) => { if (m?.__mlHostPort) offered.push(ports[0]); } }; } });
-    w.HTMLIFrameElement.prototype.focus = () => { focused++; };
+    const focusFrame = w.HTMLElement.prototype.focus;
+    w.HTMLIFrameElement.prototype.focus = function () { focused++; frame = this; focusFrame.call(this); };
     w.chrome = {
         runtime: {
             id: "test", getURL: (p) => `chrome-extension://test/${p}`, lastError: undefined,
@@ -209,6 +210,16 @@ async function shell() {
         /** The app asks for the focus: "approval" is the card's own ask, `true` a person's Steer. Returns how often the frame took it. */
         ask: async (why = "approval") => { const was = focused; app.postMessage({ __mlSidebarCardFocus: why }); await turns(); return focused - was; },
         told: () => toApp.filter((m) => m.__mlCardFocusFree).length,
+        /** Focuses the page's own field `id`, as a click in the page does. */
+        inField: (id) => { w.document.getElementById(id).focus(); assert.equal(w.document.activeElement.id, id); },
+        /** What has the page's focus: a field's id, or the card's host. */
+        at: () => w.document.activeElement?.id || w.document.activeElement?.localName,
+        /** A person clicks into the card: the browser focuses its frame, and nothing asks for it. */
+        press: () => { focusFrame.call(frame); assert.equal(w.document.activeElement.id, "ml-sb-card"); },
+        /** The card's own answer to its approval. */
+        answer: async () => { app.postMessage({ __mlSidebarApp: "approval", hash: "h1", seq: 1, approved: true }); await turns(); },
+        /** The card's approval ended; `used` is whether the card saw a key or the pointer while it waited. */
+        ended: async (used = false) => { app.postMessage({ __mlSidebarCardDone: { used } }); await turns(); },
         close: () => w.close(),
     };
 }
@@ -280,6 +291,128 @@ test("a page neither holds, releases nor hears of a hold: its messages change no
     s.close();
 });
 
+// --- the shell: the focus the card took goes back once, when its approval ends ---
+
+const CARD = "ml-sb-card";   // the card's host, which has the page's focus while the card's frame does
+
+/** A shell whose card took the focus from the field `f`. */
+async function borrowed() {
+    const s = await shell();
+    s.inField("f");
+    await s.ask();
+    assert.equal(s.at(), CARD, "control: the card took the focus");
+    return s;
+}
+
+test("the focus goes back to the page's field after the card's own answer", T, async () => {
+    const s = await borrowed();
+    await s.answer();
+    assert.equal(s.at(), "f");
+    s.close();
+});
+
+test("the focus goes back when the approval ended elsewhere and nobody was at the card", T, async () => {
+    const s = await borrowed();
+    await s.ended();
+    assert.equal(s.at(), "f");
+    s.close();
+});
+
+test("the focus stays in the card when the approval ended elsewhere while a person was at the card, and the field is forgotten", T, async () => {
+    const s = await borrowed();
+    await s.ended(true);
+    assert.equal(s.at(), CARD);
+    await s.answer();
+    assert.equal(s.at(), CARD, "a later answer went to the field of an approval that is over");
+    s.close();
+});
+
+for (const [what, end] of [["the card's own answer", (s) => s.answer()], ["an answer from elsewhere", (s) => s.ended()]]) {
+    test(`${what} moves no focus that has left the card since`, T, async () => {
+        const s = await borrowed();
+        s.inField("g");
+        await end(s);
+        assert.equal(s.at(), "g");
+        s.close();
+    });
+
+    test(`${what} while a run types or clicks moves no focus, then or later`, T, async () => {
+        const s = await borrowed();
+        const h = s.connect();
+        await end(s);
+        assert.equal(s.at(), CARD);
+        h.end();
+        await turns();
+        await end(s);
+        assert.equal(s.at(), CARD, "the field was kept past its approval");
+        s.close();
+    });
+
+    test(`${what} when the field is gone moves no focus, and the next approval remembers its own field`, T, async () => {
+        const s = await borrowed();
+        s.w.document.getElementById("f").remove();
+        await end(s);
+        assert.equal(s.at(), CARD);
+        s.inField("g");
+        await s.ask();
+        assert.equal(s.at(), CARD);
+        await end(s);
+        assert.equal(s.at(), "g");
+        s.close();
+    });
+
+    test(`${what} gives the focus back once per borrow`, T, async () => {
+        const s = await borrowed();
+        await end(s);
+        assert.equal(s.at(), "f");
+        s.press();
+        await end(s);
+        assert.equal(s.at(), CARD);
+        s.close();
+    });
+}
+
+test("an approval that asks while another field has the focus gives it back to that field, whatever an earlier one took", T, async () => {
+    const s = await borrowed();
+    s.inField("g");
+    await s.ask();
+    await s.answer();
+    assert.equal(s.at(), "g");
+    s.close();
+});
+
+test("an approval that asks while no field has the focus gives nothing back, whatever an earlier one took", T, async () => {
+    const s = await borrowed();
+    s.inField("g");
+    s.w.document.getElementById("g").blur();
+    await s.ask();
+    await s.answer();
+    assert.equal(s.at(), CARD);
+    s.close();
+});
+
+test("a card a person went to by Steer keeps the focus when an approval ends elsewhere, and gives it back after its own answer", T, async () => {
+    for (const [end, at] of [["ended", CARD], ["answer", "f"]]) {
+        const s = await shell();
+        s.inField("f");
+        await s.ask(true);
+        await s.ask();
+        await s[end]();
+        assert.equal(s.at(), at, end);
+        s.close();
+    }
+});
+
+test("a page's own message that says the approval ended moves no focus", T, async () => {
+    const s = await borrowed();
+    const m = { __mlSidebarCardDone: { used: false } };
+    s.w.postMessage(m, "*");
+    s.pagePort.onmessage?.({ data: m });
+    await turns();
+    assert.equal(s.at(), CARD);
+    s.close();
+});
+
 // --- the card: it asks again only for an approval that still waits ---
 
 /** The corner card with a person's run waiting at a gate, its first ask seen. */
@@ -319,6 +452,45 @@ test("told that it may ask, the card of a run a site started does not", T, async
     await u.w.raw({ __mlCardFocusFree: true });
     await u.w.flush();
     assert.deepEqual(u.posted.filter((m) => m.__mlSidebarCardFocus), []);
+    u.win.close();
+});
+
+// --- the card: it says when its approval ended, and whether a person was at it ---
+
+const OVER = { ...STEP, pending: false, awaitingApproval: false, approved: true, result: "ok" };
+const dones = (u) => plain(u.posted.filter((m) => m.__mlSidebarCardDone).map((m) => m.__mlSidebarCardDone));
+
+test("the card says once that its approval ended elsewhere, and nothing while it waits", T, async () => {
+    const { u, free } = await waiting();
+    await free();
+    assert.deepEqual(dones(u), [], "it said so while the approval waits");
+    await u.w.dispatch(agentStep("g1", 1, OVER));
+    await u.w.flush();
+    assert.deepEqual(dones(u), [{ used: false }]);
+    u.win.close();
+});
+
+for (const [what, type] of [["a key", "keydown"], ["a press", "pointerdown"], ["a move of the pointer", "pointermove"], ["the wheel", "wheel"]])
+    test(`${what} in the card while the approval waits counts as a person at it, and not for the next approval`, T, async () => {
+        const { u } = await waiting();
+        u.doc.body.dispatchEvent(Object.assign(new u.win.Event(type, { bubbles: true }), { key: "a" }));
+        await u.w.dispatch(agentStep("g1", 1, OVER));
+        await u.w.flush();
+        assert.deepEqual(dones(u), [{ used: true }]);
+        u.posted.length = 0;
+        await u.w.dispatch(agentStep("g1", 2, { ...STEP, seq: 2 }));
+        await u.w.flush();
+        await u.w.dispatch(agentStep("g1", 2, { ...OVER, seq: 2 }));
+        await u.w.flush();
+        assert.deepEqual(dones(u), [{ used: false }]);
+        u.win.close();
+    });
+
+test("the card of a run a site started says nothing of its approval's end", T, async () => {
+    const u = await gated({ card: true });
+    await u.w.dispatch(agentStep("g1", 1, OVER));
+    await u.w.flush();
+    assert.deepEqual(dones(u), []);
     u.win.close();
 });
 
