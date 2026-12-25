@@ -248,6 +248,25 @@ on real captured output in its PR.
     value, [`sw-shell-call.ts`](../../src/sw/sw-shell-call.ts) `peekTail`, and the task messages);
   - a resumed run's history ([`forModelHistory`](../../src/sw/sw-scrub.ts)), so a value registered after a session
     was stored is scrubbed from what a resumed model is sent, though the stored session still holds it;
+  - a live run's or worker chat's history, when the registry changes while it is live: right before EVERY request to the
+    model, a retry included, the registry's list is compared with the one the history was last masked under, with nothing
+    awaited between the comparison and the send. The same list sends the history as it is. Another list masks it first:
+    the content, the reasoning and the call arguments of every message but a turn a person or a page sent, images
+    unchanged. A removed registration changes the list and restores nothing.
+    - *Who wrote a message* decides, never its role. The worker marks the user-role messages it writes (`by: "worker"`: a
+      task's result, a notice, a tool's images), and those are masked. The mark is set by worker code alone, is dropped
+      from what a sender supplies, and is in no request to a backend, no `ml.current.messages` and no history handed to a
+      page.
+    - *A run* is masked once, in its own history, as a resumed one is, so its later requests cost nothing more. The saved
+      history and what is exported from it then show the marker in steps the model was sent with the value earlier; the
+      run log records the change (`secrets`/`history-masked`: the step and how many messages changed, no name, no
+      value). *A worker chat* is masked on copies, before the turn's `chat` event, so the event holds what was sent; the
+      stored chat is not rewritten.
+    - *Limits.* A value registered after a person or a page sent it stays in that turn, with whatever was folded into it
+      (a page selection, a file's text): the turn's own scrub ran at its send. What was sent before the registration is
+      not taken back. A history stored by a build without the mark keeps its task results and notices as they are. A
+      changed server URL or API key starts no new masking. Each change that alters the history costs one prompt-cache
+      miss, from the first altered message on;
   - the utility model's calls ([`forModelMessages`](../../src/sw/sw-scrub.ts), on `utilityCall`): a session's title,
     made from its task, and every `side.call`, in every role, on copies; the call is not sent when the registry cannot
     be read. A call a run makes to a separate model that reads an image has its text masked the same way, its images go
