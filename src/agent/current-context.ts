@@ -153,8 +153,8 @@ export interface CurrentSnapshot {
      *  Absent when that message's sender is unknown. */
     client?: CurrentClient;
     /** This run's calls that outran their lease and run on as tasks (docs/spec/ASYNC_CALLS.md), one row each, read at
-     *  this instant: `id`, `kind` (`call`), `tool`, `status` (`running`, `done`, `failed`, `cancelled`, `orphaned`),
-     *  `started` (epoch ms), `elapsed_ms`, `lease_ms`, `expect_ms` (null when you gave none), `tail` (null when the
+     *  this instant: `id`, `kind` (`call`), `tool`, `status` (`queued`, `running`, `done`, `failed`, `cancelled`,
+     *  `orphaned`), `started` (epoch ms) and `elapsed_ms` (both null while queued), `lease_ms`, `expect_ms` (null when you gave none), `tail` (null when the
      *  executor cannot read a running call's output) and `result` (an `@tool:` pointer once done, else null). Act on
      *  one with the `task` tool by its `id`; a task runs on after your answer. Absent when the run has none.
      *
