@@ -252,7 +252,13 @@ context is valid is a check the harness runs, with no judgement in it. Unbuilt a
   confirm this before acting on this summary". That block is provenance for the model to use. It is not a control, as
   nothing in the context is.
 
-What follows from those four, as a reading and not as his words:
+- **Dropping frames leaves a pointer too.** Later the same day: "You can even not allow it to completely delete
+  frames. If it drops frames you could make sure you get a pointer to the full log for the full actions". So a run of
+  frames is never deleted outright. It folds into one frame that links to its whole range of the log. A finished
+  subtask folding that way is the stack's pop, and it is the one case where a frame goes without a stub of its own: the
+  fold's link covers it.
+
+What follows from those five, as a reading and not as his words:
 
 - Every piece of text in the context is one of three things: a copy of the log, a deterministic rendering of a logged
   typed object, or the model's own words in a frame whose type says so. Who wrote a thing is carried by the frame's
@@ -260,8 +266,6 @@ What follows from those four, as a reading and not as his words:
 - The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
   frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
 - A summary is made from the originals in the log, never from another summary, so it does not degrade by generations.
-- A finished subtask may fold its frames into one frame that links to their range of the log. That is the stack's pop,
-  and the one case where a frame goes without a stub of its own: the fold's link covers it.
 
 ## Open questions
 
