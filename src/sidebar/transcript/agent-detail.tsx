@@ -18,7 +18,7 @@ import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contr
 import { externalSheetIds } from "../../dom/dom";
 import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
-import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
+import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools, notTaken } from "../store";
 import type { Session, AgentStep, Status } from "../store";
 import { pretty, truncate, markdown, collapsedPreview, toolFailed } from "../format";
 import { sessionProfile } from "../model";
@@ -445,6 +445,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
     const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
+    // This gate's answer handed back as not taken (a nested ask's is the ask card's to say): the controls come back.
+    const refusal = hash && st.seq != null ? notTaken.get(stepKey(hash, st.seq)) : undefined;
+    const handedBack = refusal?.ask ? undefined : refusal;
     // What the call WANTS, deterministically, from the tool's own render — null for a tool that offers none.
     const intent = (awaiting || fading) ? intentFor(st) : null;
     // A pending approval AUTO-UNFURLS the In so you review the call before deciding (no extra click).
@@ -550,6 +553,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         void decideGate(st, hash!, st.seq!, ok, persist, feedback);   // fetch_url: grant its host in-gesture, then post
         rev.value++;   // re-render the run footer so it drops "waiting for your approval" at once
     };
+    useEffect(() => {
+        if (!handedBack) return;
+        setDecided(false); setFading(false); cancel();
+        closeOnSettle.current = false;
+    }, [handedBack]);
     // Where the drawing keeps which rules of a several-rule proposal were shown (rule-seen.ts).
     const ruleGate = hash && st.seq != null ? stepKey(hash, st.seq) : undefined;
     // When a step starts awaiting approval, scroll it into view so a gate mid-run isn't missed.
@@ -720,6 +728,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {live
                         ? <ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
+                    {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>
                 : null}
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below

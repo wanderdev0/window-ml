@@ -45,6 +45,7 @@ import { sealedRefused } from "../tools/builtin-tools";
 import { misplacedAsk, misplacedRefusal } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
+import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
 import { settingFacts, newToRun, ASK_POLICY_CAUSE, BROKEN_POLICY_CAUSE, navOnlyWhy, startLeftWhy, judgeCall, fetchFacts, navigateFacts, actFacts, noteAct, dropActs, actsOf, rememberFetchUrls, withPolicies, addRunPolicy, askWhyOf, askedByPolicy, withoutAsked, takeArchiveNotice } from "./sw-policies";
@@ -2214,9 +2215,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         const own = args as { selector?: unknown; index?: unknown };
                         const ownPath = typeof own.selector === "string" && own.selector.split(">>>").filter((h) => h.trim()).length >= 2 ? own.selector : "";
                         const ownIndex = Number(own.index ?? 0);
+                        const offersLocate = p.tools.some((t) => t.name === "locate");
+                        const ownSelector = typeof own.selector === "string" ? own.selector.trim() : "";
                         if (sealedAsk && !byWorker()) {
                             const sel = typeof (args as { selector?: unknown }).selector === "string" ? (args as { selector: string }).selector : "";
-                            return { result: sealedRefused(sel, !!(await getConfig()).cdp && p.tools.some((t) => t.name === "locate")), renderIn: env!.renderIn, renderOut: env!.renderOut };
+                            return { result: sealedRefused(sel), renderIn: env!.renderIn, renderOut: env!.renderOut };
                         }
                         if (asksSealed(env, "cdpShadowResolve")) {
                             // A `>>>` path is all the worker can check: whether its first hop is sealed is the page's DOM's to say.
@@ -2227,21 +2230,20 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (env?.cdpClick) {
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nThis needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced (cross-origin iframes / sealed shadow roots).`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, env.cdpClick.x, env.cdpClick.y, turnStopped);
-                            const ok = "ok" in r;
-                            if (!ok) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            // Where it lands is the worker's to say: the reply's own point is never read (trusted-click.ts).
+                            const r = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                            if ("error" in r) return { result: r.error, renderIn: env.renderIn, renderOut: env.renderOut };
                             // The click succeeded. If `verify` was asked, ring the PAGE back to capture the area at
                             // the click point NOW (it couldn't run inline — the click was deferred to us). Merge its
                             // image/description/feedback so the model gets the result in THIS step, not a stray look().
                             // Whether to verify is the MODEL's word for a run whose vision is the worker's, never the page's flag.
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpClick.verify;
                             const { vres = "", vimg, vimgLabel, vfeedback } = wantVerify
-                                // The point is the page's word: checked as a request of this call would be.
-                                ? await ringVerify(checkVerifyRequest({ kind: "area", center: { x: env.cdpClick.x, y: env.cdpClick.y } }, { name, args: args as Record<string, unknown> }), "clicked", { verifyAt: { x: env.cdpClick.x, y: env.cdpClick.y } })
+                                ? await ringVerify({ kind: "area", center: { x: r.x, y: r.y } }, "clicked", { verifyAt: { x: r.x, y: r.y } })
                                 : { vres: "" };
                             // Append the page-side stuck-loop re-snap nudge (a repeat @pt click) to the SUCCESS result.
                             const tail = wantVerify ? "" : " Re-run look to see the result.";
-                            return { result: `Clicked the reserved target at (${env.cdpClick.x}, ${env.cdpClick.y}) via the debugger.${tail}${env.cdpClick.hint || ""}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
+                            return { result: `Clicked the reserved target at (${r.x}, ${r.y}) via the debugger.${r.note}${tail}${env.cdpClick.hint || ""}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // SEALED-SHADOW click: a `>>>` selector targeted content inside a closed/declarative shadow
                         // root the page couldn't enter. The click was ALREADY approved above; the trusted background
@@ -2278,20 +2280,24 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // verbatim, so an honest page types exactly the same keys.
                             const typing = args as { text: string; submit?: unknown };   // a string: reply-asks.ts lets no other call type
                             const text = typing.text, submit = typing.submit === true;
-                            let fx = t.x, fy = t.y, where = "the page's current focus";
+                            let fx: number | undefined, fy: number | undefined, where = "the page's current focus", note = "";
+                            // The frame of another origin the call's own click went into, and whether the run may be sent to an @pt.
+                            const into = { frame: null as number | null, points: byWorker() && offersLocate };
                             if (asksSealed(env, "cdpType")) {
                                 const resolved = await cdpShadowResolve(tabId, ownPath, turnStopped);
                                 if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 const m = resolved.matches[ownIndex];
                                 if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
                                 fx = m.cx; fy = m.cy; where = `${m.line} (sealed shadow root)`;
-                            } else if (typeof fx === "number" && typeof fy === "number") { where = `the target at (${fx}, ${fy})`; }
-                            // Establish focus with a TRUSTED click when we have a coordinate (@pt or a resolved sealed field).
-                            if (typeof fx === "number" && typeof fy === "number") {
-                                const c = await cdpClick(tabId, fx, fy, turnStopped);
-                                if (!("ok" in c)) return { result: (c as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                const c = await cdpClick(tabId, fx, fy, turnStopped);   // a TRUSTED click establishes the focus
+                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            } else if (ownSelector !== "" && ownSelector !== "@focus") {
+                                // An @pt or a canvas: found and clicked by the worker, as the click tool's is.
+                                const c = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                fx = c.x; fy = c.y; into.frame = c.frame; note = c.note; where = `the target at (${fx}, ${fy})`;
                             }
-                            const typed = await cdpKeyType(tabId, text, submit, turnStopped);
+                            const typed = await cdpKeyType(tabId, text, submit, into, turnStopped);
                             if (!("ok" in typed)) return { result: (typed as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!t.verify;
                             let verified: { vres: string; vimg?: string; vimgLabel?: string; vfeedback?: import("../contract").ToolFeedback } = { vres: "" };
@@ -2315,7 +2321,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const { vres, vimg, vimgLabel, vfeedback } = verified;
                             const shown = text.length > 60 ? text.slice(0, 60) + "…" : text;
                             const tail = wantVerify ? "" : " Re-run look to see the result.";
-                            return { result: `Typed "${shown}" into ${where} via the debugger (trusted keyboard, additive).${submit ? " Submitted (Enter)." : ""}${tail}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
+                            return { result: `Typed "${shown}" into ${where} via the debugger (trusted keyboard, additive).${submit ? " Submitted (Enter)." : ""}${note}${tail}${vres}`, image: vimg, imageLabel: vimgLabel, feedback: vfeedback, renderIn: env.renderIn, renderOut: env.renderOut };
                         }
                         // STRICT-PAGE exec: main-world eval was CSP/TT-blocked and the page handed back a cdpExec
                         // signal. UNFORGEABLE: we re-run the exact source the human APPROVED — `args.js`, from the

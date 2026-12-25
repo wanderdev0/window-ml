@@ -36,16 +36,16 @@ test("describeElement: a `>>>` into a sealed root, in a run the worker drives, a
     assert.deepEqual(describeTool().run({ selector: "sealed-box >>> .inner" }, workerCtx()), { content: "", cdpShadowResolve: { selector: "sealed-box >>> .inner" } });
 });
 
-test("describeElement: any other caller is told the root cannot be entered, and locate is named only when the run offers it and a point can be acted on", () => {
+test("describeElement: any other caller is told the root cannot be entered, with the debugger setting on or off, and no other way in is named", () => {
     sealedBox();
     const say = (ctx) => describeTool().run({ selector: "sealed-box >>> .inner" }, ctx);
     assert.equal(say(undefined), REFUSED);
     assert.equal(say({ hasTool: (n) => n !== "locate" }), REFUSED);
-    assert.equal(say({ hasTool: () => true }), REFUSED, "a run the page hosts, or the debugger setting off: no point reaches in");
+    assert.equal(say({ hasTool: () => true }), REFUSED);
     setCdpEnabled(true);
     try {
         assert.equal(say({ hasTool: (n) => n !== "locate" }), REFUSED);
-        assert.equal(say({ hasTool: () => true }), `${REFUSED} Find it with locate, then act on the @pt it returns.`);
+        assert.equal(say({ hasTool: () => true }), REFUSED);
     } finally { setCdpEnabled(false); }
 });
 

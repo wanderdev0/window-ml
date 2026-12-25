@@ -619,3 +619,7 @@ export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): vo
     // remembered rather than re-read, which would cost a Pyodide start on every panel open.
     if (d[BENCH_ENV_KEY]?.python) ifUntouched(benchEnv, snap.benchEnv, d[BENCH_ENV_KEY]);
 }
+
+/** What the shell handed back as not taken (`__mlNotTaken`), the line to draw, by what was answered: a step
+ *  (`<hash>:<seq>`), a session's hash, or a start ask's requestId. `ask` marks a step's nested ask. */
+export const notTaken = new Map<string, { text: string; ask?: boolean }>();   // state: ui — until the next answer

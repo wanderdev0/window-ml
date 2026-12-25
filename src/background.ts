@@ -2,6 +2,7 @@
 // extracts replies, and makes the privileged (host-permissioned) fetches. All
 // server JSON is genuinely opaque, so it's typed `any`; our own data uses the
 // shared contract types.
+import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
@@ -310,6 +311,7 @@ if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
 }
 if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
+        dropTabInput(tabId);
         // The release's deadline FIRST (sw-release.ts): it finds the runs held on this tab by their tabId, which the detach
         // sets to NO_TAB, so after it no held run gets a release deadline. It reads them before its first await.
         void onTabClosed(tabId);
@@ -329,6 +331,7 @@ if (typeof chrome !== "undefined" && chrome.tabs?.onReplaced) {
         retabRuns(removedTabId, addedTabId);
         moveTabKey([fetchConsent, credFetchGrants, debugBuffer] as Array<Map<number, unknown>>, removedTabId, addedTabId);
         void movePageBuiltTab(removedTabId, addedTabId);
+        dropTabInput(removedTabId);
         sessionPageGone(removedTabId, { closed: true });
     });
 }
@@ -364,6 +367,11 @@ function dropPrintDoc(key: string): void {
 
 chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
     housekeeping.beat();   // a message is the worker being alive: the heartbeat an eviction is inferred from (throttled)
+    if (message?.type === "INPUT_BACK") { inputMarkBack(message, sender); return; }
+    // Before any handler: while the worker sends keys or clicks to a tab, a decision our own UI there made by them is not
+    // the person's (trusted-window.ts). `refused` is what the shell reads to keep the action from the page's route too.
+    const notTheirs = inputMadeDecision(message ?? {}, sender);
+    if (notTheirs) { sendResponse({ error: notTheirs, refused: notTheirs }); return; }
     // An ungated type (page-relay.ts PAGE_UNGATED_TYPES) skips the gate, never the scrub: its handler judges the sender.
     const ungated = PAGE_UNGATED_TYPES.has(message?.type);
     if ((!PAGE_STARTED_TYPES.has(message?.type) && !ungated) || isExtensionSender(sender) || sender.tab == null) return route(message, sender, sendResponse);
@@ -841,7 +849,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // call in flight is aborted too. A page can't forge this (no chrome.runtime path), and even a
         // forged cancel only aborts that page's own run — harmless.
         cancelBackgroundRun((message.payload as CancelRunPayload)?.runId);
-        return;   // fire-and-forget
+        sendResponse({ ok: true });   // the shell tells the page only once the worker has taken the Stop
+        return;
     }
     if (message.type === "CANCEL_ALL_RUNS") {
         // The popup's "Stop all agent runs" panic button — the guaranteed kill switch for a runaway that has
@@ -872,7 +881,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            sendResponse(await cdpClick(tabId, p.x, p.y, null));
+            const r = await cdpClick(tabId, p.x, p.y, null);
+            sendResponse("ok" in r ? { ok: true } : r);
         })();
         return true;   // async
     }
@@ -1461,6 +1471,10 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             .then(config => sendResponse({ data: config.model }))
             .catch(err => sendResponse({ error: err.message }));
         return true;
+
+    } else if (message.type === "MAY_DECIDE") {
+        // Our UI, before a write it makes itself: the door above has refused it when the worker's own input may have made it.
+        sendResponse({ data: true });
 
     } else if (message.type === "GET_INVOCATION") {
         // How to open the HUD on THIS install (sw-invocation.ts). Non-secret, so no sender gating.

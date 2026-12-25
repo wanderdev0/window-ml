@@ -12,12 +12,13 @@ import type { StartAsk } from "../../contract/contract-agent";
 import { PAGE_TURN_BUDGET, hostOf } from "../../agent-start";
 import { VisibleText } from "../visible-text";
 import type { Session } from "../store";
-import { rev, surface } from "../store";
+import { rev, surface, notTaken } from "../store";
 import { services } from "../services";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { Dialog } from "../dialog";
 import { IconInfo } from "../icons";
 import { expireStartAsk } from "../debug-reducer";
+import { made } from "../made";
 
 /** How long the buttons stay disarmed after the card appears or changes. */
 export const START_ARM_MS = 1000;
@@ -137,6 +138,7 @@ export function uncoveredNow(el: Element | null): Promise<boolean> {
  * @gallery {"ask": {"requestId": "r", "kind": "start", "origin": "https://forum.example", "task": "Summarise the thread on this page.", "instructions": "Answer in French.", "lines": [{"text": "Read this page"}, {"text": "Run code on this page", "isNew": true}], "model": "qwen3:8b", "budget": 10, "pageTurns": 10, "since": 0, "expiresMs": 180000}}
  */
 export function StartAskFoot({ ask }: { ask: StartAsk }) {
+    void rev.value;   // a refused answer changes `notTaken`, which is no signal
     const host = hostOf(ask.origin);
     const m = ask.pageTurns;
     const [armed, setArmed] = useState(false);
@@ -161,8 +163,10 @@ export function StartAskFoot({ ask }: { ask: StartAsk }) {
     // check is not applied, and the overlay case stays known-open (docs/dev/security-audit.md).
     const answer = async (d: "allow" | "always" | "deny", el?: HTMLButtonElement | null) => {
         if (!armed) return;
+        const by = made();   // before the cover check awaits
         if (el && surface.value === "card" && !await uncoveredNow(el)) return;
-        services().answerStart?.(ask.requestId, d);
+        notTaken.delete(ask.requestId);
+        services().answerStart?.(ask.requestId, d, by);
     };
     const list = <ul class="appr-why-list">{startMechanics(host, m).map((l) => <li key={l}>{l}</li>)}</ul>;
     const tip = (t: string) => (armed ? cursorTipPlain(t) : {});
@@ -188,6 +192,7 @@ export function StartAskFoot({ ask }: { ask: StartAsk }) {
                 <button ref={alwaysRef} class="appr-btn yes remember" disabled={!armed} {...tip(`Let ${host} start agents without asking. You can turn this off from the toolbar button.`)}
                     onClick={() => void answer("always", alwaysRef.current)}>{armed ? `Always allow agents from ${host}` : ""}</button>
             </div>
+            {notTaken.has(ask.requestId) ? <div class="card-cmp-err" role="status">{notTaken.get(ask.requestId)!.text}</div> : null}
             {why ? (
                 <Dialog onClose={() => setWhy(false)} labelledBy="start-why-h">
                     <h2 id="start-why-h">What these choices do</h2>

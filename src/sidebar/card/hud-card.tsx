@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { isBackendUnreachable } from "../../contract/contract-server";
-import { sessionMap, rev, view, config, backendError, cardShowWorkHash, surface } from "../store";
+import { sessionMap, rev, view, config, backendError, cardShowWorkHash, surface, notTaken } from "../store";
 import type { Session, AgentStep } from "../store";
 import { truncate, markdown } from "../format";
 import { closeStreaming } from "../transcript/stream-close";
@@ -15,7 +15,7 @@ import { residentNow } from "../resource/panel-facts";
 import { orbStatus } from "../transcript/orb-status";   // the orb's live status projection (humanized tool phase + live token count + stall heartbeat)
 import { exportSession, printSession } from "../export/export";
 import { IconChevron, IconWarn, IconSend, IconPlay } from "../icons";
-import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval } from "../ui-kit";
+import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval, showWorking } from "../ui-kit";
 import { acceptWait, approvalWords } from "../transcript/approval-row";
 import { deckRules, unseenRules } from "./rule-seen";
 import { AskList } from "../transcript/ask-card";
@@ -26,7 +26,7 @@ import { useImageAttach, ThumbStrip } from "../transcript/composer";
 import {
     cardSelectedHash, cardDetail, cardSteerHash, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
     composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
-    orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle,
+    orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle, cardMessageSent,
 } from "./card-state";
 import { ApprovalBody } from "./card-approval";
 import { ShowWork } from "./card-showwork";
@@ -39,6 +39,7 @@ import { TaskMark } from "./task-mark";
 import { cardContentHeight, watchCardContent } from "./card-fit";
 import { isRefusedPkgCard } from "./pkg-card-view";
 import { filesRuleAnswers } from "./files-rule-card-view";
+import { withMade } from "../made";
 
 /* ------------------------------ off-mode card ----------------------------
  * The "card" surface. When debug is OFF but a privileged ml.agent run must be
@@ -604,7 +605,7 @@ export function CardApp() {
                                 a follow-up in the composer). Not shown for a cancel/error. */}
                             {run.hitCap && !run.cancelled
                                 ? <ContinueRun steps={run.maxSteps || 20}
-                                    go={(n) => toHost({ __mlSidebarApp: "continueRun", hash: run.hash, ...(n ? { maxSteps: n } : {}) })} />
+                                    go={(n) => { notTaken.delete(run.hash); toHost(withMade({ __mlSidebarApp: "continueRun", hash: run.hash, ...(n ? { maxSteps: n } : {}) })); }} />
                                 : null}
                             {/* A FAILED run gets the same resume, as Retry — parity with the sidebar's failed-run
                                 bubble, since a surface that offers the way forward in one place and a dead end in
@@ -612,13 +613,15 @@ export function CardApp() {
                                 turn that failed without adding a message; a call that errored produced nothing, so
                                 the worst case is that it fails again. */}
                             {run.error && !run.cancelled
-                                ? <button class="continue-run" onClick={() => toHost({ __mlSidebarApp: "continueRun", hash: run.hash })}
+                                ? <button class="continue-run" onClick={() => { notTaken.delete(run.hash); toHost(withMade({ __mlSidebarApp: "continueRun", hash: run.hash })); }}
                                     {...cursorTipOn("Try this turn again, from where the run stopped. Nothing is re-typed and no new message is added — the same request goes out again.")}>
                                     Retry
                                   </button>
                                 : null}
                           </>}
             </div>
+            {/* What the shell handed back as not taken: a message, a Continue, or the gate's own answer. */}
+            {[notTaken.get(run.hash), gateKey && !notTaken.get(gateKey)?.ask ? notTaken.get(gateKey) : undefined].map((n) => n ? <div class="card-cmp-err" role="status">{n.text}</div> : null)}
             {/* Deny/Approve as a FIXED footer — outside the scroll area, so it's always visible (a
                 drag-collapse or the scrollbar appearing can never cut or shift the buttons). */}
             {asking && run.startAsk
@@ -695,7 +698,8 @@ export function CardSteer({ hash, onClose }: { hash: string; onClose: () => void
     const send = () => {
         const t = text.trim();
         if (!t) return;
-        toHost({ __mlSidebarApp: "sessionSend", hash, text: t });
+        notTaken.delete(hash);
+        toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: cardMessageSent(hash, { text: t, imgs: [], files: [], element: null }), text: t }));
         setText(""); inputRef.current?.focus();   // keep steering — a run often needs more than one nudge
     };
     const onKey = (e: KeyboardEvent) => {
@@ -733,12 +737,13 @@ export function CardReply({ hash }: { hash: string }) {
         const t = text.trim();
         if (!t && !att.imgs.length) return;
         if (imagesRefusal(att.imgs.length)) return;   // the strip says why
-        toHost({ __mlSidebarApp: "sessionSend", hash, text: t, images: att.imgs });
+        notTaken.delete(hash);
+        toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: cardMessageSent(hash, { text: t, imgs: att.imgs, files: [], element: null }), text: t, images: att.imgs }));
         // Optimistic: flip the session to WORKING now so the card morphs to the orb the instant you hit
         // Enter, instead of showing the stale answer until the follow-up's first event lands (in off/card
         // mode the page's agent-say bridge is dormant, so there'd otherwise be a visible lag).
         const s = sessionMap.get(hash);
-        if (s) { s.status = "pending"; s.lastTs = Date.now(); rev.value++; }
+        if (s) { showWorking(s); rev.value++; }
         setText(""); att.clear(); setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {

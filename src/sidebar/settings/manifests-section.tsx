@@ -11,6 +11,7 @@ import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
 import { JsonNode, jtOpenSet } from "../transcript/json-tree";
+import { saysMade } from "../made";
 import { RowHead, WarnCard } from "./settings-row";
 
 /** What the worker's `MANIFESTS` answers (`manifestView`, src/sw/sw-manifests.ts), with why B3 forced an add's scope. */
@@ -33,7 +34,7 @@ const MANIFEST_ROWS = 48;
 function askManifests(payload: Record<string, unknown>): Promise<{ view?: ManifestView; error?: string } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "MANIFESTS", payload }, (res: { data?: ManifestView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "MANIFESTS", payload, ...saysMade() }, (res: { data?: ManifestView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.data) resolve({ view: { global: res.data.global ?? [], workspace: res.data.workspace ?? [], shipped: res.data.shipped ?? [], forced: res.data.forced } });
                 else resolve(res?.error ? { error: res.error } : null);
