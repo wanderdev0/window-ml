@@ -369,6 +369,15 @@ test("an allow covering only guarded keys never reaches a card, and the model re
     assert.match(String(r.results[0]), /covers no setting a policy can free/);
 });
 
+test("each setting rule's note is its own measure where a repeat stands before it in the call", T, async () => {
+    const rule = (k) => ({ consumer: "setting", effect: "deny", when: `(c) => c.key === ${JSON.stringify(k)}`, label: k });
+    const r = await settingRun([{ name: "propose_policy", args: { rules: [rule("theme"), rule("theme"), rule("cardCorner")] } }], { answer: () => false });
+    const notes = r.cards[0]?.card.rules.map((x) => x.note) ?? [];
+    assert.equal(notes.length, 2, JSON.stringify(r.results).slice(0, 600));
+    assert.match(notes[0], /^It covers: Theme \(every value\)/);
+    assert.match(notes[1], /^It covers: Card corner \(every value\)/);
+});
+
 test("the same rule proposed again in one run is a new call, measured again: the second card sees what happened between", T, async () => {
     // Keyed by the call, never by the rule's text: a change_setting between the two proposals shows on the second card only.
     const when = '(c) => c.key === "theme"';
