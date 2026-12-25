@@ -120,7 +120,8 @@ only). The ticket ends `failed` with exit 137, is never requeued and writes no f
 line naming the ticket, peak and cap: `test-slot: stopped: used <peak>, cap <cap> (<ticket>, memory cap)`. The cap stays
 in force until the tracked tree is gone: during the 30 s stop grace after a cancel, a timeout or the direct child's
 exit, sampling continues and a sample at or over the cap sends SIGKILL at once to the tracked tree; the ticket keeps
-its first cause (cancelled, timed out, or the direct child's exit) and adds the memory line. The ticket
+its first cause (cancelled, timed out, or the direct child's exit), adds the memory line and writes no footprint. A
+detached job's own process outlives the stop signal to do this, and records no exit code for a stopped run. The ticket
 record also carries `queuePeakRss`: the sum of all queue trees sampled at that job's peak, with no limit on the sum of
 running jobs in this version (kept so the question can be settled on figures later). Worst case, as an expectation
 rather than a measurement: one job at its cap beside two full suites at their admitted price is about 16 + 7 + 7 = 30

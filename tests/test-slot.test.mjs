@@ -1271,7 +1271,7 @@ test("a detached job past its cap: its process group is stopped, the next job st
 
 test("a job that ignores SIGTERM: what is left of its process group gets SIGKILL after the grace", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), started = path.join(dir, "started");
-    // The child ignores SIGTERM; the queue's `__job` process does not, so the group outlives the pid the record names.
+    // The child ignores SIGTERM, and the queue's `__job` process stays with it until the group is gone.
     const stubborn = [process.execPath, "-e", `process.on("SIGTERM",()=>{});require("fs").writeFileSync(${JSON.stringify(started)},"");setInterval(()=>{},1000)`];
     const a = submit({ cmd: stubborn, cwd: ROOT, dir, maxTimeMs: 1500 });
     const b = submit({ cmd: quick(0), cwd: ROOT, dir });
@@ -1958,6 +1958,11 @@ test("a run past its first second that a signal ended writes no footprint, while
     finish(b, 3, { dir, deps, peak: 4 * GB });
     const foot = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim());
     assert.deepEqual([foot.ticket, foot.exit], [b, 3], "its own exit code still measures, and the footprint keeps it for a waiter whose record was pruned");
+    const c = submit({ cmd: ["c"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(c);
+    finish(c, 0, { dir, deps, peak: 4 * GB, overCap: true });
+    assert.deepEqual([look(c, { dir, deps }).job.state, look(c, { dir, deps }).job.exit], ["done", 0]);
+    assert.equal(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n").length, 1, "the same end with the memory cap hit in its grace is not measured");
 });
 
 // --- the queue's order ---
@@ -2124,6 +2129,28 @@ test("a detached job a signal ended is recorded with no exit code, and its log s
     assert.deepEqual([job.state, job.exit], ["done", null], "a signal is not a result");
     assert.match(fs.readFileSync(job.log, "utf8"), /test-slot: killed by SIGTERM: not a result/);
     assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "a killed run writes no footprint");
+});
+
+test("a detached job stopped by a SIGTERM from outside is not a pass, though its command catches it and exits 0: no exit code, no footprint, and it cools admission", async () => {
+    const dir = tmpDir(), ready = path.join(dir, "ready");
+    const catches = `process.on("SIGTERM",()=>process.exit(0));require("node:fs").writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000)`;
+    const { ticket } = submit({ cmd: [process.execPath, "-e", catches], cwd: ROOT, dir });
+    await until(() => fs.existsSync(ready) && look(ticket, { dir }).job.pid, 5000, "the job to start");
+    // Past MEASURE_MIN_MS, so only the missing exit code keeps it out of the footprints.
+    edit(dir, ticket, (j) => { j.grantedAt = new Date(Date.now() - 11_000).toISOString(); });
+    process.kill(look(ticket, { dir }).job.pid, "SIGTERM");
+    const job = await waitFor(ticket, { dir, log: () => {} });
+    assert.deepEqual([job.state, job.exit, job.stopState, job.termAt], ["done", null, undefined, undefined], "nothing recorded a stop, and exit 0 is not kept");
+    assert.ok(job.durationMs >= 10_000 && job.peakRss > 0, "long enough and measured");
+    assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false);
+    assert.match(fs.readFileSync(job.log, "utf8"), /test-slot: stopped by SIGTERM: not a result\n/);
+    const one = submit({ cmd: waitsFor(path.join(dir, "never")), cwd: ROOT, dir }), two = submit({ cmd: quick(0), cwd: ROOT, dir });
+    try {
+        await until(() => look(one.ticket, { dir }).job.pid, 5000, "the next job to start");
+        const q = look(two.ticket, { dir });
+        assert.equal(q.job.state, "queued", "a signal death cools admission to one run at a time");
+        assert.match(q.why, /a run ended by a signal/);
+    } finally { cancel(two.ticket, { dir }); cancel(one.ticket, { dir }); }
 });
 
 test("test.mjs inside a granted run is not queued behind it", async () => {
@@ -2969,8 +2996,9 @@ const growerDescendant = (dir, { mb = 64, delayMs = 4500 } = {}) => {
     const desc = `const fs=require("node:fs");process.on("SIGTERM",()=>{});fs.writeFileSync(${JSON.stringify(dFile)},String(process.pid));setTimeout(()=>{const hold=[];setInterval(()=>{const b=new Uint8Array(${mb}*1024*1024);b.fill(1);hold.push(b)},40)},${delayMs});setInterval(()=>{},1000)`;
     return { dFile, desc };
 };
-/** A runner that spawns the grower descendant and exits 0 after `runnerMs`, leaving the descendant in the job's group. */
-const graceGrower = (dir, { runnerMs = 4000, delayMs = 4500, mb = 64 } = {}) => {
+/** A runner that spawns the grower descendant and exits 0 after `runnerMs`, leaving the descendant in the job's group.
+ *  The run lasts past the queue's 10 s MEASURE_MIN_MS, below which no run writes a footprint. */
+const graceGrower = (dir, { runnerMs = 9500, delayMs = 11_000, mb = 64 } = {}) => {
     const { dFile, desc } = growerDescendant(dir, { mb, delayMs });
     const runner = `const {spawn}=require("node:child_process");spawn(process.execPath,["-e",${JSON.stringify(desc)}],{stdio:"ignore"});setTimeout(()=>process.exit(0),${runnerMs})`;
     return { cmd: [process.execPath, "-e", runner], dFile };
@@ -2982,7 +3010,7 @@ const cancelGrower = (dir, { delayMs = 1500, mb = 64 } = {}) => {
     return { cmd: [process.execPath, "-e", runner], dFile };
 };
 
-test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 25_000 }, async () => {
+test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 40_000 }, async () => {
     const dir = tmpDir(), CAP = 512 * MB;
     const { cmd, dFile } = graceGrower(dir);
     let ticket = null, pgid = null, dpid = null;
@@ -2995,7 +3023,9 @@ test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant
         const job = await waitFor(ticket, { dir, log: () => {} });
         assert.deepEqual([job.state, job.exit], ["done", 0], "the direct child's exit stays the ticket's result");
         assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
-        assert.ok(job.durationMs < 18_000, `killed at cap in ${job.durationMs} ms, not at the 30 s grace`);
+        assert.ok(job.durationMs >= 10_000, `ran ${job.durationMs} ms, long enough to be measured`);
+        assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "an over-cap peak prices no later run");
+        assert.ok(job.durationMs < 25_000, `killed at cap in ${job.durationMs} ms, not at the 30 s grace`);
         const log = fs.readFileSync(job.log, "utf8");
         const lines = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
         assert.equal(lines.length, 1, log);
@@ -3008,7 +3038,7 @@ test("detached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant
     }
 });
 
-test("attached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 25_000 }, async () => {
+test("attached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant that grows during the stop grace; the memory cap kills it well before 30 s and the ticket keeps exit 0", { timeout: 40_000 }, async () => {
     const dir = tmpDir(), CAP = 512 * MB;
     const { cmd, dFile } = graceGrower(dir);
     let sup = null, dpid = null;
@@ -3023,7 +3053,9 @@ test("attached job: a direct child exits 0 leaving a SIGTERM-ignoring descendant
         const job = look(sup.ticket, { dir }).job;
         assert.deepEqual([job.state, job.exit], ["done", 0], "the direct child's exit stays the ticket's result");
         assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
-        assert.ok(Date.now() - t0 < 18_000, `killed at cap in ${Date.now() - t0} ms, not at the 30 s grace`);
+        assert.ok(job.durationMs >= 10_000, `ran ${job.durationMs} ms, long enough to be measured`);
+        assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "an over-cap peak prices no later run");
+        assert.ok(Date.now() - t0 < 25_000, `killed at cap in ${Date.now() - t0} ms, not at the 30 s grace`);
         const lines = sup.err().split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
         assert.equal(lines.length, 1, sup.err());
         assert.ok(lines[0].endsWith(`cap ${fmtBytes(CAP)} (${sup.ticket}, memory cap)`), lines[0]);
@@ -3062,6 +3094,37 @@ test("cancel during the stop grace: a SIGTERM-ignoring tree that grows is killed
         killIfSafe(dpid);
     }
 });
+
+for (const [how, state, maxTimeMs, delayMs] of [["a cancel", "cancelled", null, 4000], ["the time cap", "timedout", 2500, 6000]]) {
+    test(`detached job: after ${how}, the job's own process keeps the memory cap over a SIGTERM-ignoring tree that grows, and the ticket stays ${state} with the memory line`, { timeout: 25_000 }, async () => {
+        const dir = tmpDir(), CAP = 512 * MB;
+        const { cmd, dFile } = cancelGrower(dir, { delayMs });
+        let ticket = null, pgid = null, dpid = null;
+        try {
+            ({ ticket } = submit({ cmd, cwd: ROOT, dir, maxTimeMs, deps: { ...bookDeps(20 * GB), memoryCap: CAP } }));
+            await until(() => fs.existsSync(dFile) && look(ticket, { dir }).job.pid, 8000, "the job and its descendant");
+            pgid = look(ticket, { dir }).job.pgid;
+            dpid = Number(fs.readFileSync(dFile, "utf8"));
+            if (maxTimeMs) await until(() => look(ticket, { dir }).job.termAt, 8000, "SIGTERM at the time cap");
+            else assert.equal(cancel(ticket, { dir }), "running");
+            const job = await waitFor(ticket, { dir, log: () => {} });
+            assert.deepEqual([job.state, job.exit], [state, null], "the first cause stays the end state, with no exit code");
+            assert.ok(!job.killAt, "the job stopped its own tree; no queue read had to");
+            assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
+            assert.ok(job.durationMs < 18_000, `killed at cap in ${job.durationMs} ms, not at the 30 s grace`);
+            const log = fs.readFileSync(job.log, "utf8");
+            const lines = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+            assert.equal(lines.length, 1, log);
+            assert.ok(lines[0].endsWith(`cap ${fmtBytes(CAP)} (${ticket}, memory cap)`), lines[0]);
+            assert.match(log, /test-slot: stopped by SIGTERM: not a result\n/);
+            assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false);
+            await until(() => !pidLive(dpid) && !groupAlive(pgid), 5000, "the descendant and job group to be gone");
+        } finally {
+            if (ticket) cancel(ticket, { dir });
+            killGroupIfSafe(pgid); killIfSafe(dpid);
+        }
+    });
+}
 
 test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under min(16 GiB, two thirds of physical memory); memoryCapOf reads the record's grant", () => {
     assert.deepEqual([MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM / GB, MEMORY_CEILING_MAX / GB, MEMORY_CEILING_FRACTION, MEMORY_SAMPLE_FAR_MS, MEMORY_SAMPLE_NEAR_MS, MEMORY_GROWTH_NEAR / GB], [2, 4, 16, 2 / 3, 2000, 500, 1]);

@@ -1298,8 +1298,9 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  duration is the cap's, and would raise the next cap. One that ends with no exit code (a signal, not a result) ends
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
- *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, memoryReadFailures = null, state = null } = {}) {
+ *  ends `cancelled`), below a recorded `stopState` and above the derived one. `overCap` says the memory cap was hit
+ *  during the stop grace: whatever the end state, no footprint, or a leak's peak would raise later prices and caps. */
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, queuePeakRss = null, memoryReadFailures = null, state = null, overCap = false } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -1311,7 +1312,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
-    if (rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
+    if (!overCap && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
         try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
@@ -1673,7 +1674,7 @@ async function runSupervise() {
         const p = peak ? peak() : null;
         if (graceKill) await graceKill;
         const used = Math.max(p?.peakRss ?? 0, memoryHit?.peak ?? 0);
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: used || null, peakAtMs: p?.peakAtMs ?? memoryHit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? memoryHit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state }) : null;
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: used || null, peakAtMs: p?.peakAtMs ?? memoryHit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? memoryHit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state, overCap: !!memoryHit }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
         else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
         if (memoryHit) console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(memoryHit.cap ?? go?.memoryCap ?? null)} (${go?.ticket ?? "?"}, memory cap)`);
@@ -1767,26 +1768,45 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
     }
 }
 
-/** The body of a detached job: run the ticket's command with its output in the log, then record how it ended. */
+/** The body of a detached job: run the ticket's command with its output in the log, then record how it ended. A stop
+ *  signal (a cancel, the time cap) does not end this process: it stays, sampling against the memory cap, until its
+ *  tree is gone, and SIGKILLs what is left after the grace. */
 async function runJob(ticket) {
+    let stopSignal = null, childEnded = false;
+    const known = new Map();
+    const killTree = () => stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => {
+        if (stopSignal) return;
+        stopSignal = sig;
+        // The queue signals the whole group; this repeat is for a child spawned just after that signal, or a signal
+        // sent to this pid alone. Unref'd: a timer must not hold the process once the job is recorded.
+        setTimeout(() => {
+            if (!childEnded) for (const pid of ownTreeMembers({ root: process.pid, pgid: process.pid, known })) { try { process.kill(pid, sig); } catch { /* gone */ } }
+        }, 25).unref();
+        setTimeout(() => { void killTree(); }, KILL_GRACE_MS).unref();
+    });
     const dir = slotDir();
     const { job } = look(ticket, { dir });
     if (!job || job.state !== "running") return;
     const fd = fs.openSync(job.log, "a");
     fs.writeSync(fd, `test-slot: ${ticket} in ${job.cwd} at ${job.head ?? "?"}${job.dirty ? ` (dirty ${job.dirty})` : ""}: ${cmdText(job.cmd)}\n${grantLine(job)}\n\n`);
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
-    const known = new Map();
     const cap = memoryCapOf(job);
     let capHit = null, capResolve = null, inGrace = false, graceKill = null;
     const capP = new Promise((r) => { capResolve = r; });
     const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now(), { cap, onCap: (hit) => {
-        if (!capHit) { capHit = hit; capResolve?.(hit); }
-        if (inGrace && !graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+        capHit ??= hit;
+        // A stop or the direct child's exit already began the grace: that first cause stays the ticket's end state.
+        if (inGrace || stopSignal) graceKill ??= killTree();
+        else capResolve(hit);
     }, track: known, queueDir: dir });
     const exitP = new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
     const end = await Promise.race([exitP, capP]);
-    if (capHit) {
-        await stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
+    childEnded = true;
+    // A command that catches the stop signal and exits 0 was still stopped: that code is not a result.
+    const stoppedBy = stopSignal;
+    if (capHit && !graceKill) {
+        await killTree();
         const p = peak();
         const used = Math.max(capHit.peak, p.peakRss);
         fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
@@ -1798,7 +1818,6 @@ async function runJob(ticket) {
     // is freed. Sampling stays on through that grace: a sample at the cap kills the tree at once and adds the memory
     // line, while the end state stays the direct child's own exit.
     inGrace = true;
-    if (capHit && !graceKill) graceKill = stopOwnGroup({ root: process.pid, pgid: process.pid, known, sig: "SIGKILL", waitMs: 5_000 });
     await stopOwnGroup({ pgid: process.pid, known });
     peak.sample();
     if (graceKill) await graceKill;
@@ -1806,9 +1825,9 @@ async function runJob(ticket) {
     if (graceKill) await graceKill;
     const used = Math.max(p.peakRss ?? 0, capHit?.peak ?? 0);
     if (capHit) fs.writeSync(fd, `\ntest-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(cap)} (${ticket}, memory cap)\n`);
-    fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
+    fs.writeSync(fd, `\ntest-slot: ${stoppedBy ? `stopped by ${stoppedBy}: not a result` : end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
-    finish(ticket, end.code, { dir, peak: used || p.peakRss, peakAtMs: p.peakAtMs ?? capHit?.atMs ?? null, queuePeakRss: p.queuePeakRss ?? capHit?.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0 });
+    finish(ticket, stoppedBy ? null : end.code, { dir, peak: used || p.peakRss, peakAtMs: p.peakAtMs ?? capHit?.atMs ?? null, queuePeakRss: p.queuePeakRss ?? capHit?.queuePeakRss ?? null, memoryReadFailures: p.memoryReadFailures ?? 0, overCap: !!capHit });
 }
 
 function printStatus(dir = slotDir()) {
