@@ -1517,6 +1517,8 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
         if (t.status !== "running") return withCuts(`task ${t.id} already ${t.status}: `, t.text ?? "", "", t.cuts);
         // Decided now: no call of its is served from here on, whatever the executor's cancel answers.
         t.cancelAsked = true;
+        // Its waiting card closes now, as the person's Stop closes it, not when the cancel answers.
+        taskEnded(runId, t.id, "cancelled");
         const c = await t.exec.cancel();
         return `task ${t.id}: ${c.text}`;
     }
