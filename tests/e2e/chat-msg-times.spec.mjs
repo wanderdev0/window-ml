@@ -88,12 +88,23 @@ const gaps = (page) => page.evaluate(() => {
 const rows = (page) => page.evaluate(() => [...document.querySelectorAll(".chat-transcript :is(.msg > .mrow, .prose-meta)")].map((r) => {
     const t = r.querySelector(".time"), owner = r.parentElement;
     const b = r.getBoundingClientRect();
-    return { kind: owner.matches(".user") ? "bubble" : owner.matches(".aturn-prose") ? "remark" : owner.matches(".capped") ? "capped" : "reply", top: b.top, height: b.height, width: b.width, timeRight: t ? t.getBoundingClientRect().right : null, ownerRight: owner.getBoundingClientRect().right };
+    return { kind: owner.matches(".user") ? "bubble" : owner.matches(".aturn-prose") ? "remark" : owner.matches(".capped") ? "capped" : "reply", top: b.top, height: b.height, width: b.width, timeRight: t ? t.getBoundingClientRect().right : null, ownerRight: owner.getBoundingClientRect().right, timeLeft: t ? t.getBoundingClientRect().left : null, ownerLeft: owner.getBoundingClientRect().left };
 }));
+
+/** A bubble's time ends on its column's right edge; a reply's and a remark's starts under the words. */
+const edges = async (page) => {
+    for (const r of await rows(page)) {
+        if (r.timeRight == null || r.kind === "capped") continue;
+        const off = r.kind === "bubble" ? r.ownerRight - r.timeRight : r.timeLeft - r.ownerLeft;
+        expect(Math.abs(off), r.kind).toBeLessThanOrEqual(1);
+    }
+};
 
 const themes = async (page, name) => {
     for (const theme of ["light", "dark"]) {
-        await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+        // Through the OS preference, which the page follows: `data-theme` alone leaves the code blocks' colours behind.
+        await page.emulateMedia({ colorScheme: theme });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         await page.screenshot({ path: path.join(PICS, `${name}-${theme}.png`) });
     }
 };
@@ -186,25 +197,91 @@ test("a stopped run keeps its words and Continue at rest; only its time waits fo
     await close();
 });
 
-test("both kinds of time end on the bubble's right edge, and the two gaps around a reply agree", async () => {
+test("a bubble's time ends on the right, a reply's starts under the words, and the two gaps around a reply agree", async () => {
     const { page, close } = await open();
-    for (const r of await rows(page)) if (r.timeRight != null && r.kind !== "capped") expect(Math.abs(r.ownerRight - r.timeRight), `${r.kind}`).toBeLessThanOrEqual(1);
+    await edges(page);
     const g = (await gaps(page)).out;
     const of = (name) => g.filter(([n]) => n === name).map(([, v]) => v);
     for (const v of [...of("bubble to reply"), ...of("reply to bubble"), ...of("bubble to tools"), ...of("image to reply")]) expect(Math.abs(v - 40), JSON.stringify(g)).toBeLessThanOrEqual(3);
     await close();
 });
 
+test("files and pictures sit close under their message, and its time is under them", async () => {
+    for (const [viewport, touch] of [[DESKTOP, false], [PHONE, true]]) {
+        const context = await browser.newContext({ viewport, reducedMotion: "reduce", hasTouch: touch, isMobile: touch });
+        const page = await context.newPage();
+        await page.goto(server.url);
+        await page.locator(".chat").waitFor();
+        await page.evaluate(() => {
+            const img = document.createElement("canvas").toDataURL("image/png");
+            const hash = "dddd1111", t0 = Date.now() - 3_600_000;
+            let n = 0;
+            const ev = (e) => ({ id: hash, ts: t0 + ++n * 1000, save: false, session: { hash, turn: 0 }, ...e });
+            const display = (typed) => ({ typed, context: [{ kind: "file", file: { name: "plans.csv", type: "text/csv", bytes: 1840, lines: 4 } }, { kind: "file", file: { name: "sizes.txt", type: "text/plain", bytes: 920, lines: 31 } }] });
+            globalThis.__chatFake.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "done", createdTs: t0, lastTs: t0 + 60_000, pendingApprovals: 0, saved: false, task: "Chips" }, [
+                ev({ kind: "agent", task: "Compare these.", display: display("Compare these."), model: "qwen3:32b", maxSteps: 10 }),
+                ev({ kind: "agent-result", summary: "Compared.", steps: 0 }),
+                ev({ kind: "agent-say", text: "And with pictures?", images: [img, img], display: display("And with pictures?") }),
+                ev({ kind: "agent-result", summary: "Those too.", steps: 0 }),
+            ]);
+        });
+        await page.locator('.chat-row[data-session="laptop:dddd1111"]').last().click();
+        await expect(page.locator(".sent-ctx")).toHaveCount(2);
+        await expect(page.locator(".sent-tiles img")).toHaveCount(2);
+        const groups = page.locator(".chat-transcript .sent-group");
+        await page.mouse.move(0, 0);
+        for (const i of [0, 1]) {
+            const group = groups.nth(i), time = group.locator(".mrow .time");
+            await group.scrollIntoViewIfNeeded();
+            const box = async (l) => l.evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; });
+            if (!touch) {
+                await expect.poll(() => drawn(time)).toBe(0);
+                await group.locator(".utext").hover();
+            }
+            await expect.poll(() => drawn(time)).toBeGreaterThan(0.4);
+            const bubble = await box(group.locator(".msg.user")), chips = await box(group.locator(".sent-ctx")), stamp = await box(time);
+            const images = i ? await box(group.locator(".sent-tiles")) : null;
+            const first = images ?? chips;
+            console.log(`ATTACHED ${viewport.width} ${i ? "images+chips" : "chips"} bubble to first ${(first.top - bubble.bottom).toFixed(1)}${images ? ` images to chips ${(chips.top - images.bottom).toFixed(1)}` : ""} chips to time ${(stamp.top - chips.bottom).toFixed(1)}`);
+            expect.soft(first.top - bubble.bottom, "what was sent with a message sits under it").toBeLessThanOrEqual(12);
+            if (images) expect.soft(chips.top - images.bottom).toBeLessThanOrEqual(12);
+            expect.soft(stamp.top, "the time is under the last of them").toBeGreaterThanOrEqual(chips.bottom - 0.5);
+            expect.soft(Math.abs(chips.right - bubble.right)).toBeLessThanOrEqual(1);
+            if (touch) continue;
+            // Down from the bubble over the pictures and chips to the row, never losing it.
+            const from = await box(group.locator(".utext")), copy = await box(group.locator('button[aria-label="Copy this message"]'));
+            const a = { x: from.right - 4, y: from.top + 4 }, b = { x: (copy.left + copy.right) / 2, y: (copy.top + copy.bottom) / 2 };
+            for (let s = 1; s <= 40; s++) {
+                await page.mouse.move(a.x + (b.x - a.x) * s / 40, a.y + (b.y - a.y) * s / 40);
+                expect(await group.evaluate((el) => el.matches(":hover")), `step ${s} of 40, message ${i}`).toBe(true);
+            }
+            await expect.poll(() => drawn(group.locator('button[aria-label="Copy this message"]'))).toBeGreaterThan(0.4);
+            await group.locator(".sent-ctx .el-pill").first().hover();
+            await expect.poll(() => drawn(time), "a chip shows the row too").toBeGreaterThan(0.4);
+            await page.mouse.move(0, 0);
+        }
+        // What follows a message with attachments is as far from it as what follows a bare bubble.
+        const gap = await page.evaluate(() => {
+            const after = (el) => { const next = [...document.querySelectorAll(".chat-transcript .msg.asst")].find((m) => el.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING); return next.getBoundingClientRect().top - el.getBoundingClientRect().bottom; };
+            return { attached: [...document.querySelectorAll(".chat-transcript .sent-group")].map(after), token: parseFloat(getComputedStyle(document.querySelector(".chat")).getPropertyValue("--msg-gap")) };
+        });
+        for (const g of gap.attached) expect.soft(Math.abs(g - gap.token), JSON.stringify(gap)).toBeLessThanOrEqual(3);
+        await context.close();
+    }
+});
+
 test("without hover the rows stay drawn, and nothing is drawn over anything", async () => {
     const { page, errors, close } = await open({ viewport: PHONE, touch: true });
     expect(await drawn(page.locator(".msg.user .mrow .time").first())).toBeGreaterThan(0.4);
     expect(await drawn(page.locator(".msg.asst .mrow .time").first())).toBeGreaterThan(0.4);
-    // A remark is left out: at this width its collapse chevron takes the end of the line beneath it.
-    for (const r of await rows(page)) if (r.timeRight != null && (r.kind === "bubble" || r.kind === "reply")) expect(Math.abs(r.ownerRight - r.timeRight), r.kind).toBeLessThanOrEqual(1);
-    const overlaps = await page.evaluate(() => [...document.querySelectorAll(".chat-transcript .msg.user > .mrow")].flatMap((r) => {
-        const next = r.parentElement.nextElementSibling ?? r.parentElement.parentElement.nextElementSibling;
-        return next && next.getBoundingClientRect().top < r.getBoundingClientRect().bottom - 0.5 ? [next.className] : [];
-    }));
+    await edges(page);
+    const overlaps = await page.evaluate(() => {
+        const drawn = [...document.querySelectorAll(".chat-transcript :is(.msg.user .utext, .sent-tiles img, .sent-ctx .el-pill, .asst-body > .md)")];
+        return [...document.querySelectorAll(".chat-transcript .msg.user > .mrow")].flatMap((r) => {
+            const a = r.querySelector(".time").getBoundingClientRect();
+            return drawn.filter((e) => { const b = e.getBoundingClientRect(); return b.top < a.bottom - 0.5 && b.bottom > a.top + 0.5 && b.left < a.right && b.right > a.left; }).map((e) => e.className || e.tagName);
+        });
+    });
     expect(overlaps).toEqual([]);
     expect(errors).toEqual([]);
     await close();
