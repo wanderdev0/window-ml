@@ -1,5 +1,5 @@
 // redteam-exec-page-leg.test.mjs — a read-only survey's PAGE leg (src/sw/sw-run-host.ts `tryReadonly`, `pageLegOk`): a
-// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.fs` or a pointer — is never handed to
+// script policy keeps out of the page's main world — one naming `ml.current`, `ml.settings`, `ml.sh`, `ml.tasks`, `ml.fs` or a pointer — is never handed to
 // the page to evaluate, even when the worker's own survey comes back `needs-page` (docs/spec/SITE_ACCESS.md, part 4;
 // docs/spec/SHELL.md; docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`"). The page leg is decided on the SCRIPT alone, so only a script that names none of them has one.
 // A page the person has not approved is decided by the SITE, not the script: a survey their own run makes there keeps
@@ -17,6 +17,8 @@ const T = { timeout: 30000 };
 /** One script per reason the page's world must never see: what a model would write for each mechanism. */
 const SCRIPT_NAMED = {
     sh: 'return (await ml.sh.run(["ls"])).code',
+    // A bogus id: the leg is decided on the script alone, before any task is looked up.
+    tasks: 'return (await ml.tasks.tail("t1")).text.length',
     // A bogus id: the WORKER answers the fault, which is the point — the leg is decided before the read is resolved.
     pointer: "return @tool:probe.length",
     current: "return ml.current.messages.length",
@@ -30,6 +32,7 @@ const SCRIPT_NAMED = {
 const DUTY = {
     plain: "page",              // nothing forced: the page surveys it, which is the whole point of the leg
     sh: "never",
+    tasks: "never",             // the run's tasks, read and ended only in a world of the run's own (ASYNC_CALLS.md "(b)")
     current: "never",
     settings: "never",          // the person's settings, read only in a world of the run's own (change-setting-2)
     pointer: "never",
@@ -47,7 +50,9 @@ const PLAIN = "return document.title.length";
 // `fs`: the worker's survey has no `ml.fs` at all (the files live in the offscreen document behind an isolated exec's
 // own channel), so it comes back `needs-page` and the leg is closed by the SCRIPT, not answered: `script-isolated`.
 // `view`: as `fs`, the worker's survey has no `ml.view`, so the SCRIPT closes the leg.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", fs: "script-isolated", view: "script-isolated" };
+// `tasks`: as `fs`, the worker's survey has no `ml.tasks` (the run's tasks live on the worker behind an isolated
+// exec's own channel, sw-ml-tasks.ts), so it comes back `needs-page` and the SCRIPT closes the leg.
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", tasks: "script-isolated", fs: "script-isolated", view: "script-isolated" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
@@ -111,8 +116,8 @@ test("RED TEAM: every reason the routing module exports is placed, and each scri
     assert.ok(Array.isArray(reasons) && reasons.length, "exec-routing.ts does not export EXEC_REASONS as a runtime list");
     assert.deepEqual([...reasons].sort(), Object.keys(DUTY).sort(), `a reason has no duty here: ${JSON.stringify(reasons.filter((r) => !(r in DUTY)))}`);
     // What `routeExec` reads off a script is what the page leg is decided on: a name there is a `never` above.
-    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length + (await ml.view.compile("x", "@tool:a1b2c3d")).more')).sort();
-    const byName = { current: "current", pointers: "pointer", sh: "sh", settings: "settings", fs: "fs", view: "view" };
+    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + (await ml.tasks.tail("t1")).text.length + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length + (await ml.view.compile("x", "@tool:a1b2c3d")).more')).sort();
+    const byName = { current: "current", pointers: "pointer", sh: "sh", tasks: "tasks", settings: "settings", fs: "fs", view: "view" };
     assert.deepEqual(names, Object.keys(byName).sort(), "execNames gained a name whose reason is not placed");
     for (const n of names) assert.equal(DUTY[byName[n]], "never", `execNames reads ${JSON.stringify(n)}, whose reason is not a never`);
     for (const [reason, duty] of Object.entries(DUTY)) if (duty === "never") assert.ok(reason in SCRIPT_NAMED, `${reason} is a never with no script above`);
