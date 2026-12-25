@@ -80,15 +80,19 @@ export function PinStar({ id }: { id: string }) {
     );
 }
 
-/** The pill and its list. `models` is the runtime's list with embedding models already left out. */
-export function ModelPicker({ models, value, onChange, head, custom, noDefault }: { models: readonly ModelChoice[]; value: string; onChange: (id: string) => void;
+/**
+ * A model choice and its list: the start page's (`quiet`, a text button in the box's bottom row) and the toolbar
+ * popup's (a pill in a settings row). `models` is the runtime's list with embedding models already left out.
+ * @group chat page, controls
+ * @gallery {"models": [{"id": "qwen3:32b", "default": true, "where": "local"}, {"id": "gemma3:4b"}], "value": "", "quiet": true}
+ */
+export function ModelPicker({ models, value, onChange, quiet, custom, noDefault }: { models: readonly ModelChoice[]; value: string; onChange: (id: string) => void;
+    /** drawn as a quiet text button inside a composer, its list ending where the button ends, rather than as a pill */
+    quiet?: boolean;
     /** what is typed in the filter may be picked as it stands, for a model the list does not hold */
     custom?: boolean;
     /** no Default row: for a setting that names a model, where an empty one is not a choice */
-    noDefault?: boolean;
-    /** drawn as a HEADING in a top bar (`chat-head-model`) rather than as a pill in a row — what a session's own
-     *  header does with the model, so a start page's bar and a chat's bar are the same bar. */
-    head?: boolean }) {
+    noDefault?: boolean }) {
     const dflt = models.find((m) => m.default);
     const others = byPinned(models.filter((m) => !m.default).map((m) => m.id));
     const where = new Map(models.map((m) => [m.id, m.where]));
@@ -97,7 +101,7 @@ export function ModelPicker({ models, value, onChange, head, custom, noDefault }
     const typedFor = (q: string) => (custom && q && !models.some((m) => m.id === q) ? [q] : []);
     const p = usePickerPop<string>({
         picksFor: (q) => [...(defaultShown(q) ? [""] : []), ...shownFor(q), ...typedFor(q)],
-        value, onPick: onChange, width: [280, 420],
+        value, onPick: onChange, width: [280, 420], align: quiet ? "end" : "start",
     });
     const q = p.q.trim();
     const list = shownFor(q);
@@ -109,7 +113,7 @@ export function ModelPicker({ models, value, onChange, head, custom, noDefault }
     const name = value || (dflt ? `Default · ${dflt.id}` : none);
     return (
         <>
-            <button {...p.pillProps} {...cutTip(label, true)} class={`tp-pill tp-pill-model${head ? " chat-head-model" : ""} tp-pill-in`} aria-label={`Model: ${name}`}>
+            <button {...p.pillProps} {...cutTip(label, true)} class={`tp-pill tp-pill-model${quiet ? " tp-pill-quiet" : ""} tp-pill-in`} aria-label={`Model: ${name}`}>
                 <span class="tp-pill-text">{label}</span>
                 <svg class="tp-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
             </button>

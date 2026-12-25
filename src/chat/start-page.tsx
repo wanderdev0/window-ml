@@ -2,9 +2,10 @@
 // without the greeting. This is a brainstorming tool, and the first thing on it is somewhere to put a thought.
 //
 // It replaced "Pick a session." and the separate start form: the compose button in the list and the rail now come
-// here. Agent is the default, because a run on a page is what this page is for; the pill's row says which device it
-// runs on (with more than one to choose from), where the run goes (an open tab, or a new one), and the model (that
-// device's own list, `models.list`, its default first) — device before model, since the device decides the list.
+// here. Top to bottom: the Agent | Chat switch (Agent is the default, because a run on a page is what this page is
+// for), the box (the text, then `+`, the model and send), and a tray under it saying WHERE the run happens: the device
+// (with more than one to choose from) and, for an agent, the page. The model list is the device's own (`models.list`,
+// its default first). One layout at every width.
 // What starts here is saved (the start commands save unless told otherwise), so it is in the list the moment the
 // runtime answers.
 //
@@ -26,7 +27,7 @@ import type { ChatStore } from "./chat-store";
 import type { ChatExtras } from "./extras";
 import { mayCommand } from "./grants";
 import { ModelPicker } from "./model-picker";
-import { KindPicker } from "./kind-picker";
+import { KindSwitch } from "./kind-switch";
 import { DevicePicker } from "./device-picker";
 import { blankStartState } from "./blank-start";
 import { BlankStartDialog } from "./blank-start-dialog";
@@ -94,12 +95,15 @@ export function uploadsForDocs(docs: PendingFile[], reasons: (string | undefined
     return docs.map((_, i) => (pos.has(i) ? uploads.find((p) => p.index === pos.get(i)) : undefined));
 }
 
-/** The start page: a pill to type in, and the choices a start needs on one row inside it. */
+/**
+ * The start page: the kind switch, the box to type in with the model beside send, and the tray under it.
+ * @gallery none needs a ChatStore over a runtime; drawn over the fake host by start-page.gallery.tsx
+ */
 export function StartPage({ store, onStarted, initialKind, initialRuntime, extras, narrow, back }: { store: ChatStore; onStarted: (key: string) => void; initialKind?: StartKind;
     /** the device to arrive on, where the start began at one (a runtime's `+` in the list). Ignored where that
      *  runtime cannot start this kind: the page falls back to one that can, rather than offering a dead choice. */
     initialRuntime?: string; extras?: ChatExtras; narrow?: boolean;
-    /** the way back, on a phone: drawn as the first thing in the top bar, beside the model */
+    /** the way back, on a phone: all the top bar holds */
     back?: preact.ComponentChildren }) {
     // Kept through a reconnect like the runtime below, or the Agent/Chat switch would vanish and come back with it.
     const liveKinds = (["agent", "chat"] as const).filter((k) => startableOn(store, k).length > 0);
@@ -206,23 +210,16 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
             if (r.ok) { saveDraft("start", ""); saveDraftImages("start", []); saveDraftFiles("start", []); att.clear(); scan.reset(); onStarted(`${r.data.session.runtime}:${r.data.session.hash}`); }
         } finally { setBusy(false); setUploads([]); }
     };
-    // THE MODEL: in the box's row where the page is wide enough to hold it, at the TOP of the page on a phone. There the
-    // row keeps only what this start needs (the kind, the tab, send) and fits on one line; the top bar has the room.
-    // In that bar it is a HEADING (`head`), which is what a session's own header makes of the model — a solid pill
-    // sitting alone under a back arrow read as a control that had been left there rather than as the bar's title.
-    const modelAs = (head: boolean) => (models && models.length
-        // KEYED ON THE KIND so it arrives with the pills beside it. The model list is per RUNTIME, not per kind, so
-        // this pill is the one that does not unmount when the kind changes — and a one-shot animation only plays on
-        // mount. Device and tab both come and go with the kind, so without this the row half faded and half popped.
-        ? <ModelPicker key={`${kind}-${rt.id}`} models={models} value={model} onChange={setModel} head={head} />
-        : models === null && canList ? <span class={`tp-pill tp-pill-model${head ? " chat-head-model" : ""} tp-pill-wait`} role="status" aria-label="Loading models" /> : null);
     const chosen = models?.find((m) => (model ? m.id === model : m.default));
     const unreported = visionUnreported(chosen);
     const { on: vision, chosen: visionChosen } = visionFor(visionChoices.value, rt?.id ?? "", chosen?.id ?? "");
     const visionToggle = unreported && chosen ? <SeesImagesToggle on={vision} chosen={visionChosen} onToggle={() => setVisionChoice(rt!.id, chosen.id, !vision)} /> : null;
-    const modelTop = modelAs(false);
-    const modelHead = modelAs(true);
-    // The session composer's own button and tooltip. On a wide page the row's first control; on a phone, at the foot beside send, where the row has no room for a 40px target.
+    // KEYED ON THE KIND so it arrives with the tray's pills: the list is per RUNTIME, so this is the one pill that does
+    // not unmount when the kind changes, and a one-shot animation only plays on mount.
+    const modelPill = models && models.length
+        ? <ModelPicker key={`${kind}-${rt.id}`} models={models} value={model} onChange={setModel} quiet />
+        : models === null && canList ? <span class="tp-pill tp-pill-model tp-pill-wait" role="status" aria-label="Loading models" /> : null;
+    // The session composer's own button and tooltip.
     const attachButton = (
         <button class="tt cbtn chat-start-attach" type="button" onClick={() => att.fileRef.current?.click()} aria-label={att.canFiles ? "Attach a file" : "Attach an image"}>＋<span class="tt-pop left above" role="tooltip">{att.canFiles ? "Attach an image or a text file (or paste or drop one)" : "Attach an image (or paste one into the box)"}</span></button>
     );
@@ -231,54 +228,36 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
             <IconSend /><span class="tt-pop above" role="tooltip">{busy ? "Starting…" : kind === "agent" ? "Start the run" : "Start the chat"}</span>
         </button>
     );
-    // THE CHOICES, as pills, at every width. The kind was a segmented control on a wide page, which spends the room
-    // of two pills permanently showing the option you did not pick — and once a new tab's URL box joins the row, that
-    // is paid for by the device, the tab and the model, all three cut to "D…". One idiom, and the same one the phone
-    // has always used.
-    const row = (
-        <div class="chat-start-row">
-            {narrow ? null : attachButton}
-            {kinds.length > 1 ? <KindPicker kinds={kinds} value={kind} onChange={setKind} /> : null}
-            {/* The device comes BEFORE the model, because it is what decides which models there are: picking
-                a machine after its model list would be choosing from a list the next choice replaces. */}
-            {runtimes.length > 1 ? <DevicePicker runtimes={runtimes} value={rt.id} onChange={setRuntimeId} /> : null}
-            {pick.inline}
-            {narrow ? null : modelTop}
-            {visionToggle}
-            {!rt.online ? <span class="chat-start-wait">Reconnecting…</span> : null}
-            {/* Said in the row rather than only on send: the choice is already made by the time anyone
-                types, and a send button that simply will not go is the thing this replaces. */}
-            {blocked.kind !== "ok" ? (
-                <button class="chat-start-blocked" onClick={() => setAskingPage(true)}>
-                    <IconWarn />New tab needs permission
-                </button>
+    // WHERE IT RUNS, in the tray: nothing to hold (a chat with one runtime) means no tray.
+    const tray = runtimes.length > 1 || pick.inline ? (
+        <div class="chat-start-tray">
+            <div class="chat-start-tray-row">
+                {runtimes.length > 1 ? <DevicePicker runtimes={runtimes} value={rt.id} onChange={setRuntimeId} /> : null}
+                {pick.inline}
+            </div>
+            {/* A new tab's URL and the permission it may need belong with the page picker. Said here rather than only
+                on send: the choice is already made by the time anyone types, and a send button that simply will not go
+                is the thing this replaces. */}
+            {pick.urlField || blocked.kind !== "ok" ? (
+                <div class="chat-start-tray-row chat-start-tray-page">
+                    {pick.urlField}
+                    {blocked.kind !== "ok" ? (
+                        <button type="button" class="chat-start-blocked" onClick={() => setAskingPage(true)}>
+                            <IconWarn />New tab needs permission
+                        </button>
+                    ) : null}
+                </div>
             ) : null}
-            {narrow ? null : <><span class="sp" />{sendButton}</>}
         </div>
-    );
+    ) : null;
     return (
         <>
-        {/* ONE ROW, not a button floating over a bar that was padded to dodge it. The back button and the model are
-            the same kind of thing here — where you came from, and what this will run on — and a session's own header
-            already reads `‹ <model>`, so a new one that reads differently is a second grammar for the same bar. It is
-            that same bar now, markup and all (`head chat-head`, `chat-head-title`): the rule under it, the round back
-            button, the model as the heading. It had been a bare pill on an empty page, which read as a stray control. */}
-        {narrow && (back || modelHead) ? (
-            <div class="head chat-head chat-start-top">
-                {back}
-                <span class="chat-head-title">{modelHead}</span>
-                <span class="sp" />
-            </div>
-        ) : null}
+        {/* On a phone the bar holds the way back and nothing else, the session header's own markup and round button. */}
+        {narrow && back ? <div class="head chat-head chat-start-top">{back}</div> : null}
         <div class="chat-start-page">
             {narrow || !calm.value ? null : <StartField boxOf={() => box.current?.closest(".chat-start-box") ?? null} />}
             <div class="chat-start-col">
-                {/* NARROW: the choices sit OUTSIDE the box, above it and across the full width, as the phone app's
-                    own start screen has them. Inside it they read as part of the message being composed; they are not
-                    — they are what the message will be sent AS, and they outlive it. A row under a growing textarea
-                    is also pushed about by what is typed. Ordered in the DOM rather than with `order`, so the
-                    keyboard walks them in the order they are drawn. */}
-                {narrow ? <div class="chat-start-above">{row}{pick.urlField}</div> : null}
+                {kinds.length > 1 ? <KindSwitch value={kind} onChange={setKind} /> : null}
                 <div class="chat-start-box" onDragOver={att.onDragOver} onDrop={att.onDrop}>
                     <ThumbStrip imgs={att.imgs} loading={att.loading} onRemove={att.remove} />
                     <FileStrip docs={att.docs} reasons={att.reasons} onRemove={att.removeDoc} progress={uploadsByDoc} scans={att.docs.map((_, i) => scan.file(i))} />
@@ -286,7 +265,7 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
                     <input ref={att.fileRef} type="file" accept={att.fileAccept} multiple style="display:none" aria-hidden="true" tabIndex={-1}
                         onChange={(e) => { att.addFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ""; }} />
                     <textarea ref={box} rows={1} value={text} aria-label={kind === "agent" ? "Task" : "Message"}
-                        placeholder={kind === "agent" ? "What should the agent do?" : "Start a chat"}
+                        placeholder={kind === "agent" ? "What should the agent do?" : "What do you want to ask?"}
                         onPaste={att.onPaste}
                         onInput={(e: any) => { setText(e.target.value); saveDraft("start", e.target.value); }}
                         onKeyDown={(e: KeyboardEvent) => {
@@ -296,8 +275,16 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
                             if (ready) noteKeyUse("send");
                             void start();
                         }} />
-                    {narrow ? <div class="chat-start-foot">{attachButton}{sendButton}</div> : <>{row}{pick.urlField}</>}
+                    <div class="chat-start-foot">
+                        {attachButton}
+                        {!rt.online ? <span class="chat-start-wait">Reconnecting…</span> : null}
+                        <span class="sp" />
+                        {visionToggle}
+                        {modelPill}
+                        {sendButton}
+                    </div>
                 </div>
+                {tray}
                 {askingPage && blocked.kind !== "ok" ? (
                     <BlankStartDialog state={blocked} onClose={() => setAskingPage(false)}
                         onUrl={(u) => pick.useUrl(u)} onTabs={() => { pick.useTabs(); setAskingPage(false); }}

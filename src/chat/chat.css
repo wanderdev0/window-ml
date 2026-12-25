@@ -1887,9 +1887,6 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-set-sample { margin: 4px 12px 0; }
 /* A segmented choice: the options side by side in one pill, the chosen one filled. */
 .chat-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--panel); }
-/* The kind's glyph in its list: a robot and a speech bubble, so the pair is told apart at a glance rather than by
-   reading two lines that differ in one word. Sized and dimmed like every other leading glyph here. */
-.tp-kind-icon { display: flex; flex: 0 0 auto; align-items: center; align-self: flex-start; margin-top: 2px; color: var(--fg-dim); }
 .chat-seg-opt {
     border: none; border-radius: 999px; padding: 6px 12px; background: none; color: var(--fg-dim); font: inherit;
     font-size: .92em; cursor: pointer;
@@ -2037,7 +2034,7 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
    else — no greeting, because this is a place to put a thought down, not a product saying hello. */
 .chat-home { position: relative; }
 .chat-start-page { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; overflow: auto; }
-.chat-start-col { position: relative; z-index: 1; width: 100%; max-width: var(--read, 42rem); margin-bottom: 12vh; }
+.chat-start-col { position: relative; z-index: 1; display: flex; flex-direction: column; width: 100%; max-width: var(--read, 42rem); margin-bottom: 12vh; }
 /* The dot field behind the start page (start-field.ts), which sets its own ink and opacity per theme. FIXED over the whole window rather than the start pane, so opening or closing the list slides
    the list over it instead of resizing it (which rebuilt the grid and stilled the water). It takes no pointer events;
    a press on the page's open ground stirs it. */
@@ -2062,59 +2059,52 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     background: linear-gradient(to right, var(--bg) 0%, color-mix(in srgb, var(--bg) 88%, transparent) 45%, color-mix(in srgb, var(--bg) 55%, transparent) 100%);
     -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
 }
-/* The pill: the text on top, the choices a start needs on one row under it, the send at the end of that row. */
+/* The Agent | Chat switch (kind-switch.tsx), centred above the box. */
+.chat-start-kind { align-self: center; margin-bottom: 20px; }
+/* A segment of the switch: glyph and word. */
+.chat-start-kind .chat-seg-opt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* The glyph in a segment. */
+.chat-start-kind-icon { display: inline-flex; color: var(--fg-dim); }
+/* The box: the text on top, `+`, the model and send on its bottom row. */
 .chat-start-box {
-    display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 10px 20px; border-radius: 26px;
-    background: var(--panel); border: 1px solid transparent;
+    position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 10px 20px;
+    border-radius: 26px; background: var(--panel); border: 1px solid transparent;
 }
 .chat-start-box:focus-within { border-color: var(--panel-2-hover); }
-/* The attached images sit above the text, inside the pill, as the session composer's strip does. */
+/* The attached images sit above the text, inside the box, as the session composer's strip does. */
 .chat .chat-start-box .cthumbs, .chat .chat-start-box .cfiles { margin: 0; padding: 0; width: auto; max-width: none; background: none; border: none; border-radius: 0; }
-/* The "+" is the row's first control and keeps its size when the pills shrink around it. */
-.chat-start-attach { flex: 0 0 auto; border-radius: 50%; }
 .chat .chat-start-box .cthumb { width: 52px; height: 52px; border-radius: 9px; }
 .chat-start-box textarea {
     border: none; background: none; outline: none; resize: none; color: var(--fg); font: inherit; font-size: 1.05em;
-    line-height: 1.5; padding: 4px 0; min-height: 1.5em; max-height: 280px;
+    line-height: 1.5; padding: 4px 0; min-height: 3em; max-height: 280px;
 }
 .chat-start-box textarea::placeholder { color: var(--fg-faint); }
-/* ONE LINE, AT EVERY WIDTH, by SHRINKING rather than wrapping. A flex row wraps before it shrinks, so every control
-   added here used to be paid for out of the next one's cap — the device pill pushed send onto a second line while
-   three pills sat at their maximums, and on a phone three pills overflowed 398px by eleven and the third dropped to a
-   line of its own. Nowrap makes the caps mean "do not get greedy" rather than being load-bearing arithmetic, and each
-   pill's text ellipsizes (`.tp-pill-text`) with the whole of it one tap away in its popover. */
-.chat-start-row { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
-/* Send must stay whole: it is an icon, and an icon that shrinks is a smudge. */
-/* What a run with no tab can and cannot do, under the row where "No tab" is chosen: quiet text, as wide as the row. */
+/* The box's bottom row, ONE LINE AT EVERY WIDTH: only the model gives up room, so send is never pushed out. */
+.chat-start-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-start-attach, .chat-start-send { flex: 0 0 auto; }
+.chat-start-attach { border-radius: 50%; }
+.chat-start-foot .tp-pill.tp-pill-model.tp-pill-quiet { font-size: .9em; max-width: 18rem; }
+.chat-start-foot .cmp-vis { flex: 0 0 auto; }
+@media (pointer: coarse) { .chat-start-foot .tp-pill.tp-pill-model.tp-pill-quiet { min-height: 40px; } }
+/* WHERE THE RUN HAPPENS: a narrower rounded shape tucked under the box, whose own corners stay round. */
+.chat-start-tray { display: flex; flex-direction: column; gap: 4px; margin: -22px 16px 0; padding: 28px 8px 8px; border-radius: 0 0 20px 20px; background: var(--panel-2); }
+/* A row of the tray: it never wraps, and each name in it gives up width and ends in an ellipsis. */
+.chat-start-tray-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.chat-start-tray .tp-pill { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.chat-start-tray .tp-pill:not(.tp-pill-wait) { background: transparent; }
+.chat-start-tray .tp-pill:not(.tp-pill-wait):hover, .chat-start-tray .tp-pill[aria-expanded="true"] { background: var(--panel); }
+/* The second row, for a new tab: the page to open, and the permission it may need, which takes a line of its own
+   where the two do not fit. */
+.chat-start-tray-page { flex-wrap: wrap; }
+.chat-start-tray .chat-pick-url { flex: 1 1 12rem; width: auto; max-width: none; background: var(--panel); }
+.chat-start-tray .chat-start-blocked { background: var(--panel); }
+/* What detaching a run from its tab leaves it, in the resume dialog. */
 .chat-pick-note { margin: 2px 4px 0; font-size: .82em; line-height: 1.4; color: var(--fg-dim); }
-.chat-start-send { flex: 0 0 auto; }
-/* NARROW: the choices sit above the box — outside it, across the full width — and send below the text, on a line of
-   its own at the end. The shape the phone app's own start screen has. */
-.chat-start-foot { display: flex; justify-content: space-between; align-items: center; }
-.chat-start-above { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-bottom: 10px; }
-/* THE PILLS FIT, OR THEY WRAP — they never scroll out of reach. Three came to 409px in a 398px row, and a sideways
-   scroller was the obvious fix until the touch probe (chat-web.spec.mjs) refused it: every control must be ON the
-   screen, because one parked past the edge is hidden behind a gesture nothing advertises. So the gaps and the pills
-   are tightened, which fits them on one line at the widths most phones have, and below that the row wraps — every
-   pill visible, every name whole, one line taller. */
-.chat-start-above .chat-start-row { flex-wrap: wrap; row-gap: 6px; gap: 6px; }
-.chat-start-above .tp-pill { padding-left: 8px; padding-right: 8px; gap: 6px; }
-.chat-start-above .chat-start-row > .tp-pill { flex: 0 0 auto; max-width: none; }
-   mask-image: linear-gradient(to right, transparent 0, #000 var(--fade), #000 calc(100% - var(--fade)), transparent 100%);
-}
-.chat-start-above .chat-pick-url { max-width: none; }
-/* The row's URL field reads as a quiet pill, not a form field. (The device beside it was a `<select>` styled to match
-   from a distance; it is a real pill now — `.tp-pill-device` — so the pair is down to one.) */
+/* A new tab's page: a quiet pill, not a form field. */
 .chat-pick-url {
     font: inherit; font-size: .88em; color: var(--fg); background: var(--panel-2); border: none; border-radius: 999px;
-    padding: 6px 12px; max-width: 22rem; min-width: 0; outline: none;
-    /* GIVES UP ROOM FIRST. It is the only item here that grows, so it took the space the pills needed and left them
-       reading "D…", "Ne…", "qwen3…" — three labels cut to nothing so a placeholder could keep its full width. The
-       high shrink factor means the row is paid for out of this box until it is at its basis, and only then out of
-       the names beside it. */
-    width: 100%;
+    padding: 6px 12px; max-width: 22rem; min-width: 0; outline: none; width: 100%;
 }
-.chat-start-send { flex: 0 0 auto; }
 /* Settings → Housekeeping: the log's output cell fills a fixed-height box, as it fills the DevTools view. */
 .chat-set-hk { display: flex; flex-direction: column; height: min(640px, calc(100vh - 220px)); min-height: 240px; }
 /* The log is the one thing on a sheet that is wide by nature, so it breaks out of the reading column to the pane's
@@ -2124,7 +2114,7 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-set-hk { width: calc(100cqw - 48px); margin-left: calc(50% - 50cqw + 24px); height: calc(100vh - 230px); }
 .chat.narrow .chat-set-hk { width: auto; margin-left: 0; }
 .chat-set-hk .hk-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; font-size: var(--panel-fs); }
-/* Said in the start pill's row while its runtime reconnects (the worker restarting): the form stays, sending waits. */
+/* Said in the start box's bottom row while its runtime reconnects (the worker restarting): the form stays, sending waits. */
 .chat-start-wait { color: var(--fg-faint); font-size: .85em; white-space: nowrap; }
 .chat-start-hint { margin-top: 10px; padding: 0 20px; color: var(--fg-faint); font-size: .84em; }
 /* RETIRED, once this device has shown it knows the keys (`knowsKeys`, view-mode.tsx): the line sinks a little as it
@@ -2166,12 +2156,12 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 }
 .tp-pill:hover, .tp-pill[aria-expanded="true"] { color: var(--fg); }
 .tp-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The start row's two pickers, capped so the row fits the start box on one line at its full width (42rem): the kind
-   switch, both pills and the send. The text ellipsizes; the whole name is in the list. */
+/* The pickers, capped where one sits in a row with other things (the resume dialog). The text ellipsizes; the whole
+   name is in the list. */
 .tp-pill-tab, .tp-pill.tp-pill-tab { flex: 0 1 auto; max-width: 14rem; }
 .tp-pill.tp-pill-tab.tp-pill-wait { width: 12rem; }
 /* A pill still waiting for its list: the finished pill's size, a slow shimmer across it, nothing to read. Both the
-   model and the tab (tab-picker.tsx) fill in this way, so the start row settles as one thing rather than each pill
+   model and the tab (tab-picker.tsx) fill in this way, so the start page settles as one thing rather than each pill
    having its own idea of what "not ready" looks like. The tab's is wider because what lands in it is a page title. */
 .tp-pill.tp-pill-wait { width: 9rem; height: 30px; box-sizing: border-box; cursor: default; background: linear-gradient(90deg, var(--panel-2) 0%, var(--panel-2-hover) 50%, var(--panel-2) 100%); background-size: 200% 100%; animation: chat-pill-shimmer 1.2s ease-in-out infinite; }
 @keyframes chat-pill-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
@@ -2474,17 +2464,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    sat 8px above the ⋮ it is paired with. Centring is right in a row, and in a column it prevents the stretch just as
    well — only the sheet's column wants it at the start, and it says so itself below. */
 .chat-sheet-back { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
-/* THE KIND PICKER's rows (kind-picker.tsx): the kind's name, and a line under it saying what it does. */
+/* A picker row with two lines (device-picker.tsx): a name, and a line under it saying what it is. */
 .tp-row.tp-kind { align-items: flex-start; }
-/* A kind row's text column: its name above, what it does below, wrapping rather than cut. */
+/* The row's text column: the name above, the line below, wrapping rather than cut. */
 .tp-kind-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; white-space: normal; }
-/* What a kind does, dim, under its name. */
+/* The line under the name, dim. */
 .tp-kind-detail { color: var(--fg-dim); font-size: .88em; line-height: 1.35; }
-/* THE START PAGE'S TOP BAR on a phone (start-page.tsx): the way back, then the model a new session starts on (a wide
-   page keeps the model in the box's row). Both are IN the row. The button used to be positioned absolutely over the
-   corner while this bar carried 60px of padding to dodge it, which is two mechanisms placing two things that belong
-   together — and it read as exactly that: a chevron adrift above a pill that had drifted the other way. */
-.chat-start-top { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 8px 12px; }
+/* THE START PAGE'S TOP BAR on a phone (start-page.tsx): the way back. */
+.chat-start-top { flex: 0 0 auto; display: flex; align-items: center; min-height: 56px; padding: 8px 12px; }
 /* The note at the top of a session's model list while its runtime cannot switch: why picking does nothing. */
 .tp-note.tp-switch-note { margin: 2px 4px 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); color: var(--fg-dim); white-space: normal; }
 /* A model that cannot be picked yet: listed, readable, visibly not a choice. */

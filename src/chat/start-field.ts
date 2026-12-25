@@ -264,7 +264,7 @@ function compile(gl: WebGLRenderingContext, type: number, src: string): WebGLSha
 }
 
 /** What a press on the start page belongs to rather than the field: every control, and the box with all it holds. */
-export const NOT_GROUND = "a, button, input, textarea, select, label, summary, [role], [tabindex], [contenteditable], .chat-start-box, .chat-start-above, .tt-pop";
+export const NOT_GROUND = "a, button, input, textarea, select, label, summary, [role], [tabindex], [contenteditable], .chat-start-box, .chat-start-tray, .tt-pop";
 
 /**
  * Whether a press on `target` may stir the field: it is inside `ground` (the start page) and not on anything

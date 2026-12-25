@@ -20,7 +20,7 @@ import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
 import type { ChatExtras } from "./extras";
 import { mayStart } from "./grants";
-import { NO_TAB_TIP, TabPicker } from "./tab-picker";
+import { TabPicker } from "./tab-picker";
 import { NO_TAB_ROW_DETACH, noTabTipDetach } from "./page-pick";
 import { blankStartState } from "./blank-start";
 import { BlankStartDialog } from "./blank-start-dialog";
@@ -65,8 +65,8 @@ export interface TargetPick {
     fields: preact.JSX.Element | null;
     /** the same choice as one compact control, for a composer's row */
     inline: preact.JSX.Element | null;
-    /** the line under the row, never in it: the page a NEW tab opens at, where one is being picked, or what a run with
-     *  no tab can and cannot do, where "No tab" is */
+    /** the line under the picker, never beside it: the page a NEW tab opens at, where one is being picked, or what
+     *  detaching a run from its tab leaves it (`fromTab`) */
     urlField: preact.JSX.Element | null;
     /** is a NEW tab what is currently chosen? (the one target whose page has to be opened, and so permitted) */
     blank: boolean;
@@ -251,8 +251,9 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
         // the room and left the device, the tab and the model reading "Desk …", "New t…", "qwen3:3…" — four labels
         // cut to nothing so a placeholder could keep its width. It is also the rarest thing on the row now that a new
         // tab has a page to open without being told one, which makes it the wrong thing to charge the others for.
-        // Said in the form, not only in the row's tip: what a run with no page gets is what decides whether to pick it.
-        urlField: enabled && none ? <p class="chat-pick-note" data-field="no-tab">{fromTab ? noTabTipDetach(rt?.capabilities?.releaseGraceMin) : NO_TAB_TIP}</p>
+        // A detach is said in the form, not only in the row's tip: what the run keeps is what decides whether to pick it.
+        // A START with no tab says nothing under it; the row's own tip does (tab-picker.tsx).
+        urlField: enabled && none ? (fromTab ? <p class="chat-pick-note" data-field="no-tab">{noTabTipDetach(rt?.capabilities?.releaseGraceMin)}</p> : null)
             : enabled && (where === "blank" || where === "none") ? (
             <input class="chat-pick-url" type="url" value={url} aria-label="Page to open" placeholder="https://… (optional)"
                 onInput={(e: any) => setUrl(e.target.value)} />
