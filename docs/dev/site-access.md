@@ -734,7 +734,7 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   survey auto-answers on the page's leg as before (`tests/exec-world.test.mjs`, "default build").
 - The red-team pass is `tests/redteam-exec-world.test.mjs`; the table is `tests/exec-world.test.mjs`.
 
-The isolated script runs inside one wrapper built as source (`isolatedWrapper`): it binds `ml` (`current` deep-frozen,
+The isolated script runs inside one wrapper built as source (`isolatedWrapper`): it binds `ml` (`current` a snapshot on which every write throws,
 `dereference` answering only the reads sent with the call, each the page's own `DerefText` from `src/isolated-kit.ts`,
 and the page's read-only helpers from the same kit: `queryAll`, `a11y`, `pipe`, `schema`, `range`), captures the
 console, and returns plain data. The kit never claims the main world's closed-root reader, which would dispatch an event

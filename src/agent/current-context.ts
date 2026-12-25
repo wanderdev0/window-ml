@@ -118,8 +118,12 @@ export type CurrentLog = CurrentLogRecord[] & { text: string };
 /** Everything `ml.current` is, at one instant: the moment the exec reading it runs. So it holds the assistant message
  *  that made that call, and not the call's result, and every later read has more messages than this one.
  *
+ *  It is read-only, at every depth and in both kinds of `exec`: a write throws a TypeError and changes nothing. To work
+ *  on it as data, copy what you need, one level at a time: `{ ...ml.current.run }`,
+ *  `ml.current.meta.map(r => ({ ...r }))`.
+ *
  *  Read it in a read-only `exec`, where it is read in place. In an approved `exec` of a run the extension's UI started,
- *  `ml.current` is a deep-frozen copy, and the exec runs in an isolated world: it shares the page's DOM but not the
+ *  `ml.current` is a copy made when the exec started, and the exec runs in an isolated world: it shares the page's DOM but not the
  *  page's own globals, and of `ml` it has only `current` and `dereference`. Where no isolated world is available
  *  (Debugger-based actions turned off and user scripts not allowed), such an exec is refused: read `ml.current` in a
  *  read-only exec, and act on the page in the next. */
@@ -312,7 +316,7 @@ export interface ExecCurrent {
 const imageStub = (url: string): string => `[image omitted: ${String(url).length} characters]`;
 
 /**
- * What an approved exec is sent for `ml.current` (the site-access work binds it, frozen, in the exec's own world).
+ * What an approved exec is sent for `ml.current` (sw-isolated-exec.ts binds it, refusing writes, in the exec's own world).
  * @param snap the run's snapshot, as the worker made it (shared watches included)
  * @param enabled the run's `selfIntrospection`; off, there is no `ml.current` at all
  * @returns undefined when there is none to send; `error`, the sentence the script is given, when it is over

@@ -722,14 +722,14 @@ promise.
 - **On the page, `ml.current` refuses rather than reading `undefined`.** An absent member has always read as
   `undefined` there, which is right for an existence guard and wrong here: `document.title + ml.current.messages.length`
   would auto-approve with the answer `"titleundefined"`. The name is reserved.
-- **`ml.current.messages` is protected**: a write, a mutator or a nested write throws a `TypeError` the model reads,
-  never a refusal, because the human gate would then run the script on the page where there is no `ml.current`. `run`,
-  `meta` and `log` are copies the script owns.
+- **All of `ml.current` is protected**, at every depth: a write, a mutator or a nested write throws a `TypeError` the
+  model reads, never a refusal, so it raises no approval. The sentences are shared with an approved exec
+  (`src/agent/current-read-only.ts`); a copy the script makes (`{ ...ml.current.run }`) is its own, one level deep.
 - **`ml.current.debug`** (`{ userWatches }`, the watches the person shared from the Run state panel) is there only when
-  the host adds it, which a worker-hosted run's does (`sw-shared-watches.ts`). It is protected the same way, with its
-  own `TypeError` ("ml.current.debug is read-only"), since it is the person's words. Its values are computed before the
+  the host adds it, which a worker-hosted run's does (`sw-shared-watches.ts`). A write to it has its own
+  sentence ("ml.current.debug is read-only"), since it is the person's words. Its values are computed before the
   survey, each over `{ ml: { current } }` alone, so nothing the model may not read gets into it.
-- **Every other field is copied whole** for the script to own (`adoptCurrent`, `SPECIAL_CURRENT_FIELDS`): `env` (the
+- **Every other field is copied whole** (`adoptCurrent`, `SPECIAL_CURRENT_FIELDS`): `env` (the
   run's environment, `sw-current-env.ts`) today, and whatever is added next. While the facade LISTED its fields, `env`
   was silently absent from every survey and five panel models read it as undefined; a test now compares a survey's
   `Object.keys(ml.current)` with the snapshot's.

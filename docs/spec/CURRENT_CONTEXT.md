@@ -91,52 +91,41 @@ cannot author them.
 So: `meta` is read-only permanently, including after the write half lands. Same object graph, two trust levels, kept
 apart by shape rather than by a rule in a document.
 
-### 4. Writing to `messages` THROWS; `meta` hands back a copy you own
+### 4. Every write to `ml.current` THROWS, in both kinds of exec
 
-The two halves differ in write semantics, not only in content, and the rule is: **throw where a write will one day
-mean something; copy where it never will.**
+`ml.current` is a read-only object: assigning to it, to a field, or to anything inside it at any depth throws a
+`TypeError` whose text says what the write would have done and how to copy the part that is needed. So does a mutator
+(`push`, `sort`) on an array inside it. The rule is the same for every field, and the same in a read-only survey and in
+an approved exec.
 
-`ml.current.messages` is read-only and writing to it throws. Not because writing is dangerous today — it would be
-discarded either way — but because assignment to a message is exactly what the write half will eventually MEAN.
-Handing back a silently-discarding copy would teach the model that editing its context works, when nothing happened;
-it would then be right about the syntax and wrong about the effect, and there is no error anywhere to tell it apart.
-A throw is loud now and becomes the real operation later, so nothing learned here has to be unlearned.
+It throws because `ml.current` is a snapshot, so a write to it can change nothing. A write that is dropped, or one that
+lands on a copy, teaches the model that editing its context works, and there is no error anywhere to tell it apart. An
+approved exec is the worse case: it runs as an ordinary function body, where a write to a frozen object is dropped with
+no error, so freezing alone is not enough and the snapshot is wrapped to throw (`src/agent/current-read-only.ts`).
+`messages` has a second reason: assignment to a message is what the write half will eventually MEAN, so a throw now
+becomes the real operation later and nothing learned here has to be unlearned.
 
-A model that wants to work the messages as data has to copy them, and **the dialect cannot give it a deeply
-mutable copy today**. That is measured, not assumed (`tests/readonly-exec.test.mjs`):
+The error does not send the script to the approval gate. It is an ordinary `TypeError` that the script can catch and
+the model reads, not a refusal of the dialect, so a survey that writes ends with the sentence and no card.
+
+**Three sentences**, one each for `messages`, `debug` and everything else, because the useful copy differs. Each names a
+copy that works in both kinds of exec:
 
 ```js
-const i = await ml.info();  i.compute = {};        // OK — the facade built this value for this call
-const c = { ...i };         c.mine = 1;            // OK — the copy is the script's own object
-c.compute.supported_gpus.push(x);                  // REFUSED — the spread carried it by reference
-JSON.parse(JSON.stringify(i)).compute.a.b = 1;     // ALSO REFUSED — own() does not recurse, for any source
+const run = { ...ml.current.run };                     run.mine = 1;       // OK in both
+const rows = ml.current.meta.map(r => ({ ...r }));     rows[0].drop = 1;   // OK in both
+const c = { ...ml.current };                           c.run.mine = 1;     // THROWS in both: c.run is still the snapshot's
+JSON.parse(JSON.stringify(ml.current.run))                                 // a survey owns its top level only
+structuredClone(ml.current.run)                                            // THROWS in an approved exec; absent in a survey
 ```
 
-`own()` marks the value it is handed and does not recurse, for every source — an `ml.*` result, a spread, and a
-`JSON.parse` result alike. So the top level is writable and nothing below it is, by any route.
+A spread owns ONE level, which is why `meta` is specified FLAT (see the table): annotating a working copy of the
+metadata, the natural way to plan a compaction, needs no second level.
 
-That is exactly the guarantee this spec wants for `messages`, and it comes for free: a nested write is refused at
-the depth where the alias is, loudly, instead of silently editing something the script did not create. **It is also
-what stops the clone-and-edit workflow from working**, and those are the same rule, so one cannot be kept without
-the other unless the rule is narrowed.
-
-**Dependency, to be decided before building:** making a `JSON.parse` result owned RECURSIVELY would make the deep
-copy usable, and it is narrowly safe in a way the general case is not — `JSON.parse` can only produce fresh plain
-objects, arrays and primitives, so there is provably no live page object anywhere in its result to launder. No
-other source has that property, which is why this is a change to one branch rather than to `own()`. Per AGENTS.md
-it would owe adversarial tests of its own. Until it is made, the honest advice to a model is to rebuild what it
-needs at the depth it needs (`msgs.map(m => ({ role: m.role, content: m.content }))`) rather than to clone.
-
-`ml.current.meta` is the opposite case and gets the opposite treatment: a fresh array per read, which the
-dialect marks owned, so the script may write to it — to the same one-level depth as everything else above, which is
-why `meta` is specified FLAT (see the table) rather than as a nested record. It can afford that because `meta` is never going to be writable — it is derived provenance, and the
-whole value of the timing fields is that the model cannot author them (decision 3). There is no future operation for
-an assignment here to collide with, so the convenient thing is also the safe one. Annotating a working copy of the
-metadata is the natural way to plan a compaction, and a frozen record would throw part-way through that and drop a
-reading script out of dialect and into the approval gate.
-
-Keeping `meta` flat is what makes that enough: with no nesting there is no second level for the ownership rule to
-refuse, and annotating a working copy — the natural way to plan a compaction — just works.
+**Not decided here:** a `JSON.parse` result owned RECURSIVELY would make the deep copy usable in a survey too. It is
+narrowly safe, since `JSON.parse` can only produce fresh plain objects, arrays and primitives, so there is no live page
+object anywhere in its result to launder. It is a change to the dialect with adversarial tests of its own. Until then,
+rebuild what is needed at the depth it is needed (`msgs.map(m => ({ role: m.role, content: m.content }))`).
 
 ### 5. It is read from the DIALECT, never from a tool that dumps
 
@@ -456,7 +445,7 @@ The point is presentation and expectation, not authority: answer a phone in shor
 panel"; do not say "look at the page" to a client that cannot see it; do not stop and wait on a gate the sender cannot
 approve when another device could. **No field here grants anything.** Every gate is still decided by the scope the
 transport checked, never by what `ml.current` says, so a model reading `may.approve: true` gains no power and a forged
-value (there is none: the dialect hands the model a frozen copy) would change nothing.
+value (there is none: a write to `ml.current` throws) would change nothing.
 
 ### 4. What it must never carry
 
@@ -1075,10 +1064,9 @@ later rather than now:
   that `console.log(ml.current.messages)` abridges, that naming one message's `content` prints it whole, that the
   rule is by size rather than by role (a large tool result abridges like the system prompt), and that the VALUE is
   untouched — `ml.current.messages[0].content.length` is the real length whatever the print showed.
-- **Copy semantics.** The depth rule is already asserted against the real dialect, for every route into it
-  (`tests/readonly-exec.test.mjs`, "ownership is ONE LEVEL deep"); what this still owes is the same assertions
-  against `ml.current` itself once it exists — that a `messages` row refuses a write, that a `meta` record
-  accepts one and reaches nothing, and that neither can be reached around through a shallow copy.
+- **Write semantics** (decision 4). Every write, at every depth and through a shallow copy, throws its field's sentence
+  in a survey (`tests/readonly-current.test.mjs`) and in an approved exec (`tests/isolated-exec.test.mjs`), the snapshot
+  reads the same afterwards, and a survey's write raises no approval.
 
 ## Open
 
