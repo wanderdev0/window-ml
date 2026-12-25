@@ -54,7 +54,7 @@ const ENDED: Record<(typeof ENDS)[number][0], string> = {
  * non-zero exit code is amber, never plain green.
  * @param rows the step's rows ({@link rowsOfStep})
  * @param o `canOpen`: a click opens the Tasks tab, and the tip says so. `stepFailed`: the step's own result is an error,
- *   which a task that ended well does not turn green
+ *   which only a failed task says already
  */
 export function stepTaskDot(rows: readonly TaskRow[], o: { canOpen: boolean; stepFailed?: boolean }): StepTaskDot | null {
     if (!rows.length) return null;
@@ -72,11 +72,12 @@ export function stepTaskDot(rows: readonly TaskRow[], o: { canOpen: boolean; ste
     let tip = one ? ENDED[worst]
         : `Ran in the background as ${rows.length} tasks: ${counts.length === 1 ? `all ${counts[0].word}` : counts.map((c) => `${c.n} ${c.word}`).join(", ")}.`;
     if (one && worst === "done" && code) tip += ` It exited with code ${code}.`;
-    if (o.stepFailed && worst === "done") tip += " The step itself failed.";
+    const stepFailed = !!o.stepFailed && worst !== "failed";
+    if (stepFailed) tip += " The step itself failed.";
     tip += more;
     const ms = one?.end ? { ms: Math.max(0, one.end.ms - one.startedMs) } : {};
     const amber = worst === "cancelled" || worst === "orphaned" || (worst === "done" && rows.some((r) => !!r.end?.code));
-    if (worst === "failed" || (o.stepFailed && worst === "done")) return { status: "err", tip, ...ms };
+    if (worst === "failed" || stepFailed) return { status: "err", tip, ...ms };
     return { status: "ok", tip, ...(amber ? { warn: tip } : {}), ...ms };
 }
 

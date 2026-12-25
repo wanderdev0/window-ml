@@ -78,6 +78,21 @@ test("a task that ended well does not turn a failed step green", () => {
     assert.equal(d.tip, "Ran in the background and finished. The step itself failed. Click to open Tasks.");
 });
 
+test("a failed step whose task was stopped is red, and says both", () => {
+    assert.deepEqual(dot([ended("cancelled")], { stepFailed: true }),
+        { status: "err", tip: "Ran in the background and was stopped. The step itself failed. Click to open Tasks.", ms: 90_000 });
+});
+
+test("a failed step whose task was lost is red, and says both", () => {
+    assert.deepEqual(dot([ended("orphaned")], { stepFailed: true }),
+        { status: "err", tip: "Ran in the background; how it ended is not known, and it may still be running. The step itself failed. Click to open Tasks.", ms: 90_000 });
+});
+
+test("a failed task on a failed step says the failure once", () => {
+    assert.deepEqual(dot([ended("failed")], { stepFailed: true }),
+        { status: "err", tip: "Ran in the background and failed. Click to open Tasks.", ms: 90_000 });
+});
+
 test("one call with several tasks: pulses while any has not ended, counting only those", () => {
     assert.equal(dot([row(), row({ id: "t2" })]).tip, "Running in the background as 2 tasks. Click to open Tasks.");
     const partly = dot([ended("failed", { id: "t9" }), row(), row({ id: "t2" })]);
@@ -121,14 +136,14 @@ const root = () => document.getElementById("root");
 const step = (over = {}) => ({ step: 1, seq: 2, ts: NOW, tool: "python_exec", arguments: { code: "train()" }, result: "python_exec is task t999 now", toolMs: 15_000, ...over });
 
 /** One session on screen, on the chat page's own services over a stub index, and a fixture task feed. */
-function show({ rows = [], background, st = step(), tasks = true, session = {} } = {}) {
+function show({ rows = [], background, st = step(), tasks = true, session = {}, list } = {}) {
     render(null, root());
     sessionMap.clear();
     summaryFor.value = null; summaryTab.value = "summary";
     const summary = { id: { runtime: "laptop", hash: "aaaa0001" }, kind: "agent", status: st.pending ? "running" : "done", ...(background ? { background } : {}) };
     const store = { index: signal(new Map([[KEY, summary]])) };
     const feed = fixtureTaskService("laptop", rows);
-    services.installServices(hostServices(store, webPlatform, tasks ? { tasks: { runtime: "laptop", list: feed.list, cancel: feed.cancel } } : {}));
+    services.installServices(hostServices(store, webPlatform, tasks ? { tasks: { runtime: "laptop", list: list ?? feed.list, cancel: feed.cancel } } : {}));
     sessionMap.set(KEY, { hash: KEY, kind: "agent", status: "ok", model: "m", tag: "session", createdTs: 0, lastTs: 0, config: {}, turns: [], steps: [st], ...session });
     render(h(ToolStep, { st, hash: KEY }), root());
     const background_ = (b) => { const next = { ...summary }; if (b) next.background = b; else delete next.background; store.index.value = new Map([[KEY, next]]); };
@@ -169,6 +184,33 @@ test("the dot changes by itself when the task ends after the turn is over, from 
     at.background(null);
     assert.ok(await waitFor(() => at.feed.listed === asked + 2));
     assert.ok(button(), "the click stays while the task is listed");
+});
+
+test("a failed step whose task was stopped draws a red dot", async (t) => {
+    t.after(() => render(null, root()));
+    show({ rows: [ended("cancelled")], background: { running: 0, waiting: 1 }, st: step({ result: "Error: the script threw" }) });
+    assert.ok(await waitFor(() => !!button()?.querySelector(".dot.err")), root().innerHTML);
+    assert.equal(tipText(), "Ran in the background and was stopped. The step itself failed. Click to open Tasks.");
+});
+
+test("a task that ends while the feed is being read is read once more, and its end is drawn", async (t) => {
+    t.after(() => render(null, root()));
+    const running = await fixtureTaskService("laptop", [row()]).list();
+    const over = await fixtureTaskService("laptop", [ended("done")]).list();
+    const answers = [];
+    const at = show({ background: { running: 1, waiting: 0 }, list: () => new Promise((answer) => answers.push(answer)) });
+    assert.ok(await waitFor(() => answers.length === 1));
+    at.background({ running: 0, waiting: 1 });
+    // Nothing outside shows that the change was heard while the read is held: give the effect time to run.
+    await settle(100);
+    assert.equal(answers.length, 1, "one read at a time");
+    answers[0](running);
+    assert.ok(await waitFor(() => answers.length === 2), "the change heard during the read is read for");
+    answers[1](over);
+    assert.ok(await waitFor(() => !!button()?.querySelector(".dot.ok")), root().innerHTML);
+    assert.equal(tipText(), "Ran in the background and finished. Click to open Tasks.");
+    await settle(50);
+    assert.equal(answers.length, 2);
 });
 
 test("nothing polls: a running task is read once until something changes", async () => {
