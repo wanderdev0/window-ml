@@ -99,7 +99,7 @@ async function openFolder(path) {
 const select = async (...keys) => { for (const [i, k] of keys.entries()) await click(row(k), i ? { ctrlKey: true, metaKey: /Mac/i.test(navigator.platform) } : {}); };
 /** The items of a row's ⋮ menu, opened; null when the row has no ⋮. */
 async function menuOf(path) {
-    const wrap = row(path).closest(".fp-row-wrap");
+    const wrap = row(path).closest(".fp-row-wrap, .fp-lrow");
     const button = wrap?.querySelector(".fp-more-btn");
     if (!button) return null;
     await click(button);
@@ -868,6 +868,48 @@ test("the bar has Download for exactly one row, and neither the bar nor the menu
     assert.ok(!$$(".fp-menu .chat-menu-item").some((b) => b.textContent === "Download"));
 });
 
+// The handle folder is OPEN in `dirs`: only the tree draws it as a folder, every other view still draws its one file.
+const HANDLE = () => [dir("attached", [dir("3fa91c2", [file("in.txt")])])];
+
+test("an open one-file handle folder offers Download of its file outside the tree, and nothing to download in it", async () => {
+    await setup({ rt: reads(), tree: HANDLE() });
+    const { FilesTree } = await import("../src/chat/files-panel.tsx");
+    const tree = new FilesTree(store, KEY);
+    for (const p of ["", "attached", "attached/3fa91c2"]) tree.open(p);
+    await until(() => [...tree.dirs.value.values()].every((d) => !d.loading));
+    const dirs = tree.dirs.value, can = { manage: true, read: true };
+    assert.ok(dirs.has("attached/3fa91c2"), "the handle folder is open");
+    assert.equal(A.drawnRow(dirs, "attached/3fa91c2", false).path, "attached/3fa91c2/in.txt");
+    assert.equal(A.offerAt(dirs, "attached/3fa91c2", can, undefined, false).download, true, "drawn as its file");
+    assert.equal(A.drawnRow(dirs, "attached/3fa91c2", true).path, "attached/3fa91c2");
+    assert.ok(!A.offerAt(dirs, "attached/3fa91c2", can, undefined, true).download, "drawn as a folder");
+});
+
+test("the panel's Download on an open handle folder follows the view: none in the tree, its file in the list", async () => {
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    await setup({ rt: reads(), tree: HANDLE() });
+    root = await mount();
+    // Going to the file opens the handle folder; going to the folder itself then puts the views in `attached/`.
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    assert.ok(row("attached/3fa91c2/in.txt"), "the tree draws the open handle folder as a folder");
+    requestFileGoTo(KEY, "attached/3fa91c2");
+    await frame(); await flush();
+    assert.ok(row("attached/3fa91c2/in.txt"), "and it stays open");
+    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model"], "the tree's menu");
+    await select("attached/3fa91c2");
+    assert.equal($(".fp-seldownload"), null, "the tree's bar");
+
+    filesMode.value = "list";
+    await frame(); await flush();
+    assert.equal(row("attached/3fa91c2/in.txt"), undefined, "the list draws the folder's one row");
+    assert.ok((await labelsOf("attached/3fa91c2")).includes("Download"), "the list's menu");
+    await item("attached/3fa91c2", "Download");
+    await until(() => saved.length);
+    assert.deepEqual(sentReads().map((c) => c.path), ["attached/3fa91c2/in.txt"]);
+    assert.equal(saved[0].name, "in.txt");
+});
+
 // --- download: reading and saving ---
 
 /** What the panel saved, through the platform's `saveFile`. */
@@ -989,6 +1031,59 @@ test("a read that fails after the panel moved to another session says nothing th
     await frame(); await flush();
     assert.deepEqual(notes(), []);
     assert.equal(saved.length, 0);
+});
+
+test("a Download picked from a menu drawn before the row went or was hidden reads and saves nothing", async () => {
+    const rejected = [], onRejected = (e) => rejected.push(e);
+    const debounce = options.debounceRendering;
+    process.on("unhandledRejection", onRejected);
+    try {
+        for (const [what, change] of [
+            // The control: the same held click on an unchanged listing does save.
+            ["unchanged", (files) => files],
+            ["gone", (files) => files.filter((f) => f.name !== "fail.txt")],
+            ["hidden", (files) => files.map((f) => (f.name === "fail.txt" ? { ...f, hidden: true } : f))],
+        ]) {
+            unmountAll();
+            saved = [];
+            await panel({ rt: reads(), tree: DOWNLOADS() });
+            const pick = (await menuOf("agent/fail.txt")).find((b) => b.textContent === "Download");
+            assert.ok(pick, what);
+            let listed = 0;
+            const listFiles = store.listFiles.bind(store);
+            store.listFiles = async (...a) => { const r = await listFiles(...a); listed++; return r; };
+            // Hold the redraw, so the menu drawn from the old listing is still there to pick from.
+            const held = [];
+            options.debounceRendering = (run) => held.push(run);
+            try {
+                const [agent] = DOWNLOADS();
+                host.setFiles(KEY, [{ ...agent, children: change(agent.children) }]);
+                host.filesChanged(KEY);
+                await until(() => listed >= 2);
+                await flush();
+                assert.ok(listed >= 2, `${what}: the root and agent/ were listed again`);
+                assert.ok(pick.isConnected, `${what}: the menu is still the old one`);
+                await click(pick);
+                await flush(20);
+            } finally {
+                options.debounceRendering = debounce;
+                for (const run of held) run();
+            }
+            await frame(); await flush();
+            if (what === "unchanged") {
+                await until(() => saved.length);
+                assert.deepEqual(saved.map((x) => x.name), ["fail.txt"], what);
+                continue;
+            }
+            assert.deepEqual(sentReads(), [], `${what}: nothing read`);
+            assert.deepEqual(saved, [], `${what}: nothing saved`);
+            assert.deepEqual(notes(), [], `${what}: nothing said`);
+            assert.deepEqual(rejected, [], `${what}: nothing thrown`);
+            // The listing really had changed: redrawn, the row offers no Download.
+            if (what === "gone") assert.equal(row("agent/fail.txt"), undefined);
+            else assert.ok(!(await labelsOf("agent/fail.txt")).includes("Download"));
+        }
+    } finally { process.off("unhandledRejection", onRejected); }
 });
 
 // --- download: the note after a save with secret values replaced ---
