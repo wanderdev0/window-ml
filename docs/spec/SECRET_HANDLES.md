@@ -386,7 +386,11 @@ on real captured output in its PR.
 - **The key** is made once per browser profile, by the same module and rules as the key there, and unlike it outlives
   the browser session. It is non-extractable, its write has committed before the first record under it is stored, and no
   message, log record, export or backup carries it (the backup inventory classes its database `never`). Removing a
-  secret removes its record; the key stays.
+  secret removes its record; the key stays. A stored key of a form this version does not know is deleted, and a new one
+  made, only when a value is to be encrypted and the stored list, an older list under repair included, holds no
+  encrypted record and no entry that cannot be read, since such an entry may be a record under that key. The delete is
+  recorded as `secrets`/`registry-key-replaced`, with nothing of the key. Otherwise the key stays and the value is
+  refused.
 - **What the encryption protects, and what it does not.** Whatever shows the storage area's content (a log, an export, a
   debug print, a bug that hands the stored list to the wrong reader) shows ciphertext. It does not protect against a
   program that can read the browser's profile folder: the records and the key are both in it, and Settings says so
@@ -398,7 +402,7 @@ on real captured output in its PR.
   leaves the old list, which is read as before. The upgrade is tried at the worker's start and at the end of every
   change. Any failure on the way writes nothing to the store and is recorded as `secrets`/`registry-not-encrypted`, with
   no name and no value. The list is read again just before (4), and one that another writer changed meanwhile is left as
-  it is. An old list holding an entry that cannot be read is not upgraded until the person has repaired it, and Settings
+  it is: the upgrade is then tried again at the next change or at the worker's next start. An old list holding an entry that cannot be read is not upgraded until the person has repaired it, and Settings
   says that the others are not encrypted yet. The change that repairs the last such entry (its value entered again, or
   the entry removed) is the upgrade: steps (2) and (3) run on the list as the change leaves it, and the one write of (4)
   stores the repair and the encrypted list together. That write is the commit point. A worker stopped before it leaves
@@ -2389,6 +2393,7 @@ writes, reads and removes it.
   4,096 bytes, then encrypted. The longest value is 512 code points. A code point is one or two code units, so that is
   at most 1,024 units, 2,048 bytes at two bytes each, and 2,052 bytes with the length in front. Every record is
   therefore one block and shows no length.
+- `v` is 1, the first envelope any build wrote. A record whose `v` is anything else is unreadable by its form.
 - The purpose, the version, the session and the entry's name are the additional authenticated data. A record copied to
   another entry, session or purpose does not decrypt.
 - There is no plain form, encoded or not, and no fallback to one. If the key cannot be made or stored, the submit is

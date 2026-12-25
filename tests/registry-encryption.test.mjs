@@ -350,6 +350,34 @@ test("a key of a form this version does not know: only the whole can be removed,
     await encrypted([C]);
 });
 
+test("a key of a form this version does not know, over a list with nothing under it, is replaced by the write that needs one, and that is recorded with nothing of the key", async () => {
+    const made = [];
+    for (const change of [["add", C.name, C.value], ["add", A.name, C.value]]) {
+        await putKey({ keyId: "later-key-id", key: { form: "later" } });
+        store.data = {};
+        await start();
+        records.length = 0;
+        assert.ok("data" in await op(...change));
+        await encrypted([{ name: change[1], value: change[2] }]);
+        made.push(...records);
+    }
+    assert.deepEqual(made, Array(2).fill({ level: "warn", subsystem: "secrets", kind: "registry-key-replaced" }));
+});
+
+test("a key of a form this version does not know stays while an entry that may be under it is stored", async () => {
+    await putKey({ keyId: "later-key-id", key: { form: "later" } });
+    await start([A, BAD(B.name)]);
+    records.length = 0;
+    const before = text();
+    for (const e of [C, B, A]) assert.match((await op("add", e.name, e.value)).error, e === C ? /First enter again or remove/ : /First remove each entry that cannot be read/);
+    assert.equal(text(), before);
+    await assert.rejects(V.loadVaultKey("registry"), V.VaultKeyUnknown);
+    assert.deepEqual(records, []);
+    assert.ok("data" in await op("remove", B.name));
+    await encrypted([A]);
+    assert.deepEqual(records.map((r) => r.kind), ["registry-key-replaced"]);
+});
+
 test("an entry whose name the registry would not admit cannot be read, is counted without a name, and goes with those that have none", async () => {
     await start([A, { name: "not a name", value: B.value }]);
     assert.deepEqual(await why(), { names: [A.name], count: 2, plain: true, unreadable: { names: [], unnamed: 1, whole: false } });

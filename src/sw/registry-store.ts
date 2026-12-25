@@ -2,6 +2,7 @@
 
 import { entryRefusal, isStoredEntry, registrySubs, unreadableName, type RegistryEntry, type UnreadableRegistry, type UnreadableWhy } from "../secret-registry";
 import { dropVaultKey, isSealedSecret, loadVaultKey, makeVaultKey, openSecret, sealSecret, VaultKeyUnknown, type SealedSecret, type VaultKey } from "./secret-vault";
+import { recordHousekeeping } from "./sw-housekeeping";
 
 /** One encrypted entry, as stored: a record of the vault beside the name it is bound to. */
 export type SealedEntry = SealedSecret & { name: string };
@@ -18,6 +19,8 @@ export interface OpenedRegistry { form: "old" | "encrypted"; whole: UnreadableWh
 
 /** Shown when a new value cannot be encrypted because the browser gives no key. */
 export const KEY_NOT_GIVEN = "The browser did not provide the encryption key, so the value was not saved. Restart the browser, then enter it again.";
+/** Shown when entries that cannot be read, and have no name to say, stand in the way of a new value. */
+const REMOVE_FIRST = "The value was not saved. First remove each entry that cannot be read.";
 /** Shown when a change's result could not be checked before the write. */
 const NOT_CHECKED = "The change could not be checked, so nothing was saved.";
 
@@ -140,15 +143,18 @@ async function sealed(key: VaultKey, entry: RegistryEntry): Promise<Slot> {
 }
 
 /**
- * The key a new record is made under. One this version does not know is replaced only when nothing is stored under it.
+ * The key a new record is made under. One this version does not know is replaced only when nothing is stored that may be
+ * under it: an entry that cannot be read may be a record of a form this version does not know either.
  * @param o what storage holds
  * @returns the key, its write committed
+ * @throws {VaultKeyUnknown} when the unknown key has to stay
  */
 async function keyToWrite(o: OpenedRegistry): Promise<VaultKey> {
     try { return await makeVaultKey("registry"); }
     catch (e) {
-        if (!(e instanceof VaultKeyUnknown) || o.slots.some((s) => isSealedEntry(s.raw))) throw e;
+        if (!(e instanceof VaultKeyUnknown) || o.slots.some((s) => !s.entry || isSealedEntry(s.raw))) throw e;
         await dropVaultKey("registry");
+        recordHousekeeping({ level: "warn", subsystem: "secrets", kind: "registry-key-replaced" });
         return makeVaultKey("registry");
     }
 }
@@ -194,7 +200,7 @@ export async function upgradeWrite(o: OpenedRegistry): Promise<RegistryWrite | n
 function repairFirst(bad: UnreadableRegistry): string {
     const n = bad.names;
     const names = n.length > 4 ? `${n.slice(0, 3).join(", ")} and ${n.length - 3} more` : n.join(", ");
-    if (!n.length) return "The value was not saved. First remove each entry that cannot be read.";
+    if (!n.length) return REMOVE_FIRST;
     if (!bad.unnamed) return `The value was not saved. First enter again or remove each secret that cannot be read: ${names}.`;
     return `The value was not saved. First enter again or remove ${names}, and remove each entry that has no name.`;
 }
@@ -237,7 +243,7 @@ export async function changeRegistry(o: OpenedRegistry, p: { op?: unknown; name?
     // The forms before the write: a list whose values cannot all be matched is never stored by a change.
     try { registrySubs([...rest.flatMap((s) => (s.entry ? [s.entry] : [])), entry]); } catch { return { error: NOT_CHECKED }; }
     let key: VaultKey;
-    try { key = await keyToWrite(o); } catch { return { error: KEY_NOT_GIVEN }; }
+    try { key = await keyToWrite(o); } catch (e) { return { error: e instanceof VaultKeyUnknown ? REMOVE_FIRST : KEY_NOT_GIVEN }; }
     try {
         const slot = await sealed(key, entry);
         const place = at < 0 ? rest.length : o.slots.slice(0, at).filter((s) => s.name !== p.name).length;
