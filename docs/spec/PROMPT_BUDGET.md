@@ -922,3 +922,13 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
   program is the work that default would stop. It takes the text past 500 characters, so the bound in
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
+
+## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
+
+Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
+in its JSDoc. The texts below are paid once, by the call they answer.
+
+- The detach text's sentence on a further `python_exec` says one more can wait: 20 characters longer.
+- A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
+  the `on_ask` sentence a detached cell's text also has.
+- A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.

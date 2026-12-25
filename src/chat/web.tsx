@@ -9,7 +9,7 @@ import { applyCodePrefs, initThemeStyle } from "../sidebar/prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { ChatStore } from "./chat-store";
 import { DEMO, demoHost } from "./demo-world";
-import { demoTaskRows, fixtureTaskService } from "./task-fixture";
+import { DEMO_TASK_OUTPUTS, demoTaskRows, fixtureTaskService } from "./task-fixture";
 import { longAgent, longChat } from "./long-session";
 import { hostServices } from "./host-services";
 import { webPlatform } from "./platform";
@@ -42,6 +42,7 @@ const store = new ChatStore(host);
 // on the demo's own runtime, and a session that is gone. `__chatTasks` is its handle for the specs: its rows, its
 // recorded Stops, and the ids whose stop it will not confirm.
 const tasks = fixtureTaskService(DEMO.waiting.slice(0, DEMO.waiting.lastIndexOf(":")), demoTaskRows(Date.now(), { waiting: DEMO.waiting, chat: DEMO.chat, gone: "laptop:0ddba115" }));
+tasks.outputs = { ...DEMO_TASK_OUTPUTS };
 (globalThis as { __chatTasks?: unknown }).__chatTasks = tasks;
 installServices(hostServices(store, webPlatform, { tasks: { runtime: tasks.runtime, list: tasks.list, cancel: tasks.cancel, tail: tasks.tail } }));
 initThemeStyle();

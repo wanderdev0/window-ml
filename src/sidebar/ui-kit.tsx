@@ -45,7 +45,7 @@ export const DOT_TIP: Record<Status, string> = {
  *  block — which is to say behind a scroll and behind a disclosure. The dot is the thing the eye is already on.
  *  Same shape as the event lane's tip: the sentence, then a rule, then the figures. A row that is a STATE (a
  *  session's dot, a model's residency) passes neither and is unchanged. */
-export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
+export const Dot = ({ status, warn, hollow, tip, ts, ms, bare }: {
     status: Status; warn?: string;
     /** drawn as a ring, not a disc: the thing never happened (a call that was denied), as opposed to one that failed */
     hollow?: boolean;
@@ -55,7 +55,9 @@ export const Dot = ({ status, warn, hollow, tip, ts, ms }: {
     ts?: number;
     /** how long it took — the tool's own clock, not the step's (a step's time includes a human at a gate) */
     ms?: number;
-}) => (
+    /** the disc alone, for a control that names the state in words beside it: no tooltip, hidden from a screen reader */
+    bare?: boolean;
+}) => bare ? <span class={`dot ${warn ? "warn" : status}${hollow ? " hollow" : ""}`} aria-hidden="true" /> : (
     <span class="tt">
         <span class={`dot ${warn ? "warn" : status}${hollow ? " hollow" : ""}`} />
         <span class="tt-pop left" role="tooltip">

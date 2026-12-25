@@ -18,7 +18,7 @@ import { filesRuleOutcome } from "./sw-files-proposal";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { installOutcome } from "./sw-pkg-install";
 import { taskTool } from "../tools/task-tool";
-import { detachedCapMs, taskAction } from "./sw-tasks";
+import { detachedCapMs, notRunText, taskAction } from "./sw-tasks";
 import { proposalOutcome } from "./sw-manifest-proposal";
 import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
@@ -40,7 +40,10 @@ import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
 import { stepEdits } from "../session/step-edits";
-import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
+import { leaseCell, pyQueueFull, takeKernel, type PyDetached } from "./sw-python-task";
+import { runCovered } from "./run-covered";
+import { privacyRefusal } from "./sw-privacy";
+import { pythonCellInDialect } from "../agent/python-dialect";
 import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
@@ -107,15 +110,30 @@ interface RunCtx {
      *  one call (`grantRunPython`), never on the tab. `inside`: the call is the host's try of the cell INSIDE the dialect,
      *  before its gate, and `refused` is where the fork refused it (`takePyRefusal`). `facts`: what the worker saw of the
      *  cell once it answered, for its recorded facts (`takePyFacts`), read by no decision. */
-    pyCall?: { sheets: Set<string>; code: string | null; step?: { seq: number; local: { step: number; seq: number } };
-        /** The abort of the turn the call belongs to. */
-        turn?: AbortSignal; inside?: boolean; refused?: string; bridges?: boolean; facts?: PyCellFacts;
-        /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
-        read?: { src: string; answer: TableAnswer }[];
-        /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
-        approveSheet?: (id: string) => void };
+    pyCall?: PyGrant;
     /** Its python_exec's image and cast (none: a call with an `image` is refused). */
     media?: WorkerPyMedia;
+}
+
+/** What one python_exec call was approved for (`RunCtx.pyCall`). Taken by its cell as the call is made and carried on the
+ *  cell's wire client, so a cell is judged on its own call's approval whichever call the run is making now. */
+export interface PyGrant {
+    sheets: Set<string>;
+    code: string | null;
+    step?: { seq: number; local: { step: number; seq: number } };
+    /** The abort of the turn the call belongs to. */
+    turn?: AbortSignal;
+    /** Someone approved this exact code: the person on its card, or the external approver. Absent: a setting or a policy let
+     *  it run with no card, so a cell that waited is judged on those again as it starts. */
+    approved?: true;
+    inside?: boolean;
+    refused?: string;
+    bridges?: boolean;
+    facts?: PyCellFacts;
+    /** The tables the cell read with `ml.table`, in order, for the run's log (`inputTables`). */
+    read?: { src: string; answer: TableAnswer }[];
+    /** Remember a Sheet the person approved on a nested ask for the rest of the run (the store the card's sheets go to). */
+    approveSheet?: (id: string) => void;
 }
 
 /** What the worker saw of one python_exec cell (docs/spec/CELL_FACTS.md): the `ml` members it called over the wire, whether it
@@ -125,12 +143,14 @@ export interface PyCellFacts { wire?: { member: string; calls: number }[]; markS
 const runs = new Map<string, RunCtx>();   // state: plumbing — per run, dropped with its local tools
 
 /**
- * What `ml.table` reads for a run: its tab, fetch cache, page reader and the python_exec call now running, or undefined
- * for a run with no worker tools (one the worker did not build, or one whose tools were dropped).
+ * What `ml.table` reads for one cell of a run: the run's tab, fetch cache and page reader, and the cell's own approval, or
+ * undefined for a run with no worker tools (one the worker did not build, or one whose tools were dropped).
  * @param runId the run
+ * @param grant the approval of the call the cell came from (its wire client's); absent, nothing is approved
  */
-export function tableCtxOf(runId: string): Pick<RunCtx, "tabId" | "tabUrl" | "cache" | "pyCall" | "media"> | undefined {
-    return runs.get(runId);
+export function tableCtxOf(runId: string, grant: PyGrant | undefined): Pick<RunCtx, "tabId" | "tabUrl" | "cache" | "pyCall" | "media"> | undefined {
+    const ctx = runs.get(runId);
+    return ctx && { tabId: ctx.tabId, tabUrl: ctx.tabUrl, cache: ctx.cache, media: ctx.media, pyCall: grant };
 }
 
 /** The sub-call spend of a run's worker tools so far, for the delta a tool call reports (`subUsage`). */
@@ -279,9 +299,9 @@ export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
  *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; turn?: AbortSignal; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
     const ctx = runs.get(runId);
-    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
 }
 
 // state: cache — "" once this worker's Python sandbox runs cells inside the dialect, else why it cannot; asked once
@@ -612,12 +632,14 @@ export function filesTablePath(src: string): string {
  *  dialect only for the code this call was approved for), live stdout straight to the call's output. The cell reads its
  *  tables itself, with `ml.table` (sw-ml-table.ts), and each one it read is listed with the result. */
 async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void; expectMs?: number; onAsk?: unknown; late?: (r: Record<string, unknown>) => Promise<TaskOutcome> }) {
-    // The kernel is locked while the run's detached cell runs (sw-python-task.ts): refused, never queued behind it,
-    // which would put the next cell's start bound on the detached one. Cells inside the dialect included.
-    const busy = pyKernelBusy(ctx.runId);
-    if (busy) throw new Error(busy);
+    // The kernel is held while the run's detached cell runs (sw-python-task.ts): one more cell waits for it below, before
+    // anything of it is sent, and a further one is refused now. Cells inside the dialect included.
+    const full = pyQueueFull(ctx.runId);
+    if (full) throw new Error(full);
+    // The call's own approval, taken now: everything the cell does is judged on it, and a late answer's facts land on it.
+    const pyCall = ctx.pyCall;
     // The image first, as the page's pythonExec shoots it before loading its tables: from the worker's own capture.
-    const turn = ctx.pyCall?.turn ?? turnSignal(ctx.runId, ctx.pyCall?.step?.seq);
+    const turn = pyCall?.turn ?? turnSignal(ctx.runId, pyCall?.step?.seq);
     const stopped: StopCheck = () => turn?.aborted === true;
     let shot: { image: string; imageBox: ShotBox | null; documentId: string } | null = null;
     if (opts.image != null && opts.image !== "") {
@@ -626,7 +648,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         shot = await ctx.media.image(opts.image, typeof opts.margin === "number" && Number.isFinite(opts.margin) ? opts.margin : 0, stopped);
     }
     // Filled by the cell's own `ml.table` calls as it runs (`runTable`); a late result reads the same list.
-    const loaded: { src: string; answer: TableAnswer }[] = ctx.pyCall ? (ctx.pyCall.read = []) : [];
+    const loaded: { src: string; answer: TableAnswer }[] = pyCall ? (pyCall.read = []) : [];
     // Not derived from anything the page knows (the run id reaches it): a stream id it cannot name.
     const requestId = `wpy-${crypto.randomUUID()}`;
     // A LEASED cell: the tool handed its own formatter (`late`) for a result that arrives after the call detached. Its id
@@ -638,36 +660,55 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     // The cell's wire client, marked as the task's at the detach: its later asks are the task's, not the step's.
     let wireHandle: string | undefined;
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
-    // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
-    const pyCall = ctx.pyCall;
     const cuts = answerCuts();
-    const call = runPython({
+    const untrusted = async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted";
+    // Send the cell: as its call's, or, `queued`, as the task it became while it waited for the kernel. A task's cell is
+    // its own from the start: no turn's Stop reaches its calls, its asks are the task's, and an approval no one gave (a
+    // setting's, a policy's) does not count again.
+    const send = (queued?: { task: string; stopped: StopCheck }) => runPython({
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
         ownSurface: false, tabId: ctx.tabId, disclose: false,
         // A run with no tab is on no page: the site it was on lends the cell no trust.
-        untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
-        pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true, edits: true,
-        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}), ...(turn ? { wireTurn: turn } : {}),
+        untrusted,
+        pyCodeOk: (c) => pyCall?.code === c && (!queued || pyCall.approved === true), runGated: true, edits: true,
+        wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(pyCall?.step ? { wireStep: pyCall.step } : {}), ...(pyCall ? { wireGrant: pyCall } : {}), ...(turn && !queued ? { wireTurn: turn } : {}),
         cuts,
         ...(onStdout ? { stream: onStdout } : {}),
-        ...(ctx.pyCall?.inside ? { inside: true } : {}),
-        ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
-        stopped,
-        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
+        ...(pyCall?.inside ? { inside: true } : {}),
+        ...(pyCall?.bridges ? { bridges: true } : {}),
+        stopped: queued ? queued.stopped : stopped,
+        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; if (queued) markWireTask(h, queued.task); } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
     // what it needs from the run is taken now (`pyCall`, above).
-    const shape = (r: Awaited<typeof call>) => {
+    const shape = (r: Awaited<ReturnType<typeof send>>) => {
         const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
         return cutsLine ? { ...res, cutsLine } : res;
     };
-    if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
-    const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
-        late: async (x) => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
+    const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
+    const waited = await takeKernel({
+        runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
+        // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.
+        recheck: async () => {
+            if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
+            if (pyCall?.approved) return null;
+            if (pyCall?.inside ? !(await getConfig()).autoApprovePython : !pythonCellInDialect(code) && await untrusted()) return notRunText("it needed no approval when it was queued, and now needs the person's approval");
+            return null;
+        },
+        send: ({ task, stopped: held }) => { attached = false; return send({ task, stopped: held }); },
+        late: async (x) => {
+            const out = await late(x);
+            // Outside the dialect: its try is discarded whole. No card is raised with no turn to show it in.
+            return pyCall?.inside && pyCall.refused !== undefined ? { status: "failed", text: notRunText(`it is outside the read-only dialect (${pyCall.refused}), so it needs the person's approval`), result: null } : out;
+        },
+    });
+    if (waited) return waited;
+    const call = send();
+    if (!leased) return shape(await call);
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); }, late });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
 

@@ -39,17 +39,17 @@ test("tasks page: a header per session, linked while the session is listed, text
     await expect(heads.nth(0).locator("button.chat-link")).toHaveCount(1);
     await expect(heads.nth(2).locator("button, a")).toHaveCount(0);
     await expect(heads.nth(2)).toHaveText("Local preview server");
-    await expect(rowOf(page, "t4").locator(".task-status")).toHaveText("failed, exit 2");
+    await expect(rowOf(page, "t4").locator(".task-status")).toHaveText("failed after 1m 1s, exit 2");
     await expect(rowOf(page, "t7").locator(".task-status")).toHaveText("not confirmed stopped");
     await expect(rowOf(page, "t5").locator(".task-survives")).toHaveCount(1);
-    await expect(rowOf(page, "t3").locator(".task-waiting")).toHaveText("Result not read yet");
+    await expect(rowOf(page, "t3").locator(".task-waiting")).toHaveText("result not read yet");
     expect(errors).toEqual([]);
     await page.close();
 });
 
 test("tasks page: filters narrow the rows and never rewrite the address; #/tasks/<status> presets one", async () => {
     const { page, errors } = await open("#/tasks");
-    await page.getByRole("button", { name: "running", exact: true }).click();
+    await page.getByRole("button", { name: "Running 4", exact: true }).click();
     await expect(page.locator(".task-row")).toHaveCount(4);
     await page.locator(".task-find").fill("rsync");
     await expect(page.locator(".task-row")).toHaveCount(1);
@@ -59,12 +59,91 @@ test("tasks page: filters narrow the rows and never rewrite the address; #/tasks
     await page.close();
     const p2 = await open("#/tasks/failed");
     await expect(p2.page.locator(".task-row")).toHaveCount(1);
-    await expect(p2.page.getByRole("button", { name: "failed", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await p2.page.getByRole("button", { name: "done", exact: true }).click();
+    await expect(p2.page.getByRole("button", { name: "Failed 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await p2.page.getByRole("button", { name: "Done 1", exact: true }).click();
     await expect(p2.page.locator(".task-row")).toHaveCount(2);
     expect(new URL(p2.page.url()).hash).toBe("#/tasks/failed");
     expect([...errors, ...p2.errors]).toEqual([]);
     await p2.page.close();
+});
+
+test("tasks page: the search finds a session by its heading, and the stop button and its confirm count only those rows", async () => {
+    const { page, errors } = await open("#/tasks");
+    const heads = page.locator(".task-group-head");
+    await page.locator(".task-find").fill("ams → lis");
+    await expect(heads).toHaveCount(1);
+    await expect(heads).toHaveText("Cheapest AMS → LIS fare");
+    await expect(page.locator(".task-row")).toHaveCount(4);
+    await page.getByRole("button", { name: "Stop 2 shown", exact: true }).click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 2 running tasks?");
+    await page.locator(".chat-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.locator(".task-find").fill("preview server");
+    await expect(heads).toHaveText("Local preview server");
+    await expect(page.locator(".task-row")).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the filter chips' dots, the search box's X, and the demo's output ---
+
+test("tasks page: each filter chip draws its rows' dot, still and unnamed; All draws none", async () => {
+    const { page, errors } = await open("#/tasks");
+    // One queued row, so the Waiting chip is drawn too.
+    await page.evaluate((w) => {
+        const t = globalThis.__chatTasks, h = t.rows.find((r) => r.id === "t2");
+        t.rows = [...t.rows, { ...h, id: "t9", queuedBehind: "t2", owner: { ...h.owner, session: w } }];
+    }, WAITING);
+    await expect(rowOf(page, "t9")).toHaveCount(1, { timeout: 6000 });
+    const chips = [["Running 4", "t1"], ["Waiting 1", "t9"], ["Done 1", "t3"], ["Failed 1", "t4"], ["Cancelled 1", "t6"], ["Not confirmed stopped 1", "t7"]];
+    for (const [name, id] of chips) {
+        const dot = page.getByRole("button", { name, exact: true }).locator(".dot");
+        await expect(dot).toHaveAttribute("class", await rowOf(page, id).locator(".tt > .dot").getAttribute("class"));
+        await expect(dot).toHaveCSS("animation-name", "none");
+        await expect(dot).toHaveAttribute("aria-hidden", "true");
+    }
+    await expect(page.locator(".task-filter .dot")).toHaveCount(chips.length);
+    await expect(page.locator(".task-filter .tt, .task-filter [role=tooltip]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "All", exact: true }).locator(".dot")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("tasks page: the X at the end of the search box empties it, and every row is back", async () => {
+    const { page, errors } = await open("#/tasks");
+    const find = page.locator(".task-find");
+    await find.fill("rsync");
+    await expect(page.locator(".task-row")).toHaveCount(1);
+    const box = await find.boundingBox();
+    // The 14px X ends 10px short of the box's right edge: 12px of padding, less its -2px margin.
+    await page.mouse.click(box.x + box.width - 17, box.y + box.height / 2);
+    await expect(find).toHaveValue("");
+    await expect(page.locator(".task-row")).toHaveCount(8);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("task detail: the demo's running Python row shows its lines, not the shell's sentence", async () => {
+    const { page, errors } = await open("#/tasks");
+    await rowOf(page, "t2").locator(".task-disc").click();
+    await expect(page.locator(".task-out")).toContainText("fold 2/5: rmse 40.9");
+    await expect(page.locator(".task-out")).not.toContainText("This host reports");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("stop: both confirms draw their Stop in red, and Cancel keeps the focus", async () => {
+    const { page, errors } = await open("#/tasks");
+    for (const ask of [rowOf(page, "t2").locator(".task-stop"), page.getByRole("button", { name: "Stop all", exact: true })]) {
+        await ask.click();
+        const dlg = page.locator(".chat-dialog");
+        const red = await dlg.evaluate((d) => { const s = d.appendChild(document.createElement("span")); s.style.color = "var(--err)"; const c = getComputedStyle(s).color; s.remove(); return c; });
+        await expect(dlg.getByRole("button", { name: "Stop", exact: true })).toHaveCSS("background-color", red);
+        await expect(dlg.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await dlg.getByRole("button", { name: "Cancel" }).click();
+    }
+    expect(await calls(page)).toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
 });
 
 // --- Stop ---
@@ -74,7 +153,7 @@ test("stop: asks only when it may reset Python, and the confirm names that cost;
     await rowOf(page, "t1").locator(".task-stop").click();
     await expect(page.locator(".chat-dialog")).toHaveCount(0);
     await expect.poll(() => calls(page)).toEqual(["t1"]);
-    await expect(rowOf(page, "t1").locator(".task-status")).toHaveText("cancelled");
+    await expect(rowOf(page, "t1").locator(".task-status")).toHaveText(/^cancelled after 3m( \d+s)?$/);
     await rowOf(page, "t2").locator(".task-stop").click();
     await expect(page.locator(".chat-dialog")).toContainText("the run's Python names are lost");
     await expect(page.locator(".chat-dialog")).toHaveCount(1);
@@ -99,13 +178,13 @@ test("stop: a stop the runtime does not confirm shows the row as not confirmed s
 
 test("stop all: asks once with the count and the Python line, and stops exactly the running rows shown", async () => {
     const { page, errors } = await open("#/tasks");
-    await page.getByRole("button", { name: "Stop all running" }).click();
+    await page.getByRole("button", { name: "Stop all", exact: true }).click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 4 running tasks?");
     await expect(page.locator(".chat-dialog")).toContainText("1 of them may reset Python");
     await expect(page.locator(".chat-dialog")).toHaveCount(1);
     await page.locator(".chat-dialog").getByRole("button", { name: "Cancel" }).click();
     await page.locator(".task-find").fill("rsync");
-    await page.getByRole("button", { name: "Stop all running" }).click();
+    await page.getByRole("button", { name: "Stop 1 shown", exact: true }).click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 1 running task?");
     await expect(page.locator(".chat-dialog")).not.toContainText("Python");
     await page.locator(".chat-dialog").getByRole("button", { name: "Stop", exact: true }).click();
@@ -114,16 +193,31 @@ test("stop all: asks once with the count and the Python line, and stops exactly 
     await page.close();
 });
 
+test("stop: hovering it shows its own tip, not the row's, on the page and on the tab", async () => {
+    for (const hash of ["#/tasks", `#/s/${encodeURIComponent(WAITING)}/summary/tasks`]) {
+        const { page, errors } = await open(hash);
+        const tip = page.locator(".cursor-tip");
+        await rowOf(page, "t1").locator(".task-sum").hover();
+        await expect(tip.locator(".task-tip-sum")).toHaveCount(1);
+        await rowOf(page, "t1").locator(".task-stop").hover();
+        await expect(tip).toBeVisible();
+        await expect(tip).toHaveText(/^Stop\. /);
+        await expect(tip.locator(".task-tip-sum")).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 test("stop all: a row that ended after the confirm opened is skipped, and not reported as unconfirmed", async () => {
     const { page, errors } = await open("#/tasks");
-    await page.getByRole("button", { name: "Stop all running" }).click();
+    await page.getByRole("button", { name: "Stop all", exact: true }).click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Stop 4 running tasks?");
     await page.evaluate(() => {
         const t = globalThis.__chatTasks;
         const r = t.rows.find((x) => x.id === "t8"); r.status = "done"; r.end = { ms: Date.now(), code: 0 };
         t.rows.unshift({ ...t.rows.find((x) => x.id === "t1"), id: "t-new", startedMs: Date.now() });   // started after the count was shown
     });
-    await expect(rowOf(page, "t8").locator(".task-status")).toHaveText("done", { timeout: 5000 });   // the next poll
+    await expect(rowOf(page, "t8").locator(".task-status")).toHaveText(/^done in 3h( \d+m)?$/, { timeout: 5000 });   // the next poll
     await expect(rowOf(page, "t-new")).toHaveCount(1);
     await page.locator(".chat-dialog").getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => calls(page)).toEqual(["t1", "t2", "t5"]);
@@ -157,12 +251,12 @@ test("red-team: a summary, a gone session's title, the filter's input and an exi
         const tip = page.locator(".cursor-tip");
         await expect(tip).toBeVisible();
         await expect(tip.locator("a, strong, em, code, img, b, .katex, .md-addr")).toHaveCount(0);
-        expect(await tip.textContent()).toBe(await rowOf(page, id).locator(".task-sum").textContent());
+        expect(await tip.locator(".task-tip-sum").textContent()).toBe(await rowOf(page, id).locator(".task-sum").textContent());
         await page.mouse.move(0, 0);
     }
     await expect(list.locator(".task-sum img, .task-sum b, .task-sum a, .task-sum .md-addr, .task-group-head a, .task-status i")).toHaveCount(0);
     await expect(rowOf(page, "h1").locator(".task-sum")).toHaveText("<img src=x onerror=\"window.__pwned=1\"><b>bold</b>");
-    await expect(rowOf(page, "h4").locator(".task-status")).toHaveText("failed", { useInnerText: true });
+    await expect(rowOf(page, "h4").locator(".task-status")).toHaveText(/^failed after \d+m( \d+s)?$/, { useInnerText: true });
     await expect(page.locator(".task-gone")).toHaveText("<a href=\"https://evil.example\">click</a>");
     await page.locator(".task-find").fill("<img src=y onerror=\"window.__pwned=2\">");
     await expect(page.locator(".chat-set-lede")).toHaveText("No tasks match.");
@@ -172,9 +266,9 @@ test("red-team: a summary, a gone session's title, the filter's input and an exi
     await page.close();
 });
 
-test("links never cancel: the run link and a session header open the session, and nothing is stopped", async () => {
+test("links never cancel: a session header opens the session, and nothing is stopped", async () => {
     const { page, errors } = await open("#/tasks");
-    await rowOf(page, "t1").locator("button.task-owner").click();
+    await page.locator(".task-group-head button").first().click();
     await expect(page.locator(".chat-transcript")).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(WAITING)}`);
     expect(await calls(page)).toEqual([]);
@@ -190,7 +284,7 @@ test("tasks tab: its address opens the session's summary on it; switching tabs a
     await expect(dlg.getByRole("tab", { name: "Tasks" })).toHaveAttribute("aria-selected", "true");
     const depth = await page.evaluate(() => history.length);
     await expect(dlg.locator(".task-row")).toHaveCount(4);
-    await expect(dlg.getByRole("button", { name: "Stop all running" })).toHaveCount(0);
+    await expect(dlg.getByRole("button", { name: "Stop all", exact: true })).toHaveCount(0);
     await dlg.getByRole("tab", { name: "Summary" }).click();
     await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(WAITING)}/summary`);
     await dlg.getByRole("button", { name: "Close" }).click();
@@ -306,7 +400,7 @@ const PROSE = "laptop:c0ffee01";
 
 /** Every tip the page draws, summoned in turn, asserted to hold none of the row's words as anything but text. */
 async function assertTipsAreText(page, tip) {
-    for (const sel of [".task-tool", ".task-owner", ".task-survives", ".task-stop"]) {
+    for (const sel of [".task-survives", ".task-stop", ".task-disc"]) {
         const el = page.locator(sel).first();
         if (!(await el.count())) continue;
         await el.hover();
@@ -329,11 +423,11 @@ test("red-team: a model-written summary is text in its tip too — no link, no m
     }, [HOSTILE_MD, HOSTILE_LINK, HOSTILE_TITLE]);
     await expect(page.locator(".task-row")).toHaveCount(3, { timeout: 5000 });
     const tip = page.locator(".cursor-tip");
-    for (const [id, summary] of [["h1", HOSTILE_MD], ["h2", HOSTILE_LINK]]) {
+    for (const [id, summary] of [["h1", HOSTILE_MD], ["h2", HOSTILE_LINK], ["h3", HOSTILE_TITLE]]) {
         await rowOf(page, id).locator(".task-sum").hover();
         await expect(tip).toHaveCount(1);
         await expect(tip.locator("a, strong, em, code, img, .md-addr, .katex")).toHaveCount(0);
-        expect(await tip.textContent()).toBe(summary);
+        expect(await tip.locator(".task-tip-sum").textContent()).toBe(summary);
         await page.mouse.move(1, 1);
     }
     await assertTipsAreText(page, tip);
@@ -364,7 +458,7 @@ test("red-team: a model-written summary is text in its tip too — no link, no m
     await tab.page.locator(".chat-dialog .task-sum").hover();
     await expect(tabTip).toHaveCount(1);
     await expect(tabTip.locator("a, strong, em, code, img, .md-addr, .katex")).toHaveCount(0);
-    expect(await tabTip.textContent()).toBe(HOSTILE_MD);
+    expect(await tabTip.locator(".task-tip-sum").textContent()).toBe(HOSTILE_MD);
     await expect(tab.page.locator(".chat-dialog a, .chat-dialog .md-addr, .chat-dialog img")).toHaveCount(0);
     expect(tab.errors).toEqual([]);
     await tab.page.close();
@@ -440,7 +534,7 @@ test("red-team: a window-ml: link in a model's prose opens nothing and cancels n
 test("red-team: the tasks hash, its status preset, back, forward and a script-set hash never stop a task, and a preset never pre-opens a confirm", async () => {
     const { page, errors } = await open("#/tasks/running");
     // A preset filters; it answers nothing on the person's behalf.
-    await expect(page.getByRole("button", { name: "running", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Running 4", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".task-row")).toHaveCount(4);
     await expect(page.locator("[role=alertdialog]")).toHaveCount(0);
     // Typed and script-set hashes, and the history, over the same open page.
@@ -494,7 +588,7 @@ test("red-team: Stop sends the row's own session, run and id, never what its tex
 
 test("red-team: Stop-all stops only the ids the confirm showed, and a keypress the page synthesises cannot answer it", async () => {
     const { page, errors } = await open("#/tasks");
-    await page.getByRole("button", { name: "Stop all running" }).click();
+    await page.getByRole("button", { name: "Stop all", exact: true }).click();
     const dlg = page.locator(".chat-dialog");
     await expect(dlg.locator("h2")).toHaveText("Stop 4 running tasks?");
     // A running task arrives while the confirm is open: it was not on screen when the confirm opened.
@@ -550,7 +644,12 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     const dlg = page.locator(".chat-dialog");
     const toggle = (id) => dlg.locator(`.task-row[data-task="${id}"] .task-disc`);
     const out = dlg.locator(".task-out");
+    // The demo gives t1 sample lines; this test starts it with none.
+    await page.evaluate(() => { delete globalThis.__chatTasks.outputs.t1; });
+    await toggle("t1").hover();
+    await expect(page.locator(".cursor-tip")).toHaveText("Show this task's output");
     await toggle("t1").click();
+    await expect(page.locator(".cursor-tip"), "the click takes the tip down, so it does not cover the row it opened").toHaveCount(0);
     await expect(out, "a running task with no lines yet says the executor's own sentence").toHaveText("This host reports a call's output only when it ends.");
     await page.evaluate(() => { globalThis.__chatTasks.outputs.t1 = { text: "> vite build\nbuilding…" }; });
     await expect(out).toHaveText("> vite build\nbuilding…");
