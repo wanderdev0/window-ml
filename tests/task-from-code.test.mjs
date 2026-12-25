@@ -273,9 +273,10 @@ test("a detached cell that fails, is stopped or is lost gives back what it read"
         failed: async (r, me) => { await me.end({ status: "failed", text: "boom" }); },
         stopped: async (r, me) => { await T.stopTaskByPerson(r.runId, me.id); await settle(); },
         page: async (r) => { await T.cancelPageTasks(r.runId); },
+        turn: async (r) => { await T.endTurnTasks(r.runId); },
     };
     for (const [how, end] of Object.entries(ends)) {
-        const r = run(), t = task(r), c = cell(r), me = c.detach(how === "page" ? { exec: { pageBound: true } } : {});
+        const r = run(), t = task(r), c = cell(r), me = c.detach(how === "page" ? { exec: { pageBound: true } } : how === "turn" ? { exec: { turnBound: true } } : {});
         await t.end();
         runInboxes.get(r.runId).queue.length = 0;
         await T.awaitTask(c.me, t.id);
