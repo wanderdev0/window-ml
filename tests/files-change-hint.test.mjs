@@ -3,6 +3,7 @@
 // window, driven against the fake native host with the worker's modules imported directly.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { FileShelf } from "../src/pointers/file-pointer.ts";
 import "fake-indexeddb/auto";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { wireCall, wireRun } from "./ml-wire-harness.mjs";
@@ -310,6 +311,16 @@ test("ml.sh.put: a committed put hints for the file it landed; one whose commit 
     assert.ok("error" in await put("put-no"));
     settled();
     assert.deepEqual([ends.length, hints], [1, ["put-ok"]]);
+});
+
+test("ml.sh.put of a file the person deleted says so and sends nothing; a handle the run never held stays unknown", T, async () => {
+    world();
+    const files = new FileShelf();
+    files.noteDeleted({ id: "aaaaaa1", name: "x.txt", size: 3, turn: 1, at: Date.UTC(2026, 11, 25, 14, 3), by: "person" });
+    const put = (ref) => shPut(ctxFor("put-gone", { origin: () => ({}), tokens: { files } }), [ref, "x.txt"]);
+    assert.equal((await put("@file:aaaaaa1")).error, "ml.sh.put: '/files/attached/aaaaaa1/x.txt' was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.");
+    assert.equal((await put("@file:bbbbbb2")).error, "ml.sh.put: ValueMissing: @file:bbbbbb2 is not a file this run holds");
+    assert.deepEqual(ends, []);
 });
 
 // --- what the event carries, on every route ---

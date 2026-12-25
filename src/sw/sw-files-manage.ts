@@ -4,7 +4,11 @@
 // a line still queued when the worker goes is lost with the inbox it was in.
 
 import { ensureOffscreen } from "./sw-offscreen";
-import { runInboxes } from "./sw-runs";
+import { dropFileFromMemory, dropFileFromSnapshot, hydrationDone, runInboxes } from "./sw-runs";
+import { closeFileDelete, fileDeletesReady, openFileDeletes, withoutFile, type FileDelete } from "./sw-file-deletes";
+import { releaseFileKeys } from "./sw-values";
+import { recordHousekeeping } from "./sw-housekeeping";
+import type { SessionStore } from "../session/session-store";
 import { quotedPath } from "../python/files-reader";
 import { MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer, type ManageFail } from "../session/files-manage";
 import type { ManageServed, PersonChange } from "../session/files-manage-serve";
@@ -96,4 +100,34 @@ export function deleteSessionFile(hash: string, path: string, deps: ManageRelayD
  */
 export function renameSessionFile(hash: string, from: string, to: string, deps: ManageRelayDeps = defaultDeps): Promise<ManageAnswer<Record<string, never>>> {
     return change(hash, { type: "FILES_RENAME", from, to }, () => ({}), deps);
+}
+
+let saved: Pick<SessionStore, "rewritePayload"> | null = null;   // state: plumbing — the session store, given once by sw-sessions.ts, which imports this module
+
+/** Give this module the session store, whose saved payloads a delete rewrites. */
+export function setFileDeleteStore(store: Pick<SessionStore, "rewritePayload"> | null): void { saved = store; }
+
+/**
+ * Carry an open delete to its end (FILE_MANAGE.md, "The order of a delete", steps 2 to 4). Doing it twice changes nothing
+ * more. Rejects, with the entry still open for the next worker start, when a stored copy or the bytes could not follow.
+ * @param entry the delete, already in the journal
+ */
+export async function finishFileDelete(entry: FileDelete): Promise<void> {
+    const { session, record, keys } = entry;
+    dropFileFromMemory(session, record);
+    await dropFileFromSnapshot(session, record);
+    await saved?.rewritePayload(session, (p) => withoutFile(p, record));
+    await releaseFileKeys(session, keys);
+    await closeFileDelete(entry);
+}
+
+/** At worker start: finish the deletes the last worker left open, one after another, each with its housekeeping line. */
+export async function finishOpenFileDeletes(): Promise<void> {
+    await hydrationDone;
+    if (!(await fileDeletesReady())) return;
+    for (const entry of openFileDeletes()) {
+        const done = await finishFileDelete(entry).then(() => true, () => false);
+        // The session and the file's id, never its name.
+        recordHousekeeping({ subsystem: "files", kind: "delete-resumed", key: entry.session, detail: { file: entry.record.id, outcome: done ? "finished" : "still-open" } });
+    }
 }

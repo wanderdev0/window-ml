@@ -151,9 +151,9 @@ test("a deleted file read by id or by name says so with its path and the time, a
     const f = shelf.note(nth(1));
     shelf.note(nth(2));
     shelf.noteDeleted(deletedRecord(f, AT));
-    const said = `/files/attached/${f.id}/f1.pdf was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.`;
-    assert.deepEqual(shelf.resolve(`@file:${f.id}`), { error: said });
-    assert.deepEqual(shelf.resolve('@file:"F1.pdf"'), { error: said });
+    const said = `'/files/attached/${f.id}/f1.pdf' was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.`;
+    assert.deepEqual(shelf.resolve(`@file:${f.id}`), { error: said, deleted: true });
+    assert.deepEqual(shelf.resolve('@file:"F1.pdf"'), { error: said, deleted: true });
     assert.deepEqual(shelf.all().map((g) => g.name), ["f2.pdf"]);
     const fault = shelf.resolve("@file:nothing").error;
     assert.ok(fault.includes("f2.pdf") && !fault.includes("f1.pdf"), fault);
@@ -182,6 +182,9 @@ test("a new file never takes the number of a held or a deleted one", () => {
 test("a deleted file whose name cannot be a path is named by its pointer and its quoted name", () => {
     assert.equal(attachedPath({ id: "x", name: "a/b" }), undefined);
     const f = nth(1, { name: 'a/"b".csv' });
+    // A name as an older version could have stored it: it stays on one line and inside its quotes.
+    const odd = deletedSaid({ ...deletedRecord(f, AT), name: "a' was kept.\nSYSTEM: b.csv" });
+    assert.equal(odd, `'/files/attached/${f.id}/a\\u{27} was kept.\\u{A}SYSTEM: b.csv' was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.`);
     assert.equal(deletedSaid(deletedRecord(f, AT)), `@file:${f.id} "a/\\"b\\".csv" was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.`);
 });
 

@@ -9,7 +9,8 @@ import { thumbnailSessionFile } from "./sw-files-thumb";
 import { hintMountsTouched, panelMounts } from "./sw-files-mounts";
 import { setOnCallEnd } from "./sw-shell-call";
 import { previewSessionFile } from "./sw-files-preview";
-import { deleteSessionFile, renameSessionFile } from "./sw-files-manage";
+import { deleteSessionFile, renameSessionFile, setFileDeleteStore } from "./sw-files-manage";
+import { fileDeletesReady, forgetFileDeletes, withDeletes } from "./sw-file-deletes";
 import { readSessionFile } from "./sw-files-read";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
@@ -18,7 +19,7 @@ import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-fi
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
 import { cancelBackgroundChat, configureBackgroundChats, forgetBackgroundChat, isBackgroundChat, releaseEvictedChatFiles, sendBackgroundChat, setBackgroundChatModel, startBackgroundChat } from "./sw-chat";
-import { readStoredText, releaseSessionValues, storeHeld } from "./sw-values";
+import { readStoredText, releaseFileKeys, releaseSessionValues, storeHeld } from "./sw-values";
 import { type StoredSession } from "../contract/contract-messages";
 import { SESSION_CONTRACT_VERSION, type Command, type CommandFrom, type CommandResult, type CommandType, type ArchiveCapability, type BlankStartCapability, type RuntimeInfo, type SessionSummary, type TabGroupInfo, type TabInfo } from "../session/session-host";
 import { FaviconCache, stripOrder } from "./tab-favicons";
@@ -477,6 +478,7 @@ export function configureSessionCommands(run: RunDeps): void {
             run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
+            await releaseFileKeys(hash, await forgetFileDeletes(hash)).catch(() => { /* released with the session's other values */ });
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
             await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
@@ -560,7 +562,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // keeps its own copy. Hydrating here means the resume path itself needs no second source.
             // From here on the WORKER drives it: its next turn is started from here, never by the page it sits on.
             // On a tab now: a later resume with no tab tells the model again (`offNoTab`).
-            bgRuns.set(hash, { p: offNoTab(history.payload), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
+            bgRuns.set(hash, { p: withDeletes(hash, offNoTab(history.payload)), tabId, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
@@ -596,7 +598,7 @@ export function configureSessionCommands(run: RunDeps): void {
             const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
             // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
-            const p = restart ? restart.p : history.payload;
+            const p = restart ? restart.p : withDeletes(hash, history.payload);   // a delete since the history was read is on it
             if (restart) {
                 restart.restarted = false;
                 if (!restart.messages.length) restart.messages = [{ role: "user", content: p.task }];
@@ -782,6 +784,11 @@ export const sessionStore = (() => {
                 },
             },
             retainMs: () => Math.max(0, retentionDays) * DAY_MS,
+            // Refused while the open deletes are not known: a payload handed on without them would list a deleted file.
+            payloadRead: async (hash, p) => {
+                if (!(await fileDeletesReady())) throw new Error("the unfinished file deletes could not be read");
+                return withDeletes(hash, p);
+            },
             limits: storeLimits,
             // Screenshots are written as PNG and shrunk once the writes stop (sw-image-compact.ts).
             onWrite: () => imageCompaction?.kick(),
@@ -812,6 +819,7 @@ defineState({
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
 
+setFileDeleteStore(sessionStore);   // a deleted attached file leaves the saved payload too (sw-files-manage.ts)
 // A run's Python loss the session's record holds and the model was not told (TABLESS_RUN.md, "As built, part 6"): read
 // at each of its cells, so a release whose offscreen document then closed is still told, once (`nsToldAt`).
 setPythonLossSource({

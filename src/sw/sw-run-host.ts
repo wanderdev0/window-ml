@@ -799,12 +799,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     const reachedP = (): StartRunPayload => ({ ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq });
     let lastSnap: Parameters<typeof persistRun>[1] | undefined;   // state: plumbing — the snapshot this turn stored last, which a drop of the run's page tools is written onto
     const checkpointRun = (snap: Parameters<typeof persistRun>[1]): ReturnType<typeof persistRun> => persistRun(runId, lastSnap = snap);
-    /** The last snapshot again, without the page tools the run just lost: a worker evicted before the next step does not give them back. */
+    /** The last snapshot again, without the page tools the run just lost: a worker evicted before the next step does not give them back.
+     *  Its files are the turn's as they are NOW: one the person deleted since that snapshot does not come back. */
     const storeDrop = (): void => {
         if (!lastSnap) return;
-        const { pageTools: _gone, ...kept } = lastSnap.p;
+        const { pageTools: _gone, files: _then, deletedFiles: _before, ...kept } = lastSnap.p;
         const dropped = pageToolsDropOf(runId);
-        void checkpointRun({ ...lastSnap, p: { ...kept, ...(dropped ? { pageToolsDropped: dropped } : {}) } });
+        void checkpointRun({ ...lastSnap, p: { ...kept, ...(p.files ? { files: p.files } : {}), ...(p.deletedFiles ? { deletedFiles: p.deletedFiles } : {}), ...(dropped ? { pageToolsDropped: dropped } : {}) } });
     };
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
     const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);

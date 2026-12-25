@@ -97,7 +97,7 @@ test("ml.sh.put takes an @file: handle only: a path under /files/agent/ is BadRe
 test("ml.sh.put's handle goes to the shelf and nowhere else", () => {
     const body = slice(src("src/sw/sw-shell-call.ts"), "export async function shPut(", "\n}\n");
     assert.deepEqual(usesOf(body, "req.ref"), [
-        "const file = ctx.tokens.files.resolve(req.ref).file;",
+        "const found = ctx.tokens.files.resolve(req.ref), file = found.file;",
         'argv: ["ml.sh.put", req.ref, done.rel], outcome: { put: { path: done.rel, size: done.size, sha256: done.sha256 } } };',
     ],
         `ml.sh.put's handle is read somewhere new.\n${RULING}`);

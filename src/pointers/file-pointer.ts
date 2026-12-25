@@ -4,6 +4,7 @@
 //
 // Pure: no chrome, no I/O. The bytes and the read document live in the value store; a pointer holds their keys.
 
+import { quotedPath } from "../python/files-reader";
 import type { PdfDoc } from "../pdf/pdf-read";
 import { escapePageText, pageRanges } from "../pdf/pdf-frame";
 import { toolToken } from "../util";
@@ -74,11 +75,13 @@ export const deletedRecord = (f: FilePointer, at: number): DeletedFile => ({ id:
 export const attachedPath = (f: Pick<FilePointer, "id" | "name">): string | undefined =>
     f.name.includes("/") || f.name === "." || f.name === ".." ? undefined : `/files/attached/${f.id}/${f.name}`;
 
-/** What a read of a deleted file is told, by pointer, name or path: "/files/attached/…/a.csv was deleted at 2026-12-25
+/** What a read of a deleted file is told, by pointer, name or path: "'/files/attached/…/a.csv' was deleted at 2026-12-25
  *  14:03 UTC by the person; its contents are gone." */
 export function deletedSaid(d: DeletedFile): string {
     const at = new Date(d.at).toISOString();
-    return `${attachedPath(d) ?? `${fileRef(d)} ${quoteName(d.name)}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
+    const path = attachedPath(d);
+    // Quoted as every other path the model reads in an error: a name can neither start a line nor leave its quote.
+    return `${path ? quotedPath(path) : `${fileRef(d)} ${quoteName(d.name)}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
 }
 
 /** The id of a run's `n`th attached file: a pointer id in its own domain, so it never collides with a tool output's. */
@@ -221,7 +224,7 @@ export function fileSections(doc: PdfDoc): string {
 const nameKey = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** How a reference to an attached file resolved: the file, or the sentence saying why not. */
-export type FileResolution = { file: FilePointer; error?: undefined } | { file?: undefined; error: string };
+export type FileResolution = { file: FilePointer; error?: undefined; deleted?: undefined } | { file?: undefined; error: string; /** The person deleted it, and `error` says so ({@link deletedSaid}). */ deleted?: true };
 
 /** The files a run's session holds, by id. Unbounded and never evicted: they are the person's attachments, few, and
  *  held in the value store for the session's life, so a pointer to one must not lapse while its bytes are kept. */
@@ -283,13 +286,13 @@ export class FileShelf {
             }
             // Only once no held file has the name: a file attached again under a deleted one's name is the one meant.
             const gone = this.deleted().filter((g) => nameKey(g.name) === want).pop();
-            if (gone) return { error: deletedSaid(gone) };
+            if (gone) return { error: deletedSaid(gone), deleted: true };
             return { error: this.fault(bare) };
         }
         const hit = isTokenShape(bare) ? this.byId.get(bare) : undefined;
         if (hit) return { file: hit };
         const gone = isTokenShape(bare) ? this.gone.get(bare) : undefined;
-        if (gone) return { error: deletedSaid(gone) };
+        if (gone) return { error: deletedSaid(gone), deleted: true };
         const named = this.all().find((g) => nameKey(g.name) === nameKey(bare));
         if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(named.name)}, or by id ${fileRef(named)}.` };
         return { error: this.fault(bare) };

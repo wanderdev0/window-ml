@@ -293,7 +293,8 @@ function noteSend(hash: string, turn: number, added: readonly FilePointer[]): ()
     for (const p of runPayloads(hash)) {
         const before = p.sends, raised = (before ?? 1) < turn;
         p.sends = Math.max(before ?? 1, turn);
-        const fresh = added.filter((a) => !(p.files ?? []).some((g) => g.id === a.id));
+        // One the person deleted from the panel before its message was recorded stays deleted.
+        const fresh = added.filter((a) => !(p.files ?? []).some((g) => g.id === a.id) && !p.deletedFiles?.some((g) => g.id === a.id));
         if (fresh.length) p.files = [...(p.files ?? []), ...fresh];
         undo.push(() => {
             if (fresh.length) p.files = (p.files ?? []).filter((f) => !fresh.some((a) => a.id === f.id));
