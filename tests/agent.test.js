@@ -6,7 +6,7 @@
 // about.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { sameNodeLoose } = require("./same-node.mjs");
+const { sameNodeLoose, sameNodes } = require("./same-node.mjs");
 const { loadDomWorld, loadPageWorld, ownRepo } = require("./helpers");
 const { AnswerSet } = require("../src/pointers/answer-set.ts");
 const { PAGE_CONTEXT_HEAD } = require("../src/agent/output-clip.ts");
@@ -1277,7 +1277,7 @@ test("answer(selector) ≡ ml.queryAll(selector): the designated nodes are EXACT
     await answer.run({ selector: ".card" }, { answer: set });
     const expected = ml.queryAll(".card");
     assert.equal(expected.length, 2, "sanity: two .card nodes");
-    assert.deepEqual(set.elements(), expected, "res.elements would be EXACTLY ml.queryAll('.card')");
+    sameNodes(set.elements(), expected, "res.elements would be EXACTLY ml.queryAll('.card')");
 });
 
 test("autoApproveSelfSource: an uncredentialed read of the OWN repo source auto-approves; an issue / OFF gates", async () => {
