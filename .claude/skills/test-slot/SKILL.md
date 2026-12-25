@@ -83,7 +83,7 @@ slot ahead of tests). The rule of 2026-11-09:
 
 ## Short builds and type checks
 
-Two exact commands are classified `short` by their full argv, whatever `--kind` the submitter passed: `npm run build:all` and `npx tsc --noEmit -p .`. No other command enters the class — a test run can never be short, and `--kind short` exits 2. The label cannot be chosen, only matched. The rule of 2026-12-25:
+Five exact commands are classified `short` by their full argv, whatever `--kind` the submitter passed: `npm run build`, `npm run build:all`, `npm run -s build`, `npm run -s build:all` and `npx tsc --noEmit -p .`. No other command enters the class: a chain such as `sh -c "npm run -s build:all && npx tsc --noEmit -p ."` stays a batch job, so submit its build and its type check as separate runs. A test run can never be short, and `--kind short` exits 2. The label cannot be chosen, only matched. The rule of 2026-12-25:
 
 - One worker at a fixed 2 GiB estimate (`SHORT_MEMORY_BYTES`), with no alone-starts exemption: it needs 2 GiB above the reserve even when nothing else runs. The queue history's sampled peaks were 0.95 GB for `npm run build:all` and 1.45 GB for `npx tsc --noEmit -p .`, lower bounds because the 2 s sampler misses the shortest 2-4 s runs; 2 GiB keeps about a third above the highest measured peak until `short-runs.jsonl` has better samples. The estimate is fixed, not fitted from footprints.
 - At most one short job runs at a time. It is judged ahead of every other waiting job, batch jobs included, and may run beside a batch or test job when its 2 GiB fits; it counts toward the 3-run and 13-worker caps. A short job whose estimate does not fit stays queued and later jobs are still judged.

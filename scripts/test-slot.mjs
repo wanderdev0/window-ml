@@ -49,8 +49,8 @@
 // nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
 // the chunk can be tuned.
 //
-// Short builds and type checks (the rule of 2026-12-25): two exact commands, `npm run build:all` and
-// `npx tsc --noEmit -p .`, are classified `short` by their full argv, never by a submitter's `--kind` (a test run can
+// Short builds and type checks (the rule of 2026-12-25): five exact commands, `npm run build`,
+// `npm run build:all`, each also as `npm run -s …`, and `npx tsc --noEmit -p .`, are classified `short` by their full argv, never by a submitter's `--kind` (a test run can
 // never enter the class, and `--kind short` is refused). A short job is one worker at a fixed 2 GiB estimate
 // (`SHORT_MEMORY_BYTES`; the queue history's sampled peaks were 0.95 GB for the build and 1.45 GB for the type check,
 // lower bounds because the 2 s sampler misses the shortest runs), runs at most one at a time, is judged ahead of
@@ -131,10 +131,13 @@ export const SHORT_MEMORY_BYTES = 2 * GB;
 /** The wall-clock cap of a short build or type-check job, fixed and never extended by `--max-time`. */
 export const SHORT_CAP_MS = 2 * 60_000;
 /** The exact commands the queue classifies as short, matched by argv, never by a submitter's `--kind` label. A test
- *  run can never enter the class: only these two full argv arrays qualify. */
+ *  run can never enter the class, nor can a shell chain that contains one: only these full argv arrays qualify. */
 export const SHORT_COMMANDS = [
     Object.freeze(["npm", "run", "build:all"]),
     Object.freeze(["npx", "tsc", "--noEmit", "-p", "."]),
+    Object.freeze(["npm", "run", "-s", "build:all"]),
+    Object.freeze(["npm", "run", "build"]),
+    Object.freeze(["npm", "run", "-s", "build"]),
 ];
 /** The internal kind for a short build or type-check command, or null when `cmd` is not exactly one of
  *  {@link SHORT_COMMANDS}. */

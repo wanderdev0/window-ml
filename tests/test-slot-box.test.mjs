@@ -1659,7 +1659,7 @@ test("short build and type-check commands are never routed to the box", async ()
     const dir = configFor(box.base);
     fs.writeFileSync(path.join(dir, "auto_route"), "");
     try {
-        for (const cmd of [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."]]) {
+        for (const cmd of [["npm", "run", "build:all"], ["npm", "run", "-s", "build:all"], ["npm", "run", "build"], ["npm", "run", "-s", "build"], ["npx", "tsc", "--noEmit", "-p", "."]]) {
             for (const kind of ["unit", "e2e", "batch"]) {
                 assert.equal(boxJobFor({ cmd, cwd: ROOT, kind }), null, `${kind} ${cmd.join(" ")}`);
                 assert.equal(autoRouteCandidate({ cmd, cwd: ROOT, kind, env: {}, deps: autoBoxDeps(dir) }), false, `${kind} ${cmd.join(" ")}`);
