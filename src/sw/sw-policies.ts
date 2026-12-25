@@ -261,6 +261,14 @@ export function runPolicies(runId: string): StoredPolicy[] { return (byRun.get(r
 /** Why a policy last broke, or undefined while it has not. */
 export function brokenReason(id: string): string | undefined { return brokenWhy.get(id); }
 
+/** These rules with a repeated one left out, each with whether the run holds it already: the ones it does not hold are
+ *  what accepting them all adds ({@link addRunPolicy} keeps a held rule as it is). */
+export function newToRun<T extends Pick<StoredPolicy, "consumer" | "effect" | "source">>(runId: string, rules: readonly T[]): { rule: T; held: boolean }[] {
+    const key = (p: Pick<StoredPolicy, "consumer" | "effect" | "source">): string => JSON.stringify([p.consumer, p.effect, p.source]);
+    const held = new Set((byRun.get(runId) ?? []).map(key));
+    return [...new Map(rules.map((r) => [key(r), r] as const).reverse()).values()].reverse().map((rule) => ({ rule, held: held.has(key(rule)) }));
+}
+
 /** Add a policy to a run, unless the run already has one with the same source and effect; returns the run's copy. */
 export function addRunPolicy(runId: string, p: Pick<StoredPolicy, "consumer" | "effect" | "source" | "label" | "origin"> & { proposal?: string }): StoredPolicy {
     const list = byRun.get(runId) ?? [];

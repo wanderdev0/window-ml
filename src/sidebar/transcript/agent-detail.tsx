@@ -66,7 +66,8 @@ import { CodeExplain, IntentSentence, codeOf, intentFor } from "./summaries";
 import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
-import { ApprovalRow } from "./approval-row";
+import { ApprovalRow, acceptWait, approvalWords } from "./approval-row";
+import { unseenRules } from "../card/rule-seen";
 import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
 import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { useRawView } from "../raw-view";
@@ -85,7 +86,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -109,7 +110,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     ? <>
                         <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
                             tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} /></ApprovalSurface.Provider>
+                        {render && !showRaw ? <ApprovalSurface.Provider value={label === "In"}><RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} args={args} /></ApprovalSurface.Provider>
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -534,6 +535,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `decided` clears `awaiting` in the same render, so the body unmounted in one tick and a card you had just
     // been reading became a one-line row with no motion between the two. You are not told where it went.
     const decide = (ok: boolean, persist = false, feedback?: string) => {
+        if (ok && unseenRules(ruleGate, st.renderIn)) return;
         setDecided(true);
         // `fading` keeps the GATE CARD mounted for the same beat. It is the biggest thing on the step and it is
         // what you were looking at, so animating only the body left the card itself blinking out. A flag of its
@@ -548,6 +550,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
         void decideGate(st, hash!, st.seq!, ok, persist, feedback);   // fetch_url: grant its host in-gesture, then post
         rev.value++;   // re-render the run footer so it drops "waiting for your approval" at once
     };
+    // Where the drawing keeps which rules of a several-rule proposal were shown (rule-seen.ts).
+    const ruleGate = hash && st.seq != null ? stepKey(hash, st.seq) : undefined;
     // When a step starts awaiting approval, scroll it into view so a gate mid-run isn't missed.
     const approveRef = useRef<HTMLDivElement>(null);
     // The CARD LEAVES WHEN ITS OWN FOLD HAS RUN, not on a clock (`afterOwnAnimations`): a 220 ms timer under a 400 ms fold took it
@@ -633,7 +637,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: <VisibleText text={issues.join("; ")} line /></span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
-                        ? <IoBlock label="In" tip="The arguments the model passed to this tool call."
+                        ? <IoBlock label="In" args={st.arguments} tip="The arguments the model passed to this tool call."
                             preview={<VisibleText text={inlineJson(args || {})} form="json" line />} render={inRender}
                             /* WHERE IT BROKE, from the Out's traceback, marked on the In's code. The step is
                                the only place that holds both halves — the two RenderDescriptors are rendered
@@ -703,15 +707,18 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         `fetch_url`?" named the least interesting part of the call: a person says yes to a HOST or
                         an element, not to a tool. Where a tool has no deterministic intent the old wording stands
                         in — the rendered arguments are directly above either way. */}
-                    {intent
+                    {approvalWords(st.tool, st.renderIn)
+                        ? <span class="appr-ask">{approvalWords(st.tool, st.renderIn)!.ask}</span>
+                        : intent
                         ? <IntentSentence intent={intent} />
                         : <span class="appr-ask">Approve running <b><VisibleText text={st.tool || ""} line /></b>?</span>}
                     {/* THE REQUEST STAYS, THE BUTTONS GO, when the runtime no longer holds this gate. `approval.answer`
                         does not refuse one it has forgotten — it resolves nothing and reports it — so the buttons sat
                         there and silently did nothing, which is worse than being told no. What was ASKED is still
                         worth reading, so only the row is replaced. */}
+                    {live && acceptWait(ruleGate, st.tool, st.renderIn) ? <span class="appr-wait">{acceptWait(ruleGate, st.tool, st.renderIn)}</span> : null}
                     {live
-                        ? <ApprovalRow grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
+                        ? <ApprovalRow wait={!!unseenRules(ruleGate, st.renderIn)} tool={st.tool} render={st.renderIn} grants={!!showGrants} decide={decide} dismissOnly={isRefusedPkgCard(st.renderIn)} filesRule={filesRuleAnswers(st.renderIn)} />
                         : <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>}
                 </div>
                 : null}
