@@ -10,6 +10,8 @@ import { deletedSaid, fileId } from "../src/pointers/file-pointer.ts";
 // The CommonJS build's factory and key range together (tests/session-store-upgrade.test.mjs).
 const { IDBFactory, IDBKeyRange } = createRequire(import.meta.url)("fake-indexeddb");
 globalThis.IDBKeyRange ??= IDBKeyRange;
+// The secret registry keeps its encryption key here and refuses an add without it: set BEFORE the registry is imported.
+globalThis.indexedDB = new IDBFactory();
 
 const A = fileId("aaaa0001", 1), B = fileId("aaaa0001", 2);
 const WITH = { files: [A, B], gone: [] };
