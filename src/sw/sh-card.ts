@@ -1,5 +1,6 @@
 // sh-card.ts — the words of a proposed "sh" rule's approval card: what the rule admits, derived from its tree, never the model's text of it (#2512).
 
+import { unjudgedOn } from "./sh-unjudged";
 import { visibleControls } from "../agent/security";
 import type { RenderDescriptor, RuleCard } from "../contract/contract-render";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
@@ -68,9 +69,9 @@ function plain(s: string, max = PART_MAX): string {
 }
 
 /** Phrases as "a, b or c"; past {@link LIST_MAX}, the first of them "and N more". */
-function list(xs: readonly string[]): string {
+function list(xs: readonly string[], most = LIST_MAX): string {
     if (!xs.length) return SH_CARD.none;
-    if (xs.length > LIST_MAX) return `${xs.slice(0, LIST_MAX).join(", ")} and ${xs.length - LIST_MAX} more`;
+    if (xs.length > most) return `${xs.slice(0, most).join(", ")} and ${xs.length - most} more`;
     return xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`;
 }
 
@@ -193,8 +194,24 @@ export function shCardNote(p: PolicyProposal, record: ShCallRecord): string {
     ].join("\n");
 }
 
-/** The lines under an allow's first line: how far it reaches, and what still comes before it. */
-const reach = (p: PolicyProposal): string[] => p.effect !== "allow" ? []
+/**
+ * What a deny or an ask says of the calls it cannot be judged on ({@link unjudgedOn}); nothing when there are none. The
+ * card's rows describe the calls the rule matches, and may list a call it cannot be judged on: this line says what
+ * happens to those.
+ */
+function unjudgedLine(tree: PolicyTree): string | undefined {
+    const { args, fields } = unjudgedOn(tree), numbers = args.filter((k) => k > 0);
+    const on = [
+        // Only a put has no word at all.
+        ...(args.includes(0) ? ["that runs no program"] : []),
+        ...(numbers.length ? [`with no argument ${list(numbers.map(String), Infinity)}`] : []),
+        ...(fields.length ? [`with an effect that has no ${list(fields)}`] : []),
+    ];
+    return on.length ? `This rule cannot be judged on a call ${on.join(", or ")}. Such a call asks you, or is refused when nobody can be asked.` : undefined;
+}
+
+/** The lines under the first line. An allow: how far it reaches, and what still comes before it. An ask or a deny: the calls it cannot be judged on, which an allow has no opinion on, as on any call it does not match. */
+const reach = (p: PolicyProposal): string[] => p.effect !== "allow" ? [unjudgedLine(p.sh!.tree)].filter((x) => x !== undefined)
     : [...(maybeAnnotated(p.sh!.breadth) ? [SH_CARD.describedOnly] : []), SH_CARD.stricter];
 
 /** Whether a row's own words already say this warning. A working folder named by its path does not say it is outside. */

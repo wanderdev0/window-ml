@@ -574,8 +574,9 @@ fixed sentences that carry no text of the rule:
 
 The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
 made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
-one probe each, plus other programs, paths, working folders, placements and puts, at most 2,048. Each is judged by the
-tree's evaluator and by the policy realm on the predicate. A probe the realm cannot read counts as no opinion. `awk` and
+one probe each, plus other programs, paths, working folders, placements, puts and the same calls with fewer arguments, at
+most 2,048. Each is judged by the tree's evaluator and by the policy realm on the predicate, and the two must agree, also
+on which probes the rule cannot be judged on. The card of a deny or an ask says which calls those are. `awk` and
 `sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
 run made are then asked the derivation's half of the same question.
 
