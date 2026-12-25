@@ -3,6 +3,7 @@
 // name from outside is only ever drawn as marked text.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -43,10 +44,10 @@ const HOSTILE = "a\u202e<img src=x>.txt";
 const drawnSafely = (el) => {
     assert.ok(el, "the place is drawn");
     assert.ok(el.querySelector(".ctl-mark"), "the direction character is marked");
-    assert.equal(el.querySelector("img"), null, "markup stays text");
+    sameNode(el.querySelector("img"), null, "markup stays text");
     assert.ok(el.textContent.includes("<img src=x>"), "and is shown");
     assert.ok(!el.textContent.includes("\u202e"), "no raw override");
-    assert.equal(document.querySelector("img, [title]"), null);
+    sameNode(document.querySelector("img, [title]"), null);
     for (const n of $$("[aria-label]")) assert.ok(!n.getAttribute("aria-label").includes("img"), "no name in a label");
 };
 
@@ -103,7 +104,7 @@ for (const [what, rows, title, body] of [
 
 test("delete: Cancel has the focus, and the buttons call what they say", async () => {
     const { p } = await del([fileRow("a")]);
-    assert.equal(document.activeElement, button("Cancel"));
+    sameNode(document.activeElement, button("Cancel"));
     await tap(button("Delete"));
     assert.equal(p.onConfirm.calls.length, 1);
     await tap(button("Cancel"));
@@ -139,7 +140,7 @@ test("move: the literals, the focus on the field, and Move disabled while empty"
     const { input } = await move();
     assert.equal($(".chat-dialog h2").textContent, SAYS.moveOne + "out.json");
     assert.equal($("label").textContent, "Folder");
-    assert.equal(document.activeElement, input);
+    sameNode(document.activeElement, input);
     assert.equal(button("Move").disabled, true);
     assert.ok(button("Cancel"));
     await type(input, "  ");
@@ -191,7 +192,7 @@ test("move: Escape with the list open closes only the list, and the next Escape 
     await type(input, "agent/");
     assert.ok($("[role=listbox]"));
     await press(input, "Escape");
-    assert.equal($("[role=listbox]"), null);
+    sameNode($("[role=listbox]"), null);
     assert.equal(p.onClose.calls.length, 0, "the dialog stays");
     await press(input, "Escape");
     assert.equal(p.onClose.calls.length, 1);
@@ -229,7 +230,7 @@ const selected = (i) => i.value.slice(i.selectionStart, i.selectionEnd);
 test("rename: focus on mount, the name selected up to its extension, whole for a folder or a dot name", async () => {
     for (const [name, kind, want] of [["report.tar.gz", "file", "report.tar"], ["v1.2", "dir", "v1.2"], [".env", "file", ".env"], ["Makefile", "file", "Makefile"]]) {
         const { input } = await rename(name, kind);
-        assert.equal(document.activeElement, input);
+        sameNode(document.activeElement, input);
         assert.equal(selected(input), want, name);
         assert.equal(input.getAttribute("aria-label"), "Rename");
         render(null, root); document.body.innerHTML = "";
@@ -282,11 +283,11 @@ test("rename: its keys and presses do not reach the row around it", async () => 
 
 test("rename: the marked line only while the text needs it, and a hostile refusal", async () => {
     const { input } = await rename("plain.txt");
-    assert.equal($(".fdlg-marked"), null);
+    sameNode($(".fdlg-marked"), null);
     await type(input, HOSTILE);
     drawnSafely($(".fdlg-marked"));
     await type(input, "plain.txt");
-    assert.equal($(".fdlg-marked"), null);
+    sameNode($(".fdlg-marked"), null);
     render(null, root); document.body.innerHTML = "";
     await rename("a", "file", { refusal: `A file or folder named ${HOSTILE} is already in agent.` });
     drawnSafely($("[role=alert]"));

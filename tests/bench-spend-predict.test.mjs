@@ -5,6 +5,7 @@
 // service's /latest as a book, and the page's badge and pills with the estimate, a page without one unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -296,7 +297,7 @@ test("the header badge and the model's pill carry the estimate with its tip; a p
     assert.match(pill.querySelector(".est").getAttribute("data-tip"), new RegExp(`${EXT.replace(/[./]/g, "\\$&")}'s runs in this sweep by its end`));
     const old = await page({ ...base, spend });
     t.after(() => old.close());
-    assert.equal(old.document.querySelector(".badge.spend .est"), null);
+    sameNode(old.document.querySelector(".badge.spend .est"), null);
     assert.match(old.document.querySelector(".badge.spend").textContent, /^spent0\.0040 USD$/);
 });
 

@@ -41,10 +41,12 @@ export const DATA_URL = "https://data.example/report.csv";
  *   as `"5a" x 16` (`APPROVED_RUN_ID`), so the run is one a site started and `dropRevoked` can reach it;
  *   `stopped()` true once the row has stopped the run: its model is never called again, so there is no last call to wait for
  *   `answer` gives the run the answer tool, which no surface does by itself
+ *   `cellsInside`: the sandbox runs every cell inside the read-only dialect, so none reaches the gate; a function `(bg)`
+ *   is awaited before the sandbox answers that it can (the probe the first cell waits on).
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun, answer } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, cellsInside = false, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun, answer } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -53,6 +55,12 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
     ];
     const toolResults = [];
     const asked = [];
+    const playCell = async (msg) => {
+        if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+        pyRuns.push(plain(msg));
+        await cell(plain(msg.wire), bg, plain(msg));
+        return pyAnswer ? pyAnswer(plain(msg)) : { ok: true, value: "cell ran", stdout: "" };
+    };
     const bg = loadBackground({
         ...(approveRun ? { session: { ml_start_approved: { [approveRun.runId]: approveRun } } } : {}),
         config: { ...config, ...(budgetMB == null ? {} : { valueStoreBudgetMB: budgetMB }), ...configExtra }, siteGate, openTabs, local,
@@ -76,12 +84,12 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
                 ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: calls[n].name, arguments: JSON.stringify(calls[n].args) } }] } }] })
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
-        onPyRun: async (msg) => {
-            if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
-            pyRuns.push(plain(msg));
-            await cell(plain(msg.wire), bg, plain(msg));
-            return pyAnswer ? pyAnswer(plain(msg)) : { ok: true, value: "cell ran", stdout: "" };
-        },
+        onPyRun: playCell,
+        ...(cellsInside ? { pyInside: async (msg) => {
+            if (msg.code !== "pass") return playCell(msg);
+            if (typeof cellsInside === "function") await cellsInside(bg);
+            return { ok: true, value: null, stdout: "" };
+        } } : {}),
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval && !holdGates?.(msg.event)) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });

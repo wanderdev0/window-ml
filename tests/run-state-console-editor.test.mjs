@@ -5,6 +5,7 @@
 // and the candidates themselves are watch-complete.test.mjs's.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 
 let win, factory;
@@ -189,6 +190,6 @@ test("a completion row draws ordinary words as they are", async () => {
     await listed("x.", { label: words, detail: words, insert: words, from: 2 }, ({ li }) => {
         assert.equal(li.querySelector(".cm-completionLabel").textContent, words);
         assert.equal(li.querySelector(".cm-completionDetail").textContent, words);
-        assert.equal(li.querySelector(".ctl-mark"), null);
+        sameNode(li.querySelector(".ctl-mark"), null);
     });
 });
