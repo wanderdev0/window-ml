@@ -157,14 +157,39 @@ test("an answer keeps its Markdown and its code, and its HTML tags are text; its
 
 test("no arrangement of fences, code spans, lists, quotes and tables lets a tag of the model's words through", () => {
     const PIECES = ["<b data-evil>", "`", "``", "```", "~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\\", "x", "\r", "\n1. "];
-    let seed = 7;
+    const SEED = 7;   // the same arrangements every run; change it to try others
+    let seed = SEED;
     const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
     const bad = [];
     for (let i = 0; i < 20000 && bad.length < 5; i++) {
         const said = Array.from({ length: 4 + next(12) }, () => PIECES[next(PIECES.length)]).join("") + "<b data-evil>";
         if (/<b data-evil>/.test(new Marked().parse(withoutTags(said)))) bad.push(said);
     }
-    assert.deepEqual(bad, []);
+    assert.deepEqual(bad, [], `seed ${SEED}`);
+});
+
+/** The code blocks under each "raw" heading of a Markdown export, by the heading. */
+const rawBlocks = (md) => Object.fromEntries([...md.matchAll(/<summary>([^<]*raw \(as (?:the model wrote it|typed)\))<\/summary>\n\n(`{3,})\n([\s\S]*?)\n\2\n/g)].map((m) => [m[1], m[3]]));
+
+test("words the Markdown file changes a byte of have a raw block holding them as they were, and words it does not have none", () => {
+    const TAG = "a <b data-evil>x</b>", CODE = "- a\n  ```\n  <i>\nb", PLAIN = "## Step 9\n\n**bold** and `<i>`\n\n```html\n<p>\n```";
+    for (const said of [TAG, CODE]) {
+        assert.deepEqual(rawBlocks(serializeSession(run({ summary: said })).md), { "Answer · raw (as the model wrote it)": said });
+        assert.deepEqual(rawBlocks(serializeSession(step({ thought: said, reasoning: said })).md), { "Thinking · raw (as the model wrote it)": said, "Thought · raw (as the model wrote it)": said });
+        assert.deepEqual(rawBlocks(serializeSession(run({ says: [{ text: said, ts: 3, atStep: 0 }] })).md), { "raw (as typed)": said });
+        assert.deepEqual(rawBlocks(serializeSession(chat({ user: said, assistant: said, reasoning: said })).md), { "raw (as typed)": said, "Thinking · raw (as the model wrote it)": said, "Answer · raw (as the model wrote it)": said });
+    }
+    for (const s of [run({ summary: PLAIN }), step({ thought: PLAIN, reasoning: PLAIN }), run({ says: [{ text: PLAIN, ts: 3, atStep: 0 }] }), chat({ user: PLAIN, assistant: PLAIN, reasoning: PLAIN })]) {
+        const { md } = serializeSession(s);
+        assert.ok(md.includes(PLAIN), "byte for byte");
+        assert.deepEqual(rawBlocks(md), {});
+    }
+});
+
+test("the print document changes no byte of an answer's tag, so it has no raw block for one", () => {
+    const text = new JSDOM(sessionToHtml(run({ summary: "a <b data-evil>x</b>" }), "run")).window.document.querySelector(".doc").textContent;
+    assert.ok(text.includes("a <b data-evil>x</b>"));
+    assert.ok(!text.includes("raw (as the model wrote it)"));
 });
 
 test("text becomes Markdown in four places only: the answer, the thought, the reasoning and the person's words", () => {

@@ -53,10 +53,11 @@ own words. Everything else is a `Text` line, a code span inside one, or a code b
 error, a note, what a `look` was sent and answered. In the Markdown file a line's markup characters get a backslash, a
 line break shows as its code point, and an underscore inside a word stays, so `a_b_c.py` reads as it is. The model's and
 the person's Markdown keeps its headings, links and code; its HTML tags are written as text. "raw (as the model wrote
-it)" is a code block holding the answer byte for byte. `tests/export-outside.test.mjs` has a row for each place.
+it)" is a code block holding the answer byte for byte. Where the sink writes an answer's HTML tag as text, or adds a
+backslash inside code that readers could read differently, the raw block beside it holds the answer byte for byte. `tests/export-outside.test.mjs` has a row for each place.
 
-Two limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`; the raw block beside
-an answer with citations shows the same text. And a bare address, a `www.` address, an `@name` or a `#number` in a line
+Two limits. A heading in an answer is a heading of the file, so an answer can write `## Step 9`. The raw block
+stands beside an answer only when it has citations or the sink changed a byte of it. And a bare address, a `www.` address, an `@name` or a `#number` in a line
 of text is still made a link by a reader that links those, such as GitHub.
 
 **Three surfaces, one exporter (2026-09-24).** The chat page and the phone app export the same sessions with the

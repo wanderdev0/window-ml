@@ -67,11 +67,12 @@ interface Sink {
     meta(pairs: [string, Text][]): void;             // the header key/value list
     head(text: Text): void;                          // section (step / turn / options)
     sub(text: Text): void;                           // sub-heading (a locate substep)
-    prose(text: Markdown, muted?: boolean): void;    // the model's or the person's own words, as Markdown
+    /** The model's or the person's own words, as Markdown; `raw` heads a block of them as they were, where this medium changes a byte. */
+    prose(text: Markdown, muted?: boolean, raw?: string): void;
     note(text: Text, plain?: boolean): void;         // an aside (italic unless `plain`)
     code(text: string, lang?: string): void;         // a code block
     block(label: Text, text: string, lang?: string): void;     // "In:" + a code block
-    speech(who: Text, paren: Text | null, text: Markdown, muted?: boolean): void;
+    speech(who: Text, paren: Text | null, text: Markdown, muted?: boolean, raw?: string): void;
     inline(label: Text, value: string, opts?: { code?: boolean; muted?: boolean }): void;
     image(src: string, base: string, alt: Text): void;         // `base` names the sidecar
     details(summary: Text, body: () => void): void;            // collapsed disclosure
@@ -88,6 +89,9 @@ const reasoningWords = (text: string): Markdown => asMarkdown(text);
 /** What the person typed, as Markdown. */
 const personWords = (text: string): Markdown => asMarkdown(text);
 
+/** What heads a block of the model's words, and of the person's, as they were. */
+const RAW_MODEL = "raw (as the model wrote it)", RAW_TYPED = "raw (as typed)";
+
 /** A cited formula inside an answer: in `$…$`, which a reader typesets, unless it holds something Markdown would read first. */
 const citedMath = (raw: string): string => (/[`<$*~\n]|\]\s*[[(]|(?:^|[\s(])_.*_(?:$|[\s).,])/.test(raw) ? codeSpan(raw) : `$${raw}$`);
 
@@ -97,7 +101,7 @@ const citedMath = (raw: string): string => (/[`<$*~\n]|\]\s*[[(]|(?:^|[\s(])_.*_
 // disclosure keeps the model's LITERAL answer (links unresolved) recoverable. No tokens → just the prose.
 function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel = "Answer", atStep = s.answers?.at(-1)?.atStep): void {
     const isAlias = (name: string): boolean => (s.steps || []).some((st: AgentStep) => st.tool === name && !!st.token);
-    if (!text || !hasTokens(text, isAlias)) { d.prose(answerWords(text || "(no answer)"), muted); return; }
+    if (!text || !hasTokens(text, isAlias)) { d.prose(answerWords(text || "(no answer)"), muted, `${rawLabel} · ${RAW_MODEL}`); return; }
     // Accumulate prose + INLINE (short-scalar / latex) citations into a running paragraph; FLUSH it before a
     // BLOCK citation (a table/image/code) so blocks stand alone while inline values flow in the sentence.
     let buf = "";
@@ -136,7 +140,7 @@ function writeAnswer(text: string, s: Session, d: Sink, muted = false, rawLabel 
         buf += codeSpan(raw);   // short scalar → inline code, flows in the sentence
     }
     flush();
-    d.details(`${rawLabel} · raw (as the model wrote it)`, () => d.code(text));
+    d.details(`${rawLabel} · ${RAW_MODEL}`, () => d.code(text));
 }
 
 // The bottom-of-answer RESULT block (the run's designated tool outputs) — mirrors the sidebar/HUD
@@ -219,18 +223,24 @@ function mdSink() {
     const o: string[] = [];
     const images: Sidecar[] = [];
     const em = (t: string, on?: boolean) => (on ? `_${t}_` : t);
+    /** Words as Markdown with their tags as text, and, where that changed a byte, the words as they were beside them. */
+    const words = (t: Markdown, muted?: boolean, raw?: string): void => {
+        const written = withoutTags(t);
+        o.push(em(written, muted), "");
+        if (raw && written !== t) sink.details(raw, () => sink.code(t));
+    };
     const sink: Sink = {
         title: (t) => o.push(`# ${mdLine(t)}`, ""),
         meta: (pairs) => { for (const [k, v] of pairs) o.push(`- **${mdLine(k)}:** ${mdLine(v)}`); o.push(""); },
         head: (t) => o.push(`## ${mdLine(t)}`, ""),
         sub: (t) => o.push(`**${mdLine(t)}**`, ""),
-        prose: (t, muted) => o.push(em(withoutTags(t), muted), ""),
+        prose: words,
         note: (t, plain) => o.push(`> ${em(mdLine(t, plain), !plain)}`, ""),
         code: (t, lang) => o.push(fence(t, lang), ""),
         block: (label, t, lang) => o.push(`**${mdLine(label)}:**`, "", fence(t, lang), ""),
         // `**User:**` (colon inside the bold) vs `**Assistant** (model):` — the
         // model attribution isn't part of the speaker's name.
-        speech: (who, paren, t, muted) => o.push(paren ? `**${mdLine(who)}** (${mdLine(paren)}):` : `**${mdLine(who)}:**`, "", em(withoutTags(t), muted), ""),
+        speech: (who, paren, t, muted, raw) => { o.push(paren ? `**${mdLine(who)}** (${mdLine(paren)}):` : `**${mdLine(who)}:**`, ""); words(t, muted, raw); },
         inline: (label, v, opts) => o.push(`**${mdLine(label)}:** ${opts?.code ? codeSpan(v) : em(mdLine(v), opts?.muted)}`, ""),
         image: (src, base, alt) => {
             const dec = dataUrlToBytes(src);
@@ -431,9 +441,9 @@ function writeAgent(s: Session, d: Sink): void {
             if (x.sayNotice !== undefined) { const h = Object.hasOwn(NOTICE_HEADINGS, x.sayNotice) ? NOTICE_HEADINGS[x.sayNotice] : undefined; if (h) d.head(h); d.code(x.say || ""); return; }
             d.head("User Asked");
             (x.sayImages || []).forEach((img, k) => d.image(img, `say-${x.sayIdx}-img-${k + 1}`, `follow-up image ${k + 1}`));
-            if (!x.sayDisplay) { d.prose(personWords(x.say || "")); return; }
+            if (!x.sayDisplay) { d.prose(personWords(x.say || ""), false, RAW_TYPED); return; }
             // Context folded in: what was typed, what was attached, and the text the model got, whole.
-            if (x.sayDisplay.typed) d.prose(personWords(x.sayDisplay.typed));
+            if (x.sayDisplay.typed) d.prose(personWords(x.sayDisplay.typed), false, RAW_TYPED);
             for (const [k, v] of attachedRows(x.sayDisplay)) d.note([`${k}: `, ...spansOf(v)]);
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
@@ -468,8 +478,8 @@ function writeAgent(s: Session, d: Sink): void {
             // The calls of a cut reply that never started, on a step of their own: just that line (names are the model's, so a block, never prose).
             if (!st.thought && !st.reasoning) { neverStartedBlock(st, d); continue; }
             d.head(`Step ${st.step} · thought`);
-            if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!)));
-            if (st.thought) d.prose(thoughtWords(st.thought));
+            if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!), false, `Thinking · ${RAW_MODEL}`));
+            if (st.thought) d.prose(thoughtWords(st.thought), false, `Thought · ${RAW_MODEL}`);
             neverStartedBlock(st, d);
             continue;
         }
@@ -494,8 +504,8 @@ function writeAgent(s: Session, d: Sink): void {
         }
         // What the cell did, as the worker recorded it; a step without the object prints nothing (absent is unknown).
         if (st.cell) d.note(`cell: ${cellFactsLine(st.cell)}`);
-        if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!)));
-        if (st.thought) d.prose(thoughtWords(st.thought));
+        if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!), false, `Thinking · ${RAW_MODEL}`));
+        if (st.thought) d.prose(thoughtWords(st.thought), false, `Thought · ${RAW_MODEL}`);
         // In: a rendered view (when the tool supplies one) AND — always — the RAW args
         // the model emitted. The sidebar has a rendered⇄raw toggle; a static export can't
         // toggle, so it keeps both (the raw args are the ground truth the LLM produced).
@@ -719,11 +729,11 @@ function writeChat(s: Session, d: Sink): void {
     d.code(annotatedConfig(s.config), "javascript");
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
-        if (!t.display) d.speech("User", null, personWords(t.user || ""));
+        if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
         else {
             // Files folded in: the words, the files named, and the text the model got, whole (a `<file>` tag written
             // bare would vanish from a rendered Markdown page).
-            d.speech("User", null, personWords(t.display.typed || ""));
+            d.speech("User", null, personWords(t.display.typed || ""), false, RAW_TYPED);
             // Nothing typed: the line naming what was attached, which is not the person's words.
             if (!t.display.typed) d.note(promptLine(t.user || "", t.display));
             for (const [k, v] of attachedRows(t.display)) d.note([`${k}: `, ...spansOf(v)]);
@@ -732,14 +742,14 @@ function writeChat(s: Session, d: Sink): void {
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
         // The turn's tool calls (`read_pages`), raw: the arguments as the model wrote them, the result as it read it.
         for (const st of (s.steps || []).filter((x) => x.turn === t.id)) {
-            if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!)));
-            if (st.thought) d.prose(thoughtWords(st.thought));
+            if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!), false, `Thinking · ${RAW_MODEL}`));
+            if (st.thought) d.prose(thoughtWords(st.thought), false, `Thought · ${RAW_MODEL}`);
             d.block(`${st.tool || "?"} · in`, pretty(st.arguments ?? {}), "json");
             d.block(`${st.tool || "?"} · out (as the model read it)`, st.pending ? "(still running)" : st.result ?? "");
         }
-        if (t.reasoning) d.details("Thinking", () => d.prose(reasoningWords(t.reasoning!)));
+        if (t.reasoning) d.details("Thinking", () => d.prose(reasoningWords(t.reasoning!), false, `Thinking · ${RAW_MODEL}`));
         if (t.status === "err") d.inline("Error", t.error || "(unknown)");
-        else d.speech("Assistant", t.model || resolveModel(t.reqModel, t.extend), answerWords(t.assistant || "(no reply)"), !t.assistant);
+        else d.speech("Assistant", t.model || resolveModel(t.reqModel, t.extend), answerWords(t.assistant || "(no reply)"), !t.assistant, `Answer · ${RAW_MODEL}`);
         if (t.sources && t.sources.length) d.block(`Sources (${t.sources.length})`, pretty(t.sources), "json");
     });
 }
