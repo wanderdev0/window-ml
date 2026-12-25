@@ -145,7 +145,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     ) : null;
     const refusal = err ? (
         <WarnCard tone="red" title={err.added !== undefined ? "Problem: this secret was not added" : "Problem: removing failed"} class="secrets-err" role="alert">
-            {err.added !== undefined ? <><code><VisibleText text={err.added} line /></code>: </> : null}{err.text}
+            {err.added !== undefined ? <><code><VisibleText text={err.added} line /></code>: </> : null}<VisibleText text={err.text} />
         </WarnCard>
     ) : null;
     return (

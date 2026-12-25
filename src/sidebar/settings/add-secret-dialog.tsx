@@ -6,6 +6,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Dialog } from "../dialog";
 import { SecretInput } from "../secret-input";
+import { VisibleText } from "../visible-text";
 import { WarnCard } from "./settings-row";
 
 /**
@@ -88,7 +89,7 @@ export function AddSecretDialog({ startName, refusal, add, onLateRefusal, onClos
                         <SecretInput id="add-secret-value" class="chat-dialog-field secrets-value" placeholder="value" autocomplete="off" spellcheck={false}
                             value={value} onInput={(e: any) => setValue(e.target.value)} onKeyDown={onKeyDown} hides={hides} />
                     </div>
-                    {error ? <WarnCard tone="red" title="Problem: this secret was not added" class="secrets-err" role="alert">{error}</WarnCard> : null}
+                    {error ? <WarnCard tone="red" title="Problem: this secret was not added" class="secrets-err" role="alert"><VisibleText text={error} /></WarnCard> : null}
                 </div>
                 <div class="chat-dialog-actions">
                     {busy ? <span class="cspin" role="status" aria-label="Adding" /> : null}
