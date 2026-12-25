@@ -824,8 +824,7 @@ How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_me
 │      │░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░       │  ← unattributed (hatched)
 │      │██████████████████████████████████     │  ← gemma4:e2b  pinned + allocated
 │      └──────────────────────────────────────│
-│ ● gemma4:e2b  1.76 GiB in use                │
-│     + 5.40 GiB mapped, 1.36 GiB in RAM       │
+│ ▒ other 3.10 GiB  ● gemma4:e2b 1.76 GiB in use │  ← hover or tap: + 5.40 GiB mapped, 1.36 GiB in RAM
 │     ⚠ runner swapped 412 MiB                 │  ← only when resident.swap > 0 (figure illustrative)
 ```
 
@@ -834,8 +833,10 @@ How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_me
 - **The reservation sits outside the stack**, drawn in the model's colour as an outline the height of
   `mapped`, filled to `resident.mapped`. It is cache the kernel may take back, so it must not read as
   held memory, and it is never added into the header. With `resident` absent it is the outline alone,
-  and the row says "in RAM: not reported". A reservation taller than the room above "used" is clamped
-  at the track's top, and the legend keeps the true `mapped` figure.
+  and the hover text says "in RAM: not reported". A reservation taller than the room above "used" is clamped
+  at the track's top, and the hover text keeps the true `mapped` figure.
+- **The mapped figures are in the model's legend entry's hover text** (also a tap, or keyboard focus), followed by what
+  mapped means; they were a second legend line until the legend was tidied.
 - **The swap warning** is on the model's row, worded as the runner's ("runner swapped"), and absent at
   zero, not drawn as "0 B swapped".
 - **An old server** (`memory_host` without `host_memory`) draws the band as `size - size_vram` with no

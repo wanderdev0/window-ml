@@ -411,9 +411,12 @@ export function hostReservation(b: Band): HostReservation | null {
         swap: swap != null && swap > 0 ? swap : null };
 }
 
-/** The legend's lines under a model's row on the System RAM track (§4.11), after its own "in use" figure: what
- *  its mapped pages claim and how much of that is in RAM, then the runner's swap as a warning, only above zero.
- *  Empty for a band with no reservation, which is what keeps an old server's legend exactly as it was. */
+/** What "mapped" means, said after the figures in a model's System RAM hover text. */
+export const MAPPED_NOTE = "Mapped means the model file's pages: the system can drop and load them again, so they are not part of memory in use.";
+
+/** What a model's System RAM entry says beyond its own "in use" figure (§4.11): what its mapped pages claim and how
+ *  much of that is in RAM (the legend's hover text), then the runner's swap as a warning, only above zero (a visible
+ *  line). Empty for a band with no reservation, which is what keeps an old server's legend exactly as it was. */
 export function hostReservationLines(b: Band): { text: string; warn?: true }[] {
     const r = hostReservation(b);
     if (!r) return [];

@@ -280,7 +280,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-resv-fill { fill: var(--model); fill-opacity: .55; stroke: none; }
 /* The facts under a model's reservation in the track's legend: what its mapped pages claim, and the runner's swap. */
 .rc-key-resv { flex: 1 0 100%; color: var(--fg-faint); }
-.rc-key-resv-head { color: inherit; }
+.rc-key-resv-head { flex: 0 1 auto; color: inherit; }
 .rc-key-resv-sub { padding-left: 14px; }
 .rc-key-resv.warn { color: var(--warn, #d97706); }
 /* Follows the cursor (positioned inline), so it reads as "this band, here" rather than as a caption for the
@@ -680,6 +680,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
              font-variant-numeric: tabular-nums; }
 .rc-key { display: inline-flex; align-items: center; gap: 3px; }
 .rc-key.tt { cursor: help; }
+.rc-key.tt:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 /* Cross-highlighting, both directions. Hovering a model row dims the pools it is NOT resident on; hovering a
    pool's line dims the model rows that are not on it. The rows and the keys describe the same set from two
    ends, so each answers the other. */
