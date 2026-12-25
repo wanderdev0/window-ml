@@ -9,6 +9,7 @@
 // (markdown ⇄ HTML). Adding a third format means adding a sink, not a walker.
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
+import { crc32 } from "../../crc32";
 import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
@@ -883,20 +884,6 @@ ${done()}
 
 // --- minimal ZIP writer (store / no compression — PNGs are already deflated,
 // so re-compressing is pointless; store keeps this dependency-free) -----------
-const CRC_TABLE = /* @__PURE__ */ (() => {
-    const t = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) {
-        let c = n;
-        for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
-        t[n] = c >>> 0;
-    }
-    return t;
-})();
-function crc32(bytes: Uint8Array): number {
-    let c = 0xFFFFFFFF;
-    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
-    return (c ^ 0xFFFFFFFF) >>> 0;
-}
 function zipStore(files: Sidecar[]): Blob {
     const enc = new TextEncoder();
     const u16 = (n: number) => [n & 0xFF, (n >>> 8) & 0xFF];

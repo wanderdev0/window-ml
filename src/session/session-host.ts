@@ -733,8 +733,9 @@ export type Command =
     | { type: "files.thumbnail"; session: SessionId; path: string; mount?: string }
     /** The start of one file under a session's `/files/`, or of a root's file by its `mount` token, read through the
      *  runtime's reader and drawn and dropped (FILE_ATTACHMENTS.md, "The preview"): `max` is a request the runtime clamps
-     *  to its own bound. This browser's own pages only; a hub client is refused. */
-    | { type: "files.preview"; session: SessionId; path: string; max?: number; mount?: string }
+     *  to its own bound on text. `sheet` picks one sheet of an `.xlsx` workbook by its place, from 0 (XLSX_PREVIEW.md);
+     *  absent, the first that is not hidden. This browser's own pages only; a hub client is refused. */
+    | { type: "files.preview"; session: SessionId; path: string; max?: number; mount?: string; sheet?: number }
     /** Delete a file, or a folder and everything under it, under a session's `/files/agent/` (FILE_MANAGE.md, "The
      *  commands"): all of it or none of it. `path` is a shown path with no leading slash. This browser's own pages only,
      *  from a person's gesture; a hub client is refused at any scope. */
@@ -817,6 +818,29 @@ export interface FilePreview {
     read: number;
     /** whether the read stopped at the bound before the end of the file */
     stopped: boolean;
+    /** the cell values of one sheet, for a workbook that was read; `text` is then absent */
+    table?: SheetPreview;
+}
+
+/** One cell of a previewed sheet: its value as text; a number drawn as a date with the number as stored; a formula the
+ *  file holds no result for; or null for an empty cell. */
+export type SheetCell = string | { date: string; stored: string } | { formula: true } | null;
+
+/** What a sheet's preview left out because a bound was met: rows, columns, the end of a long cell, sheets of the list. */
+export type SheetCut = "rows" | "columns" | "cells" | "sheets";
+
+/** One sheet of an `.xlsx` workbook as `files.preview` answers it: cell values only, masked (XLSX_PREVIEW.md). */
+export interface SheetPreview {
+    /** the workbook's sheets in its own order */
+    sheets: { name: string; hidden?: true }[];
+    /** which of `sheets` the rows are from */
+    sheet: number;
+    /** the rows that hold a value; `n` is the row's own number in the sheet, and `cells` ends at its last value drawn */
+    rows: { n: number; cells: SheetCell[] }[];
+    /** the widest row drawn */
+    columns: number;
+    /** which bounds were met; empty when the whole sheet is here */
+    cut: SheetCut[];
 }
 
 /** The answer to `files.thumbnail`: a WebP the runtime drew, at most 48 KiB of image bytes and 160 px on its longest
