@@ -220,11 +220,11 @@ const GENRES = {
     // The keys and clicks a run sends through the debugger: where one lands, and what the extension's own UI takes meanwhile.
     trusted: { about: "trusted input: where a run's click or key may land, and what the extension's own UI in that tab decides while it is sent", files: ["trusted-target.test.mjs", "trusted-window.test.mjs", "trusted-window-reads.test.mjs", "trusted-window-ui.test.mjs", "trusted-window-ui-settings.test.mjs"] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: ["page-tool-cut-line.test.mjs", "page-tool-help-label.test.mjs", "page-tool-prompt.test.mjs", "page-tool-route.test.mjs", "page-tool-stopped-turn.test.mjs", "page-tools-session.test.mjs"] },
-    // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
-    // subject, five files by name prefix.
+    // The runner's own tools: the queue, the mutation client, the test finders, the timing warnings and the live rows'
+    // opt-in gate. One subject, its files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
-        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
+        about: "the test runner's own tools: the machine-wide queue, the mutation client, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        files: ["test-slot.test.mjs", "mutate-box.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
     },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,
     // what is reachable from a page, and the `page` policy consumer for the tools a page offers.
