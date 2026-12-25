@@ -376,11 +376,6 @@ jobs:
           retention-days: 7
       # Shard 1 runs the one typecheck and the isolated-bundle suites after its tests pass: if the shard's tests
       # failed, these are skipped and the shard's own failure stands. No extra checkout, npm ci or pyodide fetch.
-      # A failing `assert.equal` on two page elements writes out the whole jsdom window. Here and not in `tools`, which has
-      # no node_modules: the check needs a parser.
-      - name: No test hands a page element to assert.equal
-        if: matrix.shard == 1
-        run: node scripts/check-node-compare.mjs
       - name: Typecheck
         if: matrix.shard == 1
         run: npm run typecheck

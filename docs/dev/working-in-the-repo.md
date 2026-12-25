@@ -199,7 +199,7 @@ null`) and the error holds neither element.
 | `sameNodes` | none: two lists of the same elements in the same order |
 
 **`node scripts/check-node-compare.mjs`** refuses the plain form in every test file, in the pre-commit hook (`--staged`)
-and in CI's first unit shard. It reads the syntax tree and follows variables, callbacks and functions, those imported
+and in the unit suite (`tests/same-node.test.mjs`), so in CI. It reads the syntax tree and follows variables, callbacks and functions, those imported
 from another test file included. It does not read `src/`: a function there that returns an element is named in the
 script's `SRC_CALLS`. A line that may stay is an entry of `scripts/node-compare-exempt.json`, with its exact text and the
 reason; an entry whose line is gone fails the check.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // check-node-compare.mjs — refuses a test assertion that hands a page element to `assert.equal` and its kin.
 //
-//   node scripts/check-node-compare.mjs            # check every test file; exits 1 on a hit (CI runs this)
+//   node scripts/check-node-compare.mjs            # check every test file; exits 1 on a hit (tests/same-node.test.mjs runs this)
 //   node scripts/check-node-compare.mjs --staged   # only the staged test files, as staged (the pre-commit hook)
 //   node scripts/check-node-compare.mjs --json     # every hit, exempt ones included, one JSON object a line
 //
