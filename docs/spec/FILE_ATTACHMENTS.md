@@ -1871,8 +1871,7 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 - The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
   memory while it is open and drops it on close.
 - The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
-- An `.xlsx` file drawn as a table of its cell values is proposed in [XLSX_PREVIEW.md](XLSX_PREVIEW.md); until it is
-  built, a workbook is a binary file here.
+- An `.xlsx` file is drawn as a table of its cell values: [XLSX_PREVIEW.md](XLSX_PREVIEW.md).
 
 **The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
 chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw
