@@ -77,6 +77,7 @@ any new mechanism reports.
 | `cdp` | `attached` (`already`) | the debugger was attached — the banner the person saw |
 | `cdp` | `refused` (`permission`/`busy`) | "CDP not enabled", or DevTools already holds the tab |
 | `cdp` | `detached` | paired with the attach, so the two bracket how long the run held the debugger |
+| `input` | `mark-unanswered` (`document`/`documents-unread`/`shell`/`sessions-port`) | a decision in the extension's own UI was refused after trusted input ended, since that route has not confirmed it is through with it; once per route |
 | `tab` | `pinned` (`hosting`) | `autoDiscardable: false` while a run is hosted here |
 | `tab` | `released` | and let go again, which is the half that is easy to forget |
 | `tab` | `replaced` | `chrome.tabs.onReplaced` re-filed the run under a new tab id |

@@ -2,6 +2,7 @@
 // served over the `ml-sessions` port to extension pages (session-server.ts). background.ts feeds it from the same
 // places that feed the DevTools panel, so the index holds what a panel would show for every tab at once
 // (docs/dev/chat-page.md §The local index).
+import { holdSessionsPort, inputMadeCommand, inputMarkBackOn } from "./trusted-window";
 import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
@@ -54,7 +55,7 @@ import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscr
 import { forgetAgentFiles } from "./sw-agent-files";
 import { readPdfOffscreen } from "./sw-attach";
 import type { PdfMessage } from "../pdf/pdf-wire";
-import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
+import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
@@ -811,6 +812,9 @@ defineState({
     describe: "What a saved session would be continued from, as stored: one record per message in `history` and the payload in `runmeta` (form 2), or still on the session's row (form 1, until the upgrade moves it).",
     read: ({ runId }) => (runId ? sessionStore?.historyForm(runId) : undefined),
 });
+
+// The attached files of a chat that settled before this worker started are named by its saved session alone.
+setSavedPayloadSource(async (runId) => sessionStore?.payload(runId));
 
 // A run's Python loss the session's record holds and the model was not told (TABLESS_RUN.md, "As built, part 6"): read
 // at each of its cells, so a release whose offscreen document then closed is still told, once (`nsToldAt`).
@@ -1633,7 +1637,20 @@ export function serveSessionsPort(port: chrome.runtime.Port): void {
         try { port.disconnect(); } catch { /* already gone */ }
         return;
     }
-    sessionServer.attach(port);
+    holdSessionsPort(port);
+    sessionServer.attach({
+        postMessage: (m) => port.postMessage(m), disconnect: () => port.disconnect(), onDisconnect: port.onDisconnect,
+        // A mark coming back, and a command our own UI in a tab sent by the input the worker is sending there, end here.
+        onMessage: { addListener: (fn) => port.onMessage.addListener((m: { type?: unknown; id?: unknown; command?: { type?: unknown }; made?: unknown }) => {
+            if (m?.type === "mark") { inputMarkBackOn(port, m.id); return; }
+            const notTheirs = m?.type === "cmd" ? inputMadeCommand({ cmd: m.command?.type, made: m.made }, port.sender) : undefined;
+            if (notTheirs) {
+                port.postMessage({ type: "result", id: m.id, result: { ok: false, error: { code: "conflict", message: notTheirs } } });
+                return;
+            }
+            fn(m);
+        }) },
+    });
     attachChatPort(port);   // the file a chat page was opened at, if one is held for its tab
     refreshBackendAttention();
 }

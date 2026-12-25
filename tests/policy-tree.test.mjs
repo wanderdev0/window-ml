@@ -132,7 +132,8 @@ test("a constant holding a character that would be drawn as nothing, as a line o
         { op: "is", field: ["argv", 1], value: v },
         { op: "oneOf", field: ["argv", 1], values: ["ok", v] },
         { op: "startsWith", field: ["argv", 1], values: [v] },
-        { op: "startsWith", field: ["argv", 1], values: ["ok", v] },
+        { op: "startsWith", field: ["argv", 1], values: ["ok", v], re: true },
+        { op: "under", field: ["cwd", "path"], value: "/" + v, re: true },
         { op: "under", field: ["cwd", "path"], value: "/" + v },
         { op: "uses", name: v },
         { op: "some", list: ["paths"], test: { op: "is", field: ["@", "path"], value: "/" + v } },
@@ -146,7 +147,7 @@ test("a constant holding a character that would be drawn as nothing, as a line o
 
 test("several character prefixes are written as one anchored regex whose metacharacters are escaped", () => {
     const values = ["a.b", "c/d(", "e|f", "g[h]", "i*+?{}^$", "j\\k", "-"];
-    const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "startsWith", field: ["argv", 1], values }] };
+    const tree = { op: "all", of: [{ op: "is", field: ["argv", 0], value: "git" }, { op: "startsWith", field: ["argv", 1], values, re: true }] };
     const src = renderPredicate(tree, "sh");
     assert.deepEqual(liftPolicy(src, "sh").tree, tree, src);
     const base = cells(tree, "sh")[0];
@@ -157,7 +158,8 @@ test("several character prefixes are written as one anchored regex whose metacha
 test("a tree no source of the fragment lifts to is refused, never written as something else", () => {
     for (const tree of [
         { op: "argCount", values: [1, 2] },                                  // neither one count nor "at most k"
-        { op: "startsWith", field: ["argv", 1], values: ["a\nb", "c"] },      // a line break cannot be in a regex literal
+        { op: "startsWith", field: ["argv", 1], values: ["a\nb", "c"], re: true },      // a line break cannot be in a regex literal
+        { op: "startsWith", field: ["argv", 1], values: ["a", "c"] },         // one method call tests one prefix
         { op: "is", field: ["argv", 1], value: -1 },                          // a negative number is not a literal of the dialect
         { op: "is", field: ["argv", 1], value: 1e21 },                        // nor an exponent
         { op: "under", field: ["cwd", "path"], value: "relative" },           // a path below something that is not absolute
