@@ -17,8 +17,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
-const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { ledger, register, unregister, fmtBytes, processTable } = await import("../tests/e2e/bench/memory-budget.mjs");
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, BATCH_TIME_CAP_MS, BATCH_AGE_MS, BATCH_CAP_VERSION, batchRefusal, batchTimeRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, memoryCapFor, memoryCapOf, MEMORY_SAMPLE_MS, MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM, MEMORY_CAP_CEILING, trackTree, treeLive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -2241,7 +2241,7 @@ test("cancel: an attached run's record ends cancelled, and its stderr says cance
 
 /** Start an attached supervisor with a --require hook that records every spawn() call, signal receipt, the 25 ms
  *  post-signal timer firing, and disconnect-handler installation; submit its attached ticket and return it granted. */
-async function startAttachedSupervisor(dir, cmd) {
+async function startAttachedSupervisor(dir, cmd, { deps = {} } = {}) {
     const hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired"), spawnLog = path.join(dir, "spawns");
     fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
     const child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
@@ -2252,7 +2252,7 @@ async function startAttachedSupervisor(dir, cmd) {
     await until(() => fs.existsSync(ready), 5000, "the supervisor to install its handlers");
     const started = startTimeLocal(child.pid);
     const identity = { pid: child.pid, pgid: child.pid, started, startedKey: startKey(started), startedUtcKey: startKey(startTime(child.pid)) };
-    const ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity }).ticket;
+    const ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity, deps }).ticket;
     const granted = look(ticket, { dir }).job;
     return { child, pgid, exited, err: () => err, ticket, granted, ready, seenBase, fired, spawnLog };
 }
@@ -2932,4 +2932,191 @@ test("wait, cancel and status never check the floor: a copy below the floor canc
     assert.match(c.stdout, /no queued or running job 20261219T000000-d00001/);
     // And this copy's own submit is still refused at that floor.
     assert.ok(submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: quiet }, tree: tree() }).refused.includes(`floor of ${above}`));
+});
+
+
+// --- memory cap: a job that outgrows the cap its grant bought is stopped by its own tree, and never a foreign process ---
+
+const MB = 1024 ** 2;
+const pidLive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
+/** A job command that spawns a child in its group, which spawns a grandchild in a group of its own, and records that
+ *  grandchild's pid in `gFile`; the grandchild runs `grandCode` (after writing its pid). */
+const treeOutliving = (dir, grandTail = "setInterval(()=>{},1000)") => {
+    const gFile = path.join(dir, "detached-grandchild.pid");
+    const grandCode = `require("fs").writeFileSync(${JSON.stringify(gFile)},String(process.pid));${grandTail}`;
+    const childCode = `const {spawn}=require("node:child_process");spawn(process.execPath,["-e",${JSON.stringify(grandCode)}],{detached:true,stdio:"ignore"});setInterval(()=>{},1000)`;
+    const runner = `const {spawn}=require("node:child_process");spawn(process.execPath,["-e",${JSON.stringify(childCode)}],{stdio:"ignore"});setInterval(()=>{},1000)`;
+    return { cmd: [process.execPath, "-e", runner], gFile };
+};
+const allocator = (mb = 64) => `const hold=[];setInterval(()=>{const b=new Uint8Array(${mb}*1024*1024);b.fill(1);hold.push(b)},40)`;
+
+test("memoryCapFor: 2 x the admitted price plus 4 GiB headroom under a fixed 16 GiB ceiling; memoryCapOf reads the record's grant", () => {
+    assert.deepEqual([MEMORY_CAP_FACTOR, MEMORY_CAP_HEADROOM / GB, MEMORY_CAP_CEILING / GB, MEMORY_SAMPLE_MS], [2, 4, 16, 1000]);
+    const p = (base, slope) => ({ base: base * GB, slope: slope * GB });
+    assert.equal(memoryCapFor(p(1, 0.5), 1), 2 * 1.5 * GB + 4 * GB);
+    assert.equal(memoryCapFor(p(1, 0.5), 8), 2 * 5 * GB + 4 * GB, "8 workers at 1 + 0.5 each: 2 x 5 + 4 GB");
+    assert.equal(memoryCapFor(p(0, 7 * GB / 8), 8), 16 * GB, "a full suite admitted at 7 GB would be 18 GB, under the ceiling");
+    assert.equal(memoryCapFor(p(10, 2), 8), 16 * GB, "the fixed ceiling no job passes");
+    assert.equal(memoryCapFor(p(0, 0), 0), 4 * GB, "workers count at least 1");
+    const sizing = { base: 1 * GB, slope: 0.5 * GB };
+    assert.equal(memoryCapOf({ jobs: 2, sizing }), memoryCapFor(p(1, 0.5), 2), "from the recorded sizing and workers");
+    assert.equal(memoryCapOf({ jobs: 2, sizing: { perWorker: GB } }), memoryCapFor({ base: 0, slope: GB }, 2), "an upgrade record with perWorker only");
+    assert.equal(memoryCapOf({}), memoryCapFor({ base: BASE_DEFAULT, slope: SLOPE_DEFAULT }, 1), "no price: the defaults at one worker");
+    assert.equal(memoryCapOf({ memoryCap: 123456, jobs: 8, sizing }), 123456, "a recorded cap wins");
+});
+
+test("trackTree snapshots only the job's descendants with their start identities; treeLive ignores a pid reused at another start", () => {
+    const old = "Mon Jan  1 00:00:00 2001", now = "Tue Jan  2 00:00:00 2001";
+    const table = processTable(" 10 1 1000\n 11 10 2000\n 12 11 3000\n 20 1 4000\n");
+    const starts = new Map([[11, now], [12, now], [20, now]]);
+    const j = { ticket: "t", mode: "detached", state: "running", pid: 10, started: now };
+    trackTree(j, { processTable: () => table, startTime: (pid) => starts.get(pid) });
+    assert.deepEqual(j.tree.map((e) => e.pid).sort((a, b) => a - b), [11, 12], "the tree's pids, never the leader or a foreign tree");
+    assert.equal(j.tree.find((e) => e.pid === 11).startedKey, startKey(now));
+    assert.equal(treeLive(j, { alive: (pid) => starts.has(pid), startTime: (pid) => now }), true);
+    assert.equal(treeLive(j, { alive: (pid) => starts.has(pid), startTime: (pid) => old }), false, "another start at the same pid is not the tracked process");
+    const ended = { ...j, state: "done", tree: undefined };
+    trackTree(ended, { processTable: () => table, startTime: () => now });
+    assert.equal(ended.tree, undefined, "an ended job is never tracked again");
+});
+
+test("an endless allocator is stopped at its small memory cap within a few samples: failed, exit 137, one line naming ticket, peak and cap", { timeout: 30_000 }, async () => {
+    const dir = tmpDir(), CAP = 192 * MB;
+    let ticket = null, pgid = null;
+    try {
+        const t = submit({ cmd: [process.execPath, "-e", allocator()], cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
+        ticket = t.ticket;
+        await until(() => look(ticket, { dir }).job.pid, 5000, "the allocator job to start");
+        pgid = look(ticket, { dir }).job.pgid;
+        const job = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([job.state, job.exit], ["failed", 137], "a memory stop is failed, never done");
+        assert.equal(job.termAt, undefined, "not a time cap stop");
+        assert.ok(job.peakRss >= CAP, `recorded peak ${job.peakRss} is at or over the cap ${CAP}`);
+        assert.ok(job.durationMs <= 6 * MEMORY_SAMPLE_MS + 5000, `stopped in ${job.durationMs} ms, a few samples`);
+        const log = fs.readFileSync(job.log, "utf8");
+        const stopped = log.split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+        assert.equal(stopped.length, 1, log);
+        assert.match(stopped[0], new RegExp(`^test-slot: stopped: used [0-9.]+ (?:B|KB|MB|GB), cap ${fmtBytes(CAP).replace(/[.]/g, "\\.")} \\(${ticket}, memory cap\\)$`));
+        assert.equal(fs.existsSync(path.join(dir, "footprints.jsonl")), false, "a failed stop writes no footprint");
+        await until(() => !groupAlive(pgid) && !pidLive(job.pid), 5000, "the stopped job's tree to be gone");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid);
+    }
+});
+
+test("an attached job whose first sample is over its cap never spawns its command and ends failed at 137 with the one memory-stop line", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), marker = path.join(dir, "command-started");
+    const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(marker)},"");setInterval(()=>{},1000)`];
+    let sup = null;
+    try {
+        sup = await startAttachedSupervisor(dir, cmd, { deps: { ...bookDeps(20 * GB), memoryCap: 1 } });
+        assert.equal(sup.granted.memoryCap, 1, "the granted record carries the small cap");
+        sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+        const end = await sup.exited;
+        assert.equal(end.code, 137, sup.err());
+        assert.equal(fs.existsSync(sup.spawnLog), false, "the command was never spawned");
+        assert.equal(fs.existsSync(marker), false, "no command process ever existed");
+        const job = look(sup.ticket, { dir }).job;
+        assert.deepEqual([job.state, job.exit], ["failed", 137]);
+        const lines = sup.err().split("\n").filter((l) => l.startsWith("test-slot: stopped: used "));
+        assert.equal(lines.length, 1, sup.err());
+        assert.ok(lines[0].endsWith(`cap ${fmtBytes(1)} (${sup.ticket}, memory cap)`), lines[0]);
+        assert.ok(job.peakRss >= 1);
+        await until(() => !groupAlive(sup.pgid), 5000, "the supervisor's group to be gone");
+    } finally {
+        killGroupIfSafe(sup?.pgid);
+        if (sup?.child?.pid) killIfSafe(sup.child.pid);
+    }
+});
+
+test("a grandchild counts toward the job's footprint and is stopped by pid even in a process group of its own", { timeout: 30_000 }, async () => {
+    const dir = tmpDir(), CAP = 192 * MB;
+    const { cmd, gFile } = treeOutliving(dir, allocator());
+    let ticket = null, pgid = null, gpid = null;
+    try {
+        const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: CAP } });
+        ticket = t.ticket;
+        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its grandchild");
+        pgid = look(ticket, { dir }).job.pgid;
+        gpid = Number(fs.readFileSync(gFile, "utf8"));
+        assert.ok(pidLive(gpid), "the grandchild is alive");
+        assert.notEqual(pgidOf(gpid), pgid, "the grandchild is in its own process group, outside the job's group");
+        const job = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([job.state, job.exit], ["failed", 137]);
+        assert.ok(job.peakRss >= CAP, `the grandchild's memory counted: peak ${job.peakRss} of cap ${CAP}`);
+        assert.match(fs.readFileSync(job.log, "utf8"), new RegExp(`test-slot: stopped: used [0-9.]+ (?:B|KB|MB|GB), cap ${fmtBytes(CAP).replace(/[.]/g, "\\.")} \\(${ticket}, memory cap\\)`));
+        await until(() => !pidLive(gpid) && !groupAlive(pgid), 5000, "the grandchild and the job's group to be gone");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid); killIfSafe(gpid);
+    }
+});
+
+test("a process the queue did not start is never touched by a memory stop; a tracked pid with another start is not signalled", { timeout: 20_000 }, async () => {
+    const dir = tmpDir();
+    const foreign = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+    let ticket = null, pgid = null;
+    try {
+        await until(() => pidLive(foreign.pid), 5000, "the foreign process");
+        const t = submit({ cmd: [process.execPath, "-e", allocator()], cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: 1 } });
+        ticket = t.ticket;
+        await until(() => look(ticket, { dir }).job.pid, 5000, "the job to start");
+        pgid = look(ticket, { dir }).job.pgid;
+        const job = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([job.state, job.exit], ["failed", 137]);
+        assert.ok(pidLive(foreign.pid), "the queue did not start it, so the memory stop did not stop it");
+        assert.equal(groupAlive(foreign.pid), true, "nor its group");
+        const old = "Mon Jan  1 00:00:00 2001";
+        const rec = { ticket: "t", mode: "attached", state: "running", pid: 1, started: old, startedKey: startKey(old), startedUtcKey: startKey(old),
+            tree: [{ pid: foreign.pid, started: old, startedKey: startKey(old), startedUtcKey: startKey(old) }] };
+        const sent = [];
+        assert.equal(signalJob(rec, "SIGTERM", { signal: (target, sig) => sent.push([target, sig]), selfPgid: ownPgid() }), false, "the pid at another start is refused");
+        assert.deepEqual(sent, []);
+        assert.equal(treeLive(rec), false, "treeLive refuses the reused pid too");
+        assert.ok(pidLive(foreign.pid), "still alive");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid);
+        killIfSafe(foreign.pid);
+    }
+});
+
+test("timeout: a descendant that left the job's process group is tracked and stopped by pid", { timeout: 20_000 }, async () => {
+    const dir = tmpDir(), { cmd, gFile } = treeOutliving(dir);
+    let ticket = null, pgid = null, gpid = null;
+    try {
+        const t = submit({ cmd, cwd: ROOT, dir, maxTimeMs: 400, deps: { ...bookDeps(20 * GB), memoryCap: 1 * GB } });
+        ticket = t.ticket;
+        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
+        pgid = look(ticket, { dir }).job.pgid;
+        gpid = Number(fs.readFileSync(gFile, "utf8"));
+        assert.notEqual(pgidOf(gpid), pgid, "the grandchild is in its own process group");
+        const done = await waitFor(ticket, { dir, deps: { killGraceMs: 500 }, log: () => {} });
+        assert.equal(done.state, "timedout");
+        await until(() => !pidLive(gpid) && !groupAlive(pgid), 5000, "the detached grandchild and the job group to be gone");
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid); killIfSafe(gpid);
+    }
+});
+
+test("cancel: a descendant in its own process group is tracked by pid and stopped before the ticket ends", { timeout: 20_000 }, async () => {
+    const dir = tmpDir(), { cmd, gFile } = treeOutliving(dir);
+    let ticket = null, pgid = null, gpid = null;
+    try {
+        const t = submit({ cmd, cwd: ROOT, dir, deps: { ...bookDeps(20 * GB), memoryCap: 1 * GB } });
+        ticket = t.ticket;
+        await until(() => fs.existsSync(gFile) && look(ticket, { dir }).job.pid, 8000, "the job and its detached grandchild");
+        pgid = look(ticket, { dir }).job.pgid;
+        gpid = Number(fs.readFileSync(gFile, "utf8"));
+        assert.notEqual(pgidOf(gpid), pgid, "the grandchild is in its own process group");
+        assert.equal(cancel(ticket, { dir }), "running");
+        assert.ok(look(ticket, { dir }).job.tree?.some((e) => e.pid === gpid), "the record tracks the grandchild by pid");
+        await until(() => !pidLive(gpid) && look(ticket, { dir }).job.state === "cancelled", 8000, "cancel to stop the detached grandchild and end the ticket");
+        assert.equal(groupAlive(pgid), false);
+    } finally {
+        if (ticket) cancel(ticket, { dir });
+        killGroupIfSafe(pgid); killIfSafe(gpid);
+    }
 });

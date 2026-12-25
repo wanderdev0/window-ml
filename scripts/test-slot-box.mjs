@@ -361,11 +361,35 @@ export function parseUnitCounts(logText) {
     return counts;
 }
 
-/** Whether a failed job's raw log carries the box runner's time-cap markers; no structured cap field is known. */
+/** Whether a failed job's raw log carries the box's "out of time" line; no structured cap field is known. */
 export function capTimedOut(logText) {
-    const text = String(logText ?? "");
-    return text.includes("exit status 124") && text.includes("out of time");
+    return String(logText ?? "").includes("out of time");
 }
+
+/** Whether a failed job's raw log carries the box's memory-stop line; the cap figure in it may change. */
+export function boxMemoryStopped(logText) {
+    return String(logText ?? "").includes("stopped: out of memory");
+}
+
+/** The box's exit code from a status reply when it carries one, else from the raw log's `exit status N` /
+ *  `exit code N` marker, else null. */
+export function boxExitCode(reply, logText = null) {
+    const d = reply && typeof reply === "object" && !Array.isArray(reply) ? reply.dagRunDetails : null;
+    const fields = [d?.exitCode, d?.exit_code, d?.exit, reply?.exitCode, reply?.exit_code, reply?.exit];
+    for (const v of fields) {
+        if (Number.isInteger(v)) return v;
+        if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
+    }
+    let last = null;
+    for (const m of String(logText ?? "").matchAll(/\bexit(?:ed with)?\s+(?:status|code)\s+(\d+)\b/gi)) last = Number(m[1]);
+    return last;
+}
+
+/** The one fixed line for a job the box stopped for memory: named a memory stop and not a test result. */
+export const boxMemoryStopLine = (job, sha) => `${boxLabel(job, sha)}: failed; stopped: out of memory on the box, not a test result`;
+
+/** The one fixed line for a job the box stopped out of time: named a time stop and not a test result. */
+export const boxTimeStopLine = (job, sha) => `${boxLabel(job, sha)}: failed; stopped: out of time on the box, not a test result`;
 
 /** The one safe output line for a box result: job, sha, state and, for unit, the four summary counts. */
 export function formatBoxSummary({ job, sha, state, logText = null }) {
@@ -505,8 +529,14 @@ export async function attemptBoxJob({
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
     }
-    if (state === "failed" && capTimedOut(logRes.text)) {
-        return { ok: false, fallback: true, reason: "timeout" };
+    if (state === "failed") {
+        const code = boxExitCode(json, logRes.text);
+        if (code === 80 || boxMemoryStopped(logRes.text)) {
+            return { ok: true, state, exit: 1, summary: boxMemoryStopLine(job, full), rawLogPath, label: boxLabel(job, full), memoryStopped: true };
+        }
+        if (code === 124 || capTimedOut(logRes.text)) {
+            return { ok: true, state, exit: 1, summary: boxTimeStopLine(job, full), rawLogPath, label: boxLabel(job, full), timedOut: true };
+        }
     }
     if (job === "unit" && state === "failed" && !expected) {
         const counts = parseUnitCounts(logRes.text);
