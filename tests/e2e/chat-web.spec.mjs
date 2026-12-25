@@ -4641,7 +4641,8 @@ test("a no-tab run draws its banner only while tasks are outstanding, and keeps 
     // The banner is each update's sign of arrival, so every absence below is checked after one that drew it.
     await setBackground(page, CAPPED_HERE, { running: 1, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toBeVisible();
-    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
+    await page.evaluate(([key]) => globalThis.__chatFake.updateSummary(key, { page: { url: "https://shop.example.com/" }, background: { running: 0, waiting: 0, noTab: true } }), [CAPPED_HERE]);
+    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
     await expect(page.locator(".chat-notab")).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
     await setBackground(page, CAPPED_HERE, { running: 0, waiting: 1, noTab: true });
