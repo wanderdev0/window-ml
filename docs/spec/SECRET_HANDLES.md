@@ -449,7 +449,9 @@ on real captured output in its PR.
   removed as a whole. `add` and `remove` work on the stored list itself, so the entries they do not name stay as they
   are; `drop-unreadable` removes the entries with no usable name, or everything when the stored thing is of no known
   form, and an `add` is refused there, since it would delete the rest unasked. Changes run one at a time, each on what
-  storage holds then, so two sent together both land.
+  storage holds then, so two sent together both land. The body of every error and warning on the page is a fixed
+  sentence of ours; its only variable part is the names of the entries that cannot be read, drawn as text. When the
+  browser fails a read or a write, its own message is not shown.
 - **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
   refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
   would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage

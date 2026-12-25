@@ -279,6 +279,16 @@ export function secretRegistryOp(p: { op?: unknown; name?: unknown; value?: unkn
 }
 
 /**
+ * What an extension page reads when the storage call itself failed: a sentence of ours, never the browser's own message,
+ * which could quote what it was given.
+ * @param op the payload's `op`
+ * @returns the sentence
+ */
+export function registryFailure(op: unknown): string {
+    return op === undefined || op === "list" ? "The stored secrets could not be read. Reload the extension." : "The browser could not save the change. Try again.";
+}
+
+/**
  * For tests: the entries, set directly, as if read from storage.
  * @param next the entries
  */

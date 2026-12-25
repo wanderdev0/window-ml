@@ -379,6 +379,29 @@ for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer
     });
 }
 
+test("a save the browser failed shows the fixed sentence, and the value typed is nowhere in the page", async (t) => {
+    const { registryFailure } = await import("../src/sw/sw-secret-registry.ts");
+    const host = await showAnswering(t, (p) => (p.op ? { error: registryFailure(p.op) } : { data: { names: ["GITHUB_TOKEN"], count: 1 } }));
+    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
+    await click(host, "Add");
+    assert.deepEqual(ops(), [{ op: "add", name: "NEW_KEY", value: VALUE }], "control: the value was sent");
+    assert.equal(host.querySelector(".secrets-err .warn-title").textContent, "Problem: adding failed");
+    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, "The browser could not save the change. Try again.");
+    assert.ok(!host.outerHTML.includes(VALUE));
+    assert.ok([...host.querySelectorAll("input")].every((i) => !i.value.includes(VALUE)));
+});
+
+test("the name of an entry that cannot be read is drawn as text, in its row and in a refusal that says it", async (t) => {
+    const evil = `<img src=x onerror=alert(1)><b class="planted">N</b>`;
+    const refusal = `The value was not saved. First enter again or remove each secret that cannot be read: ${evil}.`;
+    const host = await showAnswering(t, (p) => (p.op ? { error: refusal } : { data: { names: [], count: 1, unreadable: { names: [evil], unnamed: 0, whole: false } } }));
+    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
+    await click(host, "Add");
+    assert.equal(host.querySelector(".secrets-bad .row-name").textContent, evil);
+    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, refusal);
+    assert.equal(host.querySelector("img, .planted"), null);
+});
+
 test("an answer without `unreadable` draws with no warning and no repair", async (t) => {
     const host = await showView(t, { names: [], count: 0 });
     assert.equal(host.querySelector(".secrets-unreadable"), null);
