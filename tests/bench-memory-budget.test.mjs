@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, take, ledger, register, update, unregister, measureLedger,
+import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, treeFootprint, parseFootprint, footprintTable, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, take, ledger, register, update, unregister, measureLedger,
     budgetState, admits, notYetResident, PENDING_MS, tooSmall, p90, openFootprints, logFootprint, predictBrowser, startBudget, ASSUMED_BROWSER, PAUSED_EXIT, joinLedger, roomWarning, setLimit, pausesAt } from "../tests/e2e/bench/memory-budget.mjs";
 import { failureShape, groupHeld, groupCommands, freeingCommands, menuText, shellLine, inDir, HOLD_HINTS } from "../tests/e2e/bench/hold-menu.mjs";
 import { doneLine } from "../tests/e2e/bench/sinks.mjs";
@@ -53,6 +53,28 @@ test("a tree's resident memory is its own and its descendants', without another 
 });
 
 // --- memory pressure: the machine's, its swap, and ours out of RAM ---
+
+test("footprint parsing takes phys_footprint per pid, falling back to the header; an absent pid is left out", () => {
+    const text = "node [101]: 64-bit Footprint: 5000 B\n  phys_footprint: 4200 B\nnode [202]: 64-bit Footprint: 9000 B\n";
+    assert.deepEqual([...parseFootprint(text)], [[101, 4200], [202, 9000]]);
+    assert.deepEqual([...parseFootprint("no pids here\n")], []);
+    assert.deepEqual([...parseFootprint("")], []);
+});
+
+test("a tree's footprint sums each pid's phys_footprint from the reader, falls back to RSS when unknown, and is 0 when gone", () => {
+    const t = processTable(" 10 1 1000\n 11 10 2000\n 12 11 3000\n");
+    const read = (pids) => new Map(pids.map((pid) => [pid, pid * 1000]));
+    assert.equal(treeFootprint(t, 10, read), 33_000, "all three pids counted by their footprint");
+    assert.equal(treeFootprint(t, 10, (pids) => new Map([[12, 5555]])), 5555, "missing pids count 0, never the RSS figure");
+    assert.equal(treeFootprint(t, 10, () => null), treeRss(t, 10), "no platform reader: resident figure as before");
+    assert.equal(treeFootprint(t, 99, read), 0, "gone is 0");
+    assert.equal(footprintTable([], "darwin").size, 0, "no pids, no call");
+    assert.equal(footprintTable([1], "plan9"), null, "unknown platform has no reader");
+    if (process.platform === "darwin" || process.platform === "linux") {
+        const own = footprintTable([process.pid]);
+        assert.ok(own instanceof Map && own.get(process.pid) > 0, `real footprint reading for this process: ${own instanceof Map ? own.get(process.pid) : own}`);
+    }
+});
 
 test("swap in use reads from macOS's sysctl and Linux's meminfo; anything else is unknown, never 0", () => {
     assert.equal(parseSwapUsage("total = 5120.00M  used = 4007.38M  free = 1112.62M  (encrypted)\n"), Math.round(4007.38 * MB));
