@@ -7,16 +7,16 @@ import { mayCommand } from "./grants";
 
 /**
  * The banner's sentence for a run that has no tab: that it has none, what it still holds in the background, and when a result is read.
- * Null unless the worker said `noTab` AND the banner has something to say or offer: tasks running or waiting, or the
- * "Bring it here" button. An idle run gets no banner, since the page pick already reads "page: none".
+ * Null unless the worker said `noTab`. An idle run with no tab says so in the page pick ("page: none") where one
+ * exists, and in this sentence where none does.
  * @param bg the run's background as the worker last said
- * @param opts `bringHere`: the banner carries the "Bring it here" button, the only way there to a page (default false)
+ * @param opts `pagePick`: a page pick stands for this session (`pagePickState` is not null)
  * @returns the sentence, or null for no banner
  */
-export function noTabText(bg: TaskBackground | null | undefined, opts: { bringHere?: boolean } = {}): string | null {
+export function noTabText(bg: TaskBackground | null | undefined, opts: { pagePick: boolean }): string | null {
     if (!bg?.noTab) return null;
     const held = taskMarkText(bg);
-    if (!held) return opts.bringHere ? "This run has no tab." : null;
+    if (!held) return opts.pagePick ? null : "This run has no tab.";
     return `This run has no tab. ${held[0].toUpperCase()}${held.slice(1)}. A result is read at its next turn.`;
 }
 

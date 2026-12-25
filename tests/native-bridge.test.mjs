@@ -113,12 +113,16 @@ test("the chrome of a session this device may drive: it can send and switch, and
     assert.equal(noPage.noTabText, "This run has no tab. 1 running in background. A result is read at its next turn.");
     assert.equal(sessionChrome("laptop:7b21", summary(noTab), rt({ grants: [{ scope: "view" }] }), self).noTabText, "This run has no tab. 1 running in background. A result is read at its next turn.", "a watcher reads the same");
     assert.equal(sessionChrome("laptop:7b21", summary(noTab), rt({ grants: [{ scope: "view" }] }), self).canBringHere, false, "a watcher");
-    // Idle with no tab: no banner where the page chip offers a page or the device may only watch; without the chip the banner carries the button.
+    // Idle with no tab: no banner where the page chip says so; without the chip the banner does, with its button for a device that may resume.
     const idle = summary({ ...noTab, background: { running: 0, waiting: 0, noTab: true } });
     const chip = rt({ capabilities: { ...rt().capabilities, detached: true, detachedResume: true } });
     assert.ok(sessionChrome("laptop:7b21", idle, chip, self).pagePick, "this runtime offers the chip");
     assert.equal("noTabText" in sessionChrome("laptop:7b21", idle, chip, self), false);
-    assert.equal("noTabText" in sessionChrome("laptop:7b21", idle, rt({ grants: [{ scope: "view" }] }), self), false, "a watcher");
+    const watched = sessionChrome("laptop:7b21", idle, rt({ grants: [{ scope: "view" }] }), self);
+    assert.deepEqual([watched.noTabText, watched.canBringHere], ["This run has no tab.", false], "a watcher, with no chip: the sentence and no button");
+    const watchedChip = sessionChrome("laptop:7b21", idle, { ...chip, grants: [{ scope: "view" }] }, self);
+    assert.equal("noTabText" in watchedChip, false, "a watcher with the chip reads it there");
+    assert.equal(watchedChip.pagePick.canPick, false);
     const old = sessionChrome("laptop:7b21", idle, rt(), self);
     assert.equal(old.pagePick, undefined);
     assert.deepEqual([old.noTabText, old.canBringHere], ["This run has no tab.", true]);

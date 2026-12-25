@@ -4650,6 +4650,17 @@ test("a no-tab run draws its banner only while tasks are outstanding, and keeps 
     await page.close();
 });
 
+test("an idle no-tab run on a runtime with no page pick says so to a view-only device, with no button", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED_HERE)}`);
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }], capabilities: { chat: true, agent: true } }));
+    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
+    await expect(page.locator(".chat-notab")).toHaveText("This run has no tab.");
+    await expect(page.locator(".chat-notab button")).toHaveCount(0);
+    await expect(page.locator(".chat-pagepick-go")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("a run that still has its tab keeps the composer and shows no banner", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED_HERE)}`);
     await expect(page.locator(".chat-notab")).toHaveCount(0);

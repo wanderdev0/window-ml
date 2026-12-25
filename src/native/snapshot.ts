@@ -22,9 +22,9 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
     const canSend = online && drive;
     const resumable = resumableHere(rt, key, summary, self);
     const pick = pagePickState(rt, key, summary, self);
-    // The page chip is the way to a page where there is one, so only without it does the banner stand for its button.
+    // The page chip says "page: none" where there is one, so only without it does an idle run get the sentence.
     const bringHere = mayBringHere(rt, key, summary, self);
-    const noTabSays = noTabText(summary.background, { bringHere: bringHere && !pick });
+    const noTabSays = noTabText(summary.background, { pagePick: pick !== null });
     const readOnly = canSend ? undefined
         : !rt ? "This session's runtime is not listed."
         : !online ? `${rt.name} is offline. You can read this session, and send to it once it is back.`

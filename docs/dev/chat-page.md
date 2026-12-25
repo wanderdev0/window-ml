@@ -775,9 +775,10 @@ always fail.
 
 **A run with no tab gets a banner only when it has something to say.** When the row's `background.noTab` is set (the
 worker holds the run with no open tab, ASYNC_CALLS.md "A session with no tab shows it"), the "tab closed" bar is not
-drawn, and the page pick reads `page: none`. An idle run says nothing more. A banner (`noTabText`, `src/chat/no-tab.ts`)
-stands in the bar's place in two cases: tasks are running or waiting, which it counts (`taskMarkText`, the HUD card's
-words) and says when their results are read; or the banner carries "Bring it here", on a runtime with no page pick.
+drawn. An idle run with no tab says so in the page pick where one exists, and in the line "This run has no tab." where
+none does. The line is a banner (`noTabText`, `src/chat/no-tab.ts`) in the bar's place; with tasks running or waiting it
+is drawn either way, counts them (`taskMarkText`, the HUD card's words) and says when their results are read. On a
+runtime with no page pick the banner also carries "Bring it here", for a device that may resume the run.
 That button opens the resume form above and asks the `session.resume` grant directly (`mayBringHere`), not
 `resumableHere`, which is false for such a run once the worker holds it (the composer reaches it). The banner's buttons
 are a row at its end, where the release's Stop will sit. The phone draws the same banner from
