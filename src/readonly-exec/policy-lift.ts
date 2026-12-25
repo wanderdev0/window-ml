@@ -18,14 +18,15 @@ export type TreeScalar = string | number | boolean | null;
 /** One node of a policy tree. `all: []` is true and `any: []` is false. */
 export type PolicyTree =
     | { op: "all"; of: PolicyTree[] }
-    | { op: "any"; of: PolicyTree[] }
+    /** `re`: made from ONE regex on `c.argv[k]` that also matches where the argument is missing (see {@link prefixAtom}): the count of arguments that lack it, then the prefix test. Never flattened, so it is written back as that regex. */
+    | { op: "any"; of: PolicyTree[]; re?: true }
     | { op: "not"; of: PolicyTree }
     | { op: "is"; field: TreeField; value: TreeScalar }
     | { op: "oneOf"; field: TreeField; values: TreeScalar[] }
-    /** Strictly below `value` by the field's segments: path components, host labels from the right, a URL's path. */
-    | { op: "under"; field: TreeField; value: string }
-    /** A character prefix: an argv element only (opaque text). */
-    | { op: "startsWith"; field: TreeField; values: string[] }
+    /** Strictly below `value` by the field's segments: path components, host labels from the right, a URL's path. `re`: written as a regex, which answers false for a missing value; without it the test is a method call, and a call missing the value cannot be judged. */
+    | { op: "under"; field: TreeField; value: string; re?: true }
+    /** A character prefix: an argv element only (opaque text). `re` as for `under`. */
+    | { op: "startsWith"; field: TreeField; values: string[]; re?: true }
     | { op: "argCount"; values: number[] }
     | { op: "some" | "every"; list: TreeField; test: PolicyTree }
     | { op: "has"; effect: string; kind?: string }
@@ -217,7 +218,7 @@ function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
         case "Logical": {
             if (n.op !== "&&" && n.op !== "||") no(`the operator ${n.op}`);
             const op = n.op === "&&" ? "all" : "any";
-            const parts = [bool(n.left, s, root), bool(n.right, s, root)].flatMap((p) => (p.op === op ? p.of : [p]));
+            const parts = [bool(n.left, s, root), bool(n.right, s, root)].flatMap((p) => (p.op === op && !("re" in p) ? p.of : [p]));
             return { op, of: parts };
         }
         case "Unary":
@@ -242,6 +243,9 @@ function bool(n: Node, s: Scope, root: FieldType): PolicyTree {
     }
 }
 
+/** The argument counts of the calls that have no `c.argv[k]`: 0 to k. */
+const upTo = (k: number): number[] => Array.from({ length: k + 1 }, (_, i) => i);
+
 /** An order operator as it reads with its two sides exchanged. */
 const MIRRORED: Readonly<Record<string, string>> = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" };
 
@@ -265,7 +269,7 @@ function compare(n: Node, s: Scope, root: FieldType): PolicyTree {
     if (l.r !== "field" || r.r !== "lit") return no("a comparison that is not a fact with a constant");
     if (l.argvIndex !== undefined && r.value === undefined) {
         // argv[k] is undefined exactly when there are at most k arguments.
-        const t: PolicyTree = { op: "argCount", values: Array.from({ length: l.argvIndex + 1 }, (_, i) => i) };
+        const t: PolicyTree = { op: "argCount", values: upTo(l.argvIndex) };
         return op === "===" ? t : neg(t);
     }
     if (!scalarField(l)) return no("a comparison of a fact that is not a single value");
@@ -291,7 +295,7 @@ function call(n: Node, s: Scope, root: FieldType): PolicyTree {
     if (n.args.some((a: Node) => a.type === "Spread")) no("a spread argument");
     if (callee.obj.type === "Regex" && m === "test" && n.args.length === 1) {
         const prefixes = literalPrefixes(callee.obj.pattern, callee.obj.flags);
-        return prefixAtom(ref(n.args[0], s, root), prefixes);
+        return prefixAtom(ref(n.args[0], s, root), prefixes, true);
     }
     const o = ref(callee.obj, s, root);
     if (m === "includes" && o.r === "lits" && n.args.length === 1) {
@@ -330,20 +334,29 @@ function call(n: Node, s: Scope, root: FieldType): PolicyTree {
     return no(`the call .${m}(…) on ${o.r === "field" ? (o.path.join(".") || "c") : "a constant"}`);
 }
 
-/** A character-prefix test as an atom of the field's own kind: segments for a path or a URL, characters for argv. */
-function prefixAtom(f: Ref, prefixes: string[]): PolicyTree {
+/**
+ * A character-prefix test as an atom of the field's own kind: segments for a path or a URL, characters for argv. A regex
+ * (`re`) reads a missing value as the text "undefined", so on `c.argv[k]` one with a prefix of that text matches every
+ * call with at most k arguments too, and the tree says so. No path or URL prefix is one: it starts with `/` or a scheme.
+ */
+function prefixAtom(f: Ref, prefixes: string[], re = false): PolicyTree {
     if (f.r !== "field") return no("a prefix test of something that is not a fact");
     const t = base(f.type).t;
     // An argv element (`c.argv[i]`, or the element of argv.some/every) is opaque text: a character prefix.
     if (t === "argv") return no(`the call .startsWith(…) or .test(…) on ${f.path.join(".")}, which is a list`);
-    if (f.argvIndex !== undefined || t === "word") return { op: "startsWith", field: f.path, values: prefixes };
+    const mark = re ? { re: true as const } : {};
+    if (f.argvIndex !== undefined || t === "word") {
+        const atom: PolicyTree = { op: "startsWith", field: f.path, values: prefixes, ...mark };
+        if (!re || f.argvIndex === undefined || !prefixes.some((p) => "undefined".startsWith(p))) return atom;
+        return { op: "any", of: [{ op: "argCount", values: upTo(f.argvIndex) }, atom], re: true };
+    }
     const segment = (p: string): string => {
         // A prefix that ends at a segment boundary is `under` the part before it; any other is a character prefix.
         if (t === "path" && p.startsWith("/") && p.endsWith("/")) return p.slice(0, -1);
         if (t === "url" && /^[a-z][a-z0-9+.-]*:\/\/[^/?#@\\]+\/(?:[^?#]*\/)?$/.test(p)) return p.slice(0, -1);
         return no(`a character prefix of ${f.path.join(".")} (${JSON.stringify(p)}) that does not end at a ${t === "url" ? "path segment" : t === "path" ? "path component" : "segment"}`);
     };
-    const atoms: PolicyTree[] = prefixes.map((p) => ({ op: "under", field: f.path, value: segment(p) }));
+    const atoms: PolicyTree[] = prefixes.map((p) => ({ op: "under", field: f.path, value: segment(p), ...mark }));
     return atoms.length === 1 ? atoms[0] : { op: "any", of: atoms };
 }
 

@@ -6,7 +6,7 @@
 // derivation, and the rule is refused, never shown with a wrong card.
 
 import { type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
-import { evalTree, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
+import { UNJUDGED, evalTree, treeVerdict, type TreeFacts } from "../readonly-exec/policy-tree";
 import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { effectSet, type EffectsData } from "../effects";
 import type { HostFacts, HostPathFact } from "../shell/host-protocol";
@@ -42,7 +42,7 @@ type Breadth = Extract<ShBreadth, { overCap: false }>;
 /** A call's facts as the tree's evaluator reads them: `effects`, plain data in the facts, as the set it asks. */
 const viewOf = (facts: TreeFacts): TreeFacts => ({ ...facts, effects: effectSet(facts.effects as EffectsData) });
 /** Whether the tree's value is true over these facts, an unknown fact included: what the card's block speaks of. */
-const admits = (tree: PolicyTree, facts: TreeFacts): boolean => evalTree(tree, viewOf(facts), ROOT);
+const admits = (tree: PolicyTree, facts: TreeFacts): boolean => evalTree(tree, viewOf(facts), ROOT) === true;
 
 // --- the calls a tree admits, built from its own constants ---
 
@@ -536,8 +536,9 @@ export function judgeProbes(tree: PolicyTree, source: string, effect: PolicyEffe
     for (const { kind, facts, flag } of held) {
         if (admits(tree, facts) && deniedByBreadth(breadth, facts, flag)) return { disagree: kind };
         const r = evalPolicy(source, facts as Record<string, unknown>, effect);
-        // A source the realm cannot read over this call has no opinion on it, which only narrows an allow.
-        if (!r.broken && (r.decision === effect) !== treeVerdict(tree, viewOf(facts), ROOT, effect)) return { disagree: kind };
+        // The realm breaks on a call exactly where the tree cannot be judged on it, and gives the tree's verdict on every other.
+        const broken = evalTree(tree, viewOf(facts), ROOT) === UNJUDGED;
+        if (!!r.broken !== broken || (!broken && (r.decision === effect) !== treeVerdict(tree, viewOf(facts), ROOT, effect))) return { disagree: kind };
     }
     // The probes can show a flag the card leaves out in a call; only a proof shows it in none.
     return unprovedFlags(tree, breadth, programsFor(tree, breadth), manifests).length ? { overCap: true } : undefined;
