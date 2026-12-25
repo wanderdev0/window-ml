@@ -17,23 +17,23 @@ test("noTabText: null unless the worker said noTab, whatever else the background
     assert.equal(noTabText({ running: 0, waiting: 0, releaseAt: 1700000000000 }), null, "releaseAt alone");
 });
 
-test("noTabText: the sentence for each count, and the closing line only when a result is owed", () => {
+test("noTabText: an idle run gets no banner, unless the banner carries the way to a page; tasks are said either way", () => {
     const T = "This run has no tab.";
     const tail = " A result is read at its next turn.";
-    assert.equal(noTabText({ running: 0, waiting: 0, noTab: true }), T, "noTab alone says only that");
-    assert.equal(noTabText({ running: 1, waiting: 0, noTab: true }), `${T} 1 running in background.${tail}`);
-    assert.equal(noTabText({ running: 3, waiting: 0, noTab: true }), `${T} 3 running in background.${tail}`);
-    assert.equal(noTabText({ running: 0, waiting: 1, noTab: true }), `${T} 1 result waiting.${tail}`);
-    assert.equal(noTabText({ running: 0, waiting: 2, noTab: true }), `${T} 2 results waiting.${tail}`);
-    assert.equal(noTabText({ running: 2, waiting: 1, noTab: true }), `${T} 2 running · 1 result waiting.${tail}`);
-    assert.equal(noTabText({ running: 0, waiting: 0, noTab: true, releaseAt: 1700000000000 }), T, "releaseAt adds nothing");
-    // The composer sentence, only when the composer is drawn under the banner.
-    const C = " A message sent here starts its next turn, with no page.";
-    assert.equal(noTabText({ running: 0, waiting: 0, noTab: true }, { composer: true }), T + C);
-    assert.equal(noTabText({ running: 1, waiting: 0, noTab: true }, { composer: true }), `${T} 1 running in background.${tail}${C}`);
-    assert.equal(noTabText({ running: 2, waiting: 1, noTab: true }, { composer: true }), `${T} 2 running · 1 result waiting.${tail}${C}`);
-    assert.equal(noTabText({ running: 1, waiting: 0, noTab: true }, { composer: false }), `${T} 1 running in background.${tail}`);
-    assert.equal(noTabText({ running: 1, waiting: 0 }, { composer: true }), null, "no banner without noTab, composer or not");
+    for (const idle of [{ running: 0, waiting: 0, noTab: true }, { running: 0, waiting: 0, noTab: true, releaseAt: 1700000000000 }]) {
+        assert.equal(noTabText(idle), null, "nothing to say: the page pick already reads no page");
+        assert.equal(noTabText(idle, { bringHere: false }), null);
+        assert.equal(noTabText(idle, { bringHere: true }), T, "the button needs its sentence");
+    }
+    for (const opts of [undefined, { bringHere: false }, { bringHere: true }]) {
+        assert.equal(noTabText({ running: 1, waiting: 0, noTab: true }, opts), `${T} 1 running in background.${tail}`);
+        assert.equal(noTabText({ running: 3, waiting: 0, noTab: true }, opts), `${T} 3 running in background.${tail}`);
+        assert.equal(noTabText({ running: 0, waiting: 1, noTab: true }, opts), `${T} 1 result waiting.${tail}`);
+        assert.equal(noTabText({ running: 0, waiting: 2, noTab: true }, opts), `${T} 2 results waiting.${tail}`);
+        assert.equal(noTabText({ running: 2, waiting: 1, noTab: true }, opts), `${T} 2 running · 1 result waiting.${tail}`);
+        assert.equal(noTabText({ running: 1, waiting: 0 }, opts), null, "no banner without noTab");
+        assert.equal(noTabText({ running: 0, waiting: 0 }, opts), null, "no banner without noTab");
+    }
 });
 
 // --- mayBringHere: each condition on its own ---

@@ -773,15 +773,15 @@ run has nowhere to live. It is also exactly when `session.send` would end at a c
 the composer rather than sitting beside it: two ways to continue one run is one too many, and one of them would
 always fail.
 
-**A run with no tab says so, in the resume bar's place.** When the row's `background.noTab` is set (the worker holds
-the run with no open tab, ASYNC_CALLS.md "A session with no tab shows it"), a banner replaces the "tab closed" bar:
-`noTabText` (`src/chat/no-tab.ts`) says it has no tab, what is still running or waiting (`taskMarkText`, the HUD
-card's words), and that a result is read at its next turn. Two gates, each on what is actually there. "Bring it here"
-opens the resume form above and asks the `session.resume` grant directly (`mayBringHere`), not `resumableHere`, which
-is false for such a run once the worker holds it (the composer reaches it). The sentence "A message sent here starts
-its next turn, with no page" is added only when the composer is drawn under the banner, so the banner never points at
-a composer that is not there. The banner's buttons are a row at its end, where the release's Stop will sit. The phone
-draws the same banner from `SessionChrome.noTabText`/`canBringHere`.
+**A run with no tab gets a banner only when it has something to say.** When the row's `background.noTab` is set (the
+worker holds the run with no open tab, ASYNC_CALLS.md "A session with no tab shows it"), the "tab closed" bar is not
+drawn, and the page pick reads `page: none`. An idle run says nothing more. A banner (`noTabText`, `src/chat/no-tab.ts`)
+stands in the bar's place in two cases: tasks are running or waiting, which it counts (`taskMarkText`, the HUD card's
+words) and says when their results are read; or the banner carries "Bring it here", on a runtime with no page pick.
+That button opens the resume form above and asks the `session.resume` grant directly (`mayBringHere`), not
+`resumableHere`, which is false for such a run once the worker holds it (the composer reaches it). The banner's buttons
+are a row at its end, where the release's Stop will sit. The phone draws the same banner from
+`SessionChrome.noTabText`/`canBringHere`.
 
 **A runtime that resumes with no tab keeps the composer** (`capabilities.detachedResume`, TABLESS_RUN.md §As built,
 part 4). There the "tab closed" bar is not drawn and the banner has no "Bring it here": a run whose tab closed keeps

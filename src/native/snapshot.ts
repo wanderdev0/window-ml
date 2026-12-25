@@ -22,6 +22,9 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
     const canSend = online && drive;
     const resumable = resumableHere(rt, key, summary, self);
     const pick = pagePickState(rt, key, summary, self);
+    // The page chip is the way to a page where there is one, so only without it does the banner stand for its button.
+    const bringHere = mayBringHere(rt, key, summary, self);
+    const noTabSays = noTabText(summary.background, { bringHere: bringHere && !pick });
     const readOnly = canSend ? undefined
         : !rt ? "This session's runtime is not listed."
         : !online ? `${rt.name} is offline. You can read this session, and send to it once it is back.`
@@ -56,8 +59,8 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
         // The page's own peek rule (chat-app.tsx `usePeek`): a tab still open, a runtime that captures, the grant to ask.
         canPeek: online && summary.page?.tabId != null && !!rt?.capabilities.screenshots && mayCommand(rt, "tab.screenshot", target, self),
         canResume: resumable,
-        ...(noTabText(summary.background) ? { noTabText: noTabText(summary.background, { composer: canSend && !resumable })! } : {}),
-        canBringHere: mayBringHere(rt, key, summary, self),
+        ...(noTabSays ? { noTabText: noTabSays } : {}),
+        canBringHere: bringHere,
         ...(pick ? { pagePick: pick } : {}),
     };
 }
