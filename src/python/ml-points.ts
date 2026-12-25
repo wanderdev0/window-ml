@@ -18,7 +18,7 @@ export const POINTS_DESCRIPTION = "Return `ml.Point(x, y)` or `ml.Box(left, top,
 /** The result's line when more were returned than are minted. */
 export const pointsOverCount = (more: number): string => `Only the first ${POINTS_MAX_TOKENS} points and boxes became tokens; ${more} more are shown as numbers.`;
 /** The result's line when the search stopped before the end of the value. */
-export const POINTS_CUT = "The result is too large to search fully, so some points in it may not have become tokens.";
+export const POINTS_CUT = "The result is too large to search fully, so some points in it may not have become tokens. Return the points in a smaller value.";
 /** The result's line when the call has an `image`, whose pixels the cell's numbers are. */
 export const POINTS_WITH_IMAGE = "ml.Point and ml.Box are viewport pixels, and this cell worked on an image, so no token was minted. Return the image's pixels and set cast instead.";
 /** The result's line when the cell returned points or boxes and the value reached us as something other than plain JSON, so

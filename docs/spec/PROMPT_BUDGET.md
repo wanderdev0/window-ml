@@ -52,6 +52,10 @@ pointer to a member that exists, and put it on the prompt review list.
 worker built is sent a description of 2,206 characters, 2,057 before. Read from the request in the built extension
 (tests/e2e/python-ml-points.spec.mjs). Not measured against a bench.
 
+**2026-12-25: a `python_exec` result too large to search for points says so, 127 characters.** `POINTS_CUT`
+(src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
+call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
