@@ -5239,6 +5239,141 @@ test("files panel actions: a row's menu opened near the window's bottom is lifte
     await page.close();
 });
 
+// --- deleting an attached file: the panel's offer, and what its place in the conversation then says ---
+
+const GONE_LINE = /^Deleted .+ by you\.$/;
+/** A run started with these text files attached, open on the page with its files panel and `attached/`: the fake holds
+ *  them as the runtime does, one handle folder each. `agent` adds `agent/a.txt` beside them. */
+async function attachedRun(names, { agent = false } = {}) {
+    const opened = await open(DESKTOP, "", { "view.filesMode": "tree" });
+    const { page } = opened;
+    const key = await page.evaluate(async (files) => {
+        const r = await globalThis.__chatFake.send({ type: "agent.start", runtime: "laptop", task: "read these", target: { kind: "blank" }, files });
+        return `${r.data.session.runtime}:${r.data.session.hash}`;
+    }, names.map((name) => ({ name, type: "text/plain", text: `the text of ${name}\n` })));
+    if (agent) await page.evaluate((k) => {
+        const host = globalThis.__chatFake;
+        host.setFiles(k, [...host.filesOf.get(k).filter((n) => n.name !== "agent"), { name: "agent", children: [{ name: "a.txt", size: 10, mtimeMs: 1795100000000 }] }]);
+    }, key);
+    await page.goto(`${page.url().split("#")[0]}#/s/${encodeURIComponent(key)}`);
+    await expect(page.locator(".file-pill")).toHaveCount(names.length);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='attached'] .tri").click();
+    /** The row of one attached file: its handle folder, drawn as the file. */
+    const file = (name) => page.locator('.fp-body [data-sel^="attached/"]', { hasText: name });
+    await expect(file(names[0])).toBeVisible();
+    return { ...opened, key, file };
+}
+
+test("attached files: Delete from a row asks, deletes the one file, and its place in the conversation says so", async () => {
+    const { page, errors, file } = await attachedRun(["alpha.txt", "keep.txt"]);
+    await file("alpha.txt").click({ button: "right" });
+    await expect(page.locator(".fp-menu").getByRole("menuitem", { name: /^(Rename|Move to)…$/ })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Delete alpha.txt?" });
+    await expect(dialog.locator(".fdlg-body")).toHaveText([
+        "This removes it from the session. It can't be undone.",
+        "Its place in the conversation will say it was deleted.",
+        "Text from it that is already in the conversation stays there.",
+    ]);
+    await expect(page.locator(".file-pill-gone")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(file("alpha.txt")).toHaveCount(0);
+    await expect(file("keep.txt")).toBeVisible();
+    const gone = page.locator(".file-pill.deleted");
+    await expect(gone).toHaveCount(1);
+    await expect(gone).toContainText("alpha.txt");
+    await expect(gone.locator(".file-pill-gone")).toHaveText(GONE_LINE);
+    await expect(gone.locator("button, a")).toHaveCount(0);
+    expect((await managed(page)).map((c) => c.replace(/attached\/[^/]+/, "attached/<id>"))).toEqual(["delete attached/<id>/alpha.txt"]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("attached files: a selection of attached and agent files is deleted together, from the bar", async () => {
+    const { page, errors, file } = await attachedRun(["one.txt", "two.txt"], { agent: true });
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    const mod = await page.evaluate(() => /Mac/i.test(navigator.userAgentData?.platform || navigator.platform)) ? "Meta" : "Control";
+    await file("one.txt").click();
+    await file("two.txt").click({ modifiers: [mod] });
+    await page.locator(".fp-body [data-sel='agent/a.txt']").click({ modifiers: [mod] });
+    const bar = page.locator(".fp-selbar");
+    await expect(bar.getByRole("button", { name: "Move to…" })).toHaveCount(0);
+    await bar.getByRole("button", { name: "Delete…" }).click();
+    const dialog = page.getByRole("alertdialog", { name: "Delete 3 items?" });
+    await expect(dialog.locator(".fdlg-body")).toHaveText([
+        "This removes them from the session. It can't be undone.",
+        "2 of them have a place in the conversation, which will say they were deleted.",
+        "Text from them that is already in the conversation stays there.",
+    ]);
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    for (const gone of [file("one.txt"), file("two.txt"), page.locator(".fp-body [data-sel='agent/a.txt']")]) await expect(gone).toHaveCount(0);
+    await expect(page.locator(".file-pill.deleted .file-pill-gone")).toHaveText([GONE_LINE, GONE_LINE]);
+    expect((await managed(page)).map((c) => c.replace(/attached\/[^/]+/, "attached/<id>")).sort()).toEqual(["delete agent/a.txt", "delete attached/<id>/one.txt", "delete attached/<id>/two.txt"]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("attached files: no Delete on a runtime that manages no files, and none in a folder on disk", async () => {
+    for (const where of ["mount", "no capability"]) {
+        const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+        await page.evaluate(([k, w]) => {
+            const host = globalThis.__chatFake;
+            // A folder on disk with an `attached` folder of its own, which is not the session's.
+            if (w === "mount") host.setRoots(k, [{ name: "work", children: [{ name: "attached", children: [{ name: "3fa91c2", children: [{ name: "report.pdf", size: 10 }] }] }] }]);
+            else host.setRuntime("laptop", { capabilities: { chat: true, agent: true, readFiles: true } });
+            host.filesChanged(k);
+        }, [CHAT, where]);
+        await openFilesPanel(page);
+        if (where === "mount") {
+            await page.locator(".fp-root").click();
+            await page.locator(".fp-root-menu").getByText("work", { exact: true }).click();
+        }
+        await page.locator(".fp-body [data-sel='attached'] .tri").click();
+        if (where === "mount") await page.locator(".fp-body [data-sel='attached/3fa91c2'] .tri").click();
+        const row = page.locator(`.fp-body [data-sel='attached/3fa91c2${where === "mount" ? "/report.pdf" : ""}']`);
+        await row.click();
+        await expect(page.locator(".fp-selcount"), where).toHaveText("1 selected");
+        await expect(page.locator(".fp-selbar").getByRole("button", { name: "Delete…" }), where).toHaveCount(0);
+        await page.keyboard.press("Delete");
+        await row.click({ button: "right" });
+        // The runtime that reads files still has a menu here, so an absent item is not an absent menu.
+        if (where === "no capability") await expect(page.getByRole("menuitem", { name: "Download" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Delete…" }), where).toHaveCount(0);
+        await expect(page.getByRole("alertdialog"), where).toHaveCount(0);
+        expect(await managed(page), where).toEqual([]);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("UPGRADE: a message stored before files had ids says its file was deleted", async () => {
+    const { page, errors } = await open(DESKTOP, "", { "view.filesMode": "tree" });
+    const key = "laptop:0ddba115";
+    await page.evaluate((k) => {
+        const host = globalThis.__chatFake, hash = k.split(":")[1];
+        // What the old build stored: the file's name, type, size and lines, and no id.
+        host.addSession({ id: { runtime: "laptop", hash }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, task: "read the log" }, [{
+            id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, kind: "agent", task: "read the log", model: "qwen3:32b", maxSteps: 3,
+            display: { typed: "read the log", context: [{ kind: "file", file: { name: "server.log", type: "text/plain", bytes: 12, lines: 1 } }] },
+        }]);
+        host.setFiles(k, [{ name: "attached", readonly: true, children: [{ name: "a1b2c3d", readonly: true, children: [{ name: "server.log", size: 12, turn: 1, mtimeMs: 1795100000000, readonly: true }] }] }]);
+    }, key);
+    await page.goto(`${page.url().split("#")[0]}#/s/${encodeURIComponent(key)}`);
+    const chip = page.locator(".file-pill");
+    await expect(chip).toContainText("server.log");
+    await expect(page.locator(".file-pill-gone")).toHaveCount(0);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='attached'] .tri").click();
+    await page.locator(".fp-body [data-sel='attached/a1b2c3d']").click();
+    await page.keyboard.press("Delete");
+    await page.getByRole("alertdialog", { name: "Delete server.log?" }).getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(chip.locator(".file-pill-gone")).toHaveText(GONE_LINE);
+    await expect(chip).toContainText("server.log");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel: the saved note's card leaves by collapsing, and the row under it slides up to where it was", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
     // Playwright's clock, so the note's 10 s are not waited for. The browser's own frames are kept for the sampling: the

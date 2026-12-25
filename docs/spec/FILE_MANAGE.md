@@ -5,9 +5,10 @@ selecting rows, a double click to open, the count and clear button in the path b
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
 `files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
 panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
-(`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
+(`files-actions.tsx`, `files-dialogs.tsx`); Delete under `attached/`, with its record and journal ("A deleted attachment
+that history still shows") and the panel's offer and dialog lines; and `files.read` with the client's whole-file read
 (`src/chat/file-download.ts`), which the panel's Download sends, by the row menu and the selection bar. Proposed: the
-rest, which includes Delete under `attached/`. This is
+rest. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -442,12 +443,16 @@ reason it is worth doing: on a mounted folder the person can use their own file 
 Every string a person reads, as literals for the coordinator (`<name>`, `<n>` and `<folder>` are filled in):
 
 - Menu items: `Rename…`, `Move to…`, `Download`, `Delete…`.
-- Delete dialog: title `Delete <name>?`; body `This removes it from the session. It can't be undone.`; for a file with
-  a transcript slot, a line before the last `Its place in the conversation will say it was deleted.`; for a folder,
+- Delete dialog: title `Delete <name>?`; body `This removes it from the session. It can't be undone.`; for a folder,
   `This removes the folder and the <n> files in it. It can't be undone.` (`the 1 file`; empty, `This removes the
   folder. It can't be undone.`); with hidden files, a second line
   `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`. For
   one hidden file, that line is `It is hidden from the model.`
+- Delete dialog with an attached file chosen, after the lines above. One attached file alone: `Its place in the
+  conversation will say it was deleted.` Several rows, all attached: `Their places in the conversation will say they were
+  deleted.` Mixed: `<n> of them have a place in the conversation, which will say they were deleted.` (`1 of them has a
+  place in the conversation, which will say it was deleted.`). Then `Text from it that is already in the conversation
+  stays there.` (`from them` for several attached files).
 - Delete dialog for several rows: title `Delete <n> items?`; body `This removes them from the session. It can't be
   undone.`, or, when a selected folder holds files, `This removes them and the <n> files in the folders. It can't be
   undone.` (`the 1 file`; `in the folder` when only one selected row is a folder with files). This `<n>`, and the hidden

@@ -140,14 +140,21 @@ test("the offer table: every condition takes something away", () => {
         [{ shared: true }, none],
         [{ path: "agent" }, none],
         [{ path: "attached/3fa91c2" }, none],
-        [{ path: "attached/3fa91c2/in.txt" }, none],
+        [{ path: "attached/3fa91c2/in.txt" }, { rename: false, move: false, remove: true }],
+        [{ path: "attached/3fa91c2/in.txt", hidden: true }, { rename: false, move: false, remove: true }],
+        [{ path: "attached/3fa91c2/in.txt", mount: "disk" }, none],
+        [{ path: "attached/3fa91c2/in.txt", detail: false }, none],
+        [{ path: "attached/3fa91c2/in.txt", manageFiles: false }, none],
+        [{ path: "attached/3fa91c2/in.txt", shared: true }, none],
+        [{ path: "attached" }, none],
+        [{ path: "attached/3fa91c2/in.txt/deeper" }, none],
         [{ path: "" }, none],
         [{ path: "agent/../attached/x" }, none],
     ];
     for (const [over, want] of cases) assert.deepEqual(A.rowActions({ ...base, ...over }), want, JSON.stringify(over));
 });
 
-test("the row menu has the three items where they apply, and none under attached/", async () => {
+test("the row menu has the three items where they apply, and Delete alone of them under attached/", async () => {
     await panel();
     const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? null; if (m) await key(document.body, "Escape"); return out; };
     assert.deepEqual(await labels("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Delete…"]);
@@ -155,7 +162,7 @@ test("the row menu has the three items where they apply, and none under attached
     assert.ok(!(await labels("agent/secret.txt")).includes("Rename…"));
     assert.deepEqual(await labels("agent/twin\u00001\u00001795100000000\u00000"), ["Hide from the model"], "a shared name offers none of the three");
     await openFolder("attached");
-    assert.deepEqual(await labels("attached/3fa91c2"), ["Hide from the model"], "attached/");
+    assert.deepEqual(await labels("attached/3fa91c2"), ["Hide from the model", "Delete…"], "an attached file, drawn for its handle folder");
 });
 
 test("a runtime that manages no files offers nothing, by menu or key", async () => {
@@ -186,6 +193,106 @@ test("several rows: the bar and the menu offer what every one offers", async () 
     sameNode($(".fp-selmove"), null, "one is hidden");
     await select("agent/a.txt", "agent/twin\u00001\u00001795100000000\u00000");
     sameNode($(".fp-seldelete"), null, "one is shared");
+});
+
+// --- delete an attached file ---
+
+const ATTACHED = () => [
+    dir("attached", [dir("3fa91c2", [file("in.txt")]), dir("9b20e11", [file("fake.txt", { realName: "quarterly report.txt" })]), dir("c41d7a0", [file("keys.env", { hidden: true })])]),
+    dir("agent", [file("a.txt"), file("b.txt")]),
+];
+const bodyLines = () => $$(".chat-dialog .fdlg-body").map((p) => p.textContent);
+const PLACE = "Its place in the conversation will say it was deleted.", STAYS = "Text from it that is already in the conversation stays there.";
+/** A panel with `attached/` open over `ATTACHED`, in one view. */
+async function attachedPanel(mode = "tree", rt) {
+    await setup({ tree: ATTACHED(), ...(rt ? { rt } : {}) });
+    filesMode.value = mode;
+    root = await mount();
+    await openFolder("attached");
+}
+
+test("an attached file is deleted from its row in every view, by menu and by key, under its own path", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        unmountAll();
+        await attachedPanel(mode);
+        const cell = () => row("attached/3fa91c2");
+        await fire(cell(), "contextmenu");
+        assert.deepEqual($$(".fp-menu .chat-menu-item").map((b) => b.textContent), ["Hide from the model", "Delete…"], mode);
+        await click($$(".fp-menu .chat-menu-item").at(-1));
+        await until(() => $(".chat-dialog"));
+        assert.equal($(".chat-dialog h2").textContent, "Delete in.txt?", "the file's name, not the handle folder's");
+        assert.deepEqual(bodyLines(), ["This removes it from the session. It can't be undone.", PLACE, STAYS], mode);
+        await click(button("Cancel"));
+        await frame(); await flush();
+        sameNode(document.activeElement, cell(), "the focus goes back to the row");
+        assert.deepEqual(sent(), []);
+        await select("attached/3fa91c2");
+        await key(cell(), "Delete");
+        await until(() => $(".chat-dialog"));
+        await click(button("Delete"));
+        await until(() => !row("attached/3fa91c2"));
+        sameNode(row("attached/3fa91c2") ?? null, null, "the handle folder goes with the file");
+        assert.deepEqual(sent(), ["delete attached/3fa91c2/in.txt"], mode);
+    }
+});
+
+test("an open handle folder offers no Delete in the tree; the file inside it does", async () => {
+    await attachedPanel();
+    await openFolder("attached/3fa91c2").catch(() => {});
+    const { requestFileGoTo } = await import("../src/sidebar/transcript/file-goto.ts");
+    requestFileGoTo(KEY, "attached/3fa91c2/in.txt");
+    await until(() => row("attached/3fa91c2/in.txt"));
+    const labels = async (p) => { const m = await menuOf(p); const out = m?.map((b) => b.textContent) ?? []; if (m) await key(document.body, "Escape"); return out; };
+    assert.ok(!(await labels("attached/3fa91c2")).includes("Delete…"), "a folder");
+    assert.ok((await labels("attached/3fa91c2/in.txt")).includes("Delete…"), "its file");
+    sameNode(await menuOf("attached"), null, "never attached itself");
+});
+
+test("a mixed selection is one dialog and one command a row, and says how many have a place", async () => {
+    await attachedPanel();
+    await openFolder("agent");
+    for (const [keys, lines] of [
+        [["attached/3fa91c2", "agent/a.txt"], ["This removes them from the session. It can't be undone.", "1 of them has a place in the conversation, which will say it was deleted.", STAYS]],
+        [["attached/3fa91c2", "attached/9b20e11", "agent/a.txt"], ["This removes them from the session. It can't be undone.", "2 of them have a place in the conversation, which will say they were deleted.", "Text from them that is already in the conversation stays there."]],
+        [["attached/3fa91c2", "attached/c41d7a0"], ["This removes them from the session. It can't be undone.", "1 of them is hidden from the model.", "Their places in the conversation will say they were deleted.", "Text from them that is already in the conversation stays there."]],
+        [["agent/a.txt", "agent/b.txt"], ["This removes them from the session. It can't be undone."]],
+    ]) {
+        await select(...keys);
+        sameNode($(".fp-selmove"), keys.every((k) => k.startsWith("agent/")) ? $(".fp-selmove") : null, "no Move with an attached file among them");
+        await click($(".fp-seldelete"));
+        await until(() => $(".chat-dialog"));
+        assert.deepEqual(bodyLines(), lines, keys.join());
+        await click(button("Cancel"));
+    }
+    await select("attached/9b20e11", "agent/a.txt");
+    await click($(".fp-seldelete"));
+    await until(() => $(".chat-dialog"));
+    await click(button("Delete"));
+    await until(() => !$(".chat-dialog"));
+    assert.deepEqual(sent().sort(), ["delete agent/a.txt", "delete attached/9b20e11/fake.txt"], "under the shown name");
+});
+
+test("a hidden attached file has Delete and no Download, and its dialog says it is hidden", async () => {
+    await attachedPanel("tree", reads());
+    await item("attached/c41d7a0", "Delete…");
+    await until(() => $(".chat-dialog"));
+    assert.deepEqual(bodyLines(), ["This removes it from the session. It can't be undone.", "It is hidden from the model.", PLACE, STAYS]);
+});
+
+test("nothing under attached/ offers Delete on a runtime that manages no files, or in a hub client's listing", async () => {
+    await attachedPanel("tree", runtime({ manageFiles: false }));
+    await select("attached/3fa91c2");
+    sameNode($(".fp-seldelete"), null);
+    await key(row("attached/3fa91c2"), "Delete");
+    sameNode($(".chat-dialog"), null);
+    unmountAll();
+    await setup({ tree: ATTACHED() });
+    host.filesDetail = false;
+    root = await mount();
+    await openFolder("attached");
+    await select("attached/3fa91c2");
+    sameNode($(".fp-seldelete"), null);
+    sameNode(await menuOf("attached/3fa91c2"), null);
 });
 
 // --- rename ---
@@ -836,8 +943,13 @@ test("under attached/ a file offers Hide and Download, and a row with only Downl
     root = await mount();
     await openFolder("attached");
     // A one-file handle folder is drawn as its file, under the folder's key.
-    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model", "Download"]);
-    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download"], "no rule can hold this name, so Download is alone");
+    assert.deepEqual(await labelsOf("attached/3fa91c2"), ["Hide from the model", "Download", "Delete…"]);
+    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download", "Delete…"], "no rule can hold this name");
+    unmountAll();
+    await setup({ rt: runtime({ readFiles: true, manageFiles: false }), tree: [dir("attached", [dir("9b20e11", [file("a[1].txt")])])] });
+    root = await mount();
+    await openFolder("attached");
+    assert.deepEqual(await labelsOf("attached/9b20e11"), ["Download"], "a row with only Download still has its menu");
 });
 
 test("readFiles and manageFiles are asked apart", async () => {
