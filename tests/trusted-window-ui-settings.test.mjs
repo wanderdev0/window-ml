@@ -131,10 +131,11 @@ const advanced = async () => {
 pressRows([
     { name: "a secret added (SECRET_REGISTRY add)", world: async () => {
         const u = await advanced();
+        (await u.button("Add secret")).click();
         await u.type(await u.el(".secrets-name"), "NEW_TOKEN");
         await u.type(await u.el(".secrets-value"), "abcdefgh12345678");
         return u;
-    }, control: (u) => u.button("Add", ".secrets-add"), msg: sent("SECRET_REGISTRY", (p) => p.op === "add") },
+    }, control: (u) => u.button("Add", ".chat-dialog"), msg: sent("SECRET_REGISTRY", (p) => p.op === "add") },
     { name: "a manifest removed (MANIFESTS remove)", world: advanced, control: (u) => u.el("button[aria-label='Remove the manifest for git']"), msg: sent("MANIFESTS", (p) => p.op === "remove") },
 ]);
 

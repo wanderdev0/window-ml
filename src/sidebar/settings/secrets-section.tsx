@@ -2,15 +2,15 @@
 
 // SECRET_HANDLES.md, "The scrub as built": a value registered here is replaced by [REDACTED:NAME] wherever it would reach a
 // script or the model. The worker answers names and a count only (`SECRET_REGISTRY`, src/sw/sw-secret-registry.ts), so
-// this page never holds a value except in the input while it is typed, and clears that the moment it is sent.
-import { useEffect, useRef, useState } from "preact/hooks";
+// this page holds no value: the add dialog (add-secret-dialog.tsx) holds the one being entered while it is open.
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { secretAsked } from "./secret-asked";
 import { entryRefusal, REGISTRY_MAX_ENTRIES, type UnreadableRegistry, type UnreadableWhy } from "../../secret-registry";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
-import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
 import { saysMade } from "../made";
+import { AddSecretDialog } from "./add-secret-dialog";
 import { RowHead, WarnCard } from "./settings-row";
 
 /** What the worker's `SECRET_REGISTRY` answers (`RegistryView`, src/sw/sw-secret-registry.ts): names and a count, never a value, and what cannot be read. */
@@ -43,26 +43,29 @@ function askSecrets(payload: Record<string, unknown>): Promise<{ view?: SecretsV
 }
 
 /**
- * The page's body: the registered names with a remove each, the count against the cap, and the add form. When the worker
+ * The page's body: the registered names with a remove each, the count against the cap, and the button that opens the add dialog. When the worker
  * says part of the store cannot be read, it says so and offers the repairs: enter a name again, or remove.
  * @gallery {"initial": {"names": ["GITHUB_TOKEN", "DB_PASSWORD"], "count": 2, "encrypted": true}}
  * @gallery the key is gone {"initial": {"names": [], "count": 2, "encrypted": true, "unreadable": {"names": ["GITHUB_TOKEN", "DB_PASSWORD"], "unnamed": 0, "whole": false, "why": ["key-missing"]}}}
  * @gallery the key was not given {"initial": {"names": [], "count": 2, "encrypted": true, "unreadable": {"names": ["GITHUB_TOKEN", "DB_PASSWORD"], "unnamed": 0, "whole": false, "why": ["key-not-given"]}}}
  * @gallery some unreadable {"initial": {"names": ["GITHUB_TOKEN", "DB_PASSWORD"], "count": 5, "plain": true, "unreadable": {"names": ["STRIPE_KEY"], "unnamed": 2, "whole": false}}}
  * @gallery whole list unreadable {"initial": {"names": [], "count": 0, "unreadable": {"names": [], "unnamed": 0, "whole": true}}}
+ * @gallery-flow the add dialog tests/gallery-flows/SecretsSectionBody.mjs {"initial": {"names": ["GITHUB_TOKEN", "DB_PASSWORD"], "count": 2, "encrypted": true}}
+ * @gallery-flow the add dialog, adding tests/gallery-flows/SecretsSectionBody.mjs {"initial": {"names": ["GITHUB_TOKEN"], "count": 1, "encrypted": true}}
+ * @gallery-flow the add dialog, refused tests/gallery-flows/SecretsSectionBody.mjs {"initial": {"names": ["GITHUB_TOKEN"], "count": 1, "encrypted": true}}
  * @group settings
  * @param initial the view to draw without asking the worker (the gallery's); absent asks it
  */
 export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const [view, setView] = useState<SecretsView | null>(initial ?? null);
-    // A refused change: what the worker or the form's check said, and whether it was an add, which is told by the form.
-    const [err, setErr] = useState<{ text: string; adding: boolean } | null>(null);
-    const [name, setName] = useState("");
-    const [value, setValue] = useState("");
+    // A refused change to show on the page: what the worker said, and the name when it was an add whose dialog had closed.
+    const [err, setErr] = useState<{ text: string; added?: string } | null>(null);
+    // The open add dialog and the name it starts with; `id` makes each opening a new one.
+    const [adding, setAdding] = useState<{ name: string; id: number } | null>(null);
+    const openings = useRef(0);   // state: ui — how many times the dialog was opened
     const [failed, setFailed] = useState(false);
     // The `unreadable` the "Remove for good?" question was asked about: any newer answer closes the question.
     const [asking, setAsking] = useState<UnreadableRegistry | null>(null);
-    const formRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (initial) return;
         const read = (): void => { void askSecrets({}).then((r) => { if (r?.view) setView(r.view); else setFailed(true); }); };
@@ -87,40 +90,45 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         row?.scrollIntoView?.({ block: "center" });
         row?.classList.add("set-marked");   // its outline fades out by itself (sidebar.css)
     }, [asked, view]);
+    // With the whole list unreadable there is nothing to add to: an open dialog closes.
+    useLayoutEffect(() => { if (view?.unreadable?.whole) setAdding(null); }, [view]);
     if (!view) return failed ? <WarnCard tone="red" title="Problem: this page could not load" role="alert">The stored secrets could not be read. Reload the extension.</WarnCard> : <div class="set-hint">Reading…</div>;
     const bad = view.unreadable;
-    const send = (payload: Record<string, unknown>): Promise<boolean> => askSecrets(payload).then((r) => {
-        if (r?.view) { setView(r.view); setErr(null); return true; }
-        setErr({ text: r?.error ?? "The extension could not be reached.", adding: payload.op === "add" });
-        return false;
-    });
-    const add = (): void => {
+    const send = (payload: Record<string, unknown>): void => {
+        void askSecrets(payload).then((r) => {
+            if (r?.view) { setView(r.view); setErr(null); }
+            else setErr({ text: r?.error ?? "The extension could not be reached." });
+        });
+    };
+    const refusalOf = (name: string, value: string): string | null => {
         // Every stored entry, as the worker counts them: an unreadable name is replaced, a nameless one takes a place.
         const known = [...new Set([...view.names, ...(bad?.names ?? [])])];
         const stored = Array.from({ length: Math.max(view.count, known.length) }, (_, i) => ({ name: known[i] ?? "", value: "" }));
-        const why = entryRefusal(stored, { name, value });
-        if (why) { setErr({ text: why, adding: true }); setValue(""); return; }
-        const sentName = name;
-        const sentValue = value;
-        setValue("");
-        void send({ op: "add", name: sentName, value: sentValue }).then((ok) => { if (ok) setName(""); });
+        return entryRefusal(stored, { name, value });
     };
+    const add = (name: string, value: string) => askSecrets({ op: "add", name, value }).then((r) => {
+        if (r?.view) { setView(r.view); setErr(null); }
+        return r;
+    });
+    const openAdd = (name: string): void => setAdding({ name, id: ++openings.current });
     const enterAgain = (n: string): void => {
-        setName(n);
-        setValue("");   // a value typed for another name must not be saved under this one
         setErr(null);
-        formRef.current?.querySelector<HTMLInputElement>(".secrets-value")?.focus();
+        openAdd(n);
     };
     // Dropping what has no name asks once more, under the row: the button is gone while the question stands.
     const confirming = bad !== undefined && asking === bad;
     const dropButton = (label: string) => confirming ? null : <button class="test-btn" onClick={() => setAsking(bad ?? null)}>{label}</button>;
     const question = confirming ? (
         <WarnCard tone="amber" title="Warning: this cannot be undone" class="pol-confirm" actions={<>
-            <button class="test-btn" onClick={() => { setAsking(null); void send({ op: "drop-unreadable" }); }}>Remove</button>
+            <button class="test-btn" onClick={() => { setAsking(null); send({ op: "drop-unreadable" }); }}>Remove</button>
             <button class="test-btn" onClick={() => setAsking(null)}>Cancel</button>
         </>}>Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</WarnCard>
     ) : null;
-    const refusal = err ? <WarnCard tone="red" title={err.adding ? "Problem: adding failed" : "Problem: removing failed"} class="secrets-err" role="alert">{err.text}</WarnCard> : null;
+    const refusal = err ? (
+        <WarnCard tone="red" title={err.added !== undefined ? "Problem: adding failed" : "Problem: removing failed"} class="secrets-err" role="alert">
+            {err.added !== undefined ? <><code><VisibleText text={err.added} line /></code>: </> : null}{err.text}
+        </WarnCard>
+    ) : null;
     return (
         <>
             {bad ? <WarnCard tone="red" title={bad.whole ? "Problem: no secret can be read" : "Problem: some secrets cannot be read"} class="secrets-unreadable" role="alert" note={view.plain && !bad.whole
@@ -131,7 +139,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
             <div class="set-note">The secret registry: values registered here are replaced by <code>[REDACTED:NAME]</code> wherever they would reach a script or the model, so a password or token you register is not shown to either. Only the names are shown on this page. {view.encrypted
                 ? "The values are stored on this computer only, encrypted, never synced or backed up. A program that can read this browser's profile folder can still decrypt them."
                 : "The values are stored on this computer only, never synced or backed up."}</div>
-            {err?.adding ? null : refusal}
+            {refusal}
             {gone ? <div class="set-hint secrets-gone">No secret is named <code>{gone}</code> now; it was removed after this run.</div> : null}
             {bad?.whole ? (
                 <div class="pol-row secrets-whole">
@@ -149,14 +157,14 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                             {view.names.map((n) => (
                                 <div class="pol-row secrets-row" key={n} data-secret-name={n}>
                                     <RowHead name={<code><VisibleText text={n} line /></code>}
-                                        actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove the secret ${n}`)} {...cursorTipPlain(visibleControlsLine(`Remove the secret ${n}`))} onClick={() => { void send({ op: "remove", name: n }); }}>✕</button>} />
+                                        actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove the secret ${n}`)} {...cursorTipPlain(visibleControlsLine(`Remove the secret ${n}`))} onClick={() => { send({ op: "remove", name: n }); }}>✕</button>} />
                                 </div>
                             ))}
                             {bad?.names.map((n) => (
                                 <div class="pol-row secrets-row secrets-bad" key={`bad:${n}`} data-secret-name={n}>
                                     <RowHead name={<code><VisibleText text={n} line /></code>} actions={<>
                                         {bad.why?.includes("key-not-given") ? null : <button class="test-btn" onClick={() => enterAgain(n)}>Enter again</button>}
-                                        <button class="test-btn" onClick={() => { void send({ op: "remove", name: n }); }}>Remove</button>
+                                        <button class="test-btn" onClick={() => { send({ op: "remove", name: n }); }}>Remove</button>
                                     </>} chips={<span class="pol-tag row-chip-warn">Cannot be read</span>} />
                                 </div>
                             ))}
@@ -169,15 +177,11 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                             ) : null}
                         </div>
                     ) : <div class="set-hint">No secret registered.</div>}
-                    <div class="pol-add secrets-add" ref={formRef}>
-                        <div class="set-hint">Add one. The name is A-Z, 0-9 and _, up to 40 characters; a name already registered is replaced.</div>
-                        <input type="text" class="secrets-name" aria-label="Secret name" placeholder="GITHUB_TOKEN" autocomplete="off" spellcheck={false} value={name} onInput={(e: any) => setName(e.target.value)} />
-                        <SecretInput class="secrets-value" aria-label="Secret value" placeholder="value" autocomplete="off" spellcheck={false} value={value} onInput={(e: any) => setValue(e.target.value)} />
-                        <button class="test-btn" onClick={add}>Add</button>
-                        {err?.adding ? refusal : null}
-                    </div>
+                    <div class="pol-add"><button type="button" class="test-btn secrets-add" onClick={() => openAdd("")}>Add secret</button></div>
                 </>
             )}
+            {adding && !bad?.whole ? <AddSecretDialog key={adding.id} startName={adding.name} refusal={refusalOf} add={add}
+                onLateRefusal={(name, why) => setErr({ text: why, added: name })} onClose={() => setAdding(null)} /> : null}
         </>
     );
 }

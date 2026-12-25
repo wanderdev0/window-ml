@@ -358,7 +358,7 @@ test("a secret whose entry cannot be read is drawn marked, and Remove and Enter 
     assert.equal(root.querySelector(".secrets-bad .pol-label code").textContent, "TO⟨U+202E⟩KEN");
     const button = (label) => [...root.querySelectorAll(".secrets-bad button")].find((b) => b.textContent === label);
     await press(button("Enter again"));
-    assert.equal(root.querySelector(".secrets-name").value, name);
+    assert.equal(doc.querySelector(".chat-dialog .secrets-name").value, name);
     sent.length = 0;
     await press(button("Remove"));
     assert.deepEqual(sent.map((m) => m.payload), [{ op: "remove", name }]);
