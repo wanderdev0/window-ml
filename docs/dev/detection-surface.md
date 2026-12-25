@@ -167,6 +167,12 @@ page code runs for them:
   page's main thread. A page that times its own frames could see that as a slightly longer task, with nothing to say what it
   was. This was not measured.
 
+Before the first event of a trusted click or type the worker also opens a port to the tab's content script, so that an
+approval card that appears meanwhile does not take the focus (`src/sw/card-focus-hold.ts`). The port is the extension's
+own: the page is sent no message and no event, and the DOM does not change. What a page could observe is less than
+without it, since the window `blur` of row 8 does not fall between two keys of a run; it comes after the last one. The
+wait for the answer is a message to the content script and back, before the first event and at most 500 ms.
+
 The attached debugger itself is as before (row 14 and the note on attaching below).
 
 ## Where the request was wrong
