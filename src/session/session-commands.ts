@@ -165,6 +165,9 @@ export interface CommandDeps {
     /** one page of one directory of a session's `/files/`, under its shown names, read in the offscreen document
      *  (files-list-serve.ts); the command's own failure with its sentence, or the page */
     listFiles?(hash: string, path: string, opts: { cursor?: string; limit?: number; detail?: boolean }): Promise<{ ok: FilesListing } | { fail: "invalid" | "not-found"; message: string }>;
+    /** is a page of this session one privacy mode covers? A hub client's root listing then names no attachment held or
+     *  deleted; absent, or a throw, counts as covered */
+    sessionCovered?(hash: string): Promise<boolean>;
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
@@ -1013,6 +1016,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             catch { return fail("unavailable", "the session's files could not be read"); }
             if (!r || typeof r !== "object") return fail("unavailable", "the session's files could not be read");
             if (!("ok" in r)) return fail(r.fail, r.message);
+            // Which attachments were deleted is more than the listing says, so a hub client gets none of it for a covered session.
+            if (r.ok.attachments && !detail && await (async () => { try { return await deps.sessionCovered!(s.id.hash); } catch { return true; } })()) {
+                const { attachments: _covered, ...rest } = r.ok;
+                r = { ok: rest };
+            }
             // The roots of the person's folders on disk, at the root of `files`, to a person's command only (ruling B).
             if (c.path === "" && c.cursor === undefined && personOf(from) && deps.panelMounts) {
                 let mounts: FilesMountRoot[] | undefined;

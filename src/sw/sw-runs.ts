@@ -853,9 +853,10 @@ export const sessionTokens = (runId: string): TokenStore => {
     if (existing) { tokensByRun.delete(runId); tokensByRun.set(runId, existing); return existing; }   // keep it fresh
     const fresh = new TokenStore();
     for (const f of workerFiles(runId)) fresh.files.note(f);
-    // A deleted file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
+    // A file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
     fresh.files.nameShown = shownNameNow;
-    for (const d of workerDeletedFiles(runId)) { fresh.files.noteDeleted(d); void warmShownNames(); }
+    void warmShownNames();
+    for (const d of workerDeletedFiles(runId)) fresh.files.noteDeleted(d);
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;

@@ -37,7 +37,7 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
-import { bindRunRows } from "./run-covered";
+import { bindRunRows, runCovered } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
@@ -495,6 +495,7 @@ export function configureSessionCommands(run: RunDeps): void {
         addFilesRule,
         removeFilesRule,
         listFiles: listSessionFiles,
+        sessionCovered: (hash) => runCovered(hash, sessionServer.index.get(hash)?.page?.tabId),
         thumbnailFile: thumbnailSessionFile,
         panelMounts,
         previewFile: (hash, path, max, sheet) => previewSessionFile(hash, path, max, undefined, sheet),

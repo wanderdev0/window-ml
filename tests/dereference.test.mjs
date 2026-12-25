@@ -850,6 +850,7 @@ test("a read-only survey in the worker reads an attached file: its pages by pipe
 /** A run whose shelf holds a 4-page PDF (`@file:` id returned) and a text file, with `renderPages` recording its asks. */
 function lookShelf({ renderPages, withRender = true } = {}) {
     const tokenStore = new TokenStore();
+    tokenStore.files.nameShown = (n) => n;   // the secrets are known, and no name holds one
     const pdf = tokenStore.files.note({ id: fileId("abcdef", 0), name: "report.pdf", type: "application/pdf", bytes: 900, pages: 4, read: 4, turn: 1,
         doc: "k-doc", data: "k-data", sha256: "aa", chars: 100, figures: [2], scans: [] });
     const log = tokenStore.files.note({ id: fileId("abcdef", 1), name: "server.log", type: "text/plain", bytes: 60, lines: 4, pages: 0, read: 0, turn: 2,

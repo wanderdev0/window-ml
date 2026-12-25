@@ -697,7 +697,7 @@
     },
     "AttachedFileInfo": {
       "type": "object",
-      "description": "What a transcript keeps of an attached file: everything but the text, which the message holds. A PDF has `pages` (the count the file states) and `lines` 0.",
+      "description": "What a transcript keeps of an attached file: everything but the text, which the message holds. A PDF has `pages` (the count the file states) and `lines` 0. `id` is its `@file:` pointer's, by which a delete finds its place in the conversation; absent on a message stored before 2026-12-25 and on a file that has no pointer.",
       "properties": {
         "name": {
           "type": "string"
@@ -713,6 +713,9 @@
         },
         "pages": {
           "type": "number"
+        },
+        "id": {
+          "type": "string"
         }
       },
       "required": [

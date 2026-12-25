@@ -19,6 +19,8 @@ export interface AttachedFile {
     sha256: string;
     /** When it was attached, ms since the epoch. */
     attachedMs: number;
+    /** The turn it was attached in, 1-based; absent where the source does not say. */
+    turn?: number;
 }
 
 /** Where the reader's bytes come from: the shelf's files for a session, and a stored Blob by key. A Blob holds no bytes

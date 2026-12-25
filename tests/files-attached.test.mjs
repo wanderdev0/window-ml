@@ -29,7 +29,7 @@ test("FILES_ATTACHED answers the session's shelf in the wire shape to the offscr
     const ok = await ask(bg, session);
     assert.equal(ok.files.length, 1);
     const [f] = ok.files;
-    assert.deepEqual(Object.keys(f).sort(), ["bytes", "handle", "key", "name", "sha256"]);
+    assert.deepEqual(Object.keys(f).sort(), ["bytes", "handle", "key", "name", "sha256", "turn"]);
     assert.equal(f.name, "server.log");
     assert.equal(f.bytes, TEXT.length);
     assert.ok(f.handle && f.key && f.sha256);
@@ -193,7 +193,7 @@ test("FILES_ATTACHED sent while the run restore is held answers the restored run
     assert.equal(answer, undefined, "answered before the run was restored");
     release();
     await asked;
-    assert.deepEqual(answer, { files: [{ handle: file.id, name: file.name, key: file.data, bytes: file.bytes, sha256: file.sha256 }] });
+    assert.deepEqual(answer, { files: [{ handle: file.id, name: file.name, key: file.data, bytes: file.bytes, sha256: file.sha256, turn: file.turn }] });
 });
 
 // --- the worker's answer: not a page's ---

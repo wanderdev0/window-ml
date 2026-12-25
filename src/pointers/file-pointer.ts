@@ -237,7 +237,7 @@ export class FileShelf {
     private gone = new Map<string, DeletedFile>();
 
     /** A stored name as the model is shown it, its secrets masked; undefined when that cannot be told now. The worker's
-     *  shelf gets the real one (sw-runs.ts `sessionTokens`); with none, a deleted file is named by its id alone. */
+     *  shelf gets the real one (sw-runs.ts `sessionTokens`); with none, a file is named by its id alone. */
     nameShown: (name: string) => string | undefined = () => undefined;
 
     /** Hold a file. The same bytes held twice are one file: the pointer already held is returned. */
@@ -285,12 +285,13 @@ export class FileShelf {
         const bare = String(ref).trim().replace(/^@file:/, "");
         const quoted = /^["'](.*)["']$/s.exec(bare);
         if (quoted) {
-            const want = nameKey(quoted[1].replace(/\\(["'\\])/g, "$1"));
+            // A sentence here says the name as it was asked for, never the stored one, which may hold a secret.
+            const typed = quoted[1].replace(/\\(["'\\])/g, "$1"), want = nameKey(typed);
             const hits = this.all().filter((g) => nameKey(g.name) === want);
             if (hits.length === 1) return { file: hits[0] };
             if (hits.length > 1) {
                 const list = hits.map((g) => `  - ${fileRef(g)} (${fileSizeSaid(g)}, attached in turn ${g.turn})`).join("\n");
-                return { error: `${hits.length} attached files are named ${quoteName(hits[0].name)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
+                return { error: `${hits.length} attached files are named ${quoteName(typed)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
             }
             // Only once no held file has the name: a file attached again under a deleted one's name is the one meant.
             const gone = this.deleted().filter((g) => nameKey(g.name) === want || nameKey(this.nameShown(g.name) ?? g.name) === want).pop();
@@ -302,15 +303,17 @@ export class FileShelf {
         const gone = isTokenShape(bare) ? this.gone.get(bare) : undefined;
         if (gone) return { error: deletedSaid(gone, this.nameShown(gone.name)), deleted: true };
         const named = this.all().find((g) => nameKey(g.name) === nameKey(bare));
-        if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(named.name)}, or by id ${fileRef(named)}.` };
+        if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(bare)}, or by id ${fileRef(named)}.` };
         return { error: this.fault(bare) };
     }
 
-    /** The sentence for a reference that names no attached file, listing those there are. */
+    /** The sentence for a reference that names no attached file, listing those there are, each name as the model is shown
+     *  it, or the id alone while that cannot be told. */
     private fault(bare: string): string {
         const head = `MemoryFault: '${FILE_PREFIX}${bare}' is not a file attached to this session.`;
         if (!this.byId.size) return `${head}\nThe person has attached no file here.`;
-        const list = this.all().map((g) => `  - ${fileRef(g)} ${quoteName(g.name)} (${fileSizeSaid(g)}, turn ${g.turn})`).join("\n");
+        const said = (g: FilePointer): string => { const shown = this.nameShown(g.name); return shown === undefined ? "" : ` ${quoteName(shown)}`; };
+        const list = this.all().map((g) => `  - ${fileRef(g)}${said(g)} (${fileSizeSaid(g)}, turn ${g.turn})`).join("\n");
         return `${head}\nAttached files:\n${list}`;
     }
 }

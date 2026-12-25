@@ -338,7 +338,10 @@ person. Three things read it:
 - The answer to a read by pointer or path. By name alone, a file still held under that name answers before the record.
 - The line in the transcript slot and in the exports. A message stored from this version on names its files by pointer id.
   An older one is matched by turn, name and size against the held and the deleted files together, and gets the line only
-  when exactly one matches and that one is deleted, never by a guess.
+  when exactly one matches and that one is deleted, never by a guess. A client learns of both from `attachments` on the
+  root answer of `files.list` (SESSION_CONTRACT.md), at most 200 of each. When that says `partial`, a file was left out
+  (past the bound, or hidden from that client), so a message stored before ids gets no line. A file deleted before the
+  200 listed gets no line either.
 - The next handle, which counts deleted files as well as held ones, so no new file takes a deleted one's handle.
 
 **The order of a delete.**
@@ -428,7 +431,8 @@ reason it is worth doing: on a mounted folder the person can use their own file 
   path. A path a hiding rule covers, a wrong name under the file's id and an unknown id keep the plain `ENOENT`.
   The name in it is the one the model is shown, a registered value or a setting's secret masked, however the file was
   asked for. While that cannot be told (the secrets are being read again after a change), the sentence names the file by
-  its pointer alone: `@file:<id> was deleted at …`.
+  its pointer alone: `@file:<id> was deleted at …`. The list of attached files in the answer to a reference that names
+  none says its names the same way.
 
 ## The person-facing strings
 

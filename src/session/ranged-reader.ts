@@ -9,6 +9,7 @@ import { AgentFilesError, BEFORE_CELL_MAX, BEFORE_FILE_MAX, type AgentOp, type C
 import { cellEdits, type EditInput, type EditSide } from "./cell-edits";
 import { holdsRefusedChar, NEW_NAME_SENTENCE } from "./new-name";
 import { deletedSaid } from "../pointers/file-pointer";
+import { ATTACHMENTS_MAX, type SessionAttachments } from "./session-host";
 import { fsError, VNode, AgentStore, FilesSource, Volume, filesVolume } from "./files-volume";
 import { Writer, absolute, TxnState, pendingDir, noSpace, overwrite, zeros, isBrowserFull, browserFull } from "./files-txn";
 
@@ -204,6 +205,37 @@ export class RangedReader {
         let remove: PersonChannel["removeTree"] | undefined;
         const ch = this.channel(this.volumes.files, true, (r) => { remove = r; });
         return Object.assign(ch, { removeTree: remove! });
+    }
+
+    /**
+     * The attached files a session holds and those deleted from it, for a client to mark a deleted one's place in the
+     * conversation (`FilesListing.attachments`). Nothing when none was deleted.
+     * @param s the session
+     * @param detail for this browser's own pages: stored names, and the hidden files too. Without it a name is the shown
+     *  one and a file a rule hides is in neither list; a rule that cannot be read hides.
+     * @returns both lists, newest {@link ATTACHMENTS_MAX} of each, or undefined
+     */
+    async attachments(s: string, detail: boolean): Promise<SessionAttachments | undefined> {
+        const gone = (await this.source.deleted?.(s)) ?? [];
+        if (!gone.length) return undefined;
+        const held = (await this.source.attached(s)).map((f) => ({ id: f.handle, name: f.name, size: f.bytes, turn: f.turn ?? 0 }));
+        let partial = false;
+        const forms = detail ? [] : await this.source.secretForms(s);
+        const said = async <T extends { id: string; name: string }>(files: readonly T[], newest: (f: T) => number): Promise<T[]> => {
+            const out: T[] = [];
+            for (const f of [...files].sort((a, b) => newest(b) - newest(a))) {
+                if (out.length === ATTACHMENTS_MAX) { partial = true; break; }
+                if (!detail) {
+                    let hidden = true;
+                    try { hidden = await this.hidden(s, `attached/${f.id}`) || await this.hidden(s, `attached/${f.id}/${f.name}`); } catch { /* hidden */ }
+                    if (hidden) { partial = true; continue; }
+                }
+                out.push(detail ? f : { ...f, name: maskName(f.name, forms) });
+            }
+            return out;
+        };
+        const lists = { held: await said(held, (f) => f.turn), deleted: await said(gone.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: "person" as const })), (d) => d.at) };
+        return lists.deleted.length ? { ...lists, ...(partial ? { partial: true as const } : {}) } : undefined;
     }
 
     /** {@link openChannel}'s channel, over a resolved volume. */

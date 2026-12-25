@@ -134,7 +134,9 @@ test("an unquoted name is a fault that teaches the quoted form; an unknown ref l
     assert.match(shelf.resolve("@file:abc1234").error, /not a file attached to this session\.\nThe person has attached no file here\./);
     const f = shelf.note(pointer());
     assert.match(shelf.resolve("@file:report.pdf").error, new RegExp(`is a file NAME, and a name must be quoted: @file:"report.pdf", or by id @file:${f.id}`));
-    assert.match(shelf.resolve('@file:"other.pdf"').error, new RegExp(`Attached files:\n  - @file:${f.id} "report.pdf" \\(3 pages, turn 1\\)`));
+    assert.match(shelf.resolve('@file:"other.pdf"').error, new RegExp(`Attached files:\n  - @file:${f.id} \\(3 pages, turn 1\\)`));
+    shelf.nameShown = (n) => n.replace("report", "[REDACTED:X]");
+    assert.match(shelf.resolve('@file:"other.pdf"').error, new RegExp(`Attached files:\n  - @file:${f.id} "\\[REDACTED:X\\]\\.pdf" \\(3 pages, turn 1\\)`));
 });
 
 // --- the shelf: a file the person deleted ---
@@ -251,7 +253,7 @@ test("a text file and a PDF by one name are refused together by name, each liste
     const b = shelf.note(textPointer({ id: fileId("run1", 1), sha256: "bb", name: "notes", turn: 2 }));
     assert.match(shelf.resolve('@file:"notes"').error, new RegExp(`@file:${a.id} \\(3 pages, attached in turn 1\\)\n  - @file:${b.id} \\(120 lines, attached in turn 2\\)`));
     assert.match(new FileShelf().resolve('@file:"x"').error, /attached no file/);
-    const one = new FileShelf(); one.note(textPointer());
+    const one = new FileShelf(); one.nameShown = (n) => n; one.note(textPointer());
     assert.match(one.resolve('@file:"other"').error, /"server\.log" \(120 lines, turn 1\)/);
 });
 

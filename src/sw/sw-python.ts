@@ -526,7 +526,7 @@ export function setSavedPayloadSource(src: typeof savedPayload): void { savedPay
 
 /** FILES_ATTACHED's answer: a session's files in the shape the reader lists them, and the records of the ones the person
  *  deleted (no key when there are none), so a path that named one says it was deleted. */
-type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string }[]; deleted?: DeletedFile[] };
+type AttachedAnswer = { files: { handle: string; name: string; key: string; bytes: number; sha256: string; turn: number }[]; deleted?: DeletedFile[] };
 
 /** A session's attached files and the records of its deleted ones, read together so neither is older than the other. */
 type AttachedState = { files: FilePointer[]; deleted: DeletedFile[] };
@@ -538,13 +538,13 @@ type AttachedState = { files: FilePointer[]; deleted: DeletedFile[] };
  * else, a missing session or one nobody knows gets none.
  * @param message `{ session }`, the run's id
  * @param sender who sent it
- * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`) and any deleted records; a promise only when the saved session is read
+ * @returns the files (`handle`, `name`, `key`, `bytes`, `sha256`, `turn`) and any deleted records; a promise only when the saved session is read
  */
 export function filesAttached(message: any, sender: chrome.runtime.MessageSender): AttachedAnswer | Promise<AttachedAnswer> {
     const session = message?.session;
     if (!isOffscreenSender(sender) || typeof session !== "string" || !session) return { files: [] };
     const listed = ({ files, deleted }: AttachedState): AttachedAnswer => ({
-        files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256 })),
+        files: files.map((f) => ({ handle: f.id, name: f.name, key: f.data, bytes: f.bytes, sha256: f.sha256, turn: f.turn })),
         ...(deleted.length ? { deleted } : {}),
     });
     const held = heldState(session);

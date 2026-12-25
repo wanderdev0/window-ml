@@ -42,7 +42,7 @@ export function createFilesSource(deps: FilesSourceDeps): FilesSource {
             }
             return list.flatMap((f): AttachedFile[] => {
                 if (!f || typeof f.handle !== "string" || typeof f.name !== "string" || typeof f.key !== "string") return [];
-                return [{ handle: f.handle, name: f.name, key: f.key, bytes: Number(f.bytes) || 0, sha256: String(f.sha256 ?? ""), attachedMs: created.get(f.key) ?? 0 }];
+                return [{ handle: f.handle, name: f.name, key: f.key, bytes: Number(f.bytes) || 0, sha256: String(f.sha256 ?? ""), attachedMs: created.get(f.key) ?? 0, ...(Number.isSafeInteger(f.turn) ? { turn: f.turn } : {}) }];
             });
         },
         async deleted(session): Promise<readonly DeletedFile[]> {
