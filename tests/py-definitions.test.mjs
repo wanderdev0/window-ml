@@ -135,11 +135,82 @@ test("a walrus binds, and one behind a short circuit may not have run", () => {
     assert.deepEqual(one("if a:\n    pass\nelif (n := 1):\n    pass\n§n"), only(may("0:3:6")));
 });
 
+// --- the order Python runs a statement in, where a walrus is read in it ---
+
 test("a walrus run before text written ahead of it is seen there", () => {
     assert.deepEqual(one("y = 1\nf(§y) if (y := 2) else 0"), only(sure("0:2:9")));
     assert.deepEqual(one("y = 1\nd[§y] = (y := 2)"), only(sure("0:2:8")));
     assert.deepEqual(one("y = 1\nf(y) if c else §y\n(y := 2) if c else 0"), only(sure("0:1:0")));
 });
+
+test("a conditional inside another's test: the inner walrus runs before both bodies", () => {
+    assert.deepEqual(one("y = 1\nf(§y) if (g(y) if (y := 2) else 0) else 0"), only(sure("0:2:18")));
+    assert.deepEqual(one("y = 1\nf(y) if (g(§y) if (y := 2) else 0) else 0"), only(sure("0:2:18")));
+    assert.deepEqual(one("y = 1\nd[§y] = f(0) if (y := 2) else 0"), only(sure("0:2:16")));
+    assert.deepEqual(one("y = 1\nf(§y) if (g(0) if (0 if (y := 2) else 1) else 1) else 0"), only(sure("0:2:24")));
+    assert.deepEqual(one("y = 1\nf(§y) if (0 if c else (y := 2)) else 1"), only(may("0:2:22"), may("0:1:0")));
+});
+
+test("an assignment runs its value, then its targets left to right", () => {
+    assert.deepEqual(one("y = 1\nd[§y] = (y := 2)"), only(sure("0:2:8")));
+    assert.deepEqual(one("y = 1\nd[(y := 2)] = §y"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nd[§y] = d[(y := 2)] = 0"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nd[(y := 2)] = d[§y] = 0"), only(sure("0:2:3")));
+    assert.deepEqual(one("y = 1\nd[(y := 2)]: int = §y"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nv: (y := 2) = §y"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nd[§y] += (y := 2)"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nd[(y := 2)] += §y"), only(sure("0:2:3")));
+    assert.deepEqual(one("y = 1\nfor d[§y] in [(y := 2)]:\n    pass"), only(sure("0:2:14")));
+    assert.deepEqual(one("y = 1\nfor d[(y := 2)] in [§y]:\n    pass"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\ndel d[§y], d[(y := 2)]"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\ndel d[(y := 2)], d[§y]"), only(sure("0:2:7")));
+});
+
+test("a comprehension runs its clauses before its element", () => {
+    assert.deepEqual(one("y = 1\n[§y for i in r if (y := 2)]"), only(sure("0:2:18")));
+    assert.deepEqual(one("y = 1\n{§y: 0 for i in r if (y := 2)}"), only(sure("0:2:21")));
+    assert.deepEqual(one("y = 1\n[(y := 2) for i in r if §y]"), only(may("0:2:2"), may("0:1:0")));
+    assert.deepEqual(one("y = 1\n[(y := 2) if c else 0 for i in r]\n§y"), only(may("0:2:2"), may("0:1:0")));
+    assert.deepEqual(one("y = 1\n[((y := 2) if c else 0, §y) for i in r]"), only(may("0:2:3"), may("0:1:0")));
+    assert.deepEqual(one("y = 1\n[([(y := 2) for j in ()], §y) for i in r]"), only(may("0:2:4"), may("0:1:0")));
+});
+
+test("a def runs its decorators, then every default, then every annotation", () => {
+    assert.deepEqual(one("y = 1\n@dec(§y)\ndef f(a=(y := 2)):\n    pass"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\n@dec((y := 2))\ndef f(a=§y):\n    pass"), only(sure("0:2:6")));
+    assert.deepEqual(one("y = 1\ndef f(a: §y = (y := 2)):\n    pass"), only(sure("0:2:14")));
+    assert.deepEqual(one("y = 1\ndef f(a: (y := 2) = §y):\n    pass"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\ndef f(a: §y, b=(y := 2)):\n    pass"), only(sure("0:2:15")));
+    assert.deepEqual(one("y = 1\ndef f(a=0) -> (y := 2):\n    pass\n§y"), only(sure("0:2:15")));
+    assert.deepEqual(one("y = 1\nlambda a=(y := 2), b=§y: 0"), only(sure("0:2:10")));
+});
+
+test("a call runs every positional and * argument before any keyword one", () => {
+    assert.deepEqual(one("y = 1\nf(k=§y, *[(y := 2)])"), only(sure("0:2:10")));
+    assert.deepEqual(one("y = 1\nf(k=(y := 2), *[§y])"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nf(**{'a': §y}, b=(y := 2))"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nclass C(k=§y, *[(y := 2)][:0]):\n    pass"), only(sure("0:2:16")));
+});
+
+test("text order where Python keeps it: comparisons, dicts, f-strings", () => {
+    assert.deepEqual(one("y = 1\n§y < (y := 2)"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\n0 < (y := 2) < §y"), only(may("0:2:5"), may("0:1:0")));
+    assert.deepEqual(one("y = 1\n{§y: (y := 2)}"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\n{(y := 2): §y}"), only(sure("0:2:2")));
+    assert.deepEqual(one("y = 1\nf'{(y := 2)}{§y}'"), only(sure("0:2:4")));
+    assert.deepEqual(one("y = 1\nf'{§y}{(y := 2)}'"), only(sure("0:1:0")));
+    assert.deepEqual(one("y = 1\nf'{§y:{(y := 2)}}'"), only(sure("0:1:0")));
+});
+
+test("a walrus in a loop is seen by an earlier read on the next pass", () => {
+    assert.deepEqual(one("y = 1\nfor i in r:\n    f(§y)\n    [(y := 2) for j in r]"), only(may("0:4:6"), may("0:1:0")));
+});
+
+test("an augmented assignment binds after its value has run", () => {
+    assert.deepEqual(one("y = 1\ny += (y := 2)\n§y"), only(sure("0:2:0")));
+});
+
+// --- loops, contexts and handlers ---
 
 test("a for target is sure in the body and may after the loop", () => {
     assert.deepEqual(one("for i, (j) in k:\n    §j"), only(sure("0:1:8")));
