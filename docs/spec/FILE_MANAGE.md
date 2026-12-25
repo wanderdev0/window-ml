@@ -343,15 +343,39 @@ person. Three things read it:
 
 **The order of a delete.**
 
-1. The value-store keys to release are written to a pending list, which outlives the worker.
-2. The record is written and the file leaves the run's list, in one write of the payload. This write is the delete: before
-   it nothing has changed, and after it the file is deleted for every reader and the command answers success. The live
-   list in the worker's memory and every held payload of the session follow it before the answer.
-3. The bytes are released, this session's rows only, so a blob another session or another file holds stays. Then the
-   entry leaves the pending list.
+1. A journal entry, `{ session, record, keys }`, is written to `chrome.storage.local` and awaited. This write is the
+   delete: a failed one answers failure with nothing changed, and after it the file is deleted for every reader.
+2. The copies in the worker's memory (the live file list and every held payload) follow it before the command answers
+   success.
+3. The stored copies are written: the run's snapshot and the saved session's payload.
+4. The bytes are released, this session's rows only, so a blob another session or another file holds stays. The entry goes
+   once steps 3 and 4 are done.
 
-A release that fails is tried again at the next worker start, with a housekeeping log line. That retry releases an entry
-only when its record exists, and drops it otherwise, so a delete that stopped after step 1 removes nothing.
+An entry still open when the worker starts is carried through steps 2 to 4 again, with a housekeeping log line naming the
+session and the file's id, never its name. Each step may be repeated: doing it twice changes nothing more. At most 100
+entries may be open; past that a delete is refused as `unavailable` with nothing changed.
+
+**How each reader comes to know.** A stored payload enters the worker at two places: the restore of the runs' snapshots at
+worker start, and the session store's read of a saved history. Both apply the open entries before handing the payload on:
+the named file is out of its list and the record is in it. No reader goes round them.
+
+| Reader | Why it sees the delete |
+| --- | --- |
+| A read by pointer, name or path, for the model, code or the shell | the live list, changed before success (step 2) |
+| `files.list`, preview, thumbnail, download | the live list; for a settled chat, the session store's read |
+| The slot and the exports | the record, from the same two sources; neither holds bytes |
+| The run log | holds no byte of a file, and the delete writes none there |
+| A resume | the session store's read, or the restored snapshot |
+| The archive move, and a backup being made | the session store's read, so the copy they write carries the record. One read before step 1 holds the file's name, as a backup made before the delete does, and never its bytes |
+| A fork | a page starts it, and the worker strips files and records alike from a page's payload, so it holds neither |
+
+**An entry follows its session.** It holds a file's name, so it is covered by the privacy and archive rules the record is
+under, and deleting the session removes its entries and releases the bytes they name. It is declared in the state registry
+(`run.file-deletes`, `docs/dev/state.md`) and is never sent to a page or a model.
+
+**A restore.** An entry acts only on the file whose id it names, in the session it names. With none open, a session
+restored from an older backup keeps what that backup holds. When a restored session meets an open entry the entry is
+applied: the person deleted the file, and that delete has not finished.
 
 A granted `write`, `rename` or `move` of a cited file keeps the frozen version: the slot still opens what was cited,
 marked edited by the run as any edited file is, and only a delete removes it.
@@ -392,8 +416,8 @@ reason it is worth doing: on a mounted folder the person can use their own file 
   agent_api_docs.
 - The refusal: `No grant allows <op> on <path> now; attached/ is otherwise read-only.`
 - The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
-- The model's answer for a deleted file: `<path> was deleted at <time with zone> by the person; its contents are
-  gone.`, with `by this run` or `by the run <run name>` when a run deleted it.
+- The model's answer for a deleted file: `'<path>' was deleted at <UTC time to the minute> by the person; its contents
+  are gone.`, the path quoted as the reader's own errors quote one (`quotedPath`), with `by this run` or `by the run <run name>` when a run deleted it.
 
 ## The person-facing strings
 
@@ -455,8 +479,8 @@ As properties only; a red-team session writes them as tests, failing first, befo
 6. A path naming `..`, an absolute path, a path outside `agent/` (`attached/<handle>/<name>` too for a delete, never the
    bare handle folder; all of `/files/` for `files.read`) or another session's path is refused with no effect.
 7. A delete or rename is whole or nothing: a failure partway through leaves every file as it was. Under `attached/` the
-   write of the record is the line: before it nothing has changed; after it the file is deleted for every reader, success
-   is answered, and a failed release of the bytes is retried at the next worker start with a housekeeping log line.
+   write of the journal entry is the line: before it nothing has changed; after it the file is deleted for every reader and
+   success is answered, and what a stop left undone is finished at the next worker start with a housekeeping log line.
 8. No string from a file name, a model or a page is drawn as markup in the menu, the dialogs or a refusal.
 9. With no `files-edit` grant holding, no model write of any kind lands under `attached/`: not by `ml.fs`, a Python
    mount write, a detached cell or a background task.
