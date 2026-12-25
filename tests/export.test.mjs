@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme) — stub it (both loader paths) BEFORE the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -402,6 +403,17 @@ test("export: a table that is the first part of a source of unknown length says 
     }
 });
 
+test("export: a session stored when a page table was cut at 5,000 rows exports as it was recorded", () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => [i, "x"]);
+    const s = { hash: "oldcut01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
+        steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame",
+            renderIn: { type: "python-in", mode: "script", code: "df", tables: [{ name: "df", source: { kind: "dom", label: "#t" }, columns: ["a", "b"], rows }] } }] };
+    for (const out of [serializeSession(s).md, sessionToHtml(s, "run").replace(/<[^>]+>/g, "")]) {
+        assert.match(out, /input table → df \(5,000 × 2\)/);
+        assert.doesNotMatch(out, /only the first/);
+    }
+});
+
 test("control: a whole table says nothing about a prefix", () => {
     const s = { hash: "whole01", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], answers: [], summary: "done",
         steps: [{ step: 1, seq: 1, tool: "python_exec", arguments: { code: "df" }, result: "a frame", renderOut: { type: "python-out", df: { columns: ["a"], rows: [[1], [2]], rowCount: 2 } } }] };
@@ -438,6 +450,16 @@ test("UPGRADE: a stored step with no toolMs exports without a durationMs, and on
 });
 
 // --- a chat turn's tool calls (read_pages): under their turn, in and out as the model had them ---
+
+test("a code block with CRLF line endings in an answer is exported as the model wrote it, the raw view included", () => {
+    const block = "~~~js\r\na;\r\nb;\r\n~~~", said = `see\r\n\r\n${block}\r\n\r\nand ![x](@tool:abc1234:out)`;
+    const s = { hash: "crlf1", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 9, status: "ok", task: "t", config: {}, turns: [], answer: undefined, summary: said,
+        steps: [{ step: 1, seq: 1, tool: "exec", arguments: { code: "1" }, result: "1", token: "abc1234" }] };
+    const { md } = serializeSession(s), raw = md.slice(md.indexOf("raw (as the model wrote it)"));
+    assert.ok(raw.length < md.length && raw.includes(said), JSON.stringify(md));
+    assert.ok(md.slice(0, md.indexOf("raw (as the model wrote it)")).includes(block), "and the block above it");
+    assert.ok(JSON.parse(serializeSessionJson(s, {})).session.messages.some((m) => m.text === said), "the JSON export too");
+});
 
 test("a chat's Markdown export writes each step's in and out blocks under its own turn, between the question and the answer", () => {
     const s = {

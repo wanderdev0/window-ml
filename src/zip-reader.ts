@@ -2,7 +2,8 @@
 
 // Read by hand (end record, central directory, local header), so a caller sees every entry before anything is inflated.
 // `readEntries` checks each entry on its own; what must hold between entries (a name listed twice, `nameProblem`, a
-// size over all of them) is the caller's, and no CRC is checked. Callers: a wheel's bytes (python/pkg-archive.ts).
+// size over all of them) is the caller's, and no CRC is checked: an entry carries the one its directory declares. Callers:
+// a wheel's bytes (python/pkg-archive.ts), a workbook's (session/xlsx-read.ts).
 
 import { shownText } from "./python/pkg-card";
 
@@ -18,7 +19,7 @@ export const ZIP_BOUNDS = {
 export type ZipRefusal = { ok: false; reason: "bad-archive" | "too-large"; why: string };
 
 /** One entry of a zip, as its central directory declares it. */
-export type ZipEntry = { name: string; dir: boolean; method: number; csize: number; usize: number; offset: number };
+export type ZipEntry = { name: string; dir: boolean; method: number; csize: number; usize: number; offset: number; crc: number };
 
 /** A malformed-zip refusal with its sentence. */
 export const bad = (why: string): ZipRefusal => ({ ok: false, reason: "bad-archive", why });
@@ -93,6 +94,7 @@ export function readEntries(b: Uint8Array): ZipEntry[] | ZipRefusal {
         const made = dv.getUint16(p + 4, true);
         const flags = dv.getUint16(p + 8, true);
         const method = dv.getUint16(p + 10, true);
+        const crc = dv.getUint32(p + 16, true);
         const csize = dv.getUint32(p + 20, true);
         const usize = dv.getUint32(p + 24, true);
         const nameLen = dv.getUint16(p + 28, true);
@@ -119,28 +121,35 @@ export function readEntries(b: Uint8Array): ZipEntry[] | ZipRefusal {
         const dir = name.endsWith("/");
         if (dir && usize !== 0) return bad(`directory entry ${q(name)} has content`);
         if (offset + 30 > cdOff) return bad(`entry ${q(name)} starts past the archive's data`);
-        out.push({ name, dir, method, csize, usize, offset });
+        out.push({ name, dir, method, csize, usize, offset, crc });
         p += 46 + nameLen + extra + comment;
     }
     return out;
 }
 
+/** The most bytes of a stored entry handed over at once; a compressed one comes in the platform's own pieces. */
+const PIECE = 64 * 1024;
+
 /**
- * Inflate one entry from its local header, under a byte bound: exactly the bytes it declares, or a refusal.
+ * Inflate one entry from its local header piece by piece, under a byte bound, for a caller that must not hold it whole:
+ * the pieces add up to exactly the bytes it declares, or the answer is a refusal and what was handed over is not to be used.
  * @param b the archive
  * @param e the entry
  * @param max what it may inflate to, whatever it declares
+ * @param take called with each piece in order; a refusal it returns ends the read with that refusal
+ * @returns null when the whole entry was handed over, else the refusal
  */
-export async function inflateEntry(b: Uint8Array, e: ZipEntry, max: number): Promise<Uint8Array | ZipRefusal> {
+export async function inflatePieces(b: Uint8Array, e: ZipEntry, max: number, take: (piece: Uint8Array) => ZipRefusal | void): Promise<ZipRefusal | null> {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     if (dv.getUint32(e.offset, true) !== 0x04034b50) return bad(`entry ${q(e.name)} has no local header`);
     const start = e.offset + 30 + dv.getUint16(e.offset + 26, true) + dv.getUint16(e.offset + 28, true);
     if (start + e.csize > b.length) return bad(`entry ${q(e.name)} runs past the archive`);
     if (e.usize > max) return { ok: false, reason: "too-large", why: `${q(e.name)} declares ${e.usize} bytes, over ${max}` };
     const data = b.subarray(start, start + e.csize);
-    let bytes: Uint8Array;
+    let n = 0;
     if (e.method === 0) {
-        bytes = data;
+        for (; n < data.length; n += PIECE) { const no = take(data.subarray(n, n + PIECE)); if (no) return no; }
+        n = data.length;
     } else {
         if (!Inflate) return bad(`entry ${q(e.name)} is compressed, and this realm has no DecompressionStream`);
         const ds = new Inflate("deflate-raw");
@@ -148,29 +157,36 @@ export async function inflateEntry(b: Uint8Array, e: ZipEntry, max: number): Pro
         w.write(data as Uint8Array<ArrayBuffer>).catch(() => {});
         w.close().catch(() => {});
         const r = ds.readable.getReader();
-        const chunks: Uint8Array[] = [];
-        let n = 0;
-        try {
-            for (;;) {
-                const { done, value } = await r.read();
-                if (done) break;
-                n += value.length;
-                if (n > e.usize || n > max) {
-                    await r.cancel().catch(() => {});
-                    return { ok: false, reason: "too-large", why: `${q(e.name)} inflates past its declared ${e.usize} bytes` };
-                }
-                chunks.push(value);
-            }
-        } catch {
-            return bad(`entry ${q(e.name)} is not valid deflate data`);
-        }
-        bytes = new Uint8Array(n);
-        let o = 0;
-        for (const c of chunks) {
-            bytes.set(c, o);
-            o += c.length;
+        for (;;) {
+            let got: ReadableStreamReadResult<Uint8Array>;
+            try { got = await r.read(); } catch { return bad(`entry ${q(e.name)} is not valid deflate data`); }
+            if (got.done) break;
+            n += got.value.length;
+            const no = n > e.usize || n > max
+                ? { ok: false as const, reason: "too-large" as const, why: `${q(e.name)} inflates past its declared ${e.usize} bytes` }
+                : take(got.value);
+            if (no) { await r.cancel().catch(() => {}); return no; }
         }
     }
-    if (bytes.length !== e.usize) return bad(`entry ${q(e.name)} is not the size it declares`);
+    return n === e.usize ? null : bad(`entry ${q(e.name)} is not the size it declares`);
+}
+
+/**
+ * Inflate one entry whole, under a byte bound: exactly the bytes it declares, or a refusal.
+ * @param b the archive
+ * @param e the entry
+ * @param max what it may inflate to, whatever it declares
+ */
+export async function inflateEntry(b: Uint8Array, e: ZipEntry, max: number): Promise<Uint8Array | ZipRefusal> {
+    const chunks: Uint8Array[] = [];
+    let n = 0;
+    const refused = await inflatePieces(b, e, max, (piece) => { chunks.push(piece); n += piece.length; });
+    if (refused) return refused;
+    const bytes = new Uint8Array(n);
+    let o = 0;
+    for (const c of chunks) {
+        bytes.set(c, o);
+        o += c.length;
+    }
     return bytes;
 }

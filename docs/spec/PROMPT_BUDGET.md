@@ -786,9 +786,8 @@ a task's 64 is counted apart from its step's. Each is paid only by a call refuse
 (the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
 every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
 
-`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
-parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
-entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+`OPTION_REFUSED` is reachable only where `on_ask` is offered on the detaching call; the parameter and the detach
+sentence have their own entry (2026-12-24, `on_ask`). What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
 reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
 
 ## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
@@ -897,6 +896,23 @@ after the parameter.
   goes from 150 to 175.
 - The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
   `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
+
+## 2026-12-24: `on_ask` on `exec` and `python_exec` (docs/spec/ASYNC_CALLS.md, "The option: `on_ask`")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `exec`'s definition | 3,066 chars, ~767 tokens | 3,457 chars, ~864 tokens | 391 chars, ~98 tokens |
+| `python_exec`'s definition | 4,622 chars, ~1,156 tokens | 5,013 chars, ~1,253 tokens | 391 chars, ~98 tokens |
+| tool definitions | 32,749 chars | 33,531 chars | 782 chars, ~196 tokens |
+
+- Paid on every request of an attended run the worker drives. An unattended run, and a page-built run the worker does not
+  drive, are not offered it and pay nothing.
+- The description is 319 characters; the rest is its schema. It is the same on both tools.
+- The detach text gains one sentence, paid once per detach: 89 characters for "ask", 80 for "refuse", 75 in a run with
+  nobody to ask.
 
 ## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
 

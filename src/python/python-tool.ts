@@ -149,7 +149,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             const mode = args.cast === "pt" ? "pt" as const : args.cast === "box" ? "box" as const : "script" as const;
             return { type: "python-in", mode, code };
         },
-        run: async ({ code, image, cast, verify = false, margin, keep, expect_ms, maxChars, maxCharsReason, _tablePointers, ...rest }: { code: string; image?: string; cast?: "pt" | "box"; verify?: boolean; margin?: number; keep?: boolean; expect_ms?: number; maxChars?: number; maxCharsReason?: string; _tablePointers?: Record<string, import("../contract").TableValue | { error: string }>; [stale: string]: unknown }, ctx?: import("../contract").ToolContext): Promise<string | ToolResult> => {
+        run: async ({ code, image, cast, verify = false, margin, keep, expect_ms, on_ask, maxChars, maxCharsReason, _tablePointers, ...rest }: { code: string; image?: string; cast?: "pt" | "box"; verify?: boolean; margin?: number; keep?: boolean; expect_ms?: number; on_ask?: unknown; maxChars?: number; maxCharsReason?: string; _tablePointers?: Record<string, import("../contract").TableValue | { error: string }>; [stale: string]: unknown }, ctx?: import("../contract").ToolContext): Promise<string | ToolResult> => {
             const stale = staleTableArgs(rest);
             if (stale) return stale;
             // Effective per-slot output cap (default: OUTPUT_CAP.python_exec). A raise past it is only reachable AFTER the human
@@ -341,7 +341,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     ...(whole ? { whole } : {}), ...(image ? { image } : {}) };
             } : undefined;
             const r = await ml.pythonExec(code, { image: image || null, margin: typeof margin === "number" ? margin : 0, ...(_tablePointers ? { _pointers: _tablePointers } : {}), ...(keep === true ? { keep: true } : {}), onStdout: ctx?.stream,
-                ...(late ? { late, ...(typeof expect_ms === "number" ? { expectMs: expect_ms } : {}) } : {}) } as Parameters<MlApi["pythonExec"]>[1]);
+                ...(late ? { late, ...(typeof expect_ms === "number" ? { expectMs: expect_ms } : {}), onAsk: on_ask } : {}) } as Parameters<MlApi["pythonExec"]>[1]);
             const detached = (r as { detached?: { text: string; redactions?: import("../secret-registry").RedactionCut[] } }).detached;
             if (detached) return detached.redactions?.length ? { content: detached.text, redactions: detached.redactions } : detached.text;
             const out = await format(r, verify);

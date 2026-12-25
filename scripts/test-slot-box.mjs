@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** The named jobs the box accepts; any other name is refused locally. */
 export const BOX_JOBS = ["build", "unit"];
@@ -19,8 +20,136 @@ export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"
 /** The result label that marks a box result as distinct from the laptop queue or GitHub CI. */
 export const boxLabel = (job, sha) => `box ${job} ${sha}`;
 
+/** A client-chosen run id: 16 crypto-random bytes as 32 lowercase hex characters, one safe path segment. */
+export function boxRunId() {
+    return randomBytes(16).toString("hex");
+}
+
 /** The folder holding the box address and key files; `TEST_SLOT_BOX_DIR` overrides it for tests. */
 export const boxConfigDir = (env = process.env) => env.TEST_SLOT_BOX_DIR || path.join(os.homedir(), ".config", "test-jobs");
+
+/** The fixed folder automatic routing reads: the switch, address and key; no environment variable moves it. */
+export const autoRouteConfigDir = () => path.join(os.homedir(), ".config", "test-jobs");
+
+/** The one switch that turns automatic box routing on: a file in the fixed config folder set by a person. */
+export const AUTO_ROUTE_SWITCH = "auto_route";
+
+/** True only when the fixed config folder holds the switch file; disabled by default. */
+export function autoRouteEnabled(dir = autoRouteConfigDir()) {
+    try { return fs.statSync(path.join(dir, AUTO_ROUTE_SWITCH)).isFile(); } catch { return false; }
+}
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SELF_PATH = fileURLToPath(import.meta.url);
+
+/** The committed expected box unit skip list: box-only titles plus titles shared with the laptop. */
+export const DEFAULT_EXPECTED_SKIPS_FILE = path.join(path.dirname(SELF_PATH), "test-slot-box-skips.json");
+
+/** Load the committed expected skip list as one flat title list; a missing or malformed file is `{ ok: false }`. */
+export function loadExpectedSkipTitles(file = DEFAULT_EXPECTED_SKIPS_FILE) {
+    try {
+        const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false };
+        if (!Array.isArray(raw.boxOnly) || !Array.isArray(raw.shared)) return { ok: false };
+        const all = [...raw.boxOnly, ...raw.shared];
+        if (!all.every((t) => typeof t === "string" && t.trim())) return { ok: false };
+        return { ok: true, titles: all.map((t) => t.trim()) };
+    } catch {
+        return { ok: false };
+    }
+}
+
+/** The node:test skipped test titles from a raw log, timing and reason stripped, in order. */
+export function parseSkippedTitles(logText) {
+    const titles = [];
+    for (const line of String(logText ?? "").replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) {
+        const m = /^\s*﹣\s+(.+?)\s*$/.exec(line);
+        if (!m) continue;
+        titles.push(m[1].replace(/\s+\(\d+(?:\.\d+)?ms\)(?:\s+#.*)?$/, "").trim());
+    }
+    return titles;
+}
+
+/** Whether two title lists are the same multiset. */
+export function sameSkipTitles(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    const count = (list) => {
+        const m = new Map();
+        for (const t of list) m.set(t, (m.get(t) ?? 0) + 1);
+        return m;
+    };
+    const ca = count(a), cb = count(b);
+    if (ca.size !== cb.size) return false;
+    for (const [t, n] of ca) if (cb.get(t) !== n) return false;
+    return true;
+}
+
+/** The box runner's Chromium availability line after `npm ci`: available, missing, absent when neither was logged, or ambiguous when the line appears more than once. */
+export function boxChromiumStatus(logText) {
+    let status = "absent";
+    for (const line of String(logText ?? "").replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/)) {
+        const t = line.trim();
+        const seen = /^chromium: available(?:\s|,|$)/.test(t) ? "available"
+            : /^chromium: MISSING(?:\s|,|$)/.test(t) ? "missing" : null;
+        if (!seen) continue;
+        if (status !== "absent") return "ambiguous";
+        status = seen;
+    }
+    return status;
+}
+
+/** Whether a unit log satisfies the full box contract: four counts, skipped lines equal the count and expected multiset, Chromium available, and fail count matching the state. */
+export function unitContractOk(logText, { state, expectedTitles }) {
+    if (state !== "succeeded" && state !== "failed") return false;
+    const counts = parseUnitCounts(logText);
+    if (!["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(counts[k]))) return false;
+    const skipped = parseSkippedTitles(logText);
+    if (skipped.length !== counts.skipped) return false;
+    if (!sameSkipTitles(skipped, expectedTitles)) return false;
+    if (boxChromiumStatus(logText) !== "available") return false;
+    if (state === "succeeded" && counts.fail !== 0) return false;
+    if (state === "failed" && !(counts.fail > 0)) return false;
+    return true;
+}
+
+/** Only the full CI unit command may auto-route to a box job; a build stays on the laptop (a box build leaves no
+ *  built dist/ here) and only an explicit `--box build` may ask the box for it. Anything else stays on the laptop. */
+export function boxJobFor({ cmd, cwd = REPO, kind = "unit" } = {}) {
+    if (!Array.isArray(cmd) || !cmd.length || typeof cmd[0] !== "string") return null;
+    if (kind !== "unit") return null;
+    const bin = cmd[0];
+    const args = cmd.slice(1).map(String);
+    const isNpm = /(^|[\\/])npm(\.cmd)?$/.test(bin);
+    const isNode = bin === process.execPath || /(^|[\\/])node(js)?(\.exe)?$/.test(bin);
+    const fullArgs = (a) => {
+        for (let i = 0; i < a.length; i++) {
+            const x = a[i];
+            if (x === "--") continue;
+            if (x === "--jobs") {
+                if (!/^[1-9]\d*$/.test(a[++i] ?? "")) return false;
+                continue;
+            }
+            if (/^--jobs=[1-9]\d*$/.test(x)) continue;
+            return false;
+        }
+        return true;
+    };
+    const atRepo = path.resolve(cwd) === REPO;
+    if (isNpm && atRepo) {
+        let rest = null;
+        if (args[0] === "test") rest = args.slice(1);
+        else if (args[0] === "run" && args[1] === "test") rest = args.slice(2);
+        if (rest) {
+            if (!rest.length || rest[0] === "--") return fullArgs(rest[0] === "--" ? rest.slice(1) : []) ? "unit" : null;
+            return null;
+        }
+    }
+    if (isNode && atRepo && args.length) {
+        const first = path.resolve(cwd, args[0]);
+        if (first === path.join(REPO, "scripts", "test.mjs")) return fullArgs(args.slice(1)) ? "unit" : null;
+    }
+    return null;
+}
 
 /** Where downloaded raw logs stay on this laptop; `TEST_SLOT_BOX_LOG_DIR` or the queue folder overrides it. */
 export const boxLogDir = (env = process.env) => env.TEST_SLOT_BOX_LOG_DIR || path.join(env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue"), "box-logs");
@@ -187,8 +316,8 @@ async function boxRequest({ base, origin, key, method, pathName, body = null, re
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
     }
-    if (res.status === 401) return { ok: false, reason: "unauthorized" };
-    if (res.status !== 200) return { ok: false, reason: "bad reply" };
+    if (res.status === 401) return { ok: false, reason: "unauthorized", status: 401 };
+    if (res.status !== 200) return { ok: false, reason: "bad reply", status: res.status };
     return { ok: true, text };
 }
 
@@ -209,7 +338,7 @@ function waitForPoll(sleep, ms, signal) {
     });
 }
 
-/** Whether a server-chosen run id is a safe single path segment for the run URL. */
+/** Whether a returned run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
@@ -230,6 +359,12 @@ export function parseUnitCounts(logText) {
         if (m) counts[m[1]] = Number(m[2]);
     }
     return counts;
+}
+
+/** Whether a failed job's raw log carries the box runner's time-cap markers; no structured cap field is known. */
+export function capTimedOut(logText) {
+    const text = String(logText ?? "");
+    return text.includes("exit status 124") && text.includes("out of time");
 }
 
 /** The one safe output line for a box result: job, sha, state and, for unit, the four summary counts. */
@@ -258,9 +393,10 @@ export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX
  */
 export async function attemptBoxJob({
     job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
-    pollMs = 15_000, maxPolls = 120, requestTimeoutMs = 15_000,
+    pollMs = 15_000, maxPolls = 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
-    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor,
+    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
+    expectedSkipTitles = undefined,
 } = {}) {
     const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
@@ -269,47 +405,92 @@ export async function attemptBoxJob({
     const cfg = readBoxConfig(configDir);
     if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
     if (signal?.aborted) return { cancelled: true };
+    let expected = null;
+    if (job === "unit" && expectedSkipTitles !== null) {
+        if (Array.isArray(expectedSkipTitles)) expected = expectedSkipTitles;
+        else {
+            const loaded = loadExpectedSkipTitles();
+            if (!loaded.ok) return { ok: false, fallback: true, reason: "bad reply" };
+            expected = loaded.titles;
+        }
+    }
     const limit = Math.max(1, Number.isFinite(maxPolls) ? Math.floor(maxPolls) : 1);
+    const queuedLimit = Math.max(1, Math.min(limit, Number.isFinite(maxQueuedPolls) ? Math.floor(maxQueuedPolls) : 1));
+    const failureLimit = Math.max(1, Math.min(limit, Number.isFinite(maxTransportFailures) ? Math.floor(maxTransportFailures) : 1));
     const req = (method, pathName, body = null, opts = {}) => boxRequest({
         base: cfg.base, origin: cfg.origin, key: cfg.key, method, pathName, body, requestTimeoutMs, fetchImpl,
         signal: opts.signal ?? null,
     });
     const encJob = encodeURIComponent(job);
-    const enq = await req("POST", `/dags/${encJob}/enqueue`, { params: JSON.stringify({ commit: full }) });
-    if (!enq.ok) {
-        if (signal?.aborted) return { cancelled: true };
-        return { ok: false, fallback: true, reason: enq.reason };
-    }
-    const enqJson = parseJsonObject(enq.text);
-    if (!enqJson) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
-        .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
-    if (rawId === undefined) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const runId = String(rawId).trim();
-    if (!validRunId(runId)) return signal?.aborted ? { cancelled: true } : { ok: false, fallback: true, reason: "bad reply" };
-    const encId = encodeURIComponent(runId);
-    const runPath = `/dag-runs/${encJob}/${encId}`;
-    const stopOwn = async () => { await req("POST", `${runPath}/stop`); };
-    const abandon = async (reason) => {
-        try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
-        return { ok: false, fallback: true, reason };
-    };
+    const ownId = makeRunId();
+    const encOwn = encodeURIComponent(ownId);
+    const ownPath = `/dag-runs/${encJob}/${encOwn}`;
+    const enq = await req("POST", `/dags/${encJob}/enqueue`, { dagRunId: ownId, params: JSON.stringify({ commit: full }) });
+    const stopOwn = async () => { await req("POST", `${ownPath}/stop`); };
     const cancelled = async () => {
         try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
         return { cancelled: true };
     };
+    const resolvedFailedReply = async (reason) => {
+        if (signal?.aborted) return cancelled();
+        const st = await req("GET", ownPath, null, { signal });
+        if (st.cancelled || signal?.aborted) return cancelled();
+        if (st.ok) {
+            try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
+        }
+        return { ok: false, fallback: true, reason };
+    };
+    if (!enq.ok) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply(enq.reason);
+    }
+    const enqJson = parseJsonObject(enq.text);
+    if (!enqJson) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply("bad reply");
+    }
+    const rawId = [enqJson.dagRunId, enqJson.run_id, enqJson.dag_run_id, enqJson.id]
+        .find((v) => (typeof v === "string" && v.trim()) || (typeof v === "number" && Number.isFinite(v)));
+    if (rawId === undefined) {
+        if (signal?.aborted) return cancelled();
+        return resolvedFailedReply("bad reply");
+    }
+    const returnedId = String(rawId).trim();
+    if (!validRunId(returnedId) || returnedId !== ownId) {
+        return resolvedFailedReply("bad reply");
+    }
+    const runPath = ownPath;
+    const abandon = async (reason) => {
+        try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
+        return { ok: false, fallback: true, reason };
+    };
     if (signal?.aborted) return cancelled();
     let state = "unknown";
+    let transportFailures = 0, queuedPolls = 0;
     for (let polls = 1; ; polls++) {
         if (signal?.aborted) return cancelled();
         const st = await req("GET", runPath, null, { signal });
         if (st.cancelled || signal?.aborted) return cancelled();
-        if (!st.ok) return abandon(st.reason);
+        if (!st.ok) {
+            if (st.reason === "timeout" || st.reason === "unreachable") {
+                transportFailures++;
+                if (transportFailures >= failureLimit || polls >= limit) return abandon(st.reason);
+                await waitForPoll(sleep, pollMs, signal);
+                if (signal?.aborted) return cancelled();
+                continue;
+            }
+            return abandon(st.reason);
+        }
+        transportFailures = 0;
         const json = parseJsonObject(st.text);
         if (!json) return abandon("bad reply");
         state = boxStatus(json).state;
         if (state === "unknown") return abandon("unknown state");
         if (state === "succeeded" || state === "failed" || state === "aborted") break;
+        if (state === "queued") {
+            queuedPolls++;
+            if (queuedPolls >= queuedLimit) return abandon("frozen");
+        }
         if (polls >= limit) return abandon("frozen");
         await waitForPoll(sleep, pollMs, signal);
         if (signal?.aborted) return cancelled();
@@ -323,6 +504,18 @@ export async function attemptBoxJob({
         rawLogPath = writeRawLog(logDir, job, full, logRes.text);
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
+    }
+    if (state === "failed" && capTimedOut(logRes.text)) {
+        return { ok: false, fallback: true, reason: "timeout" };
+    }
+    if (job === "unit" && state === "failed" && !expected) {
+        const counts = parseUnitCounts(logRes.text);
+        if (!["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(counts[k]))) {
+            return { ok: false, fallback: true, reason: "bad reply" };
+        }
+    }
+    if (job === "unit" && expected) {
+        if (!unitContractOk(logRes.text, { state, expectedTitles: expected })) return abandon("bad reply");
     }
     const summary = formatBoxSummary({ job, sha: full, state, logText: logRes.text });
     return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(job, full) };

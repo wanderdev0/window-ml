@@ -17,6 +17,7 @@ import { cutSnapshot, maskSource } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { dropAnswer } from "./worker-answer";
 import { dropVisionMemory } from "./worker-vision";
+import { dropRunPoints } from "./run-points";
 import { buildWorkerTools, dropWorkerTools, spendDelta, workerSpend, workerToolTexts, WORKER_TOOL_NAMES, type WorkerPyMedia } from "./worker-tools";
 import { modelFacing } from "../agent/run-assembly";
 
@@ -63,7 +64,7 @@ export function localRemoteTool(runId: string, bundle: string, fn: string): MlTo
 export const hasRemoteTool = (runId: string, name: string): boolean => Object.values(localToolsets.get(runId)?.byName ?? {}).some((t) => t.name === name && !!t.remote);
 
 /** Forget a run's local tools, when the run is deleted. */
-export function dropLocalTools(runId: string): void { localToolsets.delete(runId); dropWorkerTools(runId); dropAnswer(runId); dropVisionMemory(runId); }
+export function dropLocalTools(runId: string): void { localToolsets.delete(runId); dropWorkerTools(runId); dropAnswer(runId); dropVisionMemory(runId); dropRunPoints(runId); }
 
 /** Forget every run's local tools: what an eviction does to this memory (the eviction test hook). */
 export function dropAllLocalTools(): void { localToolsets.clear(); }
