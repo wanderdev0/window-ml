@@ -49,6 +49,18 @@
 // nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
 // the chunk can be tuned.
 //
+// Short builds and type checks (the rule of 2026-12-25): two exact commands, `npm run build:all` and
+// `npx tsc --noEmit -p .`, are classified `short` by their full argv, never by a submitter's `--kind` (a test run can
+// never enter the class, and `--kind short` is refused). A short job is one worker at a fixed 2 GiB estimate
+// (`SHORT_MEMORY_BYTES`; the queue history's sampled peaks were 0.95 GB for the build and 1.45 GB for the type check,
+// lower bounds because the 2 s sampler misses the shortest runs), runs at most one at a time, is judged ahead of
+// every other waiting job, batch jobs included, may run beside them when its estimate fits, gets no
+// alone-starts exemption, and is capped at 2 minutes (`SHORT_CAP_MS`; a longer `--max-time` is refused). Its memory cap
+// is the common one, 8 GB at that price. Over its time cap
+// the queue stops it by its recorded group and it ends `timedout`; it is never requeued. It is never routed to the box
+// (a box build leaves no dist/ here). Its wait and run time go to `short-runs.jsonl`, not `footprints.jsonl`, so the
+// class's gain is readable after a day and it never prices a test run.
+//
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
 // asked for. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached
@@ -111,6 +123,22 @@ const REPO = path.resolve(path.dirname(SELF), "..");
 const GB = 1024 ** 3;
 /** A run's fixed memory before any run was measured: the runner, the loader and what every worker shares. */
 export const BASE_DEFAULT = GB;
+/** The fixed memory estimate for a short build or type-check job: 2 GiB, one worker. The queue history (tickets
+ *  20261225T0849-0950Z) showed peaks of 0.95 GB for `npm run build:all` and 1.45 GB for `npx tsc --noEmit -p .`, but
+ *  the 2 s memory sampler misses the shortest 2-4 s runs, so those peaks are lower bounds; 2 GiB keeps about a third
+ *  above the highest measured peak until the short-runs log has better samples. */
+export const SHORT_MEMORY_BYTES = 2 * GB;
+/** The wall-clock cap of a short build or type-check job, fixed and never extended by `--max-time`. */
+export const SHORT_CAP_MS = 2 * 60_000;
+/** The exact commands the queue classifies as short, matched by argv, never by a submitter's `--kind` label. A test
+ *  run can never enter the class: only these two full argv arrays qualify. */
+export const SHORT_COMMANDS = [
+    Object.freeze(["npm", "run", "build:all"]),
+    Object.freeze(["npx", "tsc", "--noEmit", "-p", "."]),
+];
+/** The internal kind for a short build or type-check command, or null when `cmd` is not exactly one of
+ *  {@link SHORT_COMMANDS}. */
+export const shortCommandFor = (cmd) => (Array.isArray(cmd) && SHORT_COMMANDS.some((a) => a.length === cmd.length && a.every((x, i) => typeof cmd[i] === "string" && cmd[i] === x)) ? "short" : null);
 /** What one more worker is assumed to add before it was measured (and when the sample cannot fit a slope): a node:test file process or a Chromium. */
 export const SLOPE_DEFAULT = 0.4 * GB;
 /** The slope is never fitted below this: a flat sample says "workers are cheap", not "free". */
@@ -128,7 +156,7 @@ export const MAX_RUNS = 3;
 /** The most workers all running runs may have between them: the cores less two. */
 export const maxWorkersFor = (cores = os.cpus().length) => Math.max(1, cores - 2);
 /** The fewest workers a run of a kind is started with, unless nothing else runs: a suite on one worker takes twice as long. */
-export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" ? 1 : 2);
+export const minWorkersFor = (kind) => (kind === "e2e" || kind === "batch" || kind === "short" ? 1 : 2);
 /** The most workers a batch job may declare (`--workers`). */
 export const BATCH_MAX_WORKERS = 6;
 /** A batch run longer than this is marked `overran` in its footprint, so the chunk size can be tuned. */
@@ -198,7 +226,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 6;
+export const SCRIPT_VERSION = 7;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -351,7 +379,7 @@ export function jobsFor({ available, total, base = BASE_DEFAULT, slope = SLOPE_D
 
 /** The most workers a kind may have here: test.mjs's cores − 2 (at most 8), Playwright's half the cores, a batch job's
  *  declared `want` (1 here, the default). */
-export const capFor = (kind, cores = os.cpus().length) => (kind === "batch" ? 1 : kind === "e2e" ? Math.max(1, Math.floor(cores / 2)) : Math.min(8, Math.max(1, cores - 2)));
+export const capFor = (kind, cores = os.cpus().length) => (kind === "batch" || kind === "short" ? 1 : kind === "e2e" ? Math.max(1, Math.floor(cores / 2)) : Math.min(8, Math.max(1, cores - 2)));
 
 /** The longest shape kept, in characters. */
 export const SHAPE_MAX = 200;
@@ -543,7 +571,7 @@ const footprintsOf = (kind, dir) => readFootprints(dir).filter((f) => f.kind ===
 export const usualMsFor = (kind, dir = slotDir()) => p90(footprintsOf(kind, dir).map((f) => f.durationMs));
 
 /** A job's wall-clock cap when it asked for none: the longer of TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's usual. */
-export const timeCapFor = (kind, dir = slotDir()) => Math.max(TIME_CAP_MIN_MS, TIME_CAP_FACTOR * (usualMsFor(kind, dir) ?? 0));
+export const timeCapFor = (kind, dir = slotDir()) => kind === "short" ? SHORT_CAP_MS : Math.max(TIME_CAP_MIN_MS, TIME_CAP_FACTOR * (usualMsFor(kind, dir) ?? 0));
 
 /** What the bench's ledger says is on its way but not yet in free memory: browsers a sweep just admitted. Test runs'
  *  own entries are left out: the queue counts them itself, from what each holds now (`promisedBy`). Never throws. */
@@ -584,6 +612,7 @@ const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap:
 /** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
  *  cap is no more than the job's command allows (`workerCapOf`). */
 const sizingFor = (job, m, dir, deps) => {
+    if (job.kind === "short") return { base: SHORT_MEMORY_BYTES, slope: 0, measured: 0, from: "fixed", cap: 1 };
     const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null;
     const sizing = k ? injected(k) : readKind(job, m, dir);
     return { ...sizing, cap: workerCapOf(job, sizing.cap) };
@@ -595,10 +624,19 @@ const sizingFor = (job, m, dir, deps) => {
  * With nothing running a job without `want` always starts (at least one worker); else it needs its minimum in memory
  * and in the worker cap (`floor` when given: the job's kind minimum clamped to its command's effective cap, else the
  * kind's minimum). A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
- * exactly that many, and waits while `batches` batch jobs run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
+ * exactly that many, and waits while `batches` batch jobs run (at most one). A `short` job gets exactly one worker
+ * when its single-worker price fits the room, with no alone-starts exemption, and waits while `shorts` short jobs
+ * run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
  */
-export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
+export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0, shorts = 0 }) {
     const left = Math.max(0, maxWorkers - workers), fit = fitIn(price, room);
+    if (kind === "short") {
+        if (shorts) return { jobs: 0, why: "a short build or type check runs already (at most one)" };
+        if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
+        if (left < 1) return { jobs: 0, why: `the running runs have ${workers} of ${maxWorkers} workers` };
+        if (priceAt(price, 1) > room) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, a short build or type check takes ~${fmtBytes(priceAt(price, 1))}` };
+        return { jobs: 1 };
+    }
     if (!running && !want) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
     if (kind === "batch" && batches) return { jobs: 0, why: "a batch job runs already (at most one)" };
     if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
@@ -1031,6 +1069,8 @@ const remains = (j, probe = defaultProbe) => {
     return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey) || tree;
 };
 const mins = (ms) => `${Math.round(ms / 60_000)} min`;
+/** Why a job stopped at its cap, for the log and the runner's message: short builds and type checks are over-cap. */
+export const capStopReason = (j) => (j.kind === "batch" ? "split the work into chunk jobs" : j.kind === "short" ? "a short build or type check is stopped over its 2 min cap and is not requeued" : "submit with --max-time <minutes> if it needs longer");
 
 /**
  * Stop a running job past its cap (`capMs` from its grant, else `cap`): SIGTERM once, noted in its log and as `termAt`, then
@@ -1043,8 +1083,7 @@ export function enforceCap(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill 
     const ran = now - new Date(j.grantedAt).getTime();
     if (!j.termAt && ran >= j.capMs) {
         if (stopGroup(j, { now, graceMs, kill }) === "SIGTERM" && j.log) {
-            const why = j.kind === "batch" ? "split the work into chunk jobs" : "submit with --max-time <minutes> if it needs longer";
-            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; ${why}\n`); } catch { /* no log */ }
+            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; ${capStopReason(j)}\n`); } catch { /* no log */ }
         }
     } else if (j.termAt && !j.killAt && now - new Date(j.termAt).getTime() >= graceMs) {
         stopGroup(j, { now, graceMs, kill });
@@ -1148,11 +1187,11 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     return reaped;
 }
 
-/** Start every queued job that is admissible (`admit`): queued jobs in submit order, with any batch job that has waited
- *  BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is GRANTED (its runner sees it and
- *  goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
- *  Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or ms) is the clock used to
- *  judge a batch job's age. Returns the started records. */
+/** Start every queued job that is admissible (`admit`): queued short jobs first, then queued jobs in submit order,
+ *  with any batch job that has waited BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is
+ *  GRANTED (its runner sees it and goes), a detached one is spawned. Each start is counted against the same reading
+ *  before the next is judged. Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or
+ *  ms) is the clock used to judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
@@ -1163,18 +1202,22 @@ export function startNext(state, dir, deps = {}) {
     const above = m.available - (m.coming ?? 0) - RESERVE_FRAC * m.total;
     let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
-    let batches = running.filter((j) => j.kind === "batch").length;
+    let batches = running.filter((j) => j.kind === "batch").length, shorts = running.filter((j) => j.kind === "short").length;
     const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
     const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
     const cooled = state.jobs.find((j) => diedBySignal(j));
-    for (const job of [...queued.filter((j) => j.kind !== "batch" || aged(j)), ...queued.filter((j) => j.kind === "batch" && !aged(j))]) {
+    for (const job of [
+        ...queued.filter((j) => j.kind === "short"),
+        ...queued.filter((j) => j.kind !== "short" && (j.kind !== "batch" || aged(j))),
+        ...queued.filter((j) => j.kind === "batch" && !aged(j)),
+    ]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
-        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts });
         // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
         // queued for the next pass.
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
@@ -1190,6 +1233,7 @@ export function startNext(state, dir, deps = {}) {
         promised += priceAt(k, a.jobs);
         workers += a.jobs;
         if (job.kind === "batch") batches++;
+        if (job.kind === "short") shorts++;
         started.push(job);
     }
     // The most runs each running job has shared the machine with, for its footprint.
@@ -1234,6 +1278,7 @@ export const batchTimeRefusal = (maxTimeMs) => maxTimeMs != null && maxTimeMs > 
  *  BATCH_CAP_VERSION is at most BATCH_TIME_CAP_MS (older queued tickets keep theirs, so nothing waiting is shortened). */
 const capForGrant = (job, dir, deps) => {
     const asked = job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir);
+    if (job.kind === "short") return Math.min(asked, SHORT_CAP_MS);
     return job.kind === "batch" && (job.sv ?? 0) >= BATCH_CAP_VERSION ? Math.min(asked, BATCH_TIME_CAP_MS) : asked;
 };
 
@@ -1250,6 +1295,12 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
     const floor = readFloor(dir, deps.warn);
     if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
+    if (shortCommandFor(cmd)) kind = "short";
+    else if (kind === "short") return { refused: "a short job is classified by its exact command, not by --kind", reaped: [] };
+    if (kind === "short") {
+        if (workers !== 1) return { refused: "a short build or type check runs one worker", reaped: [] };
+        if (maxTimeMs != null && maxTimeMs > SHORT_CAP_MS) return { refused: `a short build or type check may run at most ${SHORT_CAP_MS / 60_000} minutes; it is stopped over its cap and not requeued`, reaped: [] };
+    }
     const timeRefused = kind === "batch" ? batchTimeRefusal(maxTimeMs) : null;
     if (timeRefused) return { refused: timeRefused, reaped: [] };
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
@@ -1312,7 +1363,10 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
-    if (!overCap && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
+    if (rec?.kind === "short") {
+        try { fs.appendFileSync(path.join(dir, "short-runs.jsonl"), `${JSON.stringify({ at: rec.endedAt, ticket: rec.ticket, waitMs: Date.parse(rec.grantedAt) - Date.parse(rec.submittedAt), durationMs: rec.durationMs, state: rec.state, exit: rec.exit, ...(rec.capMs ? { capMs: rec.capMs } : {}), ...(rec.shape ? { shape: rec.shape } : {}) })}\n`); } catch { /* unlogged */ }
+    }
+    if (!overCap && rec?.kind !== "short" && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
         try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
@@ -1340,14 +1394,14 @@ export function waitingLine({ running = [], ahead, why = null }, now = Date.now(
 }
 
 /** What a grant's price was measured from, in words. */
-const fromText = (z) => (z.from === "shape" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this command` : z.from === "class" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of commands like this one` : z.from === "kind" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this kind` : z.from === "default" ? ", unmeasured: the defaults" : "");
+const fromText = (z) => (z.from === "shape" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this command` : z.from === "class" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of commands like this one` : z.from === "kind" ? `, from ${z.measured} run${z.measured === 1 ? "" : "s"} of this kind` : z.from === "fixed" ? ", fixed estimate for short build and type-check commands" : z.from === "default" ? ", unmeasured: the defaults" : "");
 
 /** The line a granted run prints: its workers, the memory the run is priced at and the reading they came from; when the
  *  alone rule started it below its kind's floor, that too and the figures it could not meet. */
 export function grantLine(job) {
-    const z = job.sizing, p = priceOfSizing(z);
+    const z = job.sizing, p = priceOfSizing(z), fixed = z.from === "fixed";
     const alone = z.alone ? `; started alone below its kind's ${z.floor}-worker floor: ${fmtBytes(z.room)} above the reserve, ${z.floor} workers take ~${fmtBytes(priceAt(p, z.floor))}; with nothing running it starts anyway` : "";
-    return `test-slot: ${job.jobs} worker${job.jobs === 1 ? "" : "s"} (~${fmtBytes(priceAt(p, job.jobs))} for the run: ${p.base ? `${fmtBytes(p.base)} + ` : ""}${fmtBytes(p.slope)} a worker${fromText(z)}; ${fmtBytes(z.available)} available${z.coming ? `, ${fmtBytes(z.coming)} of it promised to bench browsers and other test runs starting up` : ""}, ${fmtBytes(RESERVE_FRAC * z.total)} reserved${z.runs > 1 ? `; run ${z.runs} at once, ${z.workers} workers between them` : ""}${alone})`;
+    return `test-slot: ${job.jobs} worker${job.jobs === 1 ? "" : "s"} (~${fmtBytes(priceAt(p, job.jobs))} for the run${fixed ? "" : `: ${p.base ? `${fmtBytes(p.base)} + ` : ""}${fmtBytes(p.slope)} a worker`}${fromText(z)}; ${fmtBytes(z.available)} available${z.coming ? `, ${fmtBytes(z.coming)} of it promised to bench browsers and other test runs starting up` : ""}, ${fmtBytes(RESERVE_FRAC * z.total)} reserved${z.runs > 1 ? `; run ${z.runs} at once, ${z.workers} workers between them` : ""}${alone})`;
 }
 
 /** `--max-time`'s minutes as milliseconds: a whole number from 1 to MAX_TIME_MAX_MIN, else NaN. */
@@ -1676,7 +1730,7 @@ async function runSupervise() {
         const used = Math.max(p?.peakRss ?? 0, memoryHit?.peak ?? 0);
         const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: used || null, peakAtMs: p?.peakAtMs ?? memoryHit?.atMs ?? null, queuePeakRss: p?.queuePeakRss ?? memoryHit?.queuePeakRss ?? null, memoryReadFailures: p?.memoryReadFailures ?? 0, state, overCap: !!memoryHit }) : null;
         if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
-        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
+        else if (rec?.termAt) console.error(rec.kind === "short" ? `test-slot: stopped over its cap: this short build or type check ran past its ${mins(rec.capMs)} cap and is not requeued` : `test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; ${rec.kind === "batch" ? "split the work into chunk jobs" : "TEST_SLOT_MAX_TIME=<minutes> gives it longer"}`);
         if (memoryHit) console.error(`test-slot: stopped: used ${fmtBytes(used)}, cap ${fmtBytes(memoryHit.cap ?? go?.memoryCap ?? null)} (${go?.ticket ?? "?"}, memory cap)`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
@@ -1857,6 +1911,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     else if (op === "submit" || op === "run") {
         if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
+        if (!["unit", "e2e", "batch"].includes(kind)) { console.error("test-slot.mjs: --kind must be unit, e2e or batch"); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
         if ((boxArg != null || commitArg != null) && op !== "run") {
             console.error("test-slot.mjs: --box and --commit are for run only");
@@ -1865,7 +1920,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         if (op === "submit") {
             const { ticket, shared, refused } = submit({ cmd, kind, workers, maxTimeMs: maxTime });
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
-            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : ""}`);
+            const capNote = shortCommandFor(cmd) ? `\ncap:  ${Math.round((maxTime ?? SHORT_CAP_MS) / 60_000)} min (a short build or type check is stopped over its 2 min cap; not requeued)` : kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : "";
+            console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${capNote}`);
         } else {
             if (boxArg != null || commitArg != null) {
                 if (boxArg == null || commitArg == null) {
@@ -1907,6 +1963,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "wait" && rest[0]) {
         const job = await waitFor(rest[0]);
         console.error(`test-slot: ${job.ticket} ${job.state}${job.exit != null ? `, exit ${job.exit}` : ""}`);
+        if (job.state === "timedout" && job.kind === "short") console.error(`test-slot: stopped over its cap: this short build or type check ran past its ${mins(job.capMs ?? SHORT_CAP_MS)} cap and is not requeued`);
         process.exit(job.state === "done" ? (job.exit ?? 1) : job.state === "timedout" ? 124 : 1);
     } else if (op === "cancel" && rest[0]) {
         const was = cancel(rest[0]);
