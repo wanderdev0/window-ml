@@ -1,0 +1,63 @@
+// A STEP WHOSE CALL MOVED TO THE BACKGROUND, on the chat page's web build: its dot pulses while the task runs, opens the
+// session's Tasks tab by click or key without folding the step, and settles when the task ends. Against the fixture
+// feed (`window.__chatTasks`). docs/spec/CHAT_PAGE.md, "Background tasks".
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { serveStatic } from "./static-server.mjs";
+
+const ROOT = path.resolve(process.env.E2E_DIST_WEB || "dist-web");
+const SESSION = "laptop:5e6f7a80";
+
+let server, browser;
+test.beforeAll(async () => {
+    test.skip(!fs.existsSync(path.join(ROOT, "chat.js")), `no web build at ${ROOT} (npm run build)`);
+    server = await serveStatic(ROOT);
+    browser = await chromium.launch({ channel: "chromium" });
+});
+test.afterAll(async () => { await browser?.close(); server?.close(); });
+
+test("a detached step's dot pulses, opens the Tasks tab without folding the step, and settles when the task ends", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    // Detailed view: calm folds a run's tool calls into one row. The preference as the page stores it.
+    await page.addInitScript(() => localStorage.setItem("wml-chat:view.calm", "false"));
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await page.locator(`.chat-row[data-session="${SESSION}"]`).click();
+    await page.evaluate((session) => {
+        const t = globalThis.__chatTasks;
+        t.rows.push({ id: "t41", kind: "python", lifetime: "overran", summary: "model = train(fares)", status: "running", startedMs: Date.now() - 20_000, owner: { session, run: "5e6f7a80", step: 2, gone: false, title: null }, waiting: false, stopCost: "may-reset-python" });
+        globalThis.__chatFake.updateSummary(session, { background: { running: 1, waiting: 0 } });
+    }, SESSION);
+
+    const dot = page.locator("button.dot-btn");
+    await expect(dot).toHaveCount(1);
+    await expect(dot).toHaveAttribute("aria-label", /Running in the background as task t41/);
+    await expect(dot.locator(".dot.pending")).toHaveCount(1);
+    const step = page.locator(".astep.tool", { has: page.locator("button.dot-btn") });
+    const height = () => step.evaluate((el) => el.getBoundingClientRect().height);
+    const folded = await height();
+
+    for (const how of ["click", "Enter", "Space"]) {
+        if (how === "click") await dot.click();
+        else await dot.press(how);
+        await expect(page.locator("#sum-tab-tasks")).toHaveAttribute("aria-selected", "true");
+        await page.keyboard.press("Escape");
+        await expect(page.locator("#sum-tab-tasks")).toHaveCount(0);
+        expect(await height()).toBe(folded);
+    }
+
+    await page.evaluate((session) => {
+        const row = globalThis.__chatTasks.rows.find((r) => r.id === "t41");
+        row.status = "failed";
+        row.end = { ms: Date.now(), code: 1 };
+        globalThis.__chatFake.updateSummary(session, { background: { running: 0, waiting: 1 } });
+    }, SESSION);
+    await expect(dot.locator(".dot.err")).toHaveCount(1);
+    await expect(dot.locator(".dot.pending")).toHaveCount(0);
+    await expect(dot).toHaveAttribute("aria-label", /Ran in the background and failed/);
+    expect(errors).toEqual([]);
+    await page.close();
+});
