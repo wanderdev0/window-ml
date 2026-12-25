@@ -142,7 +142,7 @@ export function useStepTasks(s: Session | undefined, seq: number | undefined, pe
 
 /**
  * What a folded run of calls says of the tasks its calls left: the sentence for those not ended (null when none), and
- * the `seq` of each call with a task that failed or was stopped. The match is {@link rowsOfStep}'s.
+ * the `seq` of each call with a task that failed (a stopped one is not a failure). The match is {@link rowsOfStep}'s.
  * @param s the calls' session
  * @param steps the folded calls
  */
@@ -154,7 +154,7 @@ export function useGroupTasks(s: Session | undefined, steps: readonly { seq?: nu
         if (st.pending || st.seq == null) continue;
         const own = rowsOfStep(feed!.rows, s!.hash, st.seq);
         rows.push(...own);
-        if (own.some((r) => r.status === "failed" || r.status === "cancelled")) failed.add(st.seq);
+        if (own.some((r) => r.status === "failed")) failed.add(st.seq);
     }
     const dot = stepTaskDot(rows, { canOpen: false });
     return { running: dot?.status === "pending" ? dot.tip : null, failed };

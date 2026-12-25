@@ -280,7 +280,7 @@ test("two running tasks across the run's calls are counted together", async () =
     assert.equal(streakTip(), "Running in the background as 2 tasks.");
 });
 
-test("the group's dot goes by itself when the task ends, and a failed or stopped one is counted as a failed call is", async () => {
+test("the group's dot goes by itself when the task ends, and only a failed one is counted as a failed call is", async () => {
     for (const status of ["done", "failed", "cancelled"]) {
         const at = folded({ rows: [row()] });
         assert.ok(await waitFor(() => !!streakDot()));
@@ -288,8 +288,19 @@ test("the group's dot goes by itself when the task ends, and a failed or stopped
         at.background({ running: 0, waiting: 1 });
         assert.ok(await waitFor(() => !streakDot()), status);
         assert.equal(streakHead().getAttribute("aria-label"), "2 python_exec calls", status);
-        assert.equal(root().querySelector(".astreak-bad")?.textContent ?? "", status === "done" ? "" : "1 failed", status);
+        assert.equal(root().querySelector(".astreak-bad")?.textContent ?? "", status === "failed" ? "1 failed" : "", status);
     }
+});
+
+test("one failed and one stopped task in a group read as one failed call; a stopped one alone reads nothing", async () => {
+    const owned = (step, status) => ({ ...ended(status), id: `t${step}`, owner: { ...row().owner, step } });
+    folded({ rows: [owned(2, "failed"), owned(3, "cancelled")], background: { running: 0, waiting: 2 } });
+    assert.ok(await waitFor(() => !!root().querySelector(".astreak-bad")), root().innerHTML);
+    assert.equal(root().querySelector(".astreak-bad").textContent, "1 failed");
+    folded({ rows: [owned(2, "cancelled")], background: { running: 0, waiting: 1 } });
+    await settle(50);
+    assert.ok(!root().querySelector(".astreak-bad"));
+    assert.ok(!streakDot());
 });
 
 test("an open group's row draws no dot", async () => {
