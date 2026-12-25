@@ -1248,6 +1248,42 @@ test("a run the worker no longer holds, its tab closed, keeps the composer: the 
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
 });
 
+// --- a run with no tab the worker no longer holds, with a result waiting ---
+
+test("a run with no tab, its detached cell finished and the worker stopped: a message starts its next turn, with the result", async () => {
+    test.skip(!fs.existsSync(path.join(import.meta.dirname, "../../dist/pyodide/pyodide.mjs")), "needs the bundled Pyodide (npm run fetch-pyodide)");
+    test.setTimeout(150_000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", autoApprovePython: true });
+        const code = ["import asyncio", "await asyncio.sleep(4)", 'print("THE-CELL", "RESULT")'].join("\n");
+        fake.setScript([{ tool: "python_exec", args: { code, expect_ms: 1000 } }, { content: "The cell is running." }, { content: "the second answer" }]);
+        const { page: chat, errors } = await openChatPage(ext);
+        const where = chat.getByRole("button", { name: /^Where it runs:/ });
+        await where.click();
+        await chat.getByRole("option", { name: /^No tab/ }).click();
+        await chat.locator(".chat-start-box textarea").fill("run the cell");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        // The cell's own gate, as a person approves it: `await` is outside the read-only dialect.
+        await chat.locator(".chat-transcript").getByRole("button", { name: "Approve", exact: true }).click({ timeout: 60_000 });
+        await expect(chat.locator(".chat-transcript")).toContainText("The cell is running.", { timeout: 60_000 });
+        await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting", { timeout: 30_000 });
+        // The browser stops an idle worker after ~30 s: the settled run leaves its memory, the row and the result stay.
+        const cdp = await ext.context.newCDPSession(chat);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        // The page is back on the new worker, its row and its events read again.
+        await expect(chat.locator(".chat-transcript")).toContainText("Older events no longer exist", { timeout: 15_000 });
+        await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting");
+        await chat.locator(".composer .cinput").fill("what came back?");
+        await chat.locator(".composer .cinput").press("Enter");
+        await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
+        expect(JSON.stringify(fake.calls()[2].messages).split("THE-CELL RESULT").length - 1).toBe(1);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
 test("the start page holds through a worker restart, and its tab list is fresh and has the sites' icons", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     // Pages with an icon: a tab's icon is what the runtime fetches and hands the picker as a data URL.
