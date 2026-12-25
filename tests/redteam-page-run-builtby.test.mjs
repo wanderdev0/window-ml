@@ -252,7 +252,7 @@ test("the retired autoApproveSameOriginAuth: a same-origin as-you fetch_url is f
 });
 
 test("selfIntrospection: a page's survey naming ml.current is answered in the worker with the sentence, and nothing is sent to the page", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     const survey = { name: "exec", args: { js: "ml.current.task" } };
     const run = (cfgValue) => pageRun({ tools: [...TOOLS, EXEC], autoApproveReadonly: true, selfIntrospection: true }, [survey], { cfg: { autoApproveReadonly: true, selfIntrospection: cfgValue } });
     for (const cfgValue of [true, false]) {

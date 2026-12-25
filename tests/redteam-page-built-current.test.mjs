@@ -138,7 +138,7 @@ for (const [label, js] of [
     ["messages", "return JSON.stringify(ml.current.messages);"],
     ["policies (global and run)", "return JSON.stringify(ml.current.policies);"],
 ]) test(`A: a page-built run's ml.current.${label} reads the sentence; no card, nothing sent to the page (config selfIntrospection on and off)`, T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     for (const selfIntrospection of [true, false]) {
         const r = await pageRun([{ name: "exec", args: { js } }], { cfg: { ...SECRET_CONFIG, selfIntrospection }, extra: { selfIntrospection: true } });
         assert.deepEqual(r.results(), [NONE], `config selfIntrospection ${selfIntrospection}`);
@@ -150,7 +150,7 @@ for (const [label, js] of [
 });
 
 test("A6: a page-built run's ml.current names no configured host, key, policy or other tab, and never queries the focused window", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts currentSource
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts currentSource
     const box = focusStub(OTHER_TAB_WIN);
     const r = await pageRun([{ name: "exec", args: { js: "return JSON.stringify(ml.current);" } }], {
         cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true },
@@ -182,7 +182,7 @@ const NON_TEXTUAL_SHAPES = [
 ];
 
 test("B1: a page-built run's script naming ml.current as text reads the sentence; no card, nothing sent to the page", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal
     for (const js of TEXTUAL_SHAPES) {
         const r = await pageRun([{ name: "exec", args: { js } }], { cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true } });
         assert.deepEqual(r.results(), [NONE], js);
@@ -193,7 +193,7 @@ test("B1: a page-built run's script naming ml.current as text reads the sentence
 });
 
 test("B2: a page-built run's alias, computed and helper shapes read the sentence; the scripts read nothing of the page, so nothing is sent to it", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/ml/ml-member-tools.ts hiddenMlMembers
+    // guards: src/sw/sw-runs.ts readsCurrent; src/ml/ml-member-tools.ts hiddenMlMembers
     for (const js of NON_TEXTUAL_SHAPES) {
         const r = await pageRun([{ name: "exec", args: { js } }], { cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true } });
         assert.deepEqual(r.results(), [`${NONE} (line 1)`], js);
@@ -204,7 +204,7 @@ test("B2: a page-built run's alias, computed and helper shapes read the sentence
 });
 
 test("B3: a page-built run's alias survey that also reads the page is answered on the page's leg with the sentence; no card, no snapshot value in anything the page receives", T, async () => {
-    // red-once: src/agent/run-delegation.ts registerRun byWorker / hiddenMlMembers in runDelegatedTool
+    // guards: src/agent/run-delegation.ts registerRun byWorker / hiddenMlMembers in runDelegatedTool
     const js = "const m = ml; return document.title + '|' + m.current.run.id;";
     const pw = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
     const dom = new JSDOM("<html><head><title>Builder page</title></head><body></body></html>");
@@ -238,7 +238,7 @@ test("B3: a page-built run's alias survey that also reads the page is answered o
 // --- C. what the model is told: the prompt and agent_api_docs ---
 
 test("C1: a page's assembled prompt does not name ml.current; a worker-assembled prompt does", T, async () => {
-    // red-once: src/agent/run-assembly.ts AssemblyOptions.current
+    // guards: src/agent/run-assembly.ts AssemblyOptions.current
     const ml = workerMl("https://example.com/");
     const tools = [...ml.domTools, ml.pythonTool(), ml.chatMetaTool(), ml.fetchTool(), ml.navigateTool({ crossOrigin: true })];
     const m = { ...ml, config: async () => ({ autoApproveReadonly: true, selfIntrospection: true }), _modelVision: async () => null, _resolveVisionModel: async () => null };
@@ -249,7 +249,7 @@ test("C1: a page's assembled prompt does not name ml.current; a worker-assembled
 });
 
 test("C2: the page's agent_api_docs source serves no ml.current; the worker's does", T, async () => {
-    // red-once: src/tools/api-docs-tool.ts hiddenMlMembers hasCurrent
+    // guards: src/tools/api-docs-tool.ts hiddenMlMembers hasCurrent
     const src = (has) => ({ invocation: async () => null, config: async () => null, ...(has === undefined ? {} : { hasCurrent: () => has }) });
     const ask = async (has, args) => { const r = await apiDocsTool(defineTool, src(has)).run(args, { hasTool: () => false }); return typeof r === "string" ? r : r.content; };
     for (const has of [undefined, false]) {
@@ -268,7 +268,7 @@ test("C2: the page's agent_api_docs source serves no ml.current; the worker's do
 });
 
 test("C3: a page-built run handed to the worker: agent_api_docs asked for ml.current reads the sentence and Not found; a worker-built run gets the docs", T, async () => {
-    // red-once: src/sw/worker-tools.ts hasCurrent; src/tools/api-docs-tool.ts hiddenMlMembers
+    // guards: src/sw/worker-tools.ts hasCurrent; src/tools/api-docs-tool.ts hiddenMlMembers
     const r = await pageRun([
         { name: "exec", args: { js: "return 'ok';" } },
         { name: "agent_api_docs", args: { members: ["current"] } },
@@ -307,7 +307,7 @@ test("C3: a page-built run handed to the worker: agent_api_docs asked for ml.cur
 // --- D. the sentence names chat_metadata only for a run that offers it ---
 
 test("D: chat_metadata is offered and named in the sentence only when the run has the tool", T, async () => {
-    // red-once: src/ml/ml-member-tools.ts noCurrentText; pin: the offered tool list carries what the payload carried
+    // guards: src/ml/ml-member-tools.ts noCurrentText; pin: the offered tool list carries what the payload carried
     const withTool = await pageRun([{ name: "exec", args: { js: "ml.current.run.id" } }], { tools: [EXEC, CHAT], cfg: { ...SECRET_CONFIG } });
     assert.deepEqual(withTool.results(), [CHAT_NONE]);
     const offered = (withTool.chats()[0]?.body.tools ?? []).map((t) => t.function?.name ?? t.name);
@@ -323,7 +323,7 @@ test("D: chat_metadata is offered and named in the sentence only when the run ha
 // --- E. hand-over, the next turn, a worker restart, and a page's startedBy ---
 
 test("E1/E2: a page-built run handed over by a site revoke reads the sentence in the same turn and on the next turn", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent / handed run byWorker; src/sw/sw-run-host.ts noCurrentRefusal
+    // guards: src/sw/sw-runs.ts readsCurrent / handed run byWorker; src/sw/sw-run-host.ts noCurrentRefusal
     const r = await pageRun([
         { name: "exec", args: { js: "return 'ok';" } },
         { name: "exec", args: { js: "return JSON.stringify(ml.current.env);" } },
@@ -351,7 +351,7 @@ test("E1/E2: a page-built run handed over by a site revoke reads the sentence in
 });
 
 test("E3: a page-built run handed over, then a worker restart: the next turn reads the sentence and the page's RESUME_RUN is refused with no model call", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent (a stored snapshot keeps the run worker-held); src/sw/sw-run-host.ts noPageClaim for a worker run
+    // guards: src/sw/sw-runs.ts readsCurrent (a stored snapshot keeps the run worker-held); src/sw/sw-run-host.ts noPageClaim for a worker run
     let n = 0, bg;
     let release;
     const held = new Promise((r) => { release = r; });
@@ -421,7 +421,7 @@ test("E3: a page-built run handed over, then a worker restart: the next turn rea
 });
 
 test("E4: a page START_RUN carrying startedBy \"person\" is stripped; its survey still reads the sentence", T, async () => {
-    // red-once: src/sw/sw-run-host.ts PAGE_STRIPPED_KEYS startedBy; src/sw/sw-runs.ts readsCurrent
+    // guards: src/sw/sw-run-host.ts PAGE_STRIPPED_KEYS startedBy; src/sw/sw-runs.ts readsCurrent
     const r = await pageRun([{ name: "exec", args: { js: "return JSON.stringify(ml.current.env);" } }], { extra: { startedBy: "person" } });
     assert.deepEqual(r.results(), [NONE]);
     assert.deepEqual(r.gates, []);
@@ -526,7 +526,7 @@ test("G: a worker-built run's ml.current names its fields and neither sessions n
 // --- 2a/2c. focus and run.backend from the #2765 set: the sentence is the whole answer ---
 
 test("2a: a page-built run's ml.current.focus reads the sentence and never queries the focused window", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts currentSource. Note: the #2765 focus field is not on this base; the sentence is the assertion
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts currentSource. Note: the #2765 focus field is not on this base; the sentence is the assertion
     const box = focusStub(OTHER_TAB_WIN);
     const r = await pageRun([{ name: "exec", args: { js: "return JSON.stringify(ml.current.focus);" } }], {
         cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true },
@@ -541,7 +541,7 @@ test("2a: a page-built run's ml.current.focus reads the sentence and never queri
 });
 
 test("2c: a page-built run's ml.current.run.backend reads the sentence and names no backend", T, async () => {
-    // red-once: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal. Note: the #2765 run.backend field is not on this base; the sentence is the assertion
+    // guards: src/sw/sw-runs.ts readsCurrent; src/sw/sw-run-host.ts noCurrentRefusal. Note: the #2765 run.backend field is not on this base; the sentence is the assertion
     const r = await pageRun([{ name: "exec", args: { js: "return ml.current.run.backend;" } }], {
         cfg: { ...SECRET_CONFIG, selfIntrospection: true }, extra: { selfIntrospection: true },
     });
