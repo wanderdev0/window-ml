@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tsMorphCommon from "@ts-morph/common";
 
-import { SH_FACTS, T, REFUSED, mouse, keydown, press, otherInput, assertMade, until, turns, deferred, ui, STEP, GRANTS, gated, shAsk, nested, decked, unheld, pressRows, approval, settings, decides, section, WORKER } from "./trusted-window-ui-harness.mjs";
+import { SH_FACTS, T, REFUSED, fire, mouse, keydown, press, otherInput, assertMade, until, turns, deferred, ui, STEP, GRANTS, gated, shAsk, nested, decked, unheld, pressRows, approval, settings, decides, section, WORKER } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
@@ -563,6 +563,22 @@ for (const by of ["pointer", "key"]) {
     }
 }
 
+test("the corner menu gives its press's time by the clock the worker reads, also when the page was loaded before that clock moved", T, async () => {
+    const real = Date.now;
+    try {
+        for (const moved of [0, 3 * 3_600_000, -3_600_000]) {
+            const s = await corner();
+            const item = await s.item("Cancel agent run");
+            s.w.Date.now = Date.now = () => real() + moved;
+            const ev = press(s.w, item, "pointer");
+            await turns();
+            assertMade(s.w, s.ofType("CANCEL_RUN")[0], "pointer", ev, `the clock moved ${moved} ms`);
+            Date.now = real;
+            s.close();
+        }
+    } finally { Date.now = real; }
+});
+
 // --- B: a decision the UI carries out itself is carried out only when the worker lets it ---
 
 /**
@@ -623,6 +639,53 @@ writeRow("a setting's toggle (setField)", async () => {
         act: async () => { was = (await box()).checked; return { by: "pointer", ev: press(u.win, await box(), "pointer") }; },
         shown: async (refused) => { await u.w.flush(); assert.equal((await box()).checked, refused ? was : !was, "the control shows what is stored"); },
     };
+});
+
+/** A setting's control in a tab, with the worker's answers to MAY_DECIDE held until the row gives them, in the order asked. */
+async function heldSetting(tab, sel, sync = {}) {
+    const u = await settings(tab, { sync });
+    const asked = [], prior = u.answer, el = await u.el(sel);
+    u.answer = (m) => { if (m.type !== "MAY_DECIDE") return prior(m); const d = deferred(); asked.push(d); return d.promise; };
+    const got = storageWrites(u, "sync");
+    /** Pick a select's value as a person does. */
+    const pick = async (value) => { mouse(u.win, el, "pointerdown"); el.value = value; fire(el, new u.win.Event("change", { bubbles: true })); await u.w.flush(); };
+    const give = async (i, how) => { asked[i].resolve(WORKER[how]()); await turns(); await u.w.flush(); };
+    return { u, el, asked, got, pick, give };
+}
+
+test("two changes of one setting that are both refused leave the control on what is stored", T, async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+        const { u, el, asked, got, pick, give } = await heldSetting("Appearance", "[data-setting='cardCorner'] select", { cardCorner: "bottom-right" });
+        assert.equal(el.value, "bottom-right");
+        await pick("top-left"); await pick("top-right");
+        assert.equal(asked.length, 2);
+        assert.equal(el.value, "top-right", "a change shows at once");
+        for (const i of order) await give(i, "refuses");
+        assert.equal(el.value, "bottom-right", `answered in the order ${order}`);
+        assert.deepEqual(got, []);
+        u.win.close();
+    }
+});
+
+test("the process host is measured after a changed setting is stored, however long the worker takes to answer", T, async () => {
+    for (const how of ["lets it", "refuses"]) {
+        const u = await settings("Advanced", { sync: { shellEnabled: false } });
+        const box = await u.el("[data-setting='shellEnabled'] input"), prior = u.answer, d = deferred(), order = [];
+        u.answer = (m) => {
+            if (m.type === "MAY_DECIDE") return d.promise;
+            if (m.type === "SHELL_STATUS") order.push("measured");
+            return prior(m);
+        };
+        const set = u.win.chrome.storage.sync.set;
+        u.win.chrome.storage.sync.set = async (o) => { await turns(2); await set(o); order.push("stored"); };
+        press(u.win, box, "pointer");
+        await new Promise((r) => setTimeout(r, 120));
+        assert.deepEqual(order, [], "nothing before the answer");
+        d.resolve(WORKER[how]());
+        await until(() => order.includes("measured"), "the measurement");
+        assert.deepEqual(order, how === "refuses" ? ["measured"] : ["stored", "measured"], how);
+        u.win.close();
+    }
 });
 
 const hostAccess = async () => {

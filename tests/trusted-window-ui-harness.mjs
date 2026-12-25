@@ -36,7 +36,7 @@ export function otherInput(win, by) {
     else mouse(win, win.document.body, "pointerup");
 }
 /** An event's time, as `made.at` carries it. */
-export const atOf = (win, ev) => Math.round(win.performance.timeOrigin + ev.timeStamp);
+export const atOf = (win, ev) => Math.round(Date.now() - (win.performance.now() - ev.timeStamp));
 /** `message` says it was made by `by`, at the time of `ev`. */
 export function assertMade(win, message, by, ev, what = "the message") {
     assert.ok(message.made, `${what} says nothing made it: ${JSON.stringify(message)}`);
