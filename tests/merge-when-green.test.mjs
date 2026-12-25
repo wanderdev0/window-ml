@@ -291,6 +291,12 @@ for (const [list, kind] of [["reviews", "review"], ["comments", "comment"], ["in
         assert.deepEqual(listed(undefined), [[kind, "71", "?"]]);
         assert.deepEqual(listed(null), [[kind, "71", "?"]]);
     });
+
+    test(`conflicts notice (${kind}): a post from the workflow without the marker is listed until --read names it`, () => {
+        const unmarked = (read = []) => pickUnread({ [list]: [{ id: 71, body: "CI looks red", user: WORKFLOW }] }, { read }).map((u) => [u.kind, u.id, u.author]);
+        assert.deepEqual(unmarked(), [[kind, "71", WORKFLOW.login]]);
+        assert.deepEqual(unmarked(["71"]), []);
+    });
 }
 
 // --- --await-review's count: awaitCount over everything on file, and the dates both printed surfaces carry ---
