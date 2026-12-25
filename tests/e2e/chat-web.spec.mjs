@@ -4638,14 +4638,14 @@ test("compact: the header's page pick opens the attach form, and the composer ho
 test("a no-tab run draws its banner only while tasks are outstanding, and keeps the composer without it", async () => {
     const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CAPPED_HERE)}`);
     // CAPPED_HERE has its tab, so canResume is false and the composer stands; noTab on it is the held-with-no-tab case.
-    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
-    await expect(page.locator(".chat-lede-sub .chat-pagepick-go")).toHaveText("page: none ▾");
-    await expect(page.locator(".chat-notab")).toHaveCount(0);
+    // The banner is each update's sign of arrival, so every absence below is checked after one that drew it.
     await setBackground(page, CAPPED_HERE, { running: 1, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toBeVisible();
     await setBackground(page, CAPPED_HERE, { running: 0, waiting: 0, noTab: true });
     await expect(page.locator(".chat-notab")).toHaveCount(0);
     await expect(page.locator(".composer")).toBeVisible();
+    await setBackground(page, CAPPED_HERE, { running: 0, waiting: 1, noTab: true });
+    await expect(page.locator(".chat-notab")).toBeVisible();
     expect(errors).toEqual([]);
     await page.close();
 });
