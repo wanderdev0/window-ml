@@ -3788,6 +3788,49 @@ test("resource panel: drilling into a model on ANOTHER card keeps its tooltip", 
     } finally { await ext.close(); await fake.stop(); }
 });
 
+test("resource panel: where the header has no room for \"in use\", it reads the figure alone and never a cut word", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0)]);
+        await seedStacked(ext);
+        const { page, frame } = await openPanel(fake, ext);
+        const total = frame.locator(".vram-head .vram-total");
+        await expect(total).toHaveText("18.00 GiB in use", { timeout: 25000 });
+        // The figure and its unit, each against the one-line box that draws them. Read as ranges of the box's own text,
+        // so the answer is where the words are drawn, however the markup splits them.
+        const layout = () => total.evaluate((el) => {
+            const nodes = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement.closest(".tt-pop")) nodes.push(n);
+            const text = nodes.map((n) => n.data).join("");
+            const rectOf = (from, to) => {
+                const at = (i) => { for (const n of nodes) { if (i <= n.length) return [n, i]; i -= n.length; } return null; };
+                const r = document.createRange(); r.setStart(...at(from)); r.setEnd(...at(to));
+                return [...r.getClientRects()].pop();
+            };
+            const box = el.getBoundingClientRect(), cut = text.indexOf("in use");
+            const a = rectOf(0, cut - 1), u = rectOf(cut, text.length);
+            const below = u.top >= box.bottom - 1;
+            return { figureWhole: a.left >= box.left - 0.5 && a.right <= box.right + 0.5,
+                unit: below ? "not drawn" : u.right <= box.right + 0.5 ? "whole" : "cut",
+                oneLine: box.height < a.height * 1.5 };
+        });
+        const width = (px) => inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = w; }, `${px}px`);
+
+        await width(560);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "whole", oneLine: true });
+        await width(360);
+        await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
+        // Not drawn, and still read out: the text is whole.
+        await expect(total).toHaveText("18.00 GiB in use");
+    } finally { await ext.close(); await fake.stop(); }
+});
+
 // TWO CLOCKS IN ONE PANEL. A track's header and legend read the last sample of the DRAWN window; the panel's
 // own total read the LIVE resident set whatever the window was. Scrubbed back they sat one above the other
 // describing different moments with nothing saying so, which reads as arithmetic going wrong.

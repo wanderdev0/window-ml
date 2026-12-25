@@ -524,8 +524,8 @@ export function VramPanel() {
                     attribution is zero while the card is already 92% full — and the header read "0 B in use"
                     directly beside a track saying 88.28 GiB. Measured occupancy is the honest figure there,
                     and it says whose it is not yet known to be. */}
-                {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)} in use</span> : (
-                    <span class="tt vram-total">{formatBytes(boxUsed)} in use
+                {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)}<span class="vram-unit"> in use</span></span> : (
+                    <span class="tt vram-total">{formatBytes(boxUsed)}<span class="vram-unit"> in use</span>
                         <span class="tt-pop wrap" role="tooltip">The box reports this much memory in use, and nothing is attributed to a model yet — which is what a load looks like from outside: Ollama has no runner object until it finishes, so /api/ps cannot name what is holding it.</span>
                     </span>
                 )}
