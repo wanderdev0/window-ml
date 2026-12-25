@@ -168,6 +168,19 @@ export interface RunAgentHostDeps {
 /** The origin of `url` for a "reused a grant" note, or the URL itself when it has none. */
 const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return url; } };
 
+/**
+ * This turn's user message as the model is sent it, with its images: a fresh run's first turn (the page context, then the
+ * task), or what a resumed turn adds to its history. The worker stores the same message as the turn starts
+ * (sw-run-host.ts), so a run evicted before its first reply still has it.
+ * @param cfg the turn: its task, images and page context, and the history it continues, if any
+ * @returns the one message, or none when there is neither text nor an image (a.run() with no arg runs over what say() queued)
+ */
+export function turnUserMessage(cfg: Pick<RunAgentConfig, "task" | "pageContext" | "images" | "resumeMessages">): NeutralMessage[] {
+    const text = cfg.resumeMessages?.length ? cfg.task || "" : firstUserTurn(cfg.task || "", cfg.pageContext);
+    return (text || cfg.images?.length)
+        ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
+}
+
 /** Run one agent task in the background, delegating tool execution to the page. This is the design-A
  *  counterpart of the page-side ml.agent loop; both share runAgentLoop's gate-before-execute invariant. */
 // Returns AgentResult WITHOUT `hash` (see runAgentLoop): the page-side ml.agent caller owns the
@@ -180,12 +193,8 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
     // starts with system + task.
     let built: NeutralMessage[] = [];
     const buildMessages = (task: string): NeutralMessage[] => {
-        // This turn's user message — carries native-vision composer images when present. Emitted only when
-        // there's text OR an image (a.run() with no arg + no image runs over what say() already queued).
         const resume = !!cfg.resumeMessages?.length;
-        const text = resume ? task || "" : firstUserTurn(task || "", cfg.pageContext);
-        const userTurn = (text || cfg.images?.length)
-            ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
+        const userTurn = turnUserMessage({ ...cfg, task });
         built = resume && cfg.resumeMessages
             // Continue the handle's prior history. Ensure a system prompt heads it (an idle say() before the
             // first run() has none).
