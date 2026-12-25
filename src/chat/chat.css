@@ -1042,6 +1042,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    to the LEFT of the reply where it does not cost a row. */
 .chat.calm .msg.asst { display: flex; flex-direction: column; position: relative; }
 .chat.calm .msg.asst > .mrow { order: 2; margin: 6px 0 0; }
+/* The time ends the row, on the column's edge, where a phone's order (below) would put the buttons after it. */
+.chat.calm .msg.asst:not(.capped) > .mrow > .tt:has(> .time) { order: 3; }
 /* The dot rides inside its own tooltip wrapper, so hiding the dot alone would leave the shell holding a gap —
    the same shape the panel's focus mode has to handle for the model pill. */
 .chat.calm .msg.asst:not(.err):not(.capped):not(.streaming) > .mrow > .tt:has(> .dot) { display: none; }
