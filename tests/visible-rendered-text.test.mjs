@@ -1,6 +1,7 @@
 // visible-rendered-text.test.mjs — rendered Markdown on an approval surface shows hidden characters and nothing else (formulas, link tips), and the approval surfaces that share a renderer with an output mark what they draw (src/sidebar/visible-text.tsx).
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stubbed before it is imported
@@ -405,7 +406,7 @@ test("console output and its print notes draw the characters as they are", async
     const d = { type: "exec-out", stdout: `${bad("out")} ${LINK}\n${bad("rest")}`, seen: bad("out").length + LINK.length + 2, stdoutNotes: [bad("note")] };
     await drawn(h(R.RenderPanel, { d }), async (root) => {
         await settled();
-        assert.equal(root.querySelector(".ctl-mark"), null);
+        sameNodeLoose(root.querySelector(".ctl-mark"), null);
         for (const s of [bad("out"), LINK, bad("rest"), bad("note")]) assert.ok(root.textContent.includes(s), JSON.stringify(s));
         assert.equal(root.querySelector("a.out-link").textContent, LINK);
     }, false);

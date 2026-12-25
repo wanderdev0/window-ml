@@ -4,6 +4,7 @@
 "use strict";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 
 const T = await import("../src/chat/task-rows.ts");
 const { demoTaskRows, SUMMARY_AT_CAP } = await import("../src/chat/task-fixture.ts");
@@ -168,15 +169,15 @@ test("tasks pill: draws the words and the dot while running, no dot while only w
     assert.equal(opened, 1);
     el = mount(h(L.TasksPill, { running: 0, waiting: 2, onOpen() {} }));
     assert.equal(el.querySelector(".tp-pill-text").textContent, "2 results waiting");
-    assert.equal(el.querySelector(".dot"), null);
+    sameNode(el.querySelector(".dot"), null);
     el = mount(h(L.TasksPill, { running: 0, waiting: 0, onOpen() {} }));
-    assert.equal(el.querySelector("button"), null);
+    sameNode(el.querySelector("button"), null);
 });
 
 test("task detail: no onToggle means no disclosure and no detail, even when open is passed", () => {
     const el = mount(h("ul", null, h(L.TaskRowView, { row: row(), now: NOW, open: true, output: { kind: "text", text: "x" } })));
-    assert.equal(el.querySelector(".task-disc"), null);
-    assert.equal(detail(el), null);
+    sameNode(el.querySelector(".task-disc"), null);
+    sameNode(detail(el), null);
 });
 
 test("task detail: the toggle says show/hide in the tip and aria-expanded, and calls onToggle", () => {
@@ -186,7 +187,7 @@ test("task detail: the toggle says show/hide in the tip and aria-expanded, and c
     assert.equal(b.getAttribute("aria-expanded"), "false");
     assert.equal(b.getAttribute("aria-label"), "Show this task's output");
     assert.equal(b.querySelector(".tt-pop, [role=tooltip]")?.textContent ?? "Show this task's output", "Show this task's output");
-    assert.equal(detail(el), null, "closed: no detail");
+    sameNode(detail(el), null, "closed: no detail");
     b.click();
     assert.equal(n, 1);
     el = rowView({});
@@ -215,7 +216,7 @@ test("task detail: Exit code only when ended with a code (0 included); Result no
     const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
     assert.equal(dd.nextElementSibling.textContent, "2");
     assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
-    assert.equal(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
+    sameNode(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
     assert.equal(detail(rowView({ status: "done", end: { ms: NOW, code: 0 }, waiting: true })).querySelector(".task-waiting").textContent, "Result not read yet");
 });
 
@@ -239,11 +240,11 @@ test("task detail: output, an absent sentence and the owner's words are text nod
         const el = rowView({}, { output });
         const box = outBox(el);
         assert.equal(box.textContent, hostile);
-        assert.equal(box.querySelector("b, a, img"), null);
-        assert.equal(detail(el).querySelector("b, a, img"), null);
+        sameNode(box.querySelector("b, a, img"), null);
+        sameNode(detail(el).querySelector("b, a, img"), null);
     }
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
-    assert.equal(detail(el).querySelector("i, b"), null);
+    sameNode(detail(el).querySelector("i, b"), null);
     assert.ok(detail(el).textContent.includes("run <i>r</i>"));
 });
 
@@ -286,7 +287,7 @@ test("task detail poll: asks at once and every second while open, visible and ru
         await tick(1000); assert.equal(t.fx.tailCalls.length, 2);
         await tick(1000); assert.equal(t.fx.tailCalls.length, 3);
         await t.click(t.toggles()[0]);
-        assert.equal(t.el.querySelector(".task-detail"), null, "a second click closes it");
+        sameNode(t.el.querySelector(".task-detail"), null, "a second click closes it");
         await tick(5000); assert.equal(t.fx.tailCalls.length, 3, "closed: no more asks");
     } finally { t.end(); }
 });
@@ -404,9 +405,9 @@ test("tasks pill (session): drawn only with background counts and only with a ta
     const withTasks = { ...baseServices, tasks: async () => ({ rows: [], at: 0 }) };
     const draw = (s, svc) => { SV.installServices(svc); return mount(h(SS.SessionTasksPill, { s })); };
     try {
-        assert.equal(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
+        sameNode(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
         assert.equal(showsPill(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }), false);
         const el = draw(summaryOf(key, { background: { running: 2, waiting: 1 } }), withTasks);
         assert.equal(el.querySelector(".tp-pill-text").textContent, "2 tasks", "this session's own running count");

@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { BOXES } from "./fixtures/boxes.mjs";
 import { readSample, packSamples, startResourcePoll, memoryText } from "../tests/e2e/bench/resource-poll.mjs";
@@ -95,8 +96,8 @@ test("the timeline draws the panel's memory chart above its lanes when there are
     const card = [...withMem.querySelectorAll(".card")].find((c) => c.querySelector(".tl"));
     assert.ok(card.querySelector(".tlchart .rc"), "the panel's chart");
     assert.ok(card.querySelector(".tlchart .tl .rc-ev-run"), "the run's lane, under it");
-    assert.equal(card.querySelector(".wml-lane-axis"), null, "the chart's axis, not a second one");
+    sameNode(card.querySelector(".wml-lane-axis"), null, "the chart's axis, not a second one");
     const without = await dom(base);
-    assert.equal(without.querySelector(".rc"), null);
+    sameNode(without.querySelector(".rc"), null);
     assert.ok(without.querySelector(".tl .wml-lane-axis"), "its own axis without a chart");
 });

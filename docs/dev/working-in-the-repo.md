@@ -183,6 +183,27 @@ resolution sat in `sidebar.css`, where CSS read it as part of the next rule's se
 `--staged` reads the index (the pre-commit hook); a plain run reads every tracked file (CI's `tools` job). It is complete,
 not a ratchet: the tree was clean when it was added.
 
+## Comparing page elements in a test
+
+When `assert.equal(a, b)` fails, Node writes out both values to build its message. A page element leads to its document
+and the whole jsdom window, so one failing line can cost the test process gigabytes. A comparison with `null` is the
+same case: it fails exactly when the element is there.
+
+Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
+null`) and the error holds neither element.
+
+| Helper | Same answer as |
+| --- | --- |
+| `sameNode`, `notSameNode` | `assert.equal`, `assert.notEqual` of `node:assert/strict` |
+| `sameNodeLoose`, `notSameNodeLoose` | the same two of plain `node:assert`, where `undefined` equals `null` |
+| `sameNodes` | none: two lists of the same elements in the same order |
+
+**`node scripts/check-node-compare.mjs`** refuses the plain form in every test file, in the pre-commit hook (`--staged`)
+and in CI's first unit shard. It reads the syntax tree and follows variables, callbacks and functions, those imported
+from another test file included. It does not read `src/`: a function there that returns an element is named in the
+script's `SRC_CALLS`. A line that may stay is an entry of `scripts/node-compare-exempt.json`, with its exact text and the
+reason; an entry whose line is gone fails the check.
+
 ## Builtin tools that say they are builtin
 
 **`node scripts/check-tools.mjs`** holds the tool registry (`src/tools/tool-registry.ts`) and the tool factories

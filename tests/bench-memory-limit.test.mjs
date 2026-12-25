@@ -5,6 +5,7 @@
 // sweep's own flag).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, existsSync } from "node:fs";
 import os from "node:os";
@@ -132,14 +133,14 @@ test("the card names where its limit came from; the control is on a live page on
     let root = card(MEM, true);
     assert.match(root.querySelector("header .sub").textContent, /2\.0 GB of a 8\.0 GB limit \(half the RAM, the default\)/);
     assert.ok(root.querySelector(".mlimit input"));
-    assert.equal(root.querySelector(".mlimit button[type=button]"), null, "nothing to go back from");
+    sameNode(root.querySelector(".mlimit button[type=button]"), null, "nothing to go back from");
     root = card(MEM, false);
-    assert.equal(root.querySelector(".mlimit"), null, "a saved report has no server to set it on");
+    sameNode(root.querySelector(".mlimit"), null, "a saved report has no server to set it on");
     root = card({ ...MEM, limitSource: "machine", limitBy: "sb (hold.mjs)", limitAt: "2026-10-10T12:30:00Z", reserve: 0 }, true);
     assert.match(root.querySelector("header .sub").textContent, /\(set machine-wide by sb \(hold\.mjs\) at 2026-10-10 12:30 UTC\)/);
     assert.ok(root.querySelector(".mlimit button[type=button]"), "back to half the RAM");
     root = card({ ...MEM, limitSource: "flag" }, true);
-    assert.equal(root.querySelector(".mlimit input"), null);
+    sameNode(root.querySelector(".mlimit input"), null);
     assert.match(root.querySelector(".mlimit").textContent, /started with --memory-limit, which wins/);
 });
 
