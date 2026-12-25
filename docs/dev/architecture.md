@@ -198,6 +198,10 @@ without a result after it**, and the model is never told a call ran when it may 
   others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
   both, the DONE (which lacked the result) and each streamed-output chunk included. A step with text and one call now
   writes three snapshots and two histories, against two and two plus two per streamed chunk.
+- **A snapshot with no history** (one an older build stored before a first turn's reply) runs its stored task and images
+  again only when the worker itself resumes it with no message and no image (`unsent`, sw-run-host.ts); a site's task
+  keeps its marker as the page's message. A resume a page relays never runs the stored task: it would be told as what
+  that page, or the person in it, says now.
 - **The step and seq a snapshot carries** are past every step and seq the turn has emitted so far (`reachedP`,
   sw-run-host.ts). With the turn-start bases, a resurrected turn numbered its steps over the cut turn's, and the reducer,
   which patches a row by seq, overwrote them.
