@@ -142,7 +142,8 @@ export function fileSums(text) {
 
 /**
  * Build the weights object from timing files: p90 across files of each test file's summed ms, files at or above
- * `minMs` listed, the rest unlisted (they take `default`).
+ * `minMs` listed, the rest unlisted (they take `default`). A timing row names the file its test is DEFINED in, which
+ * can be a shared harness: a file that is no test file is in no shard, so it is left out.
  *
  * @param {string[]} texts contents of timing files (one per run/shard)
  * @param {{minMs?: number, defaultMs?: number}} [opts]
@@ -156,7 +157,7 @@ export function buildWeights(texts, { minMs = WEIGHT_MIN_MS, defaultMs = DEFAULT
     const files = {};
     for (const f of [...seen.keys()].sort()) {
         const ms = Math.round(percentile(seen.get(f), 0.9));
-        if (ms >= minMs) files[f] = ms;
+        if (ms >= minMs && /^tests\/[^/]+\.test\.(js|mjs)$/.test(f)) files[f] = ms;
     }
     return {
         about: `sum of a file's test ms per CI run, p90 across the runs given to \`node scripts/test-shards.mjs build\`; files under ${minMs} ms are unlisted and weigh \`default\`. Refresh: gh run download <main run> -p 'unit-times-*', then node scripts/test-shards.mjs build <files>`,
