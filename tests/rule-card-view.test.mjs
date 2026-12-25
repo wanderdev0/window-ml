@@ -49,6 +49,52 @@ test("every row, chip and line of a rule card is drawn, in place of the note, an
     assert.ok(el.querySelector(".rulec-warn") && el.querySelector(".rulec-also.warn"));
 });
 
+// --- the "also" box: closed only where the worker sent a closed line ----------------------------------------
+
+const CLOSED = "This also covers: runs a program (2), writes a file (1), a secret file";
+const quietCard = (effect, over = {}) => {
+    const c = card({ effect });
+    return { ...c, also: { ...c.also, title: "This also covers", closed: CLOSED, lines: [{ code: "frob", text: "no manifest describes this program", outside: true }, { text: "a secret file" }], ...over } };
+};
+const hidden = (n) => !!n.closest('[aria-hidden="true"]');
+
+test("an ask or a deny draws its box closed under the worker's line, and one click opens the whole list, on both sides", async () => {
+    for (const effect of ["ask", "deny"]) {
+        const w = await shown(`af-${effect}`, step(`af-${effect}`, {}, quietCard(effect)));
+        const box = () => w.shadow.querySelector(".rulec-also"), head = () => box().querySelector(".disc-head");
+        const inside = () => [...box().querySelectorAll(".rulec-flag, .rulec-line")].filter((n) => !n.textContent.includes("frob"));
+        const check = async (side) => {
+            assert.equal(head().textContent.trim(), CLOSED, side);
+            assert.equal(head().getAttribute("aria-expanded"), "false", side);
+            assert.equal(inside().length, 4, side);
+            assert.ok(inside().every(hidden), `${side}: the list is closed`);
+            const out = [...box().querySelectorAll(".rulec-line")].filter((n) => !hidden(n)).map((n) => n.textContent);
+            assert.deepEqual(out, ["frob: no manifest describes this program"], `${side}: outside, in full`);
+            head().click();
+            await w.flush();
+            assert.ok(inside().length === 4 && !inside().some(hidden), `${side}: open`);
+        };
+        await check("first side");
+        head().click();
+        await w.flush();
+        codeSwitch(w.shadow).click();
+        await w.flush();
+        await check("code side");
+    }
+});
+
+test("an allow's box is open, and so is any box with no closed line: a card stored before there was one", async () => {
+    const allow = card();
+    allow.also = { ...allow.also, closed: "This also allows: runs a program (2)" };
+    for (const [id, c] of [["ao1", card()], ["ao2", allow], ["ao3", quietCard("deny", { closed: undefined })], ["ao4", { ...quietCard("deny"), effect: "later" }]]) {
+        const w = await shown(id, step(id, {}, c));
+        const parts = [...w.shadow.querySelectorAll(".rulec-also .rulec-flag, .rulec-also .rulec-line, .rulec-also .rulec-also-title")];
+        assert.equal(parts.length, 6, id);
+        assert.ok(!parts.some(hidden), id);
+        assert.equal(w.shadow.querySelector(".rulec-also .disc-head"), null, id);
+    }
+});
+
 test("the card is drawn in the spec's order: what the rule does, its rows, what else it covers, the count, the model's name, the sentence", async () => {
     const w = await shown("rc2", step("rc2", {}, card({ sentenceOpen: true })));
     const el = w.shadow.querySelector(".rulec");

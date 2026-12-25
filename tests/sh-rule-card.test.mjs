@@ -127,6 +127,39 @@ test("only an allow marks a wide value, and only an allow says how far it reache
     assert.equal(new Set(["allow", "ask", "deny"].map((e) => at(e).title)).size, 3);
 });
 
+// --- the closed line of the "also" box ---
+
+/** What a closed line must say of a box: each kind with its count, and each line that is not left outside. */
+const saysAll = (also) => [...also.effects.map((e) => `${e.label[0].toLowerCase()}${e.label.slice(1)} (${e.flags.length})`), ...also.lines.filter((l) => !l.outside).map((l) => l.text)];
+
+test("an ask or a deny has a closed line that names every kind its box holds, and an allow has none", () => {
+    const { r } = both('c.argv[0] === "git"', "deny");
+    // Every warning the measure can raise, put on one rule: the kinds come from the card's own words, so a new one is asked for here.
+    const flags = Object.keys(T.flag).flatMap((kind, i) => Array.from({ length: i + 1 }, (_, n) => ({ kind, program: "git", under: [], flag: `--${kind}-${n}` })));
+    const rest = [{ kind: "unannotated", program: "frob" }, { kind: "outside-root", where: "path" }, { kind: "outside-root", where: "cwd" }, { kind: "secret-path" }];
+    const sh = { ...r, breadth: { ...r.breadth, warnings: [...flags, ...rest], paths: { some: false }, cwd: { ...r.breadth.cwd, outsideRoot: false } } };
+    const at = (effect) => CARD.shRuleCard({ consumer: "sh", effect, source: r.source, label: "x", sh }, RECORD).also;
+    for (const effect of ["ask", "deny"]) {
+        const also = at(effect);
+        assert.equal(also.effects.length, Object.keys(T.flag).length, "each kind of option is in the box");
+        assert.deepEqual(also.effects.map((e) => e.flags.length), [1, 2, 3, 4], "the counts differ, so a swapped one shows");
+        assert.equal(also.closed, `This also covers: ${saysAll(also).join(", ")}`, effect);
+        for (const l of also.lines) if (l.text !== T.unannotated) assert.ok(also.closed.includes(l.text), l.text);
+        assert.deepEqual(also.lines.filter((l) => l.outside), [{ code: "frob", text: T.unannotated, outside: true }], "a program no manifest describes stays outside");
+        assert.ok(!/frob|--/.test(also.closed), "no text of the rule or of an option");
+    }
+    assert.equal(at("allow").closed, undefined, "an allow's box is open");
+    assert.deepEqual(at("allow").effects, at("deny").effects);
+});
+
+test("a box with no option in it has no closed line, and a rule with nothing to add has no box", () => {
+    const none = both('c.argv[0] === "frob"', "deny").card;
+    assert.deepEqual(none.also.effects, []);
+    assert.equal(none.also.closed, undefined);
+    const { r } = both('c.argv[0] === "git"', "deny");
+    assert.equal(CARD.shRuleCard({ consumer: "sh", effect: "deny", source: r.source, label: "x", sh: { ...r, breadth: { ...r.breadth, warnings: [] } } }, RECORD).also, undefined);
+});
+
 test("a rule's own text reaches the fields with its unseen characters marked", () => {
     const r = SHP.checkShRule('(c) => c.argv[0] === "git"', "allow");
     const card = CARD.shRuleCard({ consumer: "sh", effect: "allow", source: r.source, label: "a\u202Eb\nThis also allows: nothing", sh: r }, RECORD);
