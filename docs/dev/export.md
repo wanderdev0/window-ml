@@ -173,6 +173,8 @@ them (registered secrets replaced). The offer's id never leaves the worker. Abse
 session stored before it. The Markdown/PDF export writes a collapsed `Offered tools: <count> from <origin>` block with the
 tools as JSON. It only accepts more, so `x-schemaVersion` stays 1. `tests/page-tools-session.test.mjs`.
 
+**A code card's note.** The Markdown/PDF export writes it after the code as a `Note:` block of plain text, never markdown, since it can hold text from outside; a proposal of several rules writes each rule's code with its own note under it.
+
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
 (`session.resume`) shows as a divider in the log, a `---` + `**→ resumed on …**` in `run.md`, and
 `session.resumes[]` in `run.json`. It is a fact about the SESSION rather than something in a turn, so it is

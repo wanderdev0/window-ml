@@ -631,8 +631,14 @@ the predicate stands in the place of the rest, as it will be stored and run. Whe
 characters, two buttons over the code choose between "What runs", which is always first, and "As the model wrote it",
 which draws the model's own text in the same block. That text is coloured as code, comments included, and is text only: no
 link and no tool, and a hidden or direction character is drawn as a mark. A card always opens on its first side, and
-Accept does not ask for the code side to be seen. Five rules hold for how it is drawn:
+Accept does not ask for the code side to be seen. Six rules hold for how it is drawn:
 
+- What else a rule covers, in its box, is closed on every card. The closed line names every kind of effect in the box with
+  how many options have it ("This also covers: names a path (12), runs a program (14), writes a file (5)"), in the
+  extension's own words and with no text of the rule. One click opens the full list. A program no manifest describes is
+  always said outside the closed part. On an ask or a deny the other warnings are named on the closed line in full; on an
+  allow, which is what lets a call run, they stay outside it too. A box with no option in it is not closed, and one with
+  nothing in it is not drawn. The Markdown, PDF and JSON exports keep the full list.
 - A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
   one, the row is on the side the card opens on, visible without a click or on a card of the deck that must be shown
   before Accept works, and a folder named by its path does not say that it is outside the workspace, so that warning
@@ -649,8 +655,9 @@ Accept does not ask for the code side to be seen. Five rules hold for how it is 
   condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
 - An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
   of its own.
-- The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
-  and a client that does not know the fields show. The order above is the drawn card's. The prose has the count before what
+- The worker sends the card as fields and as prose. The prose says every option and every line of the fields; the closed
+  line of the box, which only counts them, is not in it. The Markdown and PDF exports and a client that does not know the
+  fields show the prose, each rule's beside its own code, and the JSON export has both. The order above is the drawn card's. The prose has the count before what
   else the rule covers, and leaves out the predicate, which is sent beside it, and the model's own text, which is in the
   call's arguments.
 
