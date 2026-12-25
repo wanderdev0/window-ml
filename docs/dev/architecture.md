@@ -188,8 +188,8 @@ call, while a call runs, between two calls. The rule the resume keeps: **what th
 without a result after it**, and the model is never told a call ran when it may not have.
 
 - **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, with the turn's own message as
-  the model is sent it (`turnMessages`; the page's re-adopt brings an empty task, so a message missing here is lost), at a
-  step's thought, as each
+  the model is sent it (`turnUserMessage`; the page's re-adopt brings an empty task, so a message missing here is lost)
+  and without a first turn's system prompt, which a resume builds anew; at a step's thought; as each
   call starts to run with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was
   emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
   gate: a call waiting at its approval card, refused there, or answered by the read-only try (which changes nothing)
