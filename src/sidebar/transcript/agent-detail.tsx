@@ -1042,6 +1042,8 @@ export function resumeLinesShown(r: { url?: string; fromUrl?: string; python?: o
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
  * The calm view draws only what changed for the person (`resumeLinesShown`).
  * @group sidebar/transcript
+ * @gallery ordinary {"r":{"id":"a-r0","ts":1800000000000,"url":"https://shop.example.com/pricing","fromUrl":"https://shop.example.com/pricing","afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":3}}}}
+ * @gallery moved {"r":{"id":"a-r4","ts":1800000000000,"url":"https://docs.example.net/changelog","fromUrl":"https://shop.example.com/pricing","afterMs":600000,"dropped":["the page's state object"],"python":{"kept":{"count":3}}}}
  * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
  * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
  * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
