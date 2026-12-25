@@ -14,18 +14,22 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const FILES = ["src/background.ts", ...fs.readdirSync(path.join(ROOT, "src/sw")).filter((f) => f.endsWith(".ts")).map((f) => `src/sw/${f}`)];
 const SOURCE = new Map(FILES.map((f) => [f, scan(fs.readFileSync(path.join(ROOT, f), "utf8")).code]));
 
-/** Every call of a callee in the worker's source, its declaration left out: its file, its line and its last argument. */
-function callsOf(name) {
+/** Every call of a callee in the worker's source, its declaration left out: its file, its line, its arguments and the last of
+ *  them. `member` takes a call through an object too (`deps.name(`), a method's signature left out. */
+function callsOf(name, { member = false } = {}) {
     const out = [];
-    for (const [file, code] of SOURCE) for (const m of code.matchAll(new RegExp(`(?<![\\w$.])${name}\\(`, "g"))) {
+    for (const [file, code] of SOURCE) for (const m of code.matchAll(new RegExp(`(?<![\\w$${member ? "" : "."}])${name}\\(`, "g"))) {
         if (/function\s+$/.test(code.slice(0, m.index))) continue;
+        const args = [];
         let depth = 1, from = m.index + m[0].length, i = from;
         for (; depth && i < code.length; i++) {
             if ("([{".includes(code[i])) depth++;
             else if (")]}".includes(code[i])) depth--;
-            else if (code[i] === "," && depth === 1) from = i + 1;
+            else if (code[i] === "," && depth === 1) { args.push(code.slice(from, i).trim()); from = i + 1; }
         }
-        out.push({ file, line: code.slice(0, m.index).split("\n").length, last: code.slice(from, i - 1).trim() });
+        args.push(code.slice(from, i - 1).trim());
+        if (member && /^\w+\??:/.test(args[0])) continue;
+        out.push({ file, line: code.slice(0, m.index).split("\n").length, args, last: args.at(-1) });
     }
     return out;
 }
@@ -86,6 +90,39 @@ test("each send of a run's call to a page is given its turn's stop, and the ones
         }
     }
     assert.deepEqual(unheld, Object.fromEntries(Object.entries(UNHELD).map(([k, [n]]) => [k, n])));
+});
+
+// --- placing a run on a page: its send takes the caller's stop, so each caller that gives none is listed ---
+
+/** The calls of `adoptOnTab` that give no stop, or give one only sometimes, by file and by what they give: how many, and why. */
+const ADOPT_UNHELD = {
+    "src/sw/sw-run-start.ts none": [2, "a run's start, and a later turn's: the turn is not hosted yet, so it has no stop to read"],
+    "src/sw/sw-run-host.ts none": [1, "a navigate's arrival the person allowed: the run is registered on the page it is on, and each call after reads its turn's stop at its own send"],
+    "src/sw/sw-sessions.ts null": [2, "the person's resume of a held or saved session: no turn of it is running"],
+    "src/sw/move-run.ts nav ? null : turn.stopped": [1, "a navigate's own move; a move the person asked for gives its turn's stop. The stop is read again once the page has answered"],
+};
+
+test("each caller that places a run on a page gives its turn's stop, and the ones that do not are the listed ones", () => {
+    const STOPPED = 5;   // adoptOnTab(tabId, runId, rebuild, judge, site, stopped, picked)
+    const code = SOURCE.get("src/sw/adopt-run.ts"), at = code.indexOf("function adoptOnTab(");
+    assert.match(code.slice(at, code.indexOf("{", at)).split(",")[STOPPED], /^\s*stopped\b/, "control: the stop is the argument read here");
+    const calls = callsOf("adoptOnTab", { member: true }), unheld = {};
+    assert.ok(calls.length >= 6, `control: the callers are found (${calls.length})`);
+    for (const c of calls) {
+        const gives = c.args[STOPPED] ?? "none";
+        if (/\b(stopped|turnStopped)\b/.test(gives) && !/\b(null|undefined)\b/.test(gives)) continue;
+        const key = `${c.file} ${gives}`;
+        unheld[key] = (unheld[key] ?? 0) + 1;
+    }
+    assert.deepEqual(unheld, Object.fromEntries(Object.entries(ADOPT_UNHELD).map(([k, [n]]) => [k, n])));
+    // Handed on under another name, a caller would not be seen above: only the router's deps for the session store do that.
+    const handed = {};
+    for (const [file, src] of SOURCE) for (const line of src.split("\n")) {
+        if (/^import\b/.test(line)) continue;
+        const n = [...line.matchAll(/(?<!typeof )\badoptOnTab\b(?!\()/g)].length;
+        if (n) handed[file] = (handed[file] ?? 0) + n;
+    }
+    assert.deepEqual(handed, { "src/background.ts": 1 });
 });
 
 // --- the browser's own APIs: a new direct use is a new route ---
