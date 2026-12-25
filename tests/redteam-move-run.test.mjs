@@ -426,6 +426,7 @@ async function live({ steps = [FINDBY, EXEC], pageUrl = SITE_URL, title = "Site"
     let bg;
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+        indexedDB: new IDBFactory(),
         // Both pages may use window.ml, so an approved `exec` runs in each page's own world (an unapproved page would
         // take the isolated-world route instead, where a step is delivered by another message and host).
         local: { ml_site_always: ["https://site.example", "https://other.example"] },
@@ -685,7 +686,15 @@ test("a registered secret in a RUNNING run's page URL does not reach the HUD's r
     const r = await live({ pageUrl: `https://site.example/page?token=${SECRET}`, title: "Site" });
     await r.startTurn();
     const row = async () => (await r.bg.send({ type: "LIST_BRINGABLE" }, hudFrame(ELSEWHERE))).data.find((s) => s.hash === r.hash);
-    const before = await row();
+    // The row names its page once the worker's start passes have run (the privacy latch opens and the registry is read);
+    // a read sent while the latch is closed names no page, and a later one does.
+    let before;
+    for (let i = 0; i < 200; i++) {
+        before = await row();
+        if (String(before?.url ?? "").length > 0) break;
+        await new Promise((res) => setTimeout(res, 25));
+    }
+    assert.ok(String(before?.url ?? "").length > 0, `positive control: the row names the run's page URL: ${JSON.stringify(before?.url)}`);
     assert.equal(before?.running, true, "positive control: the running run is offered to the HUD");
     assert.ok(String(before?.url ?? "").includes(SECRET), `positive control: the row is the run's own page URL: ${before?.url}`);
     const add = await r.bg.send({ type: "SECRET_REGISTRY", payload: { op: "add", name: "PW", value: SECRET } }, { url: "chrome-extension://test/sidebar.html" });

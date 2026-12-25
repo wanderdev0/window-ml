@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadBackground, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
 
@@ -55,7 +56,7 @@ test("backend offline (panel): an unreachable run failure shows a top banner; a 
     await w.dispatch(agentStart("bo2", "another"));
     await w.dispatch(agentResult("bo2", "done", 1));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".backend-offline"), null, "a successful run clears the banner");
+    sameNodeLoose(w.shadow.querySelector(".backend-offline"), null, "a successful run clears the banner");
 });
 
 test("backend offline (panel): a hanging request during a LOAD is not a dead box", async () => {
@@ -86,7 +87,7 @@ test("backend offline (panel): a hanging request during a LOAD is not a dead box
     await w.dispatch(agentStart("bl1", "ask the big model something"));
     await w.dispatch(agentFail("bl1", UNREACHABLE));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".backend-offline"), null,
+    sameNodeLoose(w.shadow.querySelector(".backend-offline"), null,
         "a box answering /api/ps in under a millisecond is not unreachable");
     // …and the panel says the true thing instead of nothing, because the silence is what sent the user to
     // Settings in the first place.
@@ -101,7 +102,7 @@ test("backend offline (panel): an HTTP-status failure does NOT show the banner (
     await w.dispatch(agentStart("bo3", "x"));
     await w.dispatch(agentFail("bo3", "HTTP 500 from http://x: boom"));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".backend-offline"), null, "an HTTP error is not 'unreachable'");
+    sameNodeLoose(w.shadow.querySelector(".backend-offline"), null, "an HTTP error is not 'unreachable'");
 });
 
 test("backend offline (HUD card): an unreachable failure shows a distinct 'Backend unreachable' card", async () => {
@@ -130,13 +131,13 @@ test("backend offline (proactive): the health probe flags an unreachable backend
 test("backend offline (proactive): an HTTP / 'no models installed' probe error is NOT flagged (the box answered)", async () => {
     const w = await loadSidebarWorld({ listModels: () => ({ error: "The server is reachable but has no models installed." }) });
     await w.flush();
-    assert.equal(w.shadow.querySelector(".backend-offline"), null, "a reachable-but-empty server is not 'offline'");
+    sameNodeLoose(w.shadow.querySelector(".backend-offline"), null, "a reachable-but-empty server is not 'offline'");
 });
 
 test("backend offline (proactive): a healthy probe leaves no banner", async () => {
     const w = await loadSidebarWorld({ listModels: () => ({ data: ["m1", "m2"] }) });
     await w.flush();
-    assert.equal(w.shadow.querySelector(".backend-offline"), null);
+    sameNodeLoose(w.shadow.querySelector(".backend-offline"), null);
 });
 
 test("backend offline (HUD card, proactive): a dead box shows an offline card even with no run event", async () => {
@@ -795,7 +796,7 @@ test("server tools: names and descriptions draw ordinary words as they are", asy
     const words = (tag) => `${tag} ⟨U+202E⟩ ⟨U+200B⟩ end`;
     for (const [tag, el] of rowTexts(await curating(words))) {
         assert.strictEqual(el.textContent, words(tag));
-        assert.strictEqual(el.querySelector(".ctl-mark"), null, tag);
+        sameNode(el.querySelector(".ctl-mark"), null, tag);
     }
 });
 
@@ -862,13 +863,13 @@ test("housekeeping log: ‹ returns to the view it replaced, and the header's pa
     const w = await loadSidebarWorld({ housekeeping: [HK(Date.now(), "sw", "start")] });
     await w.flush();
     await openHousekeeping(w);
-    assert.equal(w.shadow.querySelector('[aria-label="More panels"]'), null, "no menu while a replacing view is up");
-    assert.equal(w.shadow.querySelector('[aria-label="Settings"]'), null);
+    sameNodeLoose(w.shadow.querySelector('[aria-label="More panels"]'), null, "no menu while a replacing view is up");
+    sameNodeLoose(w.shadow.querySelector('[aria-label="Settings"]'), null);
     w.shadow.querySelector(".head .nav").click();
     await w.flush();
     assert.match(w.shadow.querySelector(".head b")?.textContent || "", /^Sessions/);
     assert.ok(w.shadow.querySelector('[aria-label="More panels"]'));
-    assert.equal(w.shadow.querySelector(".hk-view"), null);
+    sameNodeLoose(w.shadow.querySelector(".hk-view"), null);
 });
 
 // --- searching every setting, across the tabs --------------------------------------------------------------
@@ -889,7 +890,7 @@ test("settings search: finds a flag on another tab by what it does, and clearing
 
     // "has done nothing" is in the RETENTION field's help text, on the Appearance tab, not in any label.
     await type("has done nothing");
-    assert.equal(w.shadow.querySelector(".set-tab"), null, "while searching there are no tabs: every tab is drawn");
+    sameNodeLoose(w.shadow.querySelector(".set-tab"), null, "while searching there are no tabs: every tab is drawn");
     const fields = visible(".set-field").map((f) => f.textContent);
     assert.equal(fields.length, 1, `one row: ${fields.join(" | ")}`);
     assert.match(fields[0], /Keep unpinned sessions for \(days\)/);
@@ -912,7 +913,7 @@ test("settings search: finds a flag on another tab by what it does, and clearing
     await type("");
     assert.ok(w.shadow.querySelector(".set-tab.on"), "an empty box gives the tabs back");
     assert.match(w.shadow.querySelector(".set-tab.on").textContent, /Appearance/, "on the tab you were on");
-    assert.equal(w.shadow.querySelector(".set-miss"), null, "and nothing stays hidden");
+    sameNodeLoose(w.shadow.querySelector(".set-miss"), null, "and nothing stays hidden");
     assert.equal(hud().open, false, "the section you collapsed is collapsed again: the search opening it was not you");
 });
 
@@ -923,7 +924,7 @@ test("settings search: Escape in the box clears it", async () => {
     box.value = "api key";
     box.dispatchEvent(new w.window.Event("input", { bubbles: true }));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".set-tab"), null);
+    sameNodeLoose(w.shadow.querySelector(".set-tab"), null);
     box.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await w.flush();
     assert.ok(w.shadow.querySelector(".set-tab"), "the tabs are back");
@@ -982,7 +983,7 @@ test("UPGRADE (Settings): the old lists render as rows: a and b allowed with age
     assert.match(notice.textContent, /Sites on this list now match one origin each\. Each host you had became its https:\/\/ origin\./);
     [...notice.querySelectorAll("button")].find((b) => b.textContent === "Dismiss").click();
     await w.flush(); await w.flush();
-    assert.equal(whitelistParts(w).sec.querySelector(".perm-upgrade"), null, "dismissed");
+    sameNodeLoose(whitelistParts(w).sec.querySelector(".perm-upgrade"), null, "dismissed");
 });
 
 test("Settings rows: the agents select sets the level, a site allowed fresh starts Off, and a revoke drops it", async () => {
@@ -1119,7 +1120,7 @@ test("policy page: an sh policy that reads an api resource says nothing enforces
 test("policy page: a broken policy shows its reason and that it decides nothing", async () => {
     const { w } = await settingsWithPolicies(policyView());
     const rows = section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]");
-    assert.equal(rows[0].querySelector(".pol-broken"), null);
+    sameNodeLoose(rows[0].querySelector(".pol-broken"), null);
     assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
@@ -1203,7 +1204,7 @@ test("a broken-policy card names the policy, says why, offers no remember, and i
     assert.ok(line, "the card says why it asks");
     assert.equal(line.querySelector("span").textContent, BROKEN_WHY.line);
     assert.match(line.textContent, /"label a" is broken: it reads a field the call does not have/);
-    assert.equal(w.shadow.querySelector(".appr-btn.remember, .appr-grant"), null, "no remember on a broken-policy card");
+    sameNodeLoose(w.shadow.querySelector(".appr-btn.remember, .appr-grant"), null, "no remember on a broken-policy card");
     const edit = [...line.querySelectorAll("button")].find((b) => b.textContent === "Edit policy");
     assert.ok(edit, "an action opens the policy");
     edit.click();
@@ -1211,7 +1212,7 @@ test("a broken-policy card names the policy, says why, offers no remember, and i
     const rowA = section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
     assert.ok(rowA.querySelector(".pol-edit"), "the policy is open for editing");
     assert.equal(rowA.querySelector("textarea").value, "(c) => c.hostt === 1");
-    assert.equal(section(w, "Policies").querySelector('.pol-row[data-policy-id="b"] .pol-edit'), null, "and no other");
+    sameNodeLoose(section(w, "Policies").querySelector('.pol-row[data-policy-id="b"] .pol-edit'), null, "and no other");
 });
 
 // --- "Waiting for an answer": the sites asking for access, for every site, the popup's rows in Settings ---
@@ -1240,7 +1241,7 @@ const clickWait = async (w, text) => {
 
 test("Settings: nothing waiting shows no 'Waiting for an answer' section", async () => {
     const { w } = await settingsWithRequests([]);
-    assert.equal(waitingSection(w), undefined);
+    sameNodeLoose(waitingSection(w), undefined);
     assert.ok(section(w, "Sites that may use window.ml"), "the site lists are still there");
 });
 
@@ -1252,13 +1253,13 @@ test("Settings: a site asking for access is a row above the site lists; its reas
     const row = waitingSection(w).querySelector(".req-row");
     assert.equal(row.querySelector(".set-hint").textContent, "https://asker.example asks to use window.ml and to start agents.");
     assert.equal(row.querySelector(".req-says").textContent, "The site says: “<b>trust me</b>”");
-    assert.equal(row.querySelector(".req-says b"), null, "the site's words never become markup");
+    sameNodeLoose(row.querySelector(".req-says b"), null, "the site's words never become markup");
     assert.equal(row.querySelector(".req-check input").checked, false);
     assert.match(row.querySelector(".req-age").textContent, /^Asked 1 minute ago · expires in 7 days$/);
     assert.deepEqual(waitButtons(w), ["Allow this session", "Always allow", "Deny"]);
     const plain = await settingsWithRequests([req({ origin: "https://b.example", kind: "access" })]);
     assert.equal(waitingSection(plain.w).querySelector(".set-hint").textContent, "https://b.example asks to use window.ml.");
-    assert.equal(waitingSection(plain.w).querySelector(".req-check"), null);
+    sameNodeLoose(waitingSection(plain.w).querySelector(".req-check"), null);
 });
 
 test("Settings: Allow this session, Always allow (with the agents box) and Deny each send that decision for the request's origin, and the section goes", async () => {
@@ -1267,7 +1268,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
         const { w, decisions } = await settingsWithRequests([r]);
         if (tick) { const box = waitingSection(w).querySelector(".req-check input"); box.checked = true; box.dispatchEvent(new w.window.Event("change", { bubbles: true })); await w.flush(); }
         await clickWait(w, text);
-        assert.equal(waitingSection(w), undefined, `${text}: answered, the section empties`);
+        sameNodeLoose(waitingSection(w), undefined, `${text}: answered, the section empties`);
         return decisions;
     };
     assert.deepEqual(await click("Allow this session"), [{ origin: "https://asker.example", decision: { kind: "access", answer: "session", agents: false } }]);
@@ -1277,7 +1278,7 @@ test("Settings: Allow this session, Always allow (with the agents box) and Deny 
 
 test("Settings: a site already allowed that asks for agents gets Let it start agents and Deny, with no box", async () => {
     const { w, decisions } = await settingsWithRequests([req({ origin: "https://asker.example", kind: "access", agents: true, allowed: true })]);
-    assert.equal(waitingSection(w).querySelector(".req-check"), null);
+    sameNodeLoose(waitingSection(w).querySelector(".req-check"), null);
     assert.deepEqual(waitButtons(w), ["Let it start agents", "Deny"]);
     await clickWait(w, "Let it start agents");
     assert.deepEqual(decisions, [{ origin: "https://asker.example", decision: { kind: "access", answer: "agents" } }]);
@@ -1287,7 +1288,7 @@ test("Settings: self-approval is never one click: Review… opens a confirmation
     const { w, decisions } = await settingsWithRequests([req({ origin: "https://asker.example", kind: "selfApprove", allowed: true, reason: "my own tool" })]);
     assert.equal(waitingSection(w).querySelector(".set-hint").textContent, "https://asker.example asks to approve its own actions.");
     assert.deepEqual(waitButtons(w), ["Review…"]);
-    assert.equal(waitingSection(w).querySelector(".req-confirm"), null);
+    sameNodeLoose(waitingSection(w).querySelector(".req-confirm"), null);
     await clickWait(w, "Review…");
     const dlg = waitingSection(w).querySelector(".req-confirm");
     assert.equal(dlg.querySelector("b").textContent, "https://asker.example wants to approve its own actions.");
@@ -1313,7 +1314,7 @@ test("Settings: Deny in the self-approval confirmation sends the deny", async ()
     waitingSection(w).querySelector(".req-deny").click();
     await w.flush(); await w.flush();
     assert.deepEqual(decisions, [{ origin: "https://asker.example", decision: { kind: "selfApprove", answer: "deny" } }]);
-    assert.equal(waitingSection(w), undefined);
+    sameNodeLoose(waitingSection(w), undefined);
 });
 
 // --- Settings: Let sites ask for access, and the origins marked visible (docs/spec/SITE_PRESENCE.md) ---
@@ -1344,5 +1345,5 @@ test("Settings: origins marked visible are listed with an unmark, and unmarking 
     chips[0].querySelector('button.perm-x[aria-label="Hide window.ml from https://m.test"]').click();
     await w.flush(); await w.flush();
     assert.deepEqual(bg.localStore.ml_site_visible, []);
-    assert.equal(section(w, "Sites that may use window.ml").querySelector(".perm-chip[data-visible]"), null);
+    sameNodeLoose(section(w, "Sites that may use window.ml").querySelector(".perm-chip[data-visible]"), null);
 });

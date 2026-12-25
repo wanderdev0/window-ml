@@ -123,6 +123,8 @@ export interface PyGrant {
     sheets: Set<string>;
     code: string | null;
     step?: { seq: number; local: { step: number; seq: number } };
+    /** An inside try's step, offset: names the task the cell becomes, and its dispatch stamp. Not `step`, which a cell's calls ask on. */
+    trySeq?: number;
     /** The abort of the turn the call belongs to. */
     turn?: AbortSignal;
     /** Someone approved this exact code: the person on its card, or the external approver. Absent: a setting or a policy let
@@ -301,9 +303,9 @@ export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
  *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
-export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
+export function grantRunPython(runId: string, grant: { sheets: string[]; code: string | null; step?: { seq: number; local: { step: number; seq: number } }; trySeq?: number; turn?: AbortSignal; approved?: boolean; inside?: boolean; bridges?: boolean; approveSheet?: (id: string) => void } | null): void {
     const ctx = runs.get(runId);
-    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
+    if (ctx) ctx.pyCall = grant ? { sheets: new Set(grant.sheets), code: grant.code, ...(grant.step ? { step: grant.step } : {}), ...(grant.trySeq !== undefined ? { trySeq: grant.trySeq } : {}), ...(grant.turn ? { turn: grant.turn } : {}), ...(grant.approved ? { approved: true as const } : {}), ...(grant.inside ? { inside: true } : {}), ...(grant.bridges && grant.code !== null ? { bridges: true } : {}), ...(grant.approveSheet ? { approveSheet: grant.approveSheet } : {}) } : undefined;
 }
 
 // state: cache — "" once this worker's Python sandbox runs cells inside the dialect, else why it cannot; asked once
@@ -719,10 +721,11 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         const res = pythonShape(r, pyCall, shot, loaded), cutsLine = cuts.text();
         return cutsLine ? { ...res, cutsLine } : res;
     };
+    const seq = pyCall?.step?.seq ?? pyCall?.trySeq;
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = async (x: Awaited<ReturnType<typeof send>>): Promise<TaskOutcome> => { let res: Record<string, unknown>; try { res = { ...shape(x), ofTask: true }; } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return opts.late!(res); };
     const waited = await takeKernel({
-        runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
+        runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}),
         // Privacy mode turned on during the wait covers the run's page, and what this cell was handed of it.
         recheck: async () => {
             if (await runCovered(ctx.runId, ctx.tabId)) return `Not run: ${privacyRefusal("delegate", { tabId: ctx.tabId, runId: ctx.runId })}`;
@@ -740,7 +743,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (waited) return waited;
     const call = send();
     if (!leased) return shape(await call);
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); }, late });
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(seq !== undefined ? { seq } : {}), expectMs, onAsk: opts.onAsk, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); }, late });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
 

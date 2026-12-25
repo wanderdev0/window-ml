@@ -1577,7 +1577,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // It would wait behind the run's detached cell. A sandbox that ran, or is running, a cell outside the dialect runs
             // none inside, so the person is asked now, in this turn, and not told after the wait that it was not run.
             if (pyKernelBusy(runId) && (await pythonNamespace(runId)).marked) return declined(MARKED_AGAIN, { why: { kind: "marked" }, workerKnown: true, markedWorker: true });
-            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, turn: abortCtl.signal, inside: true });
+            // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
+            const trySeq = seq === undefined ? undefined : seqBase + seq;
+            if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
+            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
