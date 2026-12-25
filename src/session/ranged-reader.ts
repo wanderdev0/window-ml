@@ -185,12 +185,14 @@ export class RangedReader {
      * A channel on a volume, with no session until the offscreen document sets one.
      * @param volume which tree it reads
      * @param opts `formsOnce`: the secrets' forms are asked once per session for the channel's life, not at each call; for
-     *  a channel that answers one request and is disposed (a `files.list` page), never one code holds
+     *  a channel that answers one request and is disposed (a `files.list` page), never one code holds. `onMasked`: called
+     *  after a read whose range the mask changed, for the person's Download (files-read-serve.ts); never for a channel
+     *  code or a model reads through, which must not learn that a value is masked
      */
-    openChannel(volume: VolumeName, opts: { formsOnce?: boolean } = {}): FilesChannel {
+    openChannel(volume: VolumeName, opts: { formsOnce?: boolean; onMasked?: () => void } = {}): FilesChannel {
         const vol = this.volumes[volume];
         if (!vol) throw new Error(`no volume ${String(volume)}`);
-        return this.channel(vol, opts.formsOnce === true);
+        return this.channel(vol, opts.formsOnce === true, undefined, opts.onMasked);
     }
 
     /**
@@ -204,7 +206,7 @@ export class RangedReader {
     }
 
     /** {@link openChannel}'s channel, over a resolved volume. */
-    private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void): FilesChannel {
+    private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void, onMasked?: () => void): FilesChannel {
         const reader = this;
         let session: string | null = null;
         let disposed = false;
@@ -606,12 +608,15 @@ export class RangedReader {
                 const lap = Math.max(fakeOverlap(forms), maskOverlap(forms));
                 const from = Math.max(0, position - lap);
                 const window = new Uint8Array(await f.blob.slice(from, Math.min(f.blob.size, position + n + lap)).arrayBuffer());
+                const stored = onMasked ? window.slice(position - from, position - from + n) : null;
                 fakeSecretBytes(window, forms);
                 const bytes = window.subarray(position - from, position - from + n);
                 // A descriptor closed, or a channel ended, while the range was read writes nothing into `dest`: the
                 // window may already be another request's.
                 if ((w ? wfds.get(fd) !== w : fds.get(fd) !== f) || disposed || session !== s) throw fsError("EBADF", "read", undefined, `bad descriptor ${fd}`);
                 dest.set(bytes.subarray(0, n));
+                // Only the range itself counts: a match in the widened window beside it is another range's.
+                if (stored?.some((b, i) => b !== bytes[i])) onMasked!();
                 return n;
             }),
             fstat: (fd) => call("fstat", async (s) => {

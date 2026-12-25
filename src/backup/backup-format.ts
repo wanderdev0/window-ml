@@ -100,7 +100,7 @@ export interface WrapRecord {
 
 /** The data key as the browser holds it: usable, never readable, with the wrapped copies a header needs. */
 export interface Keyring {
-    /** HKDF key, non-extractable: `exportKey` throws, so nothing in the profile can read the data key back out */
+    /** HKDF key, non-extractable: `exportKey` throws, so no script can read the data key back out */
     key: CryptoKey;
     /** names this data key (hex of 8 bytes of HKDF output), so a reader can say "wrong key" before it tries to decrypt */
     keyId: string;

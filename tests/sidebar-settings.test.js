@@ -620,6 +620,82 @@ test("settings: Permissions draws the sections PANEL_SECTIONS lists for it, in o
     assert.deepEqual(drawn, [...PANEL_SECTIONS.permissions]);
 });
 
+// --- the ml.sh lists: a box drawn before the config has loaded, and a save only for an edit -----------------
+
+const SHELL_LISTS = [["shellRoots", ".shell-roots", "/home/me/src/site"], ["shellPath", ".shell-path", "/opt/tools/bin"], ["shellRevealsAllow", ".shell-reveals", "ps"]];
+
+/** The tab with the ml.sh section drawn while the config read is still out, with `key` stored: its box, every write, and `arrive()`. */
+async function shellBox(key, sel, stored) {
+    let release;
+    const w = await loadSidebarWorld({ sync: { [key]: [stored] }, holdSync: new Promise((r) => { release = r; }) });
+    const writes = [];
+    w.changeListeners.push((ch) => { if (key in ch) writes.push([...ch[key].newValue]); });
+    await openSettings(w, "Advanced");
+    const box = () => w.shadow.querySelector(sel);
+    assert.equal(box().value, "", "drawn before the config arrived");
+    return {
+        box, writes, stored: () => [...w.syncStore[key]],
+        arrive: async () => { release(); await w.tick(); },
+        type: async (v) => { box().value = v; box().dispatchEvent(new w.window.Event("input", { bubbles: true })); await w.tick(); },
+        visit: async (edit) => { box().dispatchEvent(new w.window.FocusEvent("focus")); if (edit) await edit(); box().dispatchEvent(new w.window.FocusEvent("blur")); await w.tick(); },
+    };
+}
+
+for (const [key, sel, stored] of SHELL_LISTS) {
+    test(`settings, ${key}: a box drawn before the config arrives shows the stored list once it does`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.arrive();
+        assert.equal(b.box().value, stored);
+    });
+
+    test(`settings, ${key}: focus and blur with no edit writes nothing, before the config arrives and after`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit();
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]]);
+        await b.arrive();
+        await b.visit();
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]]);
+    });
+
+    test(`settings, ${key}: an edit made before the config arrives is kept when it does, and saves on blur`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => {
+            await b.type("typed");
+            await b.arrive();
+            assert.equal(b.box().value, "typed");
+            assert.deepEqual(b.writes, [], "nothing is saved before the blur");
+        });
+        assert.deepEqual([b.writes, b.stored(), b.box().value], [[["typed"]], ["typed"], "typed"]);
+    });
+
+    test(`settings, ${key}: text typed before the config arrives and taken back after it writes nothing`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => {
+            await b.type("x");
+            await b.arrive();
+            await b.type("");
+            assert.equal(b.box().value, stored, "the box shows the stored list again");
+        });
+        assert.deepEqual([b.writes, b.stored(), b.box().value], [[], [stored], stored]);
+    });
+
+    test(`settings, ${key}: an edit then blur saves once, an emptied box included; text typed and taken back does not`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => { await b.type("x"); await b.type(""); });
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]], "typed and taken back before the config arrived");
+        await b.arrive();
+        await b.visit(() => b.type(`${stored}\n  second \n\n`));
+        assert.deepEqual([b.writes, b.box().value], [[[stored, "second"]], `${stored}\nsecond`]);
+        await b.visit();
+        assert.equal(b.writes.length, 1, "a later visit with no edit writes nothing");
+        await b.visit(async () => {
+            await b.type("");
+            assert.equal(b.box().value, "", "the emptied box stays empty until it is left");
+        });
+        assert.deepEqual([b.writes.at(-1), b.stored()], [[], []]);
+    });
+}
+
 // --- what the backend exposes: the server-tool browser and the wire format -------------------------------
 
 // Reuses the SAME ToolDefsView an agent run's "agent options" block uses for its local toolset, so a remote
@@ -670,6 +746,57 @@ test("server tools: an unreachable backend says so, and does not look empty", as
     b3.click();
     await w.flush();
     assert.match(w.shadow.body.innerHTML, /could not reach the backend/i);
+});
+
+// The rows a person ticks: names and descriptions are the server's text.
+/** Open Settings' server tools over these bundles; `words` writes each outside text. */
+async function curating(words) {
+    const fn = { name: words("fn"), description: words("desc"), parameters: { type: "object", properties: {} } };
+    const bundles = [
+        { id: words("first"), name: words("bundle"), description: "d", kind: "local", functions: [fn] },
+        { id: words("noname"), description: "d", kind: "local", functions: [{ ...fn, name: "g" }] },
+    ];
+    const w = await loadSidebarWorld({ serverTools: bundles });
+    await openSettings(w, "Advanced");
+    [...w.shadow.querySelectorAll(".disc-head")].find(b => /server tools/i.test(b.textContent)).click();
+    await w.flush();
+    const [first, second] = w.shadow.querySelectorAll(".srv-bundle");
+    return { w, bundles, first, second };
+}
+const rowTexts = ({ first, second }) => [
+    ["bundle", first.querySelector(".srv-bundle-name")],
+    ["noname", second.querySelector(".srv-bundle-name")],
+    ["fn", first.querySelector(".srv-fn code")],
+    ["desc", first.querySelector(".srv-fn .hint")],
+];
+const badText = (tag) => `${tag}\u202ex\u200bz`;
+
+for (const [tag, what] of [["bundle", "a bundle's name"], ["noname", "the id of a bundle with no name"], ["fn", "a function's name"], ["desc", "a function's description"]]) {
+    test(`server tools: ${what} beside its checkbox shows control and direction characters visibly`, async () => {
+        const el = rowTexts(await curating(badText)).find(([t]) => t === tag)[1];
+        assert.ok(!/[\u202e\u200b]/.test(el.textContent), `no raw character: ${JSON.stringify(el.textContent)}`);
+        assert.strictEqual(el.textContent, `${tag}⟨U+202E⟩x⟨U+200B⟩z`);
+        assert.strictEqual([...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent).join(), "⟨U+202E⟩,⟨U+200B⟩");
+    });
+}
+
+test("server tools: ticking a box beside such a name stores the exact id and name", async () => {
+    const { w, bundles, first } = await curating(badText);
+    first.querySelector(".srv-bundle-head input").click();
+    await w.flush();
+    first.querySelector(".srv-fn input").click();
+    await w.flush();
+    const safe = (x) => x.replace(/[^A-Za-z0-9_]/g, "_");   // the name a run sees, as the settings build it
+    assert.strictEqual(JSON.stringify(w.syncStore.commanderServerTools), JSON.stringify([bundles[0].id]));
+    assert.strictEqual(JSON.stringify(w.syncStore.serverToolsOff), JSON.stringify([`${safe(bundles[0].id)}__${safe(bundles[0].functions[0].name)}`]));
+});
+
+test("server tools: names and descriptions draw ordinary words as they are", async () => {
+    const words = (tag) => `${tag} ⟨U+202E⟩ ⟨U+200B⟩ end`;
+    for (const [tag, el] of rowTexts(await curating(words))) {
+        assert.strictEqual(el.textContent, words(tag));
+        assert.strictEqual(el.querySelector(".ctl-mark"), null, tag);
+    }
 });
 
 // --- the housekeeping log: what the system decided on its own --------------------------------------------
@@ -975,11 +1102,25 @@ test("policy page: one row per global and per run policy, with its effect, tags 
     assert.match(sec.querySelector(".pol-builtin").textContent, /built-in default/);
 });
 
+test("policy page: an sh policy that reads an api resource says nothing enforces it, and no other policy says so", async () => {
+    const api = `(c) => c.effects.writes.every((r) => r.kind === "api" && r.target === "o/r")`;
+    const { w } = await settingsWithPolicies(policyView({
+        global: [
+            policy("api", { consumer: "sh", source: api }),
+            policy("plain", { consumer: "sh", source: `(c) => c.argv[0] === "gh"` }),
+            policy("other", { consumer: "fetch", source: api }),
+        ], runs: [], broken: {},
+    }));
+    const rows = [...section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]")];
+    assert.deepEqual(rows.map((r) => [r.dataset.policyId, r.textContent.includes("Decided here, not enforced by the sandbox or the credential")]),
+        [["api", true], ["plain", false], ["other", false]]);
+});
+
 test("policy page: a broken policy shows its reason and that it decides nothing", async () => {
     const { w } = await settingsWithPolicies(policyView());
     const rows = section(w, "Policies").querySelectorAll(".pol-row[data-policy-id]");
-    assert.equal(rows[0].querySelector(".set-err"), null);
-    assert.match(rows[1].querySelector(".set-err").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
+    assert.equal(rows[0].querySelector(".pol-broken"), null);
+    assert.match(rows[1].querySelector(".pol-broken").textContent, /Broken: unknown member c\.kind\. It decides nothing until fixed\./);
 });
 
 test("policy page: Remove sends op remove with the id", async () => {

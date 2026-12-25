@@ -38,13 +38,16 @@
 // always-starts rule is for a run sized from free memory, not a declared count). A submit is refused (exit 2) when N
 // exceeds the machine's worker cap, or when nothing runs and N workers' memory exceeds the room: waiting would never
 // end on a small box, and granting fewer breaks all-or-nothing. It counts toward
-// the run and worker caps like any run, at most ONE runs at a time, and every queued test job is judged before any
-// batch job, whatever the submit order. Its footprints are its own (`priceFor` with kind batch, the unit price until it
-// has any), so it never sizes a test run. Submitters chunk it to about five minutes or less (guidance). A batch job
-// submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes) by default, and a submit asking for
-// more is refused (exit 2): split longer work into chunks, each its own batch job, so other batch tickets interleave.
-// Tickets queued before that version keep the cap they were queued under, so nothing waiting is shortened. A batch run
-// past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so the chunk can be tuned.
+// the run and worker caps like any run, and at most ONE runs at a time. Every queued test job is judged before a batch
+// job, whatever the submit order, until that batch job has waited BATCH_AGE_MS (30 minutes): from then on it is judged
+// in submit order with the tests. A batch job passed over because it does not fit the memory budget stays queued and
+// the jobs behind it are still judged; it is retried on the next pass. Its footprints are its own (`priceFor` with
+// kind batch, the unit price until it has any), so it never sizes a test run. Submitters chunk it to about five
+// minutes or less (guidance). A batch job submitted under BATCH_CAP_VERSION is capped at BATCH_TIME_CAP_MS (20 minutes)
+// by default, and a submit asking for more is refused (exit 2): split longer work into chunks, each its own batch job,
+// so other batch tickets interleave. Tickets queued before that version keep the cap they were queued under, so
+// nothing waiting is shortened. A batch run past BATCH_OVERRUN_MS (15 minutes) is marked `overran` in its footprint so
+// the chunk can be tuned.
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
@@ -91,7 +94,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { attemptBoxJob, boxFailureLine } from "./test-slot-box.mjs";
+import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha } from "./test-slot-box.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -124,6 +127,8 @@ export const BATCH_OVERRUN_MS = 15 * 60_000;
 /** The most a batch job may be asked for, and the default cap for a batch job submitted under BATCH_CAP_VERSION:
  *  longer work is split into chunks, each its own batch job, so other batch tickets interleave. */
 export const BATCH_TIME_CAP_MS = 20 * 60_000;
+/** How long a batch job waits before it is judged in submit order with the tests instead of after every test job. */
+export const BATCH_AGE_MS = 30 * 60_000;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -166,7 +171,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 3;
+export const SCRIPT_VERSION = 5;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -1005,9 +1010,11 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     return reaped;
 }
 
-/** Start every queued job that is admissible (`admit`), test jobs first in queue order, then batch jobs: an attached one is GRANTED (its runner sees it
- *  and goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
- *  Records why the first job left waiting waits (`state.waiting`). Returns the started records. */
+/** Start every queued job that is admissible (`admit`): queued jobs in submit order, with any batch job that has waited
+ *  BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is GRANTED (its runner sees it and
+ *  goes), a detached one is spawned. Each start is counted against the same reading before the next is judged.
+ *  Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or ms) is the clock used to
+ *  judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
@@ -1019,8 +1026,10 @@ export function startNext(state, dir, deps = {}) {
     let promised = promisedBy(running, deps.resident ?? residentOf()), workers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
     const started = [];
     let batches = running.filter((j) => j.kind === "batch").length;
+    const now = typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now();
+    const aged = (j) => j.kind === "batch" && now - Date.parse(j.submittedAt) >= BATCH_AGE_MS;
     const cooled = state.jobs.find((j) => diedBySignal(j));
-    for (const job of [...queued.filter((j) => j.kind !== "batch"), ...queued.filter((j) => j.kind === "batch")]) {
+    for (const job of [...queued.filter((j) => j.kind !== "batch" || aged(j)), ...queued.filter((j) => j.kind === "batch" && !aged(j))]) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
@@ -1028,6 +1037,8 @@ export function startNext(state, dir, deps = {}) {
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
+        // queued for the next pass.
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
@@ -1236,21 +1247,118 @@ function spawnSupervisor({ cwd, env, dir }) {
     };
 }
 
+/** Environment names and prefixes that change what a test run IS, so a box job named only by job+sha would not match
+ *  it: those runs stay on the laptop. Empty values count as unset. */
+const AUTO_ROUTE_ENV_NAMES = new Set(["LIVE", "NODE_OPTIONS"]);
+const AUTO_ROUTE_ENV_PREFIXES = ["E2E_", "WML_", "BENCH_", "REVIEW_LOAD_", "OPENWEBUI_"];
+
+/** The sorted names in `env` that select or alter tests and therefore forbid automatic box routing. */
+export function autoRouteEnvRefusal(env = process.env) {
+    const hit = [];
+    for (const [name, value] of Object.entries(env ?? {})) {
+        if (value === undefined || value === null || value === "") continue;
+        if (AUTO_ROUTE_ENV_NAMES.has(name) || AUTO_ROUTE_ENV_PREFIXES.some((p) => name.startsWith(p))) hit.push(name);
+    }
+    return hit.sort();
+}
+
+/** Whether a command may be routed, its environment matches the box job, and the fixed switch is set; a synchronous
+ *  gate so acquire does not yield when routing is off. */
+export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", env = process.env, deps = {} } = {}) {
+    if (boxJobFor({ cmd, cwd, kind }) !== "unit") return false;
+    if (autoRouteEnvRefusal(env).length) return false;
+    return deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir());
+}
+
+/**
+ * Send an eligible named job to the box first when the fixed switch is set and the box reports a free slot in its
+ * queue, also when the laptop could start it now. Returns the box result (`{ jobs: null, ticket: box <job> <sha>,
+ * supervised: true, code, box: true, summary, rawLogPath }`) or null so the caller takes the laptop queue once; a
+ * full box or a run already waiting takes the laptop silently, and the box not answering inside the request timeout
+ * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
+ * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
+ * and does nothing when environment variables that alter the tests are set.
+ */
+export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
+    const boxJob = boxJobFor({ cmd, cwd, kind });
+    if (!boxJob) return null;
+    if (autoRouteEnvRefusal(env).length) return null;
+    const configDir = deps.autoRouteConfigDir ?? autoRouteConfigDir();
+    const enabled = deps.autoRouteEnabled ? deps.autoRouteEnabled() : autoRouteEnabled(configDir);
+    if (!enabled) return null;
+    const dir = slotDir(env);
+    const floor = readFloor(dir, log);
+    if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
+    const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
+    const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
+        job: boxJob, sha, cwd, configDir, logDir: boxLogDir(env), signal,
+        ...(deps.boxAttemptOptions ?? {}),
+        requireFreeSlot: true,
+    });
+    if (boxed.cancelled) throw signal?.reason ?? new Error("test-slot: box job cancelled");
+    if (boxed.ok) {
+        out(boxed.summary);
+        if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath };
+    }
+    if (boxed.busy) return null;
+    if (!boxed.refused) log(boxFailureLine(boxed.reason));
+    return null;
+}
+
 /**
  * Wait in THIS process for the slot, then hold it until the supervised command exits: what test.mjs, Playwright's
  * config and `run` call. Resolves `{ jobs, ticket, supervised: true, code }` after the command ends, or
  * `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`, inside a job, where
- * `TEST_SLOT_JOBS` is the job's workers). The command runs in a detached supervisor whose group is recorded as the
- * ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
+ * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit command is sent to the box
+ * first when the fixed auto_route switch is set, no test-selecting environment variable is set, and the box `tests`
+ * queue reports a free slot; a full box takes the laptop at once without enqueueing: a box result prints its summary
+ * and raw log path and resolves with `box: true` and the label `box <job> <sha>`; a box failure prints the fixed
+ * fallback line and then takes the laptop queue once; a signal while the box run is awaited stops the client's own box
+ * run and resolves supervised with the signal's exit code. The command runs in a
+ * detached supervisor whose group is
+ * recorded as the ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
  * `signal` gives up the wait while queued (a test's deadline): the ticket is cancelled and the abort reason thrown.
- * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap.
- * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, log?: (s: string) => void, env?: object, signal?: AbortSignal }} o
+ * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap. `deps` is for tests.
+ * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, log?: (s: string) => void, out?: (s: string) => void, env?: object, signal?: AbortSignal, deps?: object }} o
  */
-export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, log = (s) => console.error(s), env = process.env, maxTimeMs = maxTimeFromEnv(env), signal = null }) {
+export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, maxTimeMs = maxTimeFromEnv(env), signal = null, deps = {} }) {
     const skipped = skipReason(env);
     if (skipped) {
         if (skipped === "off") log("test-slot: TEST_SLOT=off, not queueing: other runs on this machine are not waited for");
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
+    }
+    if (autoRouteCandidate({ cmd, cwd, kind, env, deps })) {
+        let boxSignal = signal;
+        let ownAbort = null;
+        let caughtSignal = null;
+        const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+        const handlers = {};
+        if (!boxSignal) {
+            ownAbort = new AbortController();
+            boxSignal = ownAbort.signal;
+            for (const sig of Object.keys(signalCode)) {
+                handlers[sig] = () => { if (!caughtSignal) { caughtSignal = sig; ownAbort.abort(); } };
+                process.on(sig, handlers[sig]);
+            }
+        }
+        let boxed;
+        try {
+            boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
+        } catch (e) {
+            if (caughtSignal) {
+                log("test-slot: box job cancelled");
+                return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+            }
+            throw e;
+        } finally {
+            if (ownAbort) for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
+        }
+        if (boxed) return boxed;
+        if (caughtSignal) {
+            log("test-slot: box job cancelled");
+            return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
+        }
     }
     const dir = slotDir(env);
     const sup = spawnSupervisor({ cwd, env, dir });
@@ -1480,7 +1588,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 }
                 console.error(boxFailureLine(boxed.reason));
             }
-            const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
+            const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
             if (r.supervised) process.exit(r.code);
             const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(r.jobs ? { TEST_SLOT_JOBS: String(r.jobs) } : {}) } });
             // The wrapper still exits 128 for a signalled child; the RECORD is null, so the queue's cool-off sees one.

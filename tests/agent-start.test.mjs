@@ -103,6 +103,24 @@ test("the ml.sh clause does not send a run with no ml.current to read it, and cl
     assert.ok(!/  /.test(text), "no run of two spaces");
 });
 
+test("heavy computation is sent to a program only in a run that has both ml.sh and python_exec, and the text claims only what the code does", async () => {
+    const { HEAVY_COMPUTE_CLAUSE: heavy, shellClause } = prompts;
+    const names = ["exec", "python_exec", "agent_api_docs"];
+    const both = composeSystemPrompt({ names, shell: true, current: true });
+    assert.ok(both.includes(shellClause(true, true) + heavy), "straight after the shell paragraph, whose rule on asking it points at");
+    assert.equal(siteInstructions(both, names), "", "it is the extension's text, never shown as a site's instructions");
+    for (const f of [{ names }, { names: ["exec", "agent_api_docs"], shell: true, current: true }, { names: ["python_exec"], shell: true }]) {
+        assert.ok(!composeSystemPrompt(f).includes(heavy), `not said: ${JSON.stringify(f)}`);
+    }
+    assert.match(heavy, /neither your cell's variables nor `\/files\/`/, "ml.sh reads no cell variable, and /files is the browser's own");
+    assert.match(heavy, /in the argv/, "the one route that needs no file");
+    assert.ok(!/stdin|GPU/i.test(heavy), "ml.sh.run takes no stdin, and nothing checks for a GPU");
+    assert.ok(!/  /.test(heavy), "no run of two spaces");
+    const { SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-limits.ts");
+    assert.ok(heavy.includes(`Set \`timeoutMs\` to the time it needs: without it the call is stopped after ${SH_HOST_TIMEOUT_MS / 1000} s.`), "minutes of work outlive the host's default limit");
+    assert.ok(heavy.length < 600, `kept short (${heavy.length} chars)`);
+});
+
 // --- what an approval is bound to (Q3) ---
 
 /** The binding's other facts, defaulted. */

@@ -583,6 +583,20 @@ export class SessionStore {
         return meta?.kind === "agent" ? meta.nsDropped : undefined;
     }
 
+    /**
+     * The payload a saved run would be continued from, without reading its messages: which files an old chat holds is
+     * asked at every path the files panel opens. Undefined for a chat, a run saved without one, or a session not held.
+     */
+    async payload(hash: string): Promise<StartRunPayload | undefined> {
+        await this.open();
+        if (!this.rows.has(hash)) return undefined;
+        await this.flushing;
+        const row = this.rows.get(hash);
+        if (!row) return undefined;
+        const near = this.queuedHistory.get(hash) ?? row.history ?? (row.form ? await this.backend.runMeta(hash) : null);
+        return near?.kind === "agent" ? near.payload : undefined;
+    }
+
     /** {@link history} without the lock, for what already runs inside it (an eviction moving a session to the archive). */
     private async readHistory(row: StoredSessionRow): Promise<SessionHistory | null> {
         const queued = this.queuedHistory.get(row.hash);

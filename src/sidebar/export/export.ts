@@ -9,6 +9,8 @@
 // (markdown ⇄ HTML). Adding a third format means adding a sink, not a walker.
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
+import { crc32 } from "../../crc32";
+import { previewSize } from "../../table/table-preview";
 import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
 import atomOneLight from "highlight.js/styles/atom-one-light.css";
@@ -17,7 +19,7 @@ import { CALL_TITLE } from "../../tools/tool-params";
 import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
-import { exportedAsks, serializeSessionJson } from "./export-json";
+import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
@@ -142,11 +144,12 @@ function timedOut(st: AgentStep): string | null {
 }
 
 /** A table that may be the first part of its source: the rows held, then, when `rowCount` (the SOURCE's count) is larger,
- *  a note saying they are the first part, so neither sink passes a prefix off as the whole table (render-panel.tsx's
+ *  a note saying they are the first part (`truncated`: the first part of a source whose count is not known), so neither sink passes a prefix off as the whole table (render-panel.tsx's
  *  `PyDfTable` says the same in the sidebar). */
-function prefixTable(d: Sink, columns: string[], rows: (string | number | boolean | null)[][], rowCount?: number): void {
+function prefixTable(d: Sink, columns: string[], rows: (string | number | boolean | null)[][], rowCount?: number, truncated?: boolean): void {
     d.table(columns, rows);
     if (typeof rowCount === "number" && rowCount > rows.length) d.note(`the first ${fmtRows(rows.length)} of ${fmtRows(rowCount)} rows`);
+    else if (truncated && rowCount == null) d.note(`only the first ${fmtRows(rows.length)} rows`);
 }
 const fmtRows = (n: number): string => n.toLocaleString("en-US");
 
@@ -156,7 +159,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const base = `tok-${step.step}`;
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
     if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
-    if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount); return; }
+    if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
     if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
     if (desc?.type === "python-out" && desc.df) { prefixTable(d, desc.df.columns, desc.df.rows, desc.df.rowCount); return; }
@@ -324,6 +327,14 @@ function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
 const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
     : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
 
+/** A card's note or reason as a block of plain text, since it can hold text from outside: its line breaks stay, and each
+ *  line's hidden characters are marked as on the other cards. */
+function cardNoteBlock(note: string | undefined, d: Sink): void {
+    if (!note) return;
+    const line = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
+    d.block("Note", note.split(/\r?\n/).map(line).join("\n"), "text");
+}
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -383,6 +394,8 @@ function writeAgent(s: Session, d: Sink): void {
             d.details(`Tool definitions (${defs.length}) ${sizeTag(json)}`, () => d.code(json, "json"));
         }
     }
+    const offered = s.pageTools;
+    if (offered) d.details(`Offered tools: ${offered.tools.length} from ${offered.origin}`, () => d.code(pretty(offeredToolsOf(offered)), "json"));
     // Follow-up user prompts (says) + each turn's answer, INTERLEAVED into the step walk by position —
     // otherwise a multi-turn session exports as one flat run with a single final answer, losing the "you
     // asked" / "answered" back-and-forth the sidebar shows. Ordered by step then timestamp (an answer lands
@@ -496,7 +509,6 @@ function writeAgent(s: Session, d: Sink): void {
             if (pin.mode !== "script") d.note(`Mode: ${pin.mode}`);
             if (pin.image) d.image(pin.image, `step-${st.step}-in`, `step ${st.step} — input image`);
             for (const t of pin.tables || []) {
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 const srcLabel = t.source.kind === "sheet-external" ? `external Google Sheet (${t.source.label}), fetched with your approval`
                     : t.source.kind === "sheet-current" ? `current Google Sheet — ${t.source.label}`
                     : t.source.kind === "fetch" ? `fetched URL — ${t.source.label}`
@@ -505,7 +517,7 @@ function writeAgent(s: Session, d: Sink): void {
                     // Collapse the (potentially huge) df into a disclosure so it doesn't flood the
                     // .md — the summary carries the shape + source. `details` is collapsed in markdown
                     // but `<details open>` in the print HTML, so the PDF still shows the table.
-                    d.details(`input table → ${t.name} (${fmtRows(Math.max(t.rowCount ?? 0, t.rows.length))} × ${cols}) · ${srcLabel}`, () => prefixTable(d, t.columns || [], t.rows!, t.rowCount));
+                    d.details(`input table → ${t.name} (${previewSize({ ...t, rows: t.rows })}) · ${srcLabel}`, () => prefixTable(d, t.columns || [], t.rows!, t.rowCount, t.truncated === true));
                 } else {
                     d.note(`input table → ${t.name} · ${srcLabel} (loaded via pd.read_html)`, true);
                 }
@@ -513,7 +525,18 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("In", pin.code, "python");
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "code") {
-            d.block("In", st.renderIn.format ? beautifyJs(st.renderIn.text) : st.renderIn.text, st.renderIn.lang || "javascript");
+            const ri = st.renderIn, lang = ri.lang || "javascript";
+            const shown = (code: string): string => ri.format ? beautifyJs(code) : code;
+            // Several rules: each rule's code with its own note under it, in place of the joined text and note.
+            const rules = ri.rules;
+            if (rules && rules.length > 1) rules.forEach((r, i) => {
+                d.block("In", shown(`// Rule ${i + 1} of ${rules.length}: ${r.effect}\n${r.source}`), lang);
+                cardNoteBlock(r.note, d);
+            });
+            else {
+                d.block("In", shown(ri.text), lang);
+                cardNoteBlock(ri.note, d);
+            }
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "packages") {
             // python_install's card as the person saw it: every file with its full sha256, index text escaped as on the
@@ -535,7 +558,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("Now", settingValueLines(ri.from).map(esc).join("\n"));
             d.block("New", settingValueLines(ri.to).map(esc).join("\n"));
             const notes = [ri.reason ? `Always asks: ${ri.reason}.` : "", ri.why ? `The agent says: "${esc(ri.why)}"` : "", ri.synced ? "Applies to every browser signed in to this profile." : ""].filter(Boolean);
-            if (notes.length) d.note(notes.join(" "), true);
+            cardNoteBlock(notes.join(" "), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "files-rule") {
             // propose_files_rule's card as the person saw it: the rule, the reason, and a show's paths, escaped as on the card.
@@ -543,7 +566,7 @@ function writeAgent(s: Session, d: Sink): void {
             const esc = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
             d.inline(ri.title, esc(ri.rule), { code: true });
             const lines = [esc(ri.reason), ...ri.before, ...(ri.paths ?? []).map(esc), ...ri.after];
-            d.note(lines.join("\n"), true);
+            cardNoteBlock(lines.join("\n"), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.ask) {
             // fetch `ask` mode: a clean In — the URL, the FULL question, and who answered it + the tokens spent
@@ -880,20 +903,6 @@ ${done()}
 
 // --- minimal ZIP writer (store / no compression — PNGs are already deflated,
 // so re-compressing is pointless; store keeps this dependency-free) -----------
-const CRC_TABLE = /* @__PURE__ */ (() => {
-    const t = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) {
-        let c = n;
-        for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
-        t[n] = c >>> 0;
-    }
-    return t;
-})();
-function crc32(bytes: Uint8Array): number {
-    let c = 0xFFFFFFFF;
-    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
-    return (c ^ 0xFFFFFFFF) >>> 0;
-}
 function zipStore(files: Sidecar[]): Blob {
     const enc = new TextEncoder();
     const u16 = (n: number) => [n & 0xFF, (n >>> 8) & 0xFF];
@@ -928,6 +937,7 @@ function zipStore(files: Sidecar[]): Blob {
 // see download.ts for why a four-line helper could not stay next to the highlighter stylesheet.
 import { downloadBlob } from "./download";
 import { services } from "../services";
+import { made } from "../made";
 export { downloadBlob };
 
 const baseName = (s: Session): string => `ml-${s.kind === "agent" ? "agent" : "chat"}-${s.hash}`;
@@ -968,10 +978,11 @@ export const canPrintSession = (): boolean => services().printDoc !== null;
 /** Print a session to PDF, where {@link canPrintSession}. How the document reaches a print dialog is the host's
  *  business — an extension frame hands it to a real tab, a plain page prints it in an offscreen iframe. */
 export async function printSession(hash: string): Promise<void> {
+    const by = made();   // before the await: the person's click
     const s = sessionMap.get(hash);
     if (!s) return;
     await drawDiagrams(s);
-    services().printDoc?.(sessionToHtml(s, baseName(s)));
+    services().printDoc?.(sessionToHtml(s, baseName(s)), by);
 }
 
 /** Draw every ```mermaid fence in `s` in the light theme the PDF is printed in, so `sessionToHtml` finds each in the

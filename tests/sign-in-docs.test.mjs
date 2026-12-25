@@ -70,7 +70,8 @@ test("the detached hint's own call reaches the section, and the default view nam
 // --- every call and pipe the section teaches runs ---
 
 test("step 1's ml.sh.run call is one parseShRun accepts, with a time limit past the host's default", async () => {
-    const { parseShRun, SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-call.ts");
+    const { parseShRun } = await import("../src/shell/sh-call.ts");
+    const { SH_HOST_TIMEOUT_MS } = await import("../src/shell/sh-limits.ts");
     const m = SECTION.match(/ml\.sh\.run\((\[[^\]]*\]), (\{[^}]*\})\)/);
     assert.ok(m, "step 1 names an ml.sh.run(argv, options) call");
     const argv = JSON.parse(m[1]);

@@ -82,6 +82,9 @@ export const SETTING_TEXT: Readonly<Partial<Record<keyof MlConfig, SettingText>>
     shellRevealsAllow: { name: "Programs that may show other processes", tip: "Programs such as ps, lsof and top show every process's command line, user and open files, including other programs' arguments. Their calls ask until the program is listed here, one per line; a listed program's calls that would otherwise run without asking then do. Only you change this list: here, or with \"Always allow\" on such a call's card." },
 };
 
+/** How far an `sh` allow the model proposed reaches: a fixed line of its approval card and of its row on the policy page. */
+export const PROPOSED_SH_REACH = "A call its program's manifest does not describe still asks.";
+
 /**
  * A setting's value as a card shows it, one line per list entry and every entry in full: a flag as on or off, an empty
  * list or string as what it means. Never shortened, never a count (MODEL_SETTINGS.md, ruling 2).

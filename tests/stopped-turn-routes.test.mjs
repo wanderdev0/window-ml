@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { wireCall, wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { builtinTools } from "../src/tools/tool-registry.ts";
 
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { aimAnswer, loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));   // out of the vm's realm
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -35,12 +35,13 @@ const isCall = (m) => m?.type === "RUN_TOOL_IN_PAGE" && !!m.payload?.name && !["
  *   "geometry": the page's answer to one of the worker's questions; "state": the read of a sleeping tab's state; "attach": the debugger's attach; "later": the model's second request; "permission": a read of the debugger's permission, whose detail is its stack; "read": the document read before a cell's page table is
  *   asked for; "frame": any read of the tab's document, whose detail is the stack it is made from; "select": the page's
  *   answer to an `answer` call's selector);
- *   `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
+ *   "tab": a read of the tab, whose detail is its stack;
+ *   `config`: settings of the extension; `answer`: what the page answers the call with; `debug(method)`: what a debugger command answers; `table`: a page
  *   table the python_exec cell reads; `during(bg)`: runs while the page holds its answer to the call; `extra`: more options of the harness;
  *   `asleep`: the browser discards the tab while the call is out, until it is reloaded;
  *   `detached`: the python_exec cell detaches, and answers once the person's Stop of its turn has landed (`stop: false`: with no Stop);
  *   `count`: a RegExp over `method expression`; the run is over once {@link ROUNDS} timer rounds have passed since `at`
- *   landed, and `counted` is the round each matching command (or `attach`) came in; `hold: true`: `at` lands with no Stop
+ *   landed, and `counted` is the round each matching command (or `attach`, `shot`, `rects begin`, `rects end`) came in; `hold: true`: `at` lands with no Stop
  */
 async function runCall(call, o = {}) {
     let hash, bg, hit = false, resumed = false;
@@ -64,7 +65,7 @@ async function runCall(call, o = {}) {
     };
     const r = await wireRun(cell, {
         ...o.extra,
-        calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false }, stopped: () => resumed && !o.hold,
+        calls: [call], openTabs: [SITE], local: LISTS, configExtra: { autoApproveReadonly: false, ...o.config }, stopped: () => resumed && !o.hold,
         onEvent: (e) => { hash ??= e?.id; },
         beforeModel: async (n, b) => {
             if (n === 1 && o.detached) { if (o.detached.stop !== false) await pass("later"); release(); }
@@ -78,19 +79,20 @@ async function runCall(call, o = {}) {
             nav.getFrame = (...a) => (/againIfHandedOver/.test(String(new Error().stack)) ? pass("document") : reading ? pass("read") : pass("frame", String(new Error().stack))).then(() => getFrame.apply(nav, a));
             const tabs = b.context.chrome.tabs, send = tabs.sendMessage, get = tabs.get, reload = tabs.reload;
             const visible = tabs.captureVisibleTab;
-            tabs.captureVisibleTab = async (...a) => { shots++; return visible.apply(tabs, a); };
+            tabs.captureVisibleTab = async (...a) => { shots++; note("shot"); return visible.apply(tabs, a); };
+            tabs.get = async (...a) => { await pass("tab", String(new Error().stack)); return get.apply(tabs, a); };
             if (o.asleep) {
                 tabs.get = async (...a) => { const t = await get.apply(tabs, a); if (!sent.length || reloads) return t; await pass("state"); return { ...t, discarded: true, status: "unloaded" }; };
                 tabs.reload = async (...a) => { reloads++; return reload.apply(tabs, a); };
             }
-            tabs.sendMessage = async (...a) => { if (a[1]?.type === "CLICK_HIDE" && a[1].hidden) await pass("hide"); return send.apply(tabs, a); };
+            tabs.sendMessage = async (...a) => { if (a[1]?.type === "CLICK_HIDE" && a[1].hidden) await pass("hide"); if (a[1]?.type === "SHOT_RECTS") note(`rects ${a[1].watch}`); return send.apply(tabs, a); };
         },
         onDebuggerCommand: async (method, params) => {
             commands.push([method, params]);
             note(`${method} ${params?.expression ?? ""}`);
             if (method === "Page.captureScreenshot") shots++;
             await pass("command", method);
-            return o.debug?.(method);
+            return aimAnswer(method, params, { x: 10, y: 20 }) ?? o.debug?.(method);
         },
         pageAnswer: async (msg) => {
             const { geometry, pageRead, answerSelect } = msg.payload ?? {};
@@ -122,9 +124,9 @@ const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["
 const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
 
 const EXEC = { name: "exec", args: { js: SCRIPT } };
-const CLICK = { name: "click", args: { selector: "@pt:10,20" } };
+const CLICK = { name: "click", args: { selector: "#cv" } };
 const TYPE = { name: "type", args: { selector: "@focus", text: "hi" } };
-const TYPE_AT = { name: "type", args: { selector: "@pt:10,20", text: "hi" } };
+const TYPE_AT = { name: "type", args: { selector: "#cv", text: "hi" } };
 
 // --- controls: with no Stop, each route sends ---
 
@@ -298,20 +300,28 @@ test("Stop while the page answers, before a type inside a sealed shadow root: th
     assert.deepEqual(run.inputs, []);
 });
 
-// --- a page's own resolve inside a sealed root: a read that names no run ---
+// --- a page's own resolve inside a sealed root: no message asks for one ---
 
-test("a page's own resolve inside a sealed shadow root is answered the same with no run, while a run is live and after its Stop", T, async () => {
-    const ask = async (bg) => plain(await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: SEALED } }, { tab: { ...SITE }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" }));
-    const got = {}, alone = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai" }, siteGate: true, openTabs: [SITE], local: LISTS, onFetch: () => jsonResponse({}), onDebuggerCommand: async (m) => sealedPage(m) });
-    got.none = await ask(alone);
-    const live = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, during: async (bg) => { got.live = await ask(bg); } });
+test("a page's own resolve inside a sealed shadow root gets nothing with no run, while a run is live and after its Stop", T, async () => {
+    const got = {}, control = {};
+    const send = async (bg, type) => {
+        const before = bg.debuggerCalls.length;
+        const { kept, answered } = bg.sendKept({ type, payload: { selector: SEALED } }, { tab: { ...SITE }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" });
+        for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+        return { kept: !!kept, data: kept ? (await answered)?.data : undefined, commands: bg.debuggerCalls.length - before };
+    };
+    const ask = async (bg, state) => { got[state] = await send(bg, "CDP_SHADOW_RESOLVE"); control[state] = await send(bg, "GET_MODEL"); };
+    const alone = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai" }, siteGate: true, openTabs: [SITE], local: LISTS, onFetch: () => jsonResponse({}), onDebuggerCommand: async (m) => sealedPage(m) });
+    await ask(alone, "none");
+    const live = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, during: (bg) => ask(bg, "live") });
     assert.deepEqual(live.sent, ["describeElement"], "control: the run was live");
     const stopped = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, at: (w) => w === "answer" });
     assert.ok(stopped.landed, "control: the run was stopped");
-    got.stopped = await ask(stopped.bg);
-    assert.deepEqual(got.none, { data: [{ line: "<button>", cx: 10, cy: 20 }] });
-    assert.deepEqual(got.live, got.none);
-    assert.deepEqual(got.stopped, got.none);
+    await ask(stopped.bg, "stopped");
+    const nothing = { kept: false, data: undefined, commands: 0 };
+    assert.deepEqual(got, { none: nothing, live: nothing, stopped: nothing });
+    const answered = { kept: true, data: "default-model", commands: 0 };
+    assert.deepEqual(control, { none: answered, live: answered, stopped: answered }, "control: a message a page can send is kept and answered, sent the same way");
 });
 
 // --- what the worker asks the page for a call it runs itself ---
@@ -369,6 +379,18 @@ for (const [when, at] of [["before the extension's UI is asked where it is", rea
         assert.equal(run.shots, 0, "neither the debugger's nor the browser's own");
     });
 }
+
+for (const [title, count, o] of [
+    ["Stop while the browser says whether the tab is showing, with the debugger off: a look takes no picture", /^shot$/, { config: { cdp: false }, at: (w, stack) => w === "tab" && stack.includes("captureOwnTab") }],
+    ["Stop before the extension's UI is asked where it is: a look does not ask", /^rects begin$/, { at: readIn("workerShot") }],
+]) test(title, T, async () => {
+    const call = { name: "look", args: { selector: "h1" } }, all = { ...o, extra: SEES, count };
+    const whole = await runCall(call, { ...all, hold: true });
+    assert.ok(whole.counted[0] < ROUNDS / 4, `control: held there with no Stop, it comes soon after (${whole.counted})`);
+    const run = await runCall(call, all);
+    assert.ok(run.landed, "control: the Stop landed there");
+    assert.deepEqual(run.counted, []);
+});
 
 // --- a tab the browser discarded ---
 

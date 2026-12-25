@@ -139,10 +139,10 @@ export function draftRequest(d: ManifestDraft, facts: HostFacts, root: string, r
     // Ruling 31: the marker only narrows, so a draft for a program known to show other processes (by name or by the file
     // the host resolved) gets it whatever it said.
     if (revealingName(manifest, e ? undefined : facts.program.path)) manifest.reveals = "processes";
-    const problems = validateManifest(manifest);
-    if (problems.length) return { error: `Error: not a valid program manifest: ${problems.slice(0, 5).join("; ")}` };
     const shippedOnly = shippedOnlyRefusal(manifest);
     if (shippedOnly) return { error: `Error: ${shippedOnly}` };
+    const problems = validateManifest(manifest);
+    if (problems.length) return { error: `Error: not a valid program manifest: ${problems.slice(0, 5).join("; ")}` };
     const request: ManifestRequest = { scope, ...(scope === "workspace" ? { root: where } : {}), manifest: manifest as unknown as ProgramManifest, origin, ...(pin ? { pin } : {}) };
     return { request, ...(forced ? { forced } : {}) };
 }

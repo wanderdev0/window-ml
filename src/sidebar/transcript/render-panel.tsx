@@ -21,6 +21,7 @@ import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
 import { summarizeColumns, summarizeRows, type ColumnSummary } from "../../table/table-summary";
 import { MAX_STORED_READ_CELLS } from "../../table/table-data";
+import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
@@ -41,6 +42,9 @@ import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { SurfaceText, useSurfaceText, VisibleText } from "../visible-text";
+import { RuleCardRender } from "../card/rule-card-view";
+import { RuleDeck } from "../card/rule-deck";
+import { deckRules } from "../card/rule-seen";
 import type { MarkForm } from "../../agent/security";
 import { Dialog } from "../dialog";
 import { copyText } from "../clipboard";
@@ -882,19 +886,18 @@ function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<
                 <ClickableImg src={d.image} alt="input image" /><div class="r-image-label">input image (img / img_np){d.imageToken ? " — hover to locate on page" : ""}</div></div> : null}
             {(d.tables || []).map((t, i) => {
                 const src = tableSourceDesc(t.source);
-                const cols = t.columns?.length || t.rows?.[0]?.length || 0;
                 // A SECTION, like the Out block's, so focus mode can fold the input data once the step has
                 // settled — what a reader wants from a python step is the code and the answer, and the
                 // dataframe that went in is the debugger's half. Open everywhere else, so nothing is hidden
                 // from the view whose job is debugging.
                 return <PyInTable key={i} fold={!live} label={<>
-                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({t.rows.length} × {cols})</span></> : ""}
+                        input table → <b class="r-py-var"><SurfaceText text={t.name} line /></b>{t.rows ? <>{" "}<span class="r-py-shape">({previewSize({ ...t, rows: t.rows })})</span></> : ""}
                         {" · "}
                         {t.source.kind === "sheet-external"
                             ? <SheetChip id={t.source.label} label={t.source.name || undefined} />   /* id → a friendly chip; name = the real sheet title */
                             : <span class="tt r-py-src"><span class="r-py-srcval"><SurfaceText text={src.short} line /></span><span class="tt-pop left" role="tooltip"><SurfaceText text={src.tip} line /></span></span>}
                 </>}>
-                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} />
+                    {t.rows ? <PyDfTable columns={t.columns || []} rows={t.rows} rowCount={t.rowCount} truncated={t.truncated === true} />
                         : <div class="dim r-py-more">loaded via pd.read_html (no clean row preview)</div>}
                 </PyInTable>;
             })}
@@ -1504,7 +1507,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             // the bare number. Two characters is a poor hit target, and the reference is the semantic unit:
             // what you are clicking is the FRAME, so that is what should look clickable.
             const m = /^(\s*)(File "<python_exec>", line )(\d+)(.*)$/.exec(r0);
-            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}>{r0}{"\n"}</span>;
+            if (!m) return <span class={`tbline${/File "<exec>"/.test(r) ? " dim" : ""}`} key={i}><VisibleText text={r0} />{"\n"}</span>;
             const line = Number(m[3]);
             // As DRAWN, for the same reason ExecError does it: the block above is reflowed, so the
             // traceback's own number names a row that is not the one it means. The raw view keeps the
@@ -1513,7 +1516,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
             const at = shownLine(map, line);
             return (
                 <span class={`tbline${i === deepest ? " tb-fail" : ""}`} key={i}>
-                    {m[1]}
+                    <VisibleText text={m[1]} />
                     {/* The panel's own tooltip, not the native one: `title` waits about a second before it
                         appears, which on something you are hovering to decide whether to click is long
                         enough to have moved on. */}
@@ -1524,7 +1527,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
                             : `Line ${at}. Click to show it in the code above.`)
                             + (at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : "")}</span>
                     </span>
-                    {m[4]}
+                    <VisibleText text={m[4]} />
                     {changed === i ? <span class="tb-changed" role="status"> — that line has changed since this ran</span> : null}
                     {"\n"}
                 </span>
@@ -1650,7 +1653,7 @@ function PyOutBody({ id, d, marks, lineMap, fill, live }: { id: PyOutSectionId; 
         case "stdout": return <OutputCell text fill={fill} tail={live}><SeenSplit text={d.stdout!} seen={d.seen} marks={alignedMarks(marks, d.stdout!)} /></OutputCell>;
         case "error": return <OutputCell fill={fill} tail><Traceback text={d.error!} map={lineMap} /></OutputCell>;
         case "image": return <div class="r-image"><ClickableImg src={d.image!} alt="output image" /><div class="r-image-label">returned image</div></div>;
-        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code>;
+        case "token": return <code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code>;
         case "df": return <PyDfTable columns={d.df!.columns} rows={d.df!.rows} rowCount={d.df!.rowCount} value={d.df!.value} noCollapse={fill} />;
         // A sympy return auto-flagged `latex` → typeset the value (display mode), not a raw code block.
         case "latex": return <div class="md" dangerouslySetInnerHTML={{ __html: markdown(`\\[${d.value}\\]`, { math: true }) }} />;
@@ -1809,7 +1812,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
  *  @gallery links in code {"d":{"type":"code","lang":"javascript","text":"// docs: https://example.com/docs/api\nconst base = \"https://example.com/v1/items?page=2\";\n// look-alike stays text: https://good.com@evil.com/login\n// not a link: javascript:alert(1)\nreturn fetch(base);"}}
  *  @gallery revising call {"d":{"type":"code","lang":"javascript","text":"const n = 1 + 1;\nreturn n;","revision":{"ref":"9d3822f","tool":"exec","seq":1,"label":"the timeline survey","before":"const n = 1;\nreturn n;","claim":"Counts both lists."}},"ctx":{"hash":"g1","seq":2}}
  *  @gallery {"d":{"type":"code","lang":"javascript","text":"// Rule 1 of 2: allow\nreturn true;\n\n// Rule 2 of 2: deny\nreturn false;","note":"Rule 1 of 2. Covers 3 of 3 fetches.\n\nRule 2 of 2. Covers none.","rules":[{"effect":"allow","source":"return c.host === \"a.example\";","note":"Covers 3 of 3 fetches."},{"effect":"deny","source":"return c.url.includes(\"/admin/\");","note":"Covers none."}]}} */
-export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+export function CodeRender({ d, failLine, ctx, failed, gate, args }: { d: Extract<RenderDescriptor, { type: "code" }>; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; gate?: string; args?: unknown }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     // The annotator has to number the lines the READER sees, and `Code` beautifies JS internally — so the
     // source it will draw is derived here rather than assumed to be `d.text`.
@@ -1821,25 +1824,37 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
     const shownFail = failLine != null ? (map?.[failLine] ?? failLine) : null;
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
-    // A several-rule proposal draws one section per rule. `text` stays the whole proposal (the raw view and the export
-    // read it); the sections are the same rules, each under its own effect and its own measured note.
+    // A several-rule proposal is a deck, one card at a time, where there is a step to keep what was shown under and each
+    // rule has a card; otherwise one section per rule, all at once. `text` stays the whole proposal (the raw view and the
+    // export read it); either way these are the same rules, each under its own effect and its own measured note.
+    const deckGate = ctx && ctx.seq != null ? stepKey(ctx.hash, ctx.seq) : gate;
+    if (deckGate && deckRules(d)) return (
+        <div class="code-block rule-sections" data-cite="in">
+            <RuleDeck key={d.text} d={d} gate={deckGate} hash={ctx?.hash} args={args} />
+        </div>
+    );
     if (d.rules && d.rules.length > 1) return (
         <div class="code-block rule-sections" data-cite="in">
             {d.rules.map((r, i) => (
                 <section class="rule-section" data-effect={r.effect} key={i}>
                     <div class="rule-head"><span class="rule-n">Rule {i + 1} of {d.rules!.length}</span><span class={`rule-effect rule-${r.effect}`}>{r.effect}</span></div>
-                    <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
-                    <div class="rp-note"><SurfaceText text={r.note} /></div>
+                    {r.card
+                        ? <RuleCardRender card={r.card} args={args}><Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} /></RuleCardRender>
+                        : <>
+                            <Code text={r.source} lang={d.lang} format={d.format} hash={ctx?.hash} />
+                            <div class="rp-note"><SurfaceText text={r.note} /></div>
+                        </>}
                 </section>
             ))}
         </div>
     );
-    const inner = <>
-            {ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null}
+    const tools = ctx ? <CodeTools ctx={ctx} lang={d.lang === "python" ? "python" : "javascript"} src={shown} /> : null;
+    // The toolbar sits over the block's first line; on a rule card that line is the title, so it goes over the code instead.
+    const body = <>
             {/* Said out loud, because the rendered text is not always what the caller typed: `exec` expands
                 pointer macros before running, so a reader comparing this against the raw args would
                 otherwise conclude the log is lying to them. */}
-            {d.note ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
+            {d.note && !d.card ? <div class="rp-note"><SurfaceText text={d.note} /></div> : null}
             {/* The same caveat the python side carries, and for the same reason: a beautifier breaks one
                 statement across several rows, so the marked row is where the statement STARTS and the token
                 that actually threw can be a few lines down. Said only when the line really moved — an
@@ -1851,6 +1866,9 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
                     : "This line failed."}
                 notes={notesForBlock(ctx, rv)} />
     </>;
+    const inner = d.card
+        ? <RuleCardRender card={d.card} args={args}><div class="code-body">{tools}{body}</div></RuleCardRender>
+        : <>{tools}{body}</>;
     return (
         <div class={`code-block${find.bar ? " finding" : ""}`} data-cite="in" data-rev={rv} data-py-map={map ? JSON.stringify(map) : undefined}
             ref={block} tabIndex={0} onKeyDown={find.onKey}>
@@ -1872,7 +1890,7 @@ export function CodeRender({ d, failLine, ctx, failed }: { d: Extract<RenderDesc
  *  received. No line → the message verbatim, which is what it always was. */
 function ExecError({ text, line, map }: { text: string; line?: number; map?: number[] | null }) {
     const m = line != null ? /^([\s\S]*)\(line (\d+)\)([\s\S]*)$/.exec(text) : null;
-    if (!m) return <Code text={text} lang="text" />;
+    if (!m) return <Code text={text} lang="text" visible="prose" />;
     // THE NUMBER SHOWN IS THE ROW ABOVE. The model was told its own line, and that is what the raw view (and
     // its context) keeps — but the block beside this one is REFLOWED, so repeating the model's number here
     // points the reader at a line that is not the one that failed. The remap belongs to the human-facing
@@ -1881,14 +1899,14 @@ function ExecError({ text, line, map }: { text: string; line?: number; map?: num
     const at = shownLine(map, line!);
     return (
         <pre class="code tb"><code class="hljs"><span class="tbline tb-fail">
-            {m[1]}
+            <VisibleText text={m[1]} />
             <span class="tt tb-line-wrap">
                 {/* The whole `(line 9)`, for the same reason the python frame is: the number alone is a
                     two-character target, and what you are clicking is the reference. */}
                 <button class="tb-line" onClick={(e: MouseEvent) => jumpToLine(line!, true, e.currentTarget as Element)}>(line {at})</button>
                 <span class="tt-pop wrap" role="tooltip">Line {at} — where it failed. Click to show it in the code above.{at !== line ? ` The model wrote it as line ${line}; the code is reflowed for reading here.` : ""}</span>
             </span>
-            {m[3]}
+            <VisibleText text={m[3]} />
         </span></code></pre>
     );
 }
@@ -2011,7 +2029,7 @@ function ExecOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }: {
                     {d.stdoutNotes?.length ? <PrintNotes notes={d.stdoutNotes} /> : null}</OutputCell>
                 <RanFor live={live} ms={ranMs} since={ranSince} remote={remoteMs} />
             </PyOutSection> : null}
-            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}>{d.token}</code></PyOutSection> : null}
+            {d.token ? <PyOutSection label="token" cls="r-py-token"><code class="r-hoverable" onPointerEnter={() => highlightToken(d.token!)} onPointerLeave={clearHighlight}><VisibleText text={d.token!} line /></code></PyOutSection> : null}
             {d.error ? <PyOutSection label="error" cls="r-py-err"><OutputCell text><ExecError text={d.error} line={d.errorLine} map={lineMap} /></OutputCell></PyOutSection> : null}
             {d.value != null && !d.error ? <PyOutSection label="value" cls="r-py-val"><ValueOut text={d.value} seen={d.valueSeen} treeFirst={focusMode.value}
                 after={d.valueNotes?.length ? <PrintNotes notes={d.valueNotes} /> : null} /></PyOutSection> : null}
@@ -2083,7 +2101,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
  *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, gate, args }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; gate?: string; args?: unknown }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2092,7 +2110,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             return <div class={`r-image${th.onPointerEnter ? " r-hoverable" : ""}`} {...th}>
                 <ClickableImg src={d.src} alt={d.label || "image"} />{d.label ? <div class="r-image-label"><SurfaceText text={d.label} line /></div> : null}</div>;
         }
-        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "code": return <CodeRender d={d} failLine={failLine} ctx={ctx} failed={failed} gate={gate} args={args} />;
         case "packages": return <PkgCardRender request={d.request} verdict={d.verdict} />;
         case "setting": return <SettingCardRender d={d} />;
         case "files-rule": return <FilesRuleCardRender d={d} />;

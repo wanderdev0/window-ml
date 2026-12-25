@@ -1143,16 +1143,16 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
         await page.getByRole("tab", { name: "This page" }).click();
     };
     await openGroupAllSettings();
-    const row = page.getByRole("radiogroup", { name: "Group all tool calls" });
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");   // ON by default in the reading view
+    const row = page.getByRole("switch", { name: "Group all tool calls" });
+    await expect(row).toBeChecked();   // ON by default in the reading view
 
     // TURNED OFF, the ordinary rule produces no MIXED group at all — it cannot, by construction — which is what
     // the toggle is for and what makes the assertions after it mean something.
-    await row.getByRole("radio", { name: "Off" }).click();
+    await row.uncheck();
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(page.locator(".astreak-calls")).toHaveCount(0);
     await openGroupAllSettings();
-    await row.getByRole("radio", { name: "On" }).click();
+    await row.check();
     await page.getByRole("button", { name: "Close settings" }).click();
 
     // The mixed run is one row now, counted in CALLS and naming every tool, because it can no longer name one.
@@ -1180,7 +1180,7 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
     // (The round trip through storage is `tests/chat-view-prefs.test.mjs`; a reload here would lose the steps
     // this test emitted, since the fake host's history lives in the page.)
     await openGroupAllSettings();
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    await expect(row).toBeChecked();
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -5194,6 +5194,88 @@ test("files panel actions: a row's menu opened near the window's bottom is lifte
     await page.close();
 });
 
+test("files panel: the saved note's card leaves by collapsing, and the row under it slides up to where it was", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+    // Playwright's clock, so the note's 10 s are not waited for. The browser's own frames are kept for the sampling: the
+    // CSS and Web Animations clock is not Playwright's, so the collapse runs while the page's timers are paused.
+    await page.evaluate(() => { globalThis.__frame = requestAnimationFrame.bind(window); });
+    await page.clock.install();
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: [{ name: "keys.json", size: 10, mtimeMs: 1795100000000, masked: true }] }]]);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    const file = page.locator(".fp-body [data-sel='agent/keys.json']");
+    await file.waitFor();
+    const first = page.locator(".fp-body [data-sel]").first();
+    const top = async () => (await first.boundingBox()).y;
+    const before = await top();
+    await file.click({ button: "right" });
+    await Promise.all([page.waitForEvent("download"), page.locator(".fp-menu .chat-menu-item", { hasText: "Download" }).click()]);
+    await page.mouse.move(2, 2);
+    // Fully open: the entrance has ended.
+    await expect.poll(() => page.evaluate(() => { const s = document.querySelector(".fp-card-slot"); return s && !s.getAnimations().length ? 1 : 0; })).toBe(1);
+    const open_ = await top();
+    expect(open_).toBeGreaterThan(before + 20);
+    // Paused, so that the removal is not run until it is asked for below.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    // The row's top in every frame from before the expiry until the card has left the DOM and a few frames after.
+    await page.evaluate(() => {
+        const el = document.querySelector(".fp-body [data-sel]");
+        const ys = globalThis.__ys = [];
+        let after = 0;
+        const sample = () => {
+            ys.push(el.getBoundingClientRect().y);
+            if (!document.querySelector(".fp-card-slot")) after++;
+            if (after < 5) globalThis.__frame(sample); else globalThis.__sampled = true;
+        };
+        sample();
+    });
+    await page.clock.fastForward(10_000);
+    await page.waitForFunction(() => document.querySelector(".fp-card-slot.leaving")?.getAnimations().every((a) => a.playState === "finished"));
+    // Collapsed all the way while still in the DOM: taking it out then moves nothing.
+    expect(await top()).toBeCloseTo(before, 1);
+    await expect(page.locator(".fp-card-slot")).toHaveCount(1);
+    await page.clock.runFor(1_000);
+    await page.waitForFunction(() => globalThis.__sampled === true);
+    const ys = await page.evaluate(() => globalThis.__ys);
+    for (let i = 1; i < ys.length; i++) expect(ys[i], `frame ${i} of ${ys.join(" ")}`).toBeLessThanOrEqual(ys[i - 1] + 0.01);
+    expect(new Set(ys.filter((y) => y < open_ - 1 && y > before + 1)).size, `it moves through the space: ${ys.join(" ")}`).toBeGreaterThanOrEqual(3);
+    expect(ys.at(-1)).toBeCloseTo(before, 1);
+    await expect(page.locator(".fp-act-note")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel: the saved note waits while the panel is behind another tab of the dock", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.filesMode": "tree" });
+    await page.clock.install();
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children: [{ name: "keys.json", size: 10, mtimeMs: 1795100000000, masked: true }] }]]);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='agent'] .tri").click();
+    await page.locator(".fp-body [data-sel='agent/keys.json']").click({ button: "right" });
+    await Promise.all([page.waitForEvent("download"), page.locator(".fp-menu .chat-menu-item", { hasText: "Download" }).click()]);
+    await page.mouse.move(2, 2);
+    const card = page.locator(".fp-card-slot");
+    await expect(card).toBeVisible();
+    // What the dock does to a panel whose tab is not the active one. An observer of the test's own on the same card is
+    // told in the same frame as the card's, so once it has reported, so has the card's.
+    const tab = (behind) => page.evaluate((h) => new Promise((done) => {
+        const el = document.querySelector(".fp-act-info");
+        el.closest(".dock-pane").hidden = h;
+        const io = new IntersectionObserver((e) => { if (e.at(-1).isIntersecting === !h) { io.disconnect(); done(); } });
+        io.observe(el);
+    }), behind);
+    await tab(true);
+    await page.clock.fastForward(60_000);
+    await expect(page.locator(".fp-card-slot.leaving")).toHaveCount(0);
+    await expect(card).toHaveCount(1);
+    await tab(false);
+    await expect(card).toBeVisible();
+    await page.clock.fastForward(11_000);
+    await expect(card).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("files panel, phone width: the header holds no Files button, does not overflow, and the panel opens over the chat from the menu", async () => {
     const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
     await expect(page.locator(".chat-files-btn")).toHaveCount(0);
@@ -7033,7 +7115,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
         ] }]), POINTERS);
         const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
-        const link = reply.locator("button.md-link.md-file");
+        const link = reply.locator("span.md-link.md-file");
         await expect(link).toHaveText("the report");
         await expect(page.locator(".fp")).toHaveCount(0);
         await press(link);
@@ -7046,10 +7128,10 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
         expect(errors).toEqual([]);
     });
 
-    test(`file link, ${name}: a label too long for the line wraps from its start edge and widens nothing`, async () => {
+    test(`file link, ${name}: a label too long for the line goes on from the start edge and widens nothing`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, `Saved [out](/files/agent/out.json), and here is [${LONG_LABEL}](/files/agent/data.csv) too.`);
-        const link = reply.locator("button.md-file").nth(1);
+        const link = reply.locator("span.md-file").nth(1);
         await expect(link).toHaveText(LONG_LABEL);
         const drawn = await link.evaluate((el) => {
             // every box from the link up to the root that scrolls or spills sideways
@@ -7058,10 +7140,10 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
             const text = document.createRange();
             text.selectNodeContents(el);
             const rects = [...text.getClientRects()];   // one box per drawn line of the label
-            return { lefts: [...new Set(rects.map((r) => Math.round(r.left)))], lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
+            return { lefts: [...new Set(rects.slice(1).map((r) => Math.round(r.left)))], edge: Math.round(el.parentElement.getBoundingClientRect().left), lines: rects.length, right: Math.max(...rects.map((r) => r.right)), width: document.documentElement.clientWidth, spills };
         });
         expect(drawn.lines, "the label wraps: one box per line").toBeGreaterThan(1);
-        expect(drawn.lefts, "every line starts at the same edge: none is centred").toHaveLength(1);
+        expect(drawn.lefts, "every line after the first starts at the paragraph's own edge").toEqual([drawn.edge]);
         expect(drawn.right).toBeLessThanOrEqual(drawn.width);
         expect(drawn.spills).toEqual([]);
         await page.close();
@@ -7071,7 +7153,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
     test(`file link, ${name}: a folder that does not exist lists the nearest one and says the file is not there`, async () => {
         const { page, errors } = await openPointers();
         const reply = await emitFileReply(page, "Saved [the report](/files/agent/nope/deeper/missing.csv).");
-        await press(reply.locator("button.md-file"));
+        await press(reply.locator("span.md-file"));
         await expect(page.locator(".fp").getByText("No file named missing.csv is listed here.")).toBeVisible();
         await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
         await expect(page.locator(".fp-row", { hasText: "out.json" })).toBeVisible();
@@ -7084,7 +7166,7 @@ for (const { name, viewport, touch } of FILE_LINK_WIDTHS) {
 test("file link: hovering shows the decoded path in the panel's tooltip, Markdown and HTML in a name as literal text", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
     const reply = await emitFileReply(page, "See [spaced](/files/agent/a%20b.txt) and [marked](/files/agent/**x**%20%3Cb%3Ex%3Cb%3E.txt).");
-    const links = reply.locator("button.md-file");
+    const links = reply.locator("span.md-file");
     await expect(links).toHaveText(["spaced", "marked"]);
     const tip = page.locator(".tt-layer");
     // A hovered tip is dropped when the page scrolls, as a new reply's arrival does: move off and hover again until it holds.
@@ -7102,10 +7184,10 @@ test("file link: hovering shows the decoded path in the panel's tooltip, Markdow
     expect(errors).toEqual([]);
 });
 
-test("file link: Tab reaches the button and Enter opens the files panel at the file", async () => {
+test("file link: Tab reaches it and Enter opens the files panel at the file", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
     const reply = await emitFileReply(page, "Saved [the output](/files/agent/out.json).");
-    const link = reply.locator("button.md-file");
+    const link = reply.locator("span.md-file");
     await expect(link).toBeVisible();
     // Tab from the top of the page until the link has the focus; the bound is well past what the page holds.
     let reached = false;
@@ -7117,6 +7199,75 @@ test("file link: Tab reaches the button and Enter opens the files panel at the f
     await page.keyboard.press("Enter");
     await expect(page.locator(".fp-row.fp-target .fp-name")).toHaveText("out.json");
     await expect(page.getByRole("dialog", { name: "File out.json" })).toBeVisible();
+    await page.close();
+    expect(errors).toEqual([]);
+});
+
+for (const [size, name] of [[PHONE, "phone"], [DESKTOP, "desktop"]]) {
+    test(`file link: a label too long for its line wraps with the sentence around it (${name})`, async () => {
+        const { page, errors } = await open(size, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+        const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" "), unbroken = "quarterly_revenue_".repeat(12) + "final.csv";
+        const reply = await emitFileReply(page, `Here is [${words}](/files/agent/out.json) too.\n\nSaved [${unbroken}](/files/agent/out.json).`);
+        await expect(reply.locator("span.md-file")).toHaveCount(2);
+        /** Where a link's first and last lines lie, and the text before and after it, each by its box. */
+        const boxes = (i) => reply.locator("span.md-file").nth(i).evaluate((el) => {
+            const at = (n) => { const r = document.createRange(); r.selectNodeContents(n); const c = [...r.getClientRects()]; return { first: c[0], last: c[c.length - 1] }; };
+            const own = [...el.getClientRects()], mid = (r) => r.top + r.height / 2;
+            const before = at(el.previousSibling).last, after = at(el.nextSibling).first;
+            return { lines: own.length, startsBeside: Math.abs(mid(before) - mid(own[0])) < 4 && own[0].left >= before.right - 1,
+                endsBeside: Math.abs(mid(after) - mid(own[own.length - 1])) < 4 && after.left >= own[own.length - 1].right - 1,
+                inside: own.every((r) => r.right <= el.parentElement.getBoundingClientRect().right + 1) };
+        });
+        const long = await boxes(0);
+        expect(long.lines).toBeGreaterThan(1);
+        expect(long, "it starts on the line of the word before it and the sentence goes on after its last word").toMatchObject({ startsBeside: true, endsBeside: true, inside: true });
+        const name = await boxes(1);
+        expect(name.lines).toBeGreaterThan(1);
+        expect(name, "the full stop stays beside the end of a name with no spaces").toMatchObject({ endsBeside: true, inside: true });
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("file link: Space opens it when the key comes up, and does not scroll the page", async () => {
+    const { page, errors } = await open(PHONE, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+    const filler = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
+    const reply = await emitFileReply(page, `Saved [the output](/files/agent/out.json).\n\n${filler}`);
+    const link = reply.locator("span.md-file"), opened = page.getByRole("dialog", { name: "File out.json" });
+    // A new reply holds the transcript at its end, where no key can scroll it further: wheel up to let go of the end first.
+    const body = page.locator(".chat-transcript"), room = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await body.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await link.scrollIntoViewIfNeeded();
+    /** Where the link is once it has not moved for 15 frames running; rejects if it is still moving after 600. A scroll a
+     *  key starts is under way by the next frame. */
+    const settled = () => link.evaluate((el) => new Promise((done, fail) => {
+        let last = NaN, still = 0, frames = 0;
+        const look = () => {
+            const y = el.getBoundingClientRect().top;
+            still = y === last ? still + 1 : 0;
+            last = y;
+            if (still >= 15) done(y);
+            else if (++frames >= 600) fail(new Error(`the link never came to rest: still moving after ${frames} frames, last at ${y}px`));
+            else requestAnimationFrame(look);
+        };
+        look();
+    }));
+    // control: with the focus on plain text of the same reply, Space does scroll, and `settled` sees it
+    let was = await settled();
+    await reply.locator("p").first().evaluate((el) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+    await page.keyboard.press("Space");
+    await expect.poll(async () => Math.abs((await settled()) - was), { message: "Space scrolls the page from plain text" }).toBeGreaterThan(100);
+    await link.scrollIntoViewIfNeeded();
+    await link.focus();
+    was = await settled();
+    expect(await room(), "there is room below for Space to scroll into").toBeGreaterThan(100);
+    await page.keyboard.down("Space");
+    expect(await settled()).toBe(was);
+    await expect(opened).toHaveCount(0);
+    await page.keyboard.up("Space");
+    await expect(opened).toBeVisible();
     await page.close();
     expect(errors).toEqual([]);
 });

@@ -491,7 +491,8 @@ kept (it finished, or it raised an ordinary error); the next cell's wrapper, ful
 included, finishes a put-back it finds recorded before any of that cell's code runs. A Python snapshot or image of the
 interpreter, when one is built, is taken only while both records are empty.
 
-**JS values reach Python the same way.** No `vars` parameter: `ml.state` read from Python through the callback, by
+**JS values reach Python the same way.** (Superseded for runs the worker drives, once built, by the store in
+[`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4.) No `vars` parameter: `ml.state` read from Python through the callback, by
 copy, is the bridge, and a value too large to copy crosses as a pointer. One rule for every crossing: JSON or Arrow by
 copy, or a pointer, never a proxy. The run's namespace, seen from the worker, is a map from name to HANDLE, each pointing
 at where its value lives (the page heap for `ml.state`, the Pyodide heap, the process host); the JS/Python asymmetry of

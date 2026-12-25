@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { parseLooseJson } from "../src/json-repair.ts";
+import { pageAnswerCut } from "../src/sw/page-tool-text.ts";
 
 test("whole JSON parses unchanged; a scalar, prose or a Python repr has no tree", () => {
     assert.deepEqual(parseLooseJson(`{"a":[1,2],"b":null}`), { value: { a: [1, 2], b: null }, droppedChars: null, repaired: false, cutPath: null });
@@ -19,6 +20,8 @@ test("the clip note says what was SEEN of how much, and the old note a saved ses
     // The UPGRADE: every session and export written before the change carries the old form, and the panel still has to
     // draw its tree. Same value, same dropped count, from either note.
     assert.deepEqual(parseLooseJson(`[1,2,3]… [+120 chars truncated]`), parseLooseJson(`[1,2,3]… [first 7 of 127 chars]`));
+    // A page tool's cut answer carries its own note (page-tool-text.ts `pageAnswerCut`).
+    assert.deepEqual(parseLooseJson(`[1,2,3]${pageAnswerCut(127, 7)}`), parseLooseJson(`[1,2,3]… [first 7 of 127 chars]`));
 });
 
 test("whatever clipOut writes, parseLooseJson reads: the producer and the parser cannot drift apart", async () => {

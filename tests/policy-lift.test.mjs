@@ -169,7 +169,7 @@ test("a character prefix over a URL or a path lifts only when it ends at a segme
 
 test("a regex lifts only when anchored and literal, with at most one group of literal alternatives", () => {
     const r = liftPolicy('(c) => !c.argv.some((a) => /^--(output|ext-diff)/.test(a))', "sh");
-    assert.deepEqual(r.tree, { op: "not", of: { op: "some", list: ["argv"], test: { op: "startsWith", field: ["@"], values: ["--output", "--ext-diff"] } } });
+    assert.deepEqual(r.tree, { op: "not", of: { op: "some", list: ["argv"], test: { op: "startsWith", field: ["@"], values: ["--output", "--ext-diff"], re: true } } });
     for (const src of [
         "(c) => /--output/.test(c.argv[1])",            // unanchored
         "(c) => /^--out.*/.test(c.argv[1])",            // not literal
@@ -205,9 +205,56 @@ test("a source outside the fragment stays code with a reason, and the lifter nev
     }
 });
 
-test("includes on a list fact stays code and says how the fragment writes it", () => {
-    for (const src of ['(c) => c.argv.includes("--force")', '(c) => c.secrets.includes("github")', '(c) => !c.env.set.includes("PATH")'])
-        assert.match(liftPolicy(src, "sh").why ?? "", /^\.includes\(…\) on the list fact (argv|secrets|env\.set) \(the fragment writes it as \.some/, src);
+test("a rule that names the resource kind api stays code, and the same rule with a kind the tree has lifts", () => {
+    const WHY = "the resource kind api, which the rule language does not have";
+    for (const [rule, why] of [
+        [(k) => `(c) => c.effects.writes.every((r) => r.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => ${k} === r.kind)`, WHY],
+        [(k) => `(c) => c.effects.writes.some((r) => r.kind !== ${k})`, WHY],
+        [(k) => `(c) => !c.effects.writes.some((r) => r.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.pairs.some((p) => p.res.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.reads.every((r) => [${k}].includes(r.kind))`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => ["net", ${k}].includes(r.kind))`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => [${k}, "net"].includes(r.kind))`, WHY],
+        [(k) => `const K = ${k}; (c) => c.effects.writes.every((r) => r.kind === K)`, WHY],
+        [(k) => `(c) => c.effects.has("write", ${k})`, "has of an operation or kind outside the algebra"],
+    ]) {
+        assert.deepEqual(liftPolicy(rule('"api"'), "sh"), { why }, rule('"api"'));
+        assert.ok(liftPolicy(rule('"fs"'), "sh").tree, `control: ${rule('"fs"')} lifts`);
+        assert.ok(liftPolicy(rule('"net"'), "sh").tree, `control: ${rule('"net"')} lifts`);
+    }
+    // The word is refused as a resource's kind only.
+    for (const src of ['(c) => c.argv[1] === "api"', '(c) => c.effects.writes.every((r) => r.name === "api")']) assert.ok(liftPolicy(src, "sh").tree, src);
+});
+
+test("includes on a list fact stays code, and the form its reason advises lifts, on every list a call has", () => {
+    const LISTS = {
+        sh: ["argv", "env.set", "secrets", "why", "paths", "effects.pairs", "effects.reads", "effects.writes"],
+        fetch: ["effects.pairs", "effects.reads", "effects.writes"],
+    };
+    // Every list of the table is here, so a list added to it is asked for its advice too.
+    const listed = (fields, at = []) => Object.entries(fields).map(([k, t]) => [k, t.t === "nullable" ? t.of : t]).flatMap(([k, t]) => t.t === "list" || t.t === "argv" ? [[...at, k].join(".")]
+        : t.t === "obj" ? listed(t.fields, [...at, k]) : t.t === "effects" ? ["pairs", "reads", "writes"].map((l) => [...at, k, l].join(".")) : []);
+    // `listed` knows these kinds of field. A new kind fails here until it is said whether it is a list.
+    const KNOWN = ["absent", "argv", "bool", "effects", "enum", "host", "list", "nullable", "num", "obj", "opaque", "path", "str", "url"];
+    const kinds = (v) => v && typeof v === "object" ? [...(typeof v.t === "string" ? [v.t] : []), ...Object.values(v).flatMap(kinds)] : [];
+    for (const [consumer, lists] of Object.entries(LISTS)) {
+        const met = kinds(CONSUMER_FIELDS[consumer]);
+        assert.ok(met.includes("effects") && met.includes("bool"), "control: the walk reaches the fields");
+        assert.deepEqual(met.filter((t) => !KNOWN.includes(t)), [], `a field kind of ${consumer} nobody has judged`);
+        assert.deepEqual(listed(CONSUMER_FIELDS[consumer].fields).sort(), [...lists].sort());
+        for (const list of lists) for (const not of ["", "!"]) {
+            const r = liftPolicy(`(c) => ${not}c.${list}.includes("x")`, consumer);
+            assert.equal(r.tree, undefined, `${list} stays code`);
+            const advised = /^\.includes\(…\) on the list fact ([\w.]+) \(the fragment (?:writes it as|has no exact test for an argument anywhere; a prefix is) (\.some\(.*\))\)$/.exec(r.why);
+            assert.equal(advised?.[1], list, r.why);
+            // The advised form with a constant of some type in the gap: a string, or one an enum field takes.
+            const forms = ['"x"', '"read"', "true", "1"].map((v) => advised[2].replace('"…"', v).replace("…", v));
+            assert.ok(forms.some((f) => liftPolicy(`(c) => c.${list}${f}`, consumer).tree?.op === "some"), `${list}: ${advised[2]} lifts`);
+        }
+    }
+    // Why argv has a form of its own: equality on its elements is not in the fragment.
+    assert.equal(liftPolicy('(c) => c.argv.some((x) => x === "x")', "sh").tree, undefined);
 });
 
 test("a constant list or a const helper lifts as membership; a const that is not a literal stays code", () => {

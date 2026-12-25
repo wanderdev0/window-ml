@@ -99,8 +99,9 @@ export interface AgentLoopDeps {
     // output as it runs (the loop throttles + fans it). Ignored by tools that don't support streaming.
     // `call.seq` is the loop's own seq of the step the call runs in: what a call made from inside it (an ml.sh) is
     // asked about on (sw-asks.ts).
-    /** `call.person`: a person approved this call on its card (not a policy, not the external channel). */
-    runTool(name: string, args: Record<string, unknown>, onStream?: (text: string, ts?: number) => void, call?: { seq: number; step: number; person?: boolean }): Promise<ToolRunResult>;
+    /** `call.person`: a person approved this call on its card (not a policy, not the external channel). `call.external`: the
+     *  external channel approved it. Neither: no one was asked, a setting or a policy let it run. */
+    runTool(name: string, args: Record<string, unknown>, onStream?: (text: string, ts?: number) => void, call?: { seq: number; step: number; person?: boolean; external?: boolean }): Promise<ToolRunResult>;
     // The approval gate (UI). Reached ONLY for a requiresApproval tool that isn't auto-approved. `seq`
     // and `step` identify the pending step so a background gate can correlate its async decision to it.
     approve(req: { tool: string; arguments: Record<string, unknown>; seq?: number; step?: number; askWhy?: import("../contract").AskWhy }): Promise<ApprovalDecision>;
@@ -968,7 +969,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         const images: { image: string; label: string }[] = [], failed: string[] = [];
         drawn.forEach((d, i) => { if ("image" in d) images.push({ image: d.image, label: `${fileRef(f)} page ${ns[i]}` }); else failed.push(`page ${ns[i]}: ${d.failed}`); });
         if (!images.length) return { error: `${fileRef(f)} ${quoteName(f.name)}: no page would draw (${failed.join("; ")}).` };
-        const said = `${images.length === 1 ? "page" : "pages"} ${images.map((m) => m.label.slice(m.label.lastIndexOf(" ") + 1)).join(", ")} of ${fileRef(f)} ${quoteName(f.name)}, attached by the person`;
+        // This goes into the vision reader's prompt as well as the result: the name as shown, or the id alone.
+        const shown = tokenStore.files.nameShown(f.name);
+        const said = `${images.length === 1 ? "page" : "pages"} ${images.map((m) => m.label.slice(m.label.lastIndexOf(" ") + 1)).join(", ")} of ${fileRef(f)}${shown === undefined ? "" : ` ${quoteName(shown)}`}, attached by the person`;
         return { args: { question: args.question, _images: images, _imageLabel: said, ...(failed.length ? { _imagesFailed: failed.join("; ") } : {}) } };
     };
     /** Rewrite a `look` at an image pointer into a look at that image, and a `python_exec` table pointer into the table;
@@ -1026,7 +1029,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     };
     /** Every tool dispatch goes through here so `dereference` is answered from run state instead of delegated. A throw
      *  from the tool or its host becomes an error result the model reads, never the run's end (`threw`). */
-    const runTool = async (name: string, a: Record<string, unknown>, push: ((t: string, ts?: number) => void) | undefined, step: number, seq: number, person = false): Promise<ToolRunResult> => {
+    const runTool = async (name: string, a: Record<string, unknown>, push: ((t: string, ts?: number) => void) | undefined, step: number, seq: number, person = false, external = false): Promise<ToolRunResult> => {
         const t0 = Date.now();
         // The gap since the model call returned, minus any time a human held the gate open — that wait is
         // already its own phase, and counting it here would draw the same seconds twice.
@@ -1038,7 +1041,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (name === DEREF_TOOL) return await derefLocally(a, step, seq);
             const l = await lookArgs(name, a, step);
             if ("error" in l) return withText({ result: `Error: ${l.error}` });
-            const r = await orStopped(deps.runTool(name, l.args, push, { seq, step, ...(person ? { person: true } : {}) }));
+            const r = await orStopped(deps.runTool(name, l.args, push, { seq, step, ...(person ? { person: true } : {}), ...(external ? { external: true } : {}) }));
             if (r === STOPPED) { stoppedMidCall = true; return { result: STOPPED_RUNNING }; }
             return withText(r);
         } catch (e) {
@@ -1299,7 +1302,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                                 // A person saw the card (a policy or the external channel did not): what only a card can
                                 // grant, a python_exec cell's JavaScript bridges (bridge-names.ts), rides on this.
                                 const person = d.source !== "policy" && d.source !== "external";
-                                tr = await runTool(call.name, args, fan?.push, step, s, person); result = tr.result;   // EXECUTE ONLY AFTER APPROVE
+                                tr = await runTool(call.name, args, fan?.push, step, s, person, d.source === "external"); result = tr.result;   // EXECUTE ONLY AFTER APPROVE
                             }
                         }
                     }

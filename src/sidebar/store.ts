@@ -121,6 +121,8 @@ export interface Session {
      *  everything else here, so nothing has to be migrated. */
     capRaises?: { ts: number; maxSteps: number }[];
     agentConfig?: DebugAgentConfig;
+    /** The tools the run's page offered it, from the start event. Absent when it offered none, and on older sessions. */
+    pageTools?: import("../contract/contract-debug").DebugPageTools;
     resumed?: boolean;   // this run was RESURRECTED from storage after an SW eviction/respawn (visible + stoppable)
     // Live model output for the CURRENT step while it streams (opt-in stream:true) — the accumulated
     // reasoning/content so far, shown as a live "thinking" block until the step's real events land (which
@@ -617,3 +619,7 @@ export function restorePrefs(d: any, snap: ReturnType<typeof prefsSnapshot>): vo
     // remembered rather than re-read, which would cost a Pyodide start on every panel open.
     if (d[BENCH_ENV_KEY]?.python) ifUntouched(benchEnv, snap.benchEnv, d[BENCH_ENV_KEY]);
 }
+
+/** What the shell handed back as not taken (`__mlNotTaken`), the line to draw, by what was answered: a step
+ *  (`<hash>:<seq>`), a session's hash, or a start ask's requestId. `ask` marks a step's nested ask. */
+export const notTaken = new Map<string, { text: string; ask?: boolean }>();   // state: ui — until the next answer

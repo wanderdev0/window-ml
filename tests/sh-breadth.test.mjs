@@ -7,10 +7,12 @@ import fs from "node:fs";
 
 const { liftPolicy, CONSUMER_FIELDS } = await import("../src/readonly-exec/policy-lift.ts");
 const { treeVerdict } = await import("../src/readonly-exec/policy-tree.ts");
-const { deriveBreadth, programPin, BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
+const { deriveBreadth, flagKinds, programPin, BREADTH_ATOM_CAP } = await import("../src/shell/sh-breadth.ts");
 const { SHIPPED_MANIFESTS } = await import("../src/shell/sh-call.ts");
 const { putFacts } = await import("../src/shell/sh-put.ts");
 const SHIPPED_DESCRIBE = await import("../src/shell/program-manifest.ts");
+const { DEEP, DEEP_MANIFESTS, FLAVOURED_MANIFESTS } = await import("./fixtures/deep-manifest.mjs");
+const { unprovedFlags } = await import("../src/sw/sh-proof.ts");
 const { cells, asView } = await import("./fixtures/policy-tree-cells.mjs");
 
 const corpus = JSON.parse(fs.readFileSync(new URL("./fixtures/policy-corpus.json", import.meta.url), "utf8"));
@@ -147,6 +149,72 @@ test("the warnings carry only the manifest's flag names and the tree's own progr
     }
 });
 
+// --- a flag that acts on a declared resource ---
+
+/** A program whose one flag, `--act`, has these effects, over a declared resource `repo`. */
+const actsBy = (effects) => ({ hubber: { program: "hubber", version: { args: ["--version"], pattern: "([0-9.]+)", range: ">=1.0.0 <2" }, okCodes: [0], echoes: false,
+    resources: { repo: { pattern: "^[a-z]+/[a-z]+$", from: [{ flag: ["--repo"] }] } },
+    command: { effects: [], paths: "none", noPaths: "nothing", flags: { "--repo": { value: true }, "--act": { effects } } } } });
+/** The effect terms the manifest's JSON schema admits for a resource, one for each op it lists. */
+const SCHEMA_OPS = (() => {
+    const found = [];
+    const walk = (x) => {
+        if (!x || typeof x !== "object") return;
+        if (x.properties?.resource && x.properties?.family && x.properties?.op) found.push(x.properties.op.enum);
+        Object.values(x).forEach(walk);
+    };
+    walk(JSON.parse(fs.readFileSync(new URL("../docs/spec/program-manifest.schema.json", import.meta.url), "utf8")));
+    return [...new Set(found.flat())].sort();
+})();
+const onRepo = (op) => ({ resource: "repo", family: "pr.merge", op });
+/** The kinds the card lists for `--act` under a rule that admits it, and the flags left unproved with none of its warnings on the card. */
+function actCard(effects) {
+    const manifests = actsBy(effects), tree = lift('(c) => c.argv[0] === "hubber"'), breadth = deriveBreadth(tree, manifests);
+    const without = { ...breadth, warnings: breadth.warnings.filter((w) => w.flag !== "--act") };
+    return { listed: breadth.warnings.filter((w) => w.flag === "--act").map((w) => w.kind).sort(),
+        unproved: unprovedFlags(tree, without, ["hubber"], manifests), withCard: unprovedFlags(tree, breadth, ["hubber"], manifests) };
+}
+
+test("a flag whose one effect is a resource term is on the card by what its op does, and a card without it is not proved: every op the schema admits", () => {
+    const kinds = { read: ["network"], write: ["api-writes", "network"] };
+    assert.deepEqual(SCHEMA_OPS, Object.keys(kinds).sort(), "an op joins the schema with its kinds here");
+    for (const op of SCHEMA_OPS) {
+        assert.deepEqual(SHIPPED_DESCRIBE.validateManifest(actsBy([onRepo(op)]).hubber), [], `control: ${op} is a valid term`);
+        assert.deepEqual(actCard([onRepo(op)]), { listed: kinds[op], unproved: ["--act"], withCard: [] }, op);
+        // Half of a write's kinds on the card is not the flag on the card.
+        if (kinds[op].length > 1) for (const kind of kinds[op]) {
+            const manifests = actsBy([onRepo(op)]), tree = lift('(c) => c.argv[0] === "hubber"'), breadth = deriveBreadth(tree, manifests);
+            assert.deepEqual(unprovedFlags(tree, { ...breadth, warnings: breadth.warnings.filter((w) => w.kind !== kind) }, ["hubber"], manifests), ["--act"], `${op} without ${kind}`);
+        }
+    }
+});
+
+test("a resource term with an op the code does not know, or none, is listed as a change and asks for its proof", () => {
+    for (const op of ["delete", "READ", "", null, undefined])
+        assert.deepEqual(actCard([onRepo(op)]), { listed: ["api-writes", "network"], unproved: ["--act"], withCard: [] }, String(op));
+    assert.deepEqual(actCard([onRepo("read"), onRepo("write")]).listed, ["api-writes", "network"], "a read beside a write hides nothing");
+});
+
+test("a flag that writes a file and one that writes to an API are told apart, and one that does both is proved only with both on the card", () => {
+    assert.deepEqual(actCard(["write"]).listed, ["writes"]);
+    assert.deepEqual(flagKinds({ valueIsPath: "write" }), ["writes", "path-flag"]);
+    assert.deepEqual(flagKinds({ argIsPath: "write" }), ["writes", "path-flag"]);
+    for (const effects of [["write", onRepo("write")], ["write-names", onRepo("later-op")]]) {
+        assert.deepEqual(actCard(effects), { listed: ["api-writes", "network", "writes"], unproved: ["--act"], withCard: [] });
+        const manifests = actsBy(effects), tree = lift('(c) => c.argv[0] === "hubber"'), breadth = deriveBreadth(tree, manifests);
+        for (const kind of ["writes", "api-writes"])
+            assert.deepEqual(unprovedFlags(tree, { ...breadth, warnings: breadth.warnings.filter((w) => w.kind !== kind) }, ["hubber"], manifests), ["--act"], `without ${kind}`);
+    }
+});
+
+test("control: a flag with no resource term keeps the kinds it had", () => {
+    for (const [effects, kinds] of [[undefined, []], [[], []], [["read"], []], [["write"], ["writes"]], [["write-names"], ["writes"]], [["runs-code"], ["runner"]],
+        [[{ network: { direction: "read" } }], ["network"]], [[{ network: { direction: "write" } }], ["network"]]]) {
+        assert.deepEqual(flagKinds({ effects }), kinds, JSON.stringify(effects));
+        assert.deepEqual(actCard(effects), { listed: kinds, unproved: kinds.length ? ["--act"] : [], withCard: [] }, JSON.stringify(effects));
+    }
+});
+
 // --- every form a flag reaches a call by ---
 
 /** The facts of a call with this argv, the rest as a put has them: for trees that read only `argv`. */
@@ -280,6 +348,217 @@ test("a program pinned twice, by name and by path, gets each warning once", () =
     const keys = b.warnings.map((w) => JSON.stringify(w));
     assert.ok(keys.length > 0);
     assert.deepEqual(keys, [...new Set(keys)]);
+});
+
+test("a flag only one flavour of a program has gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "tool"'), FLAVOURED_MANIFESTS);
+    assert.ok(b.warnings.some((w) => w.flag === "--out"), JSON.stringify(b.warnings));
+});
+
+// --- the subcommand the tree pins ---
+
+/** The warnings that name a flag, as "kind under/flag", sorted. */
+const flagList = (src, manifests = SHIPPED_MANIFESTS) => deriveBreadth(lift(src), manifests).warnings.filter((w) => w.flag !== undefined).map((w) => `${w.kind} ${[...w.under, w.flag].join("/")}`).sort();
+
+test("a rule that pins the word after the program to a subcommand warns of that subcommand's flags alone", () => {
+    const LOG = ["path-flag log/--output", "path-flag log/-O", "runner log/--ext-diff", "runner log/--show-signature", "runner log/--textconv", "writes log/--output"];
+    assert.deepEqual(flagList('(c) => c.argv[0] === "git" && c.argv[1] === "log"'), LOG);
+    assert.deepEqual(flagList('(c) => c.program.path === "/usr/bin/git" && c.argv[1] === "log"'), LOG);
+    const two = flagList('(c) => c.argv[0] === "git" && ["log", "push"].includes(c.argv[1])');
+    assert.deepEqual([...new Set(two.map((w) => w.split(" ")[1].split("/")[0]))], ["log", "push"], "two pinned subcommands: the flags of both and of no other");
+});
+
+test("every way a rule leaves the word after the program open keeps the warnings of the program's own options and of a later subcommand", () => {
+    const G = 'c.argv[0] === "git"', LOG = 'c.argv[1] === "log"';
+    const open = {
+        "nothing said": `${G}`,
+        "a prefix": `${G} && c.argv[1].startsWith("log")`,
+        "another value": `${G} && c.argv[1] !== "status"`,
+        "an empty constant": `${G} && ["log", ""].includes(c.argv[1])`,
+        "a constant beginning with -": `${G} && ["log", "-C"].includes(c.argv[1])`,
+        "a constant that is no subcommand": `${G} && c.argv[1] === "lg"`,
+        "a list where one value is none": `${G} && ["log", "lg"].includes(c.argv[1])`,
+        "a negated atom": `${G} && !(${LOG})`,
+        "a disjoined atom": `${G} && (${LOG} || c.cwd.inRoot)`,
+        "a value unlike every constant": `${G} && (${LOG} || (!c.argv[1].startsWith("git") && !c.argv[1].startsWith("log")))`,
+        "an element test in place of the position": `${G} && c.argv.some((a) => a.startsWith("log"))`,
+        "an element test beside it": `${G} && (${LOG} || c.argv.every((a) => !a.startsWith("--force")))`,
+        "the subcommand pinned after an option": `${G} && c.argv[1] === "-C" && c.argv[3] === "log"`,
+    };
+    for (const [name, body] of Object.entries(open)) {
+        const got = flagList(`(c) => ${body}`);
+        assert.ok(got.includes("runner -c") || got.includes("path-flag -C"), `${name}: the program's own options`);
+        assert.ok(got.some((w) => w.includes(" push/")) || /argv\[3\]/.test(body), `${name}: a later subcommand`);
+    }
+    // `git -C /w log`: the option's level and log's both.
+    const c = flagList(`(c) => ${open["the subcommand pinned after an option"]}`);
+    assert.ok(c.includes("path-flag -C") && c.includes("runner log/--ext-diff"), c.join(", "));
+});
+
+test("an interpreted script's subcommand is read at the word after the script, never at the script's own", () => {
+    const manifests = { "node scripts/tool.mjs": { program: "node", entrypoint: { path: "scripts/tool.mjs", sha256: "0".repeat(64) }, okCodes: [0], echoes: false,
+        command: { effects: ["read"], paths: "none", flags: { "-x": { runner: true } }, subcommands: { build: { effects: ["read"], paths: "none", flags: { "-y": { runner: true } } } } } } };
+    assert.deepEqual(flagList('(c) => c.argv[0] === "node" && c.argv[2] === "build"', manifests), ["runner build/-y"]);
+    assert.deepEqual(flagList('(c) => c.argv[0] === "node" && c.argv[1] === "build"', manifests), ["runner -x", "runner build/-y"]);
+});
+
+test("a name a manifest lists as a subcommand but the call grammar reads as an option, or as nothing, pins none", () => {
+    const run = { effects: ["runs-code"] };
+    const m = { ...SHIPPED_MANIFESTS.git, command: { effects: [], noPaths: true, flags: { "--run": run }, subcommands: { "-x": { effects: [], noPaths: true, flags: {} }, "": { effects: [], noPaths: true, flags: {} }, ok: { effects: [], noPaths: true, flags: {} } } } };
+    const of = (v) => flagList(`(c) => c.argv[0] === "git" && ["ok", ${JSON.stringify(v)}].includes(c.argv[1])`, { git: m });
+    assert.deepEqual(of("ok"), [], "control: a real one pins");
+    for (const v of ["-x", "", "toString"]) assert.deepEqual(of(v), ["runner --run"], JSON.stringify(v));
+});
+
+test("the shorter list holds at a nested level: a pinned `a x` leaves out a's options, and a rule that leaves the word after a open keeps them", () => {
+    const of = (rest) => flagList(`(c) => c.argv[0] === "deep" && ${rest}`, DEEP_MANIFESTS);
+    const TOP = "runner --e0", MID = "writes a/--e1", LEAF = "network a/x/--e2";
+    assert.deepEqual(of('c.argv[1] === "a" && c.argv[2] === "x"'), [LEAF, "runner a/x/-t"]);
+    for (const [name, rest] of Object.entries({
+        "a's position not pinned": 'c.argv[1] === "a"',
+        "a word between a and the pinned one": 'c.argv[1] === "a" && c.argv[3] === "x"',
+        "a prefix after a": 'c.argv[1] === "a" && c.argv[2].startsWith("x")',
+        "a word that is no subcommand of a": 'c.argv[1] === "a" && ["x", "z"].includes(c.argv[2])',
+    })) {
+        const got = of(rest);
+        assert.ok(got.includes(MID) && got.includes(LEAF), `${name}: ${got.join(", ")}`);
+        assert.ok(!got.includes(TOP), `${name}: the program's own level is pinned`);
+    }
+    const open = of('c.argv[2] === "x"');
+    assert.ok([TOP, MID, LEAF].every((w) => open.includes(w)), "the word after the program open: every level's");
+});
+
+test("a subcommand after an option's value keeps its own options though the word a rule pins is a subcommand of it", () => {
+    const { describePre } = SHIPPED_DESCRIBE;
+    for (const [rule, argv] of [
+        ['c.argv[2] === "x"', ["deep", "--v0", "x", "a", "--e1"]],
+        ['c.argv[2] === "x" && c.argv[4] === "x"', ["deep", "--v0", "x", "--v0", "x", "a", "--e1"]],
+        ['c.argv[2] === "x" && c.argv[3] === "a"', ["deep", "--v0", "x", "a", "--e1"]],
+    ]) {
+        const src = `(c) => c.argv[0] === "deep" && ${rule}`;
+        assert.ok(treeVerdict(lift(src), callView(argv), ROOT, "allow"), `control: ${rule} admits ${argv.join(" ")}`);
+        const d = describePre(argv, DEEP, { version: "1.0.0" });
+        assert.deepEqual(d.description.subcommand, ["a"], `control: ${argv.join(" ")} is read as deep a`);
+        assert.ok(d.terms.some((t) => t.term === "write"), "control: and --e1 as a's own option");
+        assert.ok(flagList(src, DEEP_MANIFESTS).includes("writes a/--e1"), rule);
+    }
+});
+
+test("no effect of any call of up to five words the made-up three-level program admits is missing from the card of a rule that admits it, over every rule shape", () => {
+    const { describePre, validateManifest } = SHIPPED_DESCRIBE;
+    assert.deepEqual(validateManifest(DEEP), [], "control: the manifest is one a person could register");
+    const names = new Set(), walk = (c) => { Object.keys(c.flags).forEach((f) => names.add(f)); for (const [n, s] of Object.entries(c.subcommands ?? {})) { names.add(n); walk(s); } };
+    walk(DEEP.command);
+    const words = [...names, "w"], WORDS = 5;
+    // Every call describeCall reads to the end, with the lines each of its flags owes: what a call gains with the flag last.
+    const calls = [];
+    const readOf = (argv) => { const { description: d, terms } = describePre(argv, DEEP, { version: "1.0.0" }); return { why: d.why, under: d.subcommand, terms: terms.map((t) => (typeof t.term === "object" ? "network" : t.term === "runs-code" ? "runner" : t.term === "write" ? "writes" : t.term)) }; };
+    (function grow(argv, was, owed) {
+        for (const w of argv.length > WORDS ? [] : words) {
+            const next = [...argv, w], r = readOf(next);
+            // A last flag still waiting for its value is no call yet; any other gap ends the branch: its effects are unknown.
+            const waits = r.why.length > 0 && r.why.every((x) => / needs a value$/.test(x));
+            if (r.why.length && !waits) continue;
+            // An unfinished call's terms are not read, so they are not counted either.
+            if (waits) { grow(next, was, owed); continue; }
+            const gained = r.terms.slice(was);
+            const mine = gained.length ? [...owed, ...gained.map((k) => `${k} ${[...r.under, w].join("/")}`)] : owed;
+            if (mine.length) calls.push({ argv: next, view: callView(next), owed: mine });
+            grow(next, r.terms.length, mine);
+        }
+    })(["deep"], 0, []);
+    const lines = new Set(calls.flatMap((c) => c.owed));
+    assert.ok(calls.length > 5000 && lines.size === 2 + 2 * 3 + 4 * 2, `control: ${calls.length} calls with an effect, owing ${[...lines].join(", ")}`);
+    // Each of the first four words: open, pinned to a word of the first or the second level, to an option, and each way out.
+    const at = (k) => [null, `c.argv[${k}] === "a"`, `c.argv[${k}] === "x"`, `c.argv[${k}] === "--v0"`, `c.argv[${k}] !== "a"`, `c.argv[${k}].startsWith("x")`, `["a", "x"].includes(c.argv[${k}])`];
+    const rules = [];
+    for (const p of at(1)) for (const q of at(2)) for (const r of at(3)) for (const s of at(4)) rules.push([p, q, r, s].filter(Boolean));
+    const more = ['["a", ""].includes(c.argv[1])', '["a", "--v0"].includes(c.argv[1])', '["a", "b"].includes(c.argv[1])', '!(c.argv[1] === "a")', '(c.argv[1] === "a" || c.argv[2] === "x")', '(c.argv[1] === "a" || c.cwd.inRoot)',
+        '(c.argv[1] === "a" || (!c.argv[1].startsWith("deep") && !c.argv[1].startsWith("a")))', 'c.argv.some((v) => v.startsWith("x"))', 'c.argv.every((v) => !v.startsWith("--p"))', 'c.argv[5] === "x"'];
+    for (const m of more) { rules.push([m]); for (const q of at(2).slice(1)) rules.push([m, q]); }
+    for (const n of [4, 5, 6]) for (const p of at(1)) for (const q of at(2)) for (const r of at(3)) rules.push([p, q, r, `c.argv.length === ${n}`].filter(Boolean));
+    // A rule reads a word only by equality with, or a prefix from, the strings the rules name: two calls whose words answer
+    // all of those alike get the same verdict from every rule, so one call of each kind is asked for each line it owes.
+    const named = [...new Set(rules.flat().flatMap((x) => [...x.matchAll(/"([^"]*)"/g)].map((m) => m[1])))];
+    const kindOf = new Map(words.map((w) => [w, named.map((n) => (w === n ? "=" : w.startsWith(n) ? "<" : ".")).join("")]));
+    const owing = new Map([...lines].map((l) => [l, new Map()]));
+    for (const c of calls) { const kind = c.argv.slice(1).map((w) => kindOf.get(w)).join(" "); for (const l of c.owed) if (!owing.get(l).has(kind)) owing.get(l).set(kind, c); }
+    const failures = [];
+    let short = 0, checked = 0;
+    for (const parts of rules) {
+        const src = `(c) => ${['c.argv[0] === "deep"', ...parts].join(" && ")}`, tree = lift(src);
+        const has = new Set(flagList(src, DEEP_MANIFESTS)), missing = new Set([...lines].filter((l) => !has.has(l)));
+        if (!missing.size) continue;
+        short++;
+        // Only a call owing a line the card lacks can be one the card understates.
+        const asked = new Map([...missing].flatMap((l) => [...owing.get(l)]));
+        for (const c of asked.values()) { checked++; if (treeVerdict(tree, c.view, ROOT, "allow")) { failures.push(`${src}: ${c.argv.join(" ")} owes ${c.owed.join(", ")}`); break; } }
+    }
+    assert.ok(short > 500 && checked > 100000, `control: ${rules.length} rules, ${short} with a shorter card, ${checked} calls asked`);
+    assert.deepEqual(failures.slice(0, 20), []);
+});
+
+test("a pinned subcommand leaves out the level's own options also when a constant later in the call leaves their clusters undecided", () => {
+    const m = { ...SHIPPED_MANIFESTS.git, command: { effects: [], noPaths: true, clusters: true, flags: { "-r": { effects: ["runs-code"] } }, subcommands: { ok: { effects: [], noPaths: true, flags: {} } } } };
+    const of = (word) => flagList(`(c) => c.argv[0] === "git" && ${word} && c.argv[2] !== "-abc"`, { git: m });
+    assert.deepEqual(of('c.argv[1] === "ok"'), []);
+    assert.deepEqual(of('c.argv[1].startsWith("ok")'), ["runner -r"], "control: the same constant with the word open");
+});
+
+test("no effect describeCall reads in a call a pinned rule admits is missing from its warnings: every subcommand and flag of every shipped manifest", () => {
+    const { describePre, inRange } = SHIPPED_DESCRIBE;
+    const WRITES = new Set(["write", "write-names"]);
+    const failures = [];
+    let checked = 0, found = 0, skipped = 0;
+    for (const m of Object.values(SHIPPED_MANIFESTS)) {
+        if (!m.command.subcommands) continue;
+        const version = ["2.55.0"].find((v) => inRange(v, m.version.range));
+        assert.ok(version, `control: ${m.program} has a version to describe`);
+        /** What the oracle reads in a call, as the kinds a warning may have. */
+        const reads = (argv) => {
+            const { description: d, terms } = describePre(argv, m, { version });
+            const n = (f) => terms.filter((t) => f(t.term)).length;
+            // A flag its level does not declare: the call's effects are unknown, and what follows it is no flag's value.
+            if (d.why.some((w) => /^flag .* is not in the manifest$/.test(w))) return null;
+            return { under: d.subcommand, runner: +d.runner + n((t) => t === "runs-code"), writes: n((t) => WRITES.has(t)) + d.pathArgs.filter((p) => p.role === "write").length, network: n((t) => typeof t === "object" && "network" in t),
+                "path-flag": d.pathArgs.length + (d.dirArg !== null ? 1 : 0) + d.why.filter((w) => /'s (path|directory) /.test(w)).length };
+        };
+        /** Whether describeCall says the call's last word, a flag, lacks its value. */
+        const missesValue = (argv) => describePre(argv, m, { version }).description.why.some((w) => / needs a value$/.test(w));
+        const nodes = [];
+        (function walk(cmd, under) { nodes.push({ cmd, under }); for (const [n, s] of Object.entries(cmd.subcommands ?? {})) walk(s, [...under, n]); })(m.command, []);
+        // Every flag of every level, in every spelling, once each.
+        const forms = new Map();
+        for (const { cmd } of nodes) for (const [flag, spec] of Object.entries(cmd.flags ?? {})) for (const s of grammarSpellings(cmd, flag, spec)) forms.set(JSON.stringify(s), s);
+        for (const { under } of nodes.slice(1)) {
+            // Pinned whole, pinned at the first level only, and the first level pinned to a list of every subcommand.
+            const at = under.map((u, i) => `c.argv[${i + 1}] === ${JSON.stringify(u)}`);
+            const srcs = [at.join(" && "), at[0], `${JSON.stringify(Object.keys(m.command.subcommands))}.includes(c.argv[1])`];
+            const rules = [...new Set(srcs)].map((s) => { const src = `(c) => c.argv[0] === ${JSON.stringify(m.program)} && ${s}`; const tree = lift(src); return { src, tree, b: deriveBreadth(tree, { [m.program]: m }) }; });
+            const later = Object.keys(m.command.subcommands).find((n) => n !== under[0]);
+            for (const s of forms.values()) for (const [before, after] of [[[], []], [[], ["x"]], [[later], []]]) {
+                const bare = [m.program, ...under, ...before, ...after], argv = [m.program, ...under, ...before, ...s, ...after];
+                // A flag spelled with its value as the next argument (`-p v`), at a level where the same name takes none: "v" is
+                // an operand there, and what it adds is the "Paths" line's, not the flag's. The flag's own spelling is tried too.
+                if (s.length > 1 && !missesValue([...bare.slice(0, bare.length - after.length), s[0]])) { skipped++; continue; }
+                const r = reads(argv), base = reads(bare);
+                if (!r) continue;
+                const kinds = ["runner", "writes", "network", "path-flag"].filter((k) => r[k] > base[k]);
+                if (!kinds.length) continue;
+                found++;
+                const names = [s[0].split("=")[0], ...[...s[0].slice(1)].map((ch) => `-${ch}`)];
+                for (const { src, tree, b } of rules) {
+                    if (!treeVerdict(tree, callView(argv), ROOT, "allow")) { failures.push(`${src} does not admit ${argv.join(" ")}`); continue; }
+                    for (const k of kinds) {
+                        checked++;
+                        if (!b.warnings.some((w) => w.kind === k && names.includes(w.flag) && w.under.join(" ") === r.under.join(" "))) failures.push(`${src}: ${argv.join(" ")} ${k} under ${r.under.join(" ")}`);
+                    }
+                }
+            }
+        }
+    }
+    assert.ok(found > 100 && checked > 300 && skipped > 0, `control: ${found} calls with an effect, ${checked} checks, ${skipped} skipped`);
+    assert.deepEqual(failures.slice(0, 20), []);
 });
 
 // --- the cap and the cost ---

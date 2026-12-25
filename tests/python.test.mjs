@@ -1047,3 +1047,37 @@ test("run dict: bench (persist true) injects no INJECTED_* names and compiles no
     assert.deepEqual(inj, { value: [] }, "a bench namespace holds no INJECTED_* names");
     assert.deepEqual(await benchRun("return 1", ns), { value: 1 }, "positive control: the bench still runs");
 });
+
+// --- a completion asked of a kept namespace ---
+
+test("a completion over a kept namespace runs what its objects define, and can change them: so it is no read (trusted-window-rules.ts)", { skip }, async () => {
+    const { completeIn, COMPLETE_HELPER } = await import("../src/python/python-runtime.ts");
+    const { PY_LAZY_LOADS } = await import("../src/python/python-env.ts");
+    await py.loadPackage(PY_LAZY_LOADS);
+    py.runPython(COMPLETE_HELPER);
+    const ns = py.runPython(`
+_kept = {}
+exec("""
+log = []
+class A:
+    @property
+    def p(self): log.append("property"); return [1]
+    def __getattr__(self, n): log.append("getattr"); raise AttributeError(n)
+    def __getitem__(self, i): log.append("getitem"); return "s"
+    def __dir__(self): log.append("dir"); return ["p"]
+    def m(self): log.append("call"); return "s"
+a = A()
+""", _kept)
+_kept`);
+    /** What of the kept objects ran while `code` was completed at its end. */
+    const ran = (code) => { const log = ns.get("log"); log.clear(); const found = completeIn(py, code, 1, code.length, ns); const out = new Set(log.toJs()); log.destroy(); return { found, out }; };
+    try {
+        const own = ran("a.");
+        assert.deepEqual(own.found.map((c) => c.name).includes("p"), true, "control: it completes the live object");
+        assert.ok(own.out.has("dir") && own.out.has("getattr"), [...own.out].join());
+        assert.ok(ran("a.p.").out.has("property"));
+        assert.ok(ran("a[0].").out.has("getitem"));
+        assert.equal(ran("a.m().").out.has("call"), false, "a call in the text is not made");
+        assert.deepEqual([...ran("a = 1").out], [], "control: a text that names none of them runs none");
+    } finally { ns.destroy(); }
+});

@@ -160,3 +160,118 @@ test("the page's loader and the worker's give the same answer for the same sourc
         assert.equal(inWorker, want, `worker: ${src}`);
     }
 });
+
+// --- rows that are only the source's first part: the answer says so, for the panel's input table ---
+
+test("the log's copy of a read: cut by rows or by cells, counted, and the read itself untouched", async () => {
+    const { logRead, LOG_TABLE_ROWS, LOG_TABLE_CELLS } = await import("../src/table/table-preview.ts");
+    const read = (n, cols, extra = {}) => ({ source: { kind: "dom", label: "#t" }, data: { kind: "rows", columns: Array.from({ length: cols }, (_, i) => `c${i}`), rows: Array.from({ length: n }, () => [1]) }, ...extra });
+    const fits = read(LOG_TABLE_ROWS, 2);
+    assert.equal(logRead(fits), fits);
+    const long = read(LOG_TABLE_ROWS + 1, 2), cut = logRead(long);
+    assert.deepEqual([cut.data.rows.length, cut.rowCount, long.data.rows.length, "rowCount" in long], [LOG_TABLE_ROWS, LOG_TABLE_ROWS + 1, LOG_TABLE_ROWS + 1, false]);
+    assert.deepEqual([logRead(read(501, 2000)).data.rows.length, logRead(read(501, 2000)).rowCount], [LOG_TABLE_CELLS / 2000, 501]);
+    // Rows that are only a source's first part have no whole count to give.
+    assert.equal("rowCount" in logRead(read(LOG_TABLE_ROWS + 1, 1, { truncated: true })), false);
+    const stored = { source: { kind: "fetch", label: "u" }, data: { kind: "value", key: "v", label: "u", columns: ["a"] }, preview: [[1]], rowCount: 9 };
+    assert.equal(logRead(stored), stored);
+});
+
+test("the log's copy of a stored read: its preview is cut by rows or by cells, and keeps its whole count", async () => {
+    const { logRead, LOG_TABLE_ROWS, LOG_TABLE_CELLS } = await import("../src/table/table-preview.ts");
+    const stored = (n, cols) => ({ source: { kind: "fetch", label: "u" }, data: { kind: "value", key: "v", label: "u", columns: Array.from({ length: cols }, (_, i) => `c${i}`) }, preview: Array.from({ length: n }, (_, i) => [i]), rowCount: 200_101 });
+    for (const [n, cols, kept] of [[LOG_TABLE_ROWS + 1, 1, LOG_TABLE_ROWS], [501, 2000, LOG_TABLE_CELLS / 2000]]) {
+        const read = stored(n, cols), cut = logRead(read);
+        assert.deepEqual([cut.preview.length, cut.preview.at(-1), cut.rowCount, read.preview.length], [kept, [kept - 1], 200_101, n], `${n} rows of ${cols} columns`);
+        assert.equal(cut.data, read.data);
+    }
+});
+
+test("a stored fetched table's data carries the caller's header and raw, from the page's reader and the worker's", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/stored.csv";
+    const cached = { ok: true, url, type: "csv", text: "a,b\n1,2\n", table: { columns: ["a", "b"], rows: [[1, 2]] }, truncated: true, valueKey: "v7" };
+    mlFetchCache.set(url, cached);
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map([[url, cached]]) };
+    const want = { kind: "value", key: "v7", label: url, columns: ["0", "1"], delimiter: ",", headerless: true, raw: true };
+    const opts = { raw: true, header: false };
+    assert.deepEqual((await _hoistTable.call({}, url, opts)).data, want, "page");
+    assert.deepEqual((await workerTableRead(ctx, url, opts, { ...noDeps, holds: async () => true })).data, want, "worker");
+});
+
+test("a page reader's answer that says it is a part is passed on as that by neither host, and the worker's check refuses it", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const { checkPageTable } = await import("../src/sw/worker-page-read.ts");
+    const data = { kind: "rows", columns: ["a"], rows: [["1"]] };
+    const ml = { _resolveTable: () => ({ ...data, truncated: true }) };
+    assert.equal((await _hoistTable.call(ml, "#t")).truncated, undefined);
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map(), media: { table: async () => ({ label: "#t", data, truncated: true }) } };
+    assert.equal((await workerTableRead(ctx, "#t", {}, noDeps)).truncated, undefined);
+    assert.equal(checkPageTable({ label: "#t", data, truncated: true }), null);
+});
+
+test("a fetched table cut at the parse cap with no stored copy is refused, on the page and in the worker; a whole one is read", async (t) => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/big.csv", whole = "http://site.test/whole.csv";
+    const cut = { ok: true, url, type: "csv", table: { columns: ["a"], rows: [[1], [2]], shape: [9, 1], truncated: true } };
+    mlFetchCache.set(url, cut);
+    cacheCsv(whole);
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map([[url, cut], [whole, { ok: true, url: whole, type: "csv", table: { columns: ["amount"], rows: [[1]] } }]]) };
+    const said = `ml.table("${url}"): it was not read whole, so nothing from it was used: its whole copy was not kept, and only its first 2 rows are held.`;
+    for (const [name, load, rows] of [["page", (s) => _hoistTable.call({}, s), [[1], [2]]], ["worker", (s) => workerTableRead(ctx, s, {}, noDeps), [[1]]]]) {
+        await assert.rejects(load(url), (e) => e.message === said, name);
+        assert.deepEqual((await load(whole)).data.rows, rows, name);
+    }
+});
+
+// --- a source that is not held: the refusal names no tool ---
+
+test("never fetched (page and worker) and evicted: each refusal says how to go on without naming a tool", async (t) => {
+    t.after(() => { delete globalThis.location; });
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    onPage("http://site.test/step3");
+    const said = async (read) => { try { await read; } catch (e) { return e.message; } assert.fail("not refused"); };
+    const never = await said(_hoistTable.call({}, "/never.csv"));
+    assert.match(never, /is not in this page's fetch cache/);
+    const inWorker = await said(workerTableRead({ tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map() }, "/filesx/s.csv", {}, noDeps));
+    assert.match(inWorker, /not among this run's fetches held now/);
+    // The cache's answer for an evicted URL: a real eviction reports to the housekeeping log, which holds a test process open.
+    const url = "http://site.test/evicted.csv";
+    t.mock.method(mlFetchCache, "wasEvicted", (key) => key === url);
+    const gone = await said(_hoistTable.call({}, url));
+    assert.match(gone, /was fetched earlier, but its parsed table has since been dropped/);
+    for (const s of [never, inWorker, gone]) assert.doesNotMatch(s, /fetch_url/);
+});
+
+test("the worker's read of a Sheet past the row cap is refused with its own count; a short one is read", async (t) => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const real = globalThis.fetch, realChrome = globalThis.chrome;
+    t.after(() => { globalThis.fetch = real; globalThis.chrome = realChrome; });
+    // A Sheets read asks privacy mode first, which fails closed with no storage to read.
+    const area = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+    globalThis.chrome = { storage: { local: area, session: area, sync: area } };
+    const ctx = { tabId: 1, tabUrl: () => "http://site.test/p", cache: new Map() };
+    const read = (csv) => {
+        globalThis.fetch = async () => new Response(csv, { headers: { "content-type": "text/csv" } });
+        return workerTableRead(ctx, "https://docs.google.com/spreadsheets/d/CUT1/edit", {}, { ...noDeps, sheet: async () => {} });
+    };
+    await assert.rejects(read("a\n" + "1\n".repeat(200001)), /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    const short = await read("a\n1\n");
+    assert.deepEqual([short.source.kind, short.data.rows.length, "truncated" in short], ["sheet-external", 1, false]);
+});
+
+test("a fetched table parsed again with delimiter, header or raw is refused when that parse cuts it; a short one is read", async () => {
+    const { workerTableRead } = await import("../src/sw/worker-tools.ts");
+    const url = "http://site.test/again.csv";
+    const read = (text, opts) => {
+        // The cache's own parse carries no cut, so the refusal can only come from parsing the text again.
+        const cache = new Map([[url, { ok: true, url, type: "csv", text, table: { columns: ["a"], rows: [[1]] } }]]);
+        return workerTableRead({ tabId: 1, tabUrl: () => "http://site.test/p", cache }, url, opts, noDeps);
+    };
+    const long = "a\n" + "1\n".repeat(200001);
+    for (const opts of [{ delimiter: "," }, { header: true }, { raw: true }]) {
+        await assert.rejects(read(long, opts), /was not read whole, so nothing from it was used: its whole copy was not kept/, JSON.stringify(opts));
+        const short = await read("a\n1\n", opts);
+        assert.deepEqual([short.data.rows.length, "truncated" in short], [1, false], JSON.stringify(opts));
+    }
+});

@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { isBackendUnreachable } from "../../contract/contract-server";
-import { sessionMap, rev, view, config, backendError, cardShowWorkHash, surface } from "../store";
+import { sessionMap, rev, view, config, backendError, cardShowWorkHash, surface, notTaken } from "../store";
 import type { Session, AgentStep } from "../store";
 import { truncate, markdown } from "../format";
 import { closeStreaming } from "../transcript/stream-close";
@@ -15,7 +15,9 @@ import { residentNow } from "../resource/panel-facts";
 import { orbStatus } from "../transcript/orb-status";   // the orb's live status projection (humanized tool phase + live token count + stall heartbeat)
 import { exportSession, printSession } from "../export/export";
 import { IconChevron, IconWarn, IconSend, IconPlay } from "../icons";
-import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval } from "../ui-kit";
+import { cursorTipOn, AnswerMediaGallery, ContextMenu, clearHighlight, decideGate, decidedSteps, stepKey, askKey, sendApproval, showWorking } from "../ui-kit";
+import { acceptWait, approvalWords } from "../transcript/approval-row";
+import { deckRules, unseenRules } from "./rule-seen";
 import { AskList } from "../transcript/ask-card";
 import { ContinueRun, ReplyBubble } from "../transcript/reply";
 import { AgentTurn, ToolStep, GrantCard, AskWhyLine, hasPersistGrants, KEEP_HINT } from "../transcript/agent-detail";
@@ -24,7 +26,7 @@ import { useImageAttach, ThumbStrip } from "../transcript/composer";
 import {
     cardSelectedHash, cardDetail, cardSteerHash, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
     composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
-    orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle,
+    orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle, cardMessageSent,
 } from "./card-state";
 import { ApprovalBody } from "./card-approval";
 import { ShowWork } from "./card-showwork";
@@ -37,6 +39,7 @@ import { TaskMark } from "./task-mark";
 import { cardContentHeight, watchCardContent } from "./card-fit";
 import { isRefusedPkgCard } from "./pkg-card-view";
 import { filesRuleAnswers } from "./files-rule-card-view";
+import { withMade } from "../made";
 
 /* ------------------------------ off-mode card ----------------------------
  * The "card" surface. When debug is OFF but a privileged ml.agent run must be
@@ -102,7 +105,7 @@ export const orbLeave = (e: any) => {
 /** Begin dragging the HUD card — it snaps to whichever corner you let go nearest. */
 export const startCardDrag = (e: any) => {
     if (e.button != null && e.button !== 0) return;                                          // left / touch only
-    if ((e.target as HTMLElement).closest("button, input, textarea, a, .seg")) return;       // not on a control
+    if ((e.target as HTMLElement).closest("button, input, textarea, a, .md-link, .seg")) return;       // not on a control
     // Clean up any PRIOR drag whose pointerup never reached us (a fast flick escapes the tiny iframe before
     // it catches up → capture is lost → `up` never fires). Without this, its `move` listener stays attached
     // and the NEXT drag posts DOUBLE moves → the orb "runs away". The shell's window-level safety net (below)
@@ -415,6 +418,7 @@ export function CardApp() {
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
         if (run.person) toHost({ __mlSidebarCardFocus: true });
         const decideKey = (ok: boolean, persist = false) => {
+            if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
             decidedSteps.add(stepKey(h, seq)); clearHighlight(); void decideGate(pendingStep, h, seq, ok, persist); rev.value++;
         };
@@ -422,7 +426,11 @@ export function CardApp() {
             // Enter approves; Esc denies; KEEP is a deliberate two-key combo (⌘/Ctrl+K) — intentionally NOT
             // Enter-adjacent, so granting a session-long fetch permission can't be a slip of the Approve key.
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { if (canKeep) { e.preventDefault(); decideKey(true, true); } }
-            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (!isRefusedPkgCard(pendingStep.renderIn)) decideKey(true); }
+            else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                e.preventDefault();
+                // A held Enter that paged a deck to its last card must not run on into Accept.
+                if (!isRefusedPkgCard(pendingStep.renderIn) && !(e.repeat && deckRules(pendingStep.renderIn))) decideKey(true);
+            }
             else if (e.key === "Escape") { e.preventDefault(); decideKey(false); }
         };
         window.addEventListener("keydown", onKey);
@@ -466,6 +474,7 @@ export function CardApp() {
     const summaryHead = anyPend ? "Approval needed" : doneN === runs.length ? "All tasks complete" : doneN > 0 ? "Some tasks complete" : "Tasks running…";
     const decide = (ok: boolean, persist = false, feedback?: string) => {
         if (!pendingStep || pendingStep.seq == null) return;
+        if (ok && !pendingAsk && unseenRules(stepKey(run.hash, pendingStep.seq), pendingStep.renderIn)) return;
         setSayingFor("");
         if (pendingAsk) { decidedSteps.add(askKey(run.hash, pendingStep.seq, pendingAsk.id)); sendApproval(run.hash, pendingStep.seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
         decidedSteps.add(stepKey(run.hash, pendingStep.seq));
@@ -596,7 +605,7 @@ export function CardApp() {
                                 a follow-up in the composer). Not shown for a cancel/error. */}
                             {run.hitCap && !run.cancelled
                                 ? <ContinueRun steps={run.maxSteps || 20}
-                                    go={(n) => toHost({ __mlSidebarApp: "continueRun", hash: run.hash, ...(n ? { maxSteps: n } : {}) })} />
+                                    go={(n) => { notTaken.delete(run.hash); toHost(withMade({ __mlSidebarApp: "continueRun", hash: run.hash, ...(n ? { maxSteps: n } : {}) })); }} />
                                 : null}
                             {/* A FAILED run gets the same resume, as Retry — parity with the sidebar's failed-run
                                 bubble, since a surface that offers the way forward in one place and a dead end in
@@ -604,13 +613,15 @@ export function CardApp() {
                                 turn that failed without adding a message; a call that errored produced nothing, so
                                 the worst case is that it fails again. */}
                             {run.error && !run.cancelled
-                                ? <button class="continue-run" onClick={() => toHost({ __mlSidebarApp: "continueRun", hash: run.hash })}
+                                ? <button class="continue-run" onClick={() => { notTaken.delete(run.hash); toHost(withMade({ __mlSidebarApp: "continueRun", hash: run.hash })); }}
                                     {...cursorTipOn("Try this turn again, from where the run stopped. Nothing is re-typed and no new message is added — the same request goes out again.")}>
                                     Retry
                                   </button>
                                 : null}
                           </>}
             </div>
+            {/* What the shell handed back as not taken: a message, a Continue, or the gate's own answer. */}
+            {[notTaken.get(run.hash), gateKey && !notTaken.get(gateKey)?.ask ? notTaken.get(gateKey) : undefined].map((n) => n ? <div class="card-cmp-err" role="status">{n.text}</div> : null)}
             {/* Deny/Approve as a FIXED footer — outside the scroll area, so it's always visible (a
                 drag-collapse or the scrollbar appearing can never cut or shift the buttons). */}
             {asking && run.startAsk
@@ -620,7 +631,11 @@ export function CardApp() {
                     const showGrants = hasPersistGrants(pendingStep.grants);
                     // A hiding rule's card: Approve is "This session"; "Always" only where the card offers it, never on a key.
                     const filesRule = filesRuleAnswers(pendingStep.renderIn);
+                    const words = approvalWords(pendingStep.tool, pendingStep.renderIn);
+                    const wait = pendingStep.seq == null ? undefined : acceptWait(stepKey(run.hash, pendingStep.seq), pendingStep.tool, pendingStep.renderIn);
                     return <div class="card-foot card-foot-appr">
+                        {words ? <span class="appr-ask">{words.ask}</span> : null}
+                        {wait ? <span class="appr-wait">{wait}</span> : null}
                         {pendingStep.askWhy ? <AskWhyLine why={pendingStep.askWhy} /> : null}
                         {showGrants ? <GrantCard grants={pendingStep.grants!} /> : null}
                         {isRefusedPkgCard(pendingStep.renderIn)
@@ -635,7 +650,7 @@ export function CardApp() {
                                     <button class="appr-btn no appr-deny-more" aria-label="Deny with a message"
                                         {...cursorTipOn("Deny with a message")} onClick={() => { draft.current = ""; setSayingFor(gateKey); }}><IconChevron /></button>
                                 </span>
-                                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"} <kbd class="kb">⏎</kbd></button>
+                                <button class={`appr-btn yes${wait ? " held" : ""}`} {...(wait ? { "aria-disabled": "true" as const } : {})} onClick={() => decide(true)}>{filesRule ? "This session" : words?.yes ?? "Approve"} <kbd class="kb">⏎</kbd></button>
                                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                                 {showGrants ? <button class="appr-btn yes remember" title="Approve — and let the agent fetch these URLs WITHOUT approval for the rest of this session (results are cached)" onClick={() => decide(true, true)}>Keep <kbd class="kb">{KEEP_HINT}</kbd></button> : null}
                             </div>}
@@ -683,7 +698,8 @@ export function CardSteer({ hash, onClose }: { hash: string; onClose: () => void
     const send = () => {
         const t = text.trim();
         if (!t) return;
-        toHost({ __mlSidebarApp: "sessionSend", hash, text: t });
+        notTaken.delete(hash);
+        toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: cardMessageSent(hash, { text: t, imgs: [], files: [], element: null }), text: t }));
         setText(""); inputRef.current?.focus();   // keep steering — a run often needs more than one nudge
     };
     const onKey = (e: KeyboardEvent) => {
@@ -721,12 +737,13 @@ export function CardReply({ hash }: { hash: string }) {
         const t = text.trim();
         if (!t && !att.imgs.length) return;
         if (imagesRefusal(att.imgs.length)) return;   // the strip says why
-        toHost({ __mlSidebarApp: "sessionSend", hash, text: t, images: att.imgs });
+        notTaken.delete(hash);
+        toHost(withMade({ __mlSidebarApp: "sessionSend", hash, sent: cardMessageSent(hash, { text: t, imgs: att.imgs, files: [], element: null }), text: t, images: att.imgs }));
         // Optimistic: flip the session to WORKING now so the card morphs to the orb the instant you hit
         // Enter, instead of showing the stale answer until the follow-up's first event lands (in off/card
         // mode the page's agent-say bridge is dormant, so there'd otherwise be a visible lag).
         const s = sessionMap.get(hash);
-        if (s) { s.status = "pending"; s.lastTs = Date.now(); rev.value++; }
+        if (s) { showWorking(s); rev.value++; }
         setText(""); att.clear(); setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {

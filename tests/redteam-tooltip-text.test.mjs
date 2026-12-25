@@ -23,7 +23,7 @@ const ts = createRequire(import.meta.url)("@ts-morph/common").ts;
 const HOSTILE = "[x](https://evil.example) **b** $x^2$ ![i](https://evil.example/p.png) <a href='https://evil.example'>y</a>";
 /** What a drawn-from-markdown tip would put in the DOM. `code`/`.katex` included: `$…$` typesets, and a `code` span is
  *  the renderer's word that it parsed the text rather than showing it. */
-const DRAWN = "a, strong, em, img, code, .md-link, .md-addr, .katex";
+const DRAWN = "a, strong, em, img, code, .md-link, .md-addr, [role=\"button\"], .katex";
 /** An address, for the shapes that go through the `window-ml:` grammar as well. */
 const ADDRESSED = "[tasks](window-ml:tasks) [s](window-ml:s/laptop:3f9a0c21/summary/tasks)";
 

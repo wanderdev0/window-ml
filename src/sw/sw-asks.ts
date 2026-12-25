@@ -45,6 +45,13 @@ export interface AskOutcome { allowed: boolean; state: Exclude<AskState, "pendin
      *  (`StepAsk.refused`). `note` then says which, and nobody declined this call. */
     refused?: StepAsk["refused"] }
 
+/**
+ * How a call's error words an ask that was not allowed, after "was": `declined` only when somebody or a policy answered
+ * no. An ask refused with no card (`refused`: the task's `on_ask`, its denied rest, a limit) names that reason instead.
+ * @param o the ask's outcome
+ */
+export const unapprovedWords = (o: AskOutcome): string => (o.state === "denied" && !o.refused ? "declined" : `not approved (${o.note ?? o.state})`);
+
 /** How long an ask waits for the person before it is denied (the wall clock runs while a script waits; its step budget
  *  does not). Five minutes, the `ml` wire's ASK_TIMEOUT_MS. */
 export const ASK_WAIT_MS = 5 * 60_000;
@@ -408,6 +415,12 @@ export const TASK_LIMIT_REFUSED = `this task already asked ${MAX_ASKS_PER_STEP} 
 
 /** The reason a task's call is refused while its run has {@link MAX_WAITING_TASK_ASKS} asks waiting. */
 export const WAITING_REFUSED = `this run already has ${MAX_WAITING_TASK_ASKS} asks waiting for the person; wait for an answer before another call that needs approval`;
+
+/**
+ * Whether a run's task asks are all refused because nobody is attached to it.
+ * @param runId the run
+ */
+export const asksNobody = (runId: string): boolean => taskRuns.get(runId)?.unattended === true;
 
 /** The reason a call is refused when its task was detached with `on_ask: "refuse"`. */
 export const OPTION_REFUSED = "refused without asking: this task was detached with on_ask \"refuse\"";

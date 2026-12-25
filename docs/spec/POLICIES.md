@@ -540,8 +540,9 @@ agreement test may hold a tree evaluator and a cell generator under `tests/`, im
 ORACLE in that test is the ORIGINAL source run through the real policy realm, never the test evaluator, so a tree the
 test accepts is one that agrees with the code a person could read (ruled 2026-10-21, lane 11's question; the evaluator
 moves to `src/` only with the tree itself, after the number). What the note fixed is ruled as it
-stands: the TREE is what is stored, the sentence and the predicate are both rendered from it and never parsed back, the
-judge runs the rendered predicate through the one evaluator as it runs every policy, and a model is never asked to emit
+stands, except what is stored: the PREDICATE rendered from the tree is what is stored, in the `source` every policy has,
+so the store's format does not change and the judge runs it through the one evaluator as it runs every policy. Lifting it
+gives back the tree, and the sentence is rendered from the tree and never parsed back. A model is never asked to emit
 tree JSON (it writes JS, and the lifter lifts what fits; what does not lift stays code with a MEASURED breadth). A
 prefix is over a field's SEGMENTS (path components, host labels from the right, a URL's scheme, host, port and path
 components), never characters, with one exception: an argv element is opaque text, so `StartsWith` over an argv element
@@ -549,12 +550,137 @@ stays, bounded to that field, because the flags a manifest names (`--output=x`) 
 breadth block is DERIVED or MEASURED and never mixed; a derived card still runs the probes, as a test of the derivation,
 and a probe the tree admits that the derivation said it cannot admit is a defect in the analyser: the card falls back to
 MEASURED, the disagreement is logged, and the fix lands with that probe as a test. The atom cap (24) is a stated guess
-until a number says otherwise; above it the card says MEASURED. The empty list is said on the card ("true when there are
+until a number says otherwise; above it the card says MEASURED. An `sh` proposal never falls back: see "An `sh` proposal"
+below. The empty list is said on the card ("true when there are
 none"). An optional fact is never absent in the facts a policy sees, so the tree has no presence test ([`SHELL.md`](SHELL.md),
 "An optional fact is sent as `null`"). Finally the note found that this spec's own git example admitted `git diff` in a
 repository whose config runs a program, which the built-in default refuses: the example now requires
 `c.repoConfigRunsCode === false`, and the rule it instances is that an example in a spec is never wider than the built-in
 default on a fact the default names.
+
+**An `sh` proposal** (#2512). `propose_policy` takes consumer `sh` only in a run that has `ml.sh`, for that run only, with
+any of the three effects. The rule is put to the person when all of these hold, and is otherwise refused in one of three
+fixed sentences that carry no text of the rule:
+
+1. It LIFTS. The refusal gives one reason from a closed list. The reason is chosen by comparing the lifter's words with
+   fixed ones, and a comparison that uses `includes` or `endsWith` can match text the rule itself supplied, so a rule can
+   be given a listed reason that is not its own; it can never be given text that is not on the list. Two rules the
+   lifter can read are refused here too: one with an argument position or an argument count past 24, and one with a
+   constant holding a character that cannot be written visibly (a control or format character, or a line separator),
+   each with a listed reason of its own, because the model can repair both.
+2. It PINS its program to literals, so no `ml.sh.put` is ever admitted by one.
+3. It can be DESCRIBED exactly: at most 24 atoms, at most 2,048 PROBES, and no disagreement between its derived
+   breadth and its probes.
+
+The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
+made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
+one probe each, plus other programs, paths, working folders, placements, puts and the same calls with fewer arguments, at
+most 2,048. Each is judged by the tree's evaluator and by the policy realm on the predicate, and the two must agree, also
+on which probes the rule cannot be judged on. The card of a deny or an ask says which calls those are. `awk` and
+`sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
+run made are then asked the derivation's half of the same question.
+
+A flag with an effect that the card does not list is accepted only with a proof that no call the rule admits can carry it:
+no word may, no place is left for it, or the rule's first words already lead to another subcommand; without one the rule
+is refused. The proof is asked for every way of satisfying the rule, and one of the three must hold in each:
+
+- WORD. No word of the call can begin as the flag does, or, for a one-letter flag of a command whose letters combine
+  (`-rf`), as any letter of that command does.
+- LENGTH. The way says how many words a call has at most, and no word at a place late enough for the flag can begin so.
+  Each subcommand still to enter takes a word of its own before the flag.
+- LEVEL. The first words the way lists lead to a subcommand that the flag's own is not at or below, and none of them is
+  the flag.
+
+Whether a word can exist is decided and not sampled. A rule can only ask whether a word equals a constant or begins with
+one: the lifter (`readonly-exec/policy-lift.ts`) refuses a rule that asks anything else of a word, such as its ending, its
+length, what it contains or its order, so the tree has no other test for one. Three kinds of word are then enough to try: a
+constant of the rule; a constant followed by a character that no other constant has there; and a word that begins with none
+of them. Any other word gets the same answers as one of these, so when none of them fits, no word does.
+
+LEVEL and LENGTH rest on a property of `describeCall`: the subcommand it reads only deepens as words are added. It reads
+a call from left to right, enters a subcommand on one word and the words before it alone, and never leaves one, so what the
+first words lead to is where the whole call's subcommand begins. A manifest is data that this reader walks and cannot
+change the order, so no manifest needs refusing for it.
+
+A way that cannot run the program is another program's, and passes. A program may be named by `argv[0]` or by
+`program.path`, and a file may be called by another name than its own, so ruling the name out as `argv[0]` does not set
+aside a way that wants it as the path. Of a program no manifest describes there is no flag to prove anything about: the
+rule is refused unless the card says that nobody annotated its effects.
+
+A rule with 64 or more ways of satisfying it is REFUSED when the card leaves any flag with an effect out: no more are read.
+A flag with no proof and a rule with too many ways are both refused with the message for a rule too large to describe.
+
+An approved `allow` that came from a proposal answers a call only when the program's manifest DESCRIBES the call. Any other
+call of a program that has a manifest asks the person, though the rule matches it, and its card names the policy and says
+why. The reason: the card speaks only of what the manifest knows, so the allow reaches no further. It is judged on the
+worker's own facts where every `sh` call is judged (`judgeCall`). Whether a program has a manifest is the judge's own
+fact, which no policy can read: a rule that reads it breaks, as on any field a call does not have, so an `allow` answers
+nothing and a `deny` or an `ask` makes the call ask.
+Facts that do not say so count as not described. No rule can switch the hold off. It
+follows the policy's origin, so it survives an edit of the rule. The card and the policy's row in Settings say it in a
+fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undescribed calls too, a policy the person wrote
+answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its
+effects.
+
+The card leads with what the rule does; an `allow` adds that a call its program's manifest does not describe still asks
+(where the program has a manifest), and that a stricter rule still wins. Then its DERIVED breadth, one row per dimension,
+always the same rows in the same order; what else it covers; how many of the run's judged calls it matches (a count, never
+a call); the model's name for the rule; and the sentence. A switch named "code", in sight without a click wherever the
+card is drawn, turns the card to its code side: what the rule does, the lines under it and what else it covers stay, and
+the predicate stands in the place of the rest, as it will be stored and run. Where the model wrote the rule in other
+characters, two buttons over the code choose between "What runs", which is always first, and "As the model wrote it",
+which draws the model's own text in the same block. That text is coloured as code, comments included, and is text only: no
+link and no tool, and a hidden or direction character is drawn as a mark. A card always opens on its first side, and
+Accept does not ask for the code side to be seen. Six rules hold for how it is drawn:
+
+- What else a rule covers, in its box, is closed on every card. The closed line names every kind of effect in the box with
+  how many options have it ("This also covers: names a path (12), runs a program (14), writes a file (5)"), in the
+  extension's own words and with no text of the rule. A write to a declared API resource is named "changes data online",
+  apart from "writes a file"; an option that does both is counted under each, and an option annotated only as reaching
+  the network is named that way and no more; the annotation does not say whether the request changes anything. One click
+  opens the full list. A program no manifest describes is always said outside the closed part. On an ask or a deny the
+  other warnings are named on the closed line in full; on an allow, which is what lets a call run, they stay outside it
+  too. A box with no option in it is not closed, and one with nothing in it is not drawn. The Markdown, PDF and JSON
+  exports keep the full list.
+- A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
+  one, the row is on the side the card opens on, visible without a click or on a card of the deck that must be shown
+  before Accept works, and a folder named by its path does not say that it is outside the workspace, so that warning
+  keeps its line.
+- Several rules are a DECK, one card at a time with a previous and a next control, where every rule has a card of fields.
+  A list above the deck, always in sight, has one line per rule: its number, its effect and what it does, and "carries a
+  warning" in words where its card has one, and whether that card was seen. A line opens its card. Accept, Enter included, does nothing until each rule's
+  card has been the shown one once, a rule the session already holds included; a line beside it says so and counts those
+  not seen ("See every policy to accept. 1 of 3 not seen yet."). Deny works at once. The drawing keeps what was seen, not
+  the worker: it is a guard against a missed card, not a check on the client. A place that cannot keep it, and a proposal
+  with a rule that has no card of fields, draws every rule at once, one under the other.
+- Nothing a person needs to decide is only behind a closed disclosure, the code switch or a card of the deck that was
+  never shown. The sentence is closed only when the rows say every
+  condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
+- An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
+  of its own.
+- The worker sends the card as fields and as prose. The prose says every option and every line of the fields; the closed
+  line of the box, which only counts them, is not in it. The Markdown and PDF exports and a client that does not know the
+  fields show the prose, each rule's beside its own code, and the JSON export has both. The order above is the drawn card's. The prose has the count before what
+  else the rule covers, and leaves out the predicate, which is sent beside it, and the model's own text, which is in the
+  call's arguments.
+
+The question under it is "Accept this policy?", for every kind of proposed rule; a call that proposes several asks
+"Accept these <n> policies?" and one Accept takes them together. Its answers are Deny and Accept. A rule the session
+already holds says on its own card that nothing is added for it, and the question then counts the new ones only ("Accept
+the new policy?", "Accept the <n> new policies?"). Where every rule is already held it asks "Nothing new to accept.
+Continue?", with Deny and Continue, and neither answer adds or removes a rule. The card says how long an accepted rule
+lasts: it stays with the session, a resume included, until the person removes it or the session is archived or deleted.
+
+The model's `when` text is on the card's code side only, under the stored rule and its own heading; the step's raw view
+shows it too, under a line saying it is what the model sent and not the rule put to the person. Nothing the worker
+builds for the card holds that text: the card names the rule's place in the call where the two differ, and the drawing
+reads the text from the call's own arguments, as the raw view does. Everything that came
+from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule admits and never understates it. Where every value the rule admits as
+the first word a program or subcommand reads is one of its own subcommands, the lines leave out that level's own options
+and its other subcommands, which no admitted call can use: this never drops an effect of an admitted call. A rule that
+pins options before its subcommand may list flags no admitted call can carry; it never lists fewer. For an `allow` that
+errs toward caution; for a `deny` or an `ask` it means the rule may stop fewer calls than the lines read, and the sentence
+and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
 over this run's own calls and over PROBE URLs on hosts the run never used, and the card leads with both counts. The red
@@ -735,8 +861,9 @@ The model proposes that as a policy, the person reads the card and approves it o
 no further card inside the rule and a refusal at its edge. Three rulings make it possible on top of "Navigate is a
 fetch":
 
-- **A proposal may carry several rules.** `propose_policy` takes a LIST of `{effect, when, label}`; one card shows each
-  rule as its own row with its own breadth note, one answer adds them all (each its own stored policy, origin `proposed`,
+- **A proposal may carry several rules.** `propose_policy` takes a LIST of `{effect, when, label}`; one approval shows each
+  rule with its own breadth, as a deck of cards or one under the other (the drawing rules above), and one answer adds
+  them all (each its own stored policy, origin `proposed`,
   sharing a proposal id so the page can show them together). The example is three rows: `allow` `fetch` on
   `c.url.startsWith("https://example.com/")`, `allow` `act` on `c.action === "click" &&
   c.url.startsWith("https://example.com/user/")`, `deny` `fetch` on `c.url.startsWith("https://example.com/admin/")`.
@@ -1103,19 +1230,28 @@ layers, not a store of its own.
 A call whose facts say the host will inject a credential (`ShFacts.credential.held`; for now, gh's GitHub token) ASKED
 on every call until this change. No allow policy and no free tier answered it ([`SHELL.md`](SHELL.md), the 2026-11-08
 ruling and its amendment). Three rulings change that, for a policy that says so in a way the call can check. All three
-are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
+are by Shane, in the coordinator's session, on 2026-12-20. Built: `judgeCall` (`src/sw/sw-policies.ts`), with the rows
+in `tests/sh-credential-policy.test.mjs`.
 
-- **An allow may answer a credentialed call, under three conditions.**
-  - The call is described.
-  - Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
-    "Resources").
-  - The allow's evaluation READ the `credential` fact (below).
+- **An allow may answer a credentialed call, under four conditions.**
+  1. The call is described.
+  2. Every `api` resource it carries has a non-null `target` ([`PROGRAM_MANIFEST.md`](PROGRAM_MANIFEST.md),
+     "Resources").
+  3. A call that writes to the network also carries an `api` write (coordinator, 2026-12-24): a call with no `api` term
+     names no target to scope.
+  4. The allow's evaluation READ the `credential` fact (below).
 
   Otherwise the call asks, as before. A deny or an ask policy decides as it does for any call.
+- **What the four conditions leave to the policy.**
+  - The gate does not scope file writes of a credentialed call; the sandbox's write roots do.
+  - A credentialed call that writes only outside the network (a file, say) needs no `api` write. The allow reads that
+    write in `c.effects.writes`. Under today's gh.json these calls are `run download`, `release download`, `repo clone`
+    and `gist clone`. None writes the token: the commands that print or store it (`auth token`, `auth status --show-token`, `auth login`, `auth refresh`, `auth setup-git`) are not described.
+  - A credentialed read needs no `api` resource at all.
+  - gh's manifest declares no resources yet, so a saved allow can answer gh's reads, and its network writes ask.
 - **The gate is origin-blind.** A policy the person accepted is the person's, whoever drafted it. `person`, `card` and
   `proposed` allows answer alike. Today none of the latter two can carry such an allow, though:
-  - `propose_policy` refuses consumer `sh` outright, and #2512 (the widening, an open issue) refuses an `sh` proposal
-    its lifter cannot lift. That lift grammar has no `credential` and no `api` atom.
+  - `propose_policy` refuses an `sh` proposal its lifter cannot lift (#2512). That lift grammar has no `credential` and no `api` atom.
   - The `ml.sh` ask card saves no policy, and its "Always allow" for a program that reveals other processes writes
     `shellRevealsAllow`, not a policy.
   - The only card that writes an `origin: card` policy is the fetch card's, which is consumer `fetch`.
@@ -1124,12 +1260,16 @@ are by Shane, in the coordinator's session, on 2026-12-20; nothing is built yet.
 - **A credentialed read is free only through an allow that reads the credential, never through the built-in free
   tier.** The token leaves on every read, and the free tier's bound knows nothing of credentials.
 
+A declined call whose removed or expired allow used to cover it tells the model that policy's label. A registered
+value in the label is masked there without the value's name (`[REDACTED]`), since an `ml.sh` error reaches the script
+through `forPage` (`src/sw/sw-scrub.ts`).
+
 **Reading the credential is what gives a policy an opinion.**
 - The evaluator counts a member read of `credential` on the call's ROOT facade, the way it tracks a read of a `null`
   fact ("The policy realm"). An alias of `c` counts. `evalPolicy` returns `readCredential` beside its decision.
 - These do not count: `JSON.stringify(c)`, `Object.values(c)`, `Object.entries(c)`, a spread of `c`, and
-  `"credential" in c`. A miss there asks, never allows. Whether destructuring counts is measured, and a row records the
-  answer.
+  `"credential" in c`. A miss there asks, never allows. Destructuring the call by name (`({ credential }) => …`) counts,
+  since it is read as a member read is.
 - The check is dynamic. A policy that reads `c.credential` only on a branch it did not take has no opinion that time.
 - There is no source scan and no stored field. Every allow saved before this change never read the fact, so it keeps
   asking with no migration.
@@ -1147,7 +1287,8 @@ The reads case and the one scoped write look like this:
     : r.kind === "fs" && r.inRoot === true)
 ```
 
-A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
+The second allow holds for a network write that carries no `api` element, and the gate does not let it answer one
+(condition 3). A `null` target is a null fact, so the second allow never fires on it. `r.target.startsWith` on `null` throws, which
 breaks the allow; a broken allow is no opinion. Either way the call asks.
 
 **Decided, not enforced: what the card and the policies page say.**

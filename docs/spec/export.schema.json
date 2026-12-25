@@ -144,6 +144,10 @@
             }
           ]
         },
+        "pageTools": {
+          "description": "The tools the run's page offered it (`ml.offerTools`) and the origin that offered them: the page's own words, with registered secrets replaced. Absent when it offered none.",
+          "$ref": "#/$defs/DebugPageTools"
+        },
         "task": {
           "description": "The initial task, exactly as the model got it. Agent runs only.",
           "type": "string"
@@ -488,6 +492,54 @@
         "via",
         "toolId",
         "fn"
+      ],
+      "additionalProperties": true
+    },
+    "DebugPageTools": {
+      "type": "object",
+      "description": "The tools a page offered a run the person started on it, and the origin of the document that offered them. Page text throughout `tools`, with registered secrets replaced: draw it as data, never as markup.",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DebugOfferedTool"
+          }
+        }
+      },
+      "required": [
+        "origin",
+        "tools"
+      ],
+      "additionalProperties": true
+    },
+    "DebugOfferedTool": {
+      "type": "object",
+      "description": "One tool a page offered a run (`ml.offerTools`): the fields the run keeps, the page's own words.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
       ],
       "additionalProperties": true
     },
@@ -1398,6 +1450,9 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "card": {
+                        "$ref": "#/$defs/RuleCard"
                       }
                     },
                     "required": [
@@ -1407,6 +1462,15 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "adds": {
+                  "type": "number"
+                },
+                "rawNote": {
+                  "type": "string"
+                },
+                "card": {
+                  "$ref": "#/$defs/RuleCard"
                 }
               },
               "required": [
@@ -2162,6 +2226,9 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "card": {
+                        "$ref": "#/$defs/RuleCard"
                       }
                     },
                     "required": [
@@ -2171,6 +2238,15 @@
                     ],
                     "additionalProperties": true
                   }
+                },
+                "adds": {
+                  "type": "number"
+                },
+                "rawNote": {
+                  "type": "string"
+                },
+                "card": {
+                  "$ref": "#/$defs/RuleCard"
                 }
               },
               "required": [
@@ -3634,6 +3710,158 @@
       ],
       "additionalProperties": true
     },
+    "RuleCard": {
+      "type": "object",
+      "description": "A proposed rule's approval card as fields, built by the worker from the rule's own tree: every string is plain text, drawn as is.",
+      "properties": {
+        "effect": {
+          "description": "what the rule does to a call: \"allow\", \"ask\" or \"deny\"",
+          "type": "string"
+        },
+        "title": {
+          "description": "the first line: what the rule does",
+          "type": "string"
+        },
+        "under": {
+          "description": "the lines under the title: how far it reaches",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "description": "what the rule admits, by dimension. `code`: the value is the rule's own constant; `wide`: it leaves an allow open, drawn as a warning",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "code": {
+                "type": "boolean"
+              },
+              "wide": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "also": {
+          "description": "what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry. `closed`: the box is drawn closed under this line, which names every kind in it, and a line marked `outside` is drawn beside it; absent, the box is open",
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "flags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "label",
+                  "flags"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "outside": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "closed": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "effects",
+            "lines"
+          ],
+          "additionalProperties": true
+        },
+        "matches": {
+          "description": "how many of the run's own calls it matches",
+          "type": "string"
+        },
+        "label": {
+          "description": "the model's name for the rule, and the words that say it is the model's",
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "text"
+          ],
+          "additionalProperties": true
+        },
+        "sentence": {
+          "description": "the rule in words, derived from its tree",
+          "type": "string"
+        },
+        "sentenceOpen": {
+          "description": "whether the sentence is drawn open: false only when the rows already say every fact in it",
+          "type": "boolean"
+        },
+        "written": {
+          "description": "the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run",
+          "type": "number"
+        }
+      },
+      "required": [
+        "effect",
+        "title",
+        "under",
+        "rows",
+        "matches",
+        "label",
+        "sentence",
+        "sentenceOpen"
+      ],
+      "additionalProperties": true
+    },
     "LocateSubstep": {
       "type": "object",
       "description": "One stage of a `locate` run: a vision sub-call (grid cell-pick, Set-of-Marks pick, grounding box) or a non-model DOM snap. A sub-call carries its `prompt` (In), the model's raw `output` (Out), the exact `rawImage` sent, and a human `image` overlay (the raw⇄visualise toggle). A DOM snap carries just `image` + `label` (no prompt).",
@@ -3715,6 +3943,10 @@
         },
         "rowCount": {
           "type": "number"
+        },
+        "truncated": {
+          "description": "The rows are only the source's first part and its row count is not known.",
+          "type": "boolean"
         }
       },
       "required": [

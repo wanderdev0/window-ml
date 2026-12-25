@@ -40,7 +40,8 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 - **A page-started cell reads before it runs.** The page scans the code for `ml.table("<literal>")` (`tableLiterals`,
   `table-literals.ts`), reads each source with `_hoistTable` (`ml-python.ts`), and sends the answers as `hoisted`. A
   computed source is `Absent` there, with a sentence telling the model to write it as a literal.
-- **A page table** is walked page-side (`extractTable`, case-preserving). Col/rowspans or a non-table fall back to
+- **A page table** is walked page-side (`extractTable`, case-preserving), and is handed over whole or refused, as every
+  source is (ML_TABLE.md, "Whole or refused"). Col/rowspans or a non-table fall back to
   `pd.read_html(outerHTML)`. `_resolveTable` throws an actionable page-side message for the cases `read_html` would
   choke on: an empty table (a lazily rendered one), a wrapper with no `<table>` inside, or an unparseable ARIA grid.
 - **An `@tool:` pointer** in a page-built run is resolved by the agent loop from the code's literals
@@ -839,8 +840,8 @@ readonly cells can import it, and nothing else can.
   any other lock row refuses the card as `not-shipped`. A shipped lock file is already in every locked-down worker (the
   start-up set and its lazy tooling load at boot), so approving one installs nothing.
 - **An approval installs into the run** (`installApproved`): each new wheel's archive is checked before anything
-  unpacks it (`pkg-archive.ts`: paths, symlinks, `.pth`, site hooks, RECORD, an inflation bound, import names the lock,
-  the dialect or an earlier install already takes); then a CANDIDATE readonly worker (`offscreen.ts` `installTest`) is
+  unpacks it (`pkg-archive.ts` over `src/zip-reader.ts`: paths, symlinks, `.pth`, site hooks, RECORD, an inflation
+  bound, import names the lock, the dialect or an earlier install already takes); then a CANDIDATE readonly worker (`offscreen.ts` `installTest`) is
   handed the run's installs and the new wheels after its lockdown and imports each new top-level module in a hardened
   cell (`pkg-install-test.ts`), with a 60 s deadline from spawn and the run's Stop. Only when it passes are the wheels
   added to the run's record (`sw-pkg-installs.ts`, `chrome.storage.session`), and only when that record is still the
