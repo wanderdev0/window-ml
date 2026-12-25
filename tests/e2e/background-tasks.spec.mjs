@@ -190,7 +190,9 @@ test("a second cell sent while the first runs waits, shown as waiting, then star
     const { fake, tasksPage, errors } = run;
     try {
         const waiting = tasksPage.locator(".task-row", { hasText: "Waiting for “" });
-        await expect(waiting, "the second cell is shown as waiting").toBeVisible({ timeout: 30_000 });
+        // Python's start (about 14 s on CI) and the fixed 15 s it waits attached both come first.
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the model was told the second cell is queued" }).toBeGreaterThanOrEqual(3);
+        await expect(waiting, "the second cell is shown as waiting").toBeVisible({ timeout: 10_000 });
         await expect(tasksPage.locator(".task-row.st-running")).toHaveCount(2);
         await waiting.getByRole("button", { name: "Show this task's output" }).click();
         await expect(tasksPage.locator(".task-row .task-out"), "nothing of it has run").toHaveText("Nothing of it has run yet.");

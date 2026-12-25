@@ -240,7 +240,9 @@ test("the Tasks page's Stop on a queued cell: it never runs, the cell in front i
     const { fake, tasksPage, errors } = run;
     try {
         const queued = tasksPage.locator(".task-row", { hasText: "Waiting for “" });
-        await expect(queued, "the second cell is queued").toBeVisible({ timeout: 30_000 });
+        // Python's start (about 14 s on CI) and the fixed 15 s it waits attached both come first.
+        await expect.poll(() => fake.calls().length, { timeout: 60_000, message: "the model was told the second cell is queued" }).toBeGreaterThanOrEqual(3);
+        await expect(queued, "the second cell is queued").toBeVisible({ timeout: 10_000 });
         const first = tasksPage.locator(".task-row", { hasText: "import time" });
         const queuedId = await queued.getAttribute("data-task");
         await queued.getByRole("button", { name: "Stop python_exec" }).click();
