@@ -593,8 +593,11 @@ export interface FilesLocation { mount?: string; path: string }
 export { mountLabel };
 
 /** How many times in a row a root listed under a new token is read afresh before the panel stops: a runtime that forgets
- *  every token it gives would otherwise be asked for ever. A root that lists cleanly starts the count again. */
+ *  every token it gives would otherwise be asked for ever. */
 const RENEWALS_MAX = 3;
+/** Renewals this far apart are not in a row. A clean listing does not end the row: the next refusal can be of a folder
+ *  below it or of a thumbnail. The runtime's own reason to forget, a port idle for minutes, is further apart. */
+const RENEWALS_APART_MS = 60_000;
 
 /** The parent of a shown path (`""` for a top-level folder and for the root). */
 const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
@@ -640,13 +643,13 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     const [note, setNote] = useState<string | null>(null);   // state: ui (why a "go to" marked nothing, under the path bar)
     const [gone, setGone] = useState<string | null>(null);   // state: ui (the folder on disk that was shown and is listed no more, said under the path bar)
     const restore = useRef<{ open: readonly string[] } | null>(null);   // state: plumbing (the folders to open again in the tree that replaces a renewed root's)
-    const renewals = useRef(0);   // state: plumbing (renewals since a root last listed cleanly)
+    const renewals = useRef({ n: 0, at: 0 });   // state: plumbing (renewals in a row, and when the last one was)
     const shown = useRef({ tree, mount });   // state: plumbing (what the renewal listener reads between renders)
     shown.current = { tree, mount };
     /** Show the session's files (undefined) or a folder on disk, at its top, with a history of its own. */
     const chooseMount = (to: string | undefined) => {
         restore.current = null;
-        renewals.current = 0;
+        renewals.current = { n: 0, at: 0 };
         setMount(to); setHist(startHistory()); setGone(null); setNote(null); setTarget(undefined);
     };
     useLayoutEffect(() => {
@@ -657,8 +660,10 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     // Listed under a new token: nothing of the old listing stays, whatever is still on its way is dropped.
     useLayoutEffect(() => store.onRootRenewed((key, name) => {
         const cur = shown.current;
-        if (key !== sessionKey || name !== cur.mount || renewals.current >= RENEWALS_MAX) return;
-        renewals.current++;
+        if (key !== sessionKey || name !== cur.mount) return;
+        const now = Date.now(), had = now - renewals.current.at < RENEWALS_APART_MS ? renewals.current.n : 0;
+        if (had >= RENEWALS_MAX) return;
+        renewals.current = { n: had + 1, at: now };
         const open = new Set(restore.current?.open);
         for (const p of cur.tree.dirs.value.keys()) if (p) open.add(p);
         restore.current = { open: [...open].sort() };   // a folder sorts before what is in it
@@ -782,10 +787,6 @@ export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey
     const idOf = parseSessionKey(sessionKey);
     const previewOn = (): boolean => !!idOf && store.runtime(idOf.runtime)?.capabilities.filePreview === true;
     const onPreview = previewOn() ? (p: string, e: FileListEntry) => openFilePreview(sessionKey, p, rowLabel(e), loc.mount) : undefined;
-    useEffect(() => tree.dirs.subscribe((dirs) => {
-        const top = dirs.get("");
-        if (top && !top.loading && !top.error) renewals.current = 0;
-    }), [tree]);
     // While the overlay is open, each settled listing of its folder is what it may still show: a file the listing dropped, or hides, ends its text.
     useEffect(() => tree.dirs.subscribe(() => {
         const cur = filePreviewOpen.value;

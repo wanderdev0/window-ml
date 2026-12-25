@@ -356,3 +356,68 @@ test("a runtime that forgets every token it gives is not asked for ever", async 
     assert.ok(n - from < 40, `${n - from} commands`);
     assert.equal(root.querySelector(".fp-body .fp-error")?.textContent, ROOT_GONE, "what the person reads then");
 });
+
+/** Refuse each command `when` picks as one whose token is unknown, and forget every token, so the next one is new too.
+ *  After 40 it answers, so a panel that would ask for ever fails the row and does not hang it. */
+const refuse = (type, when) => {
+    const count = { n: 0 };
+    host.handlers[type] = (c) => (c.mount && when(c) && count.n < 40 ? (count.n++, host.forgetRoots(), { ok: false, error: { code: "invalid", message: MOUNT_SENTENCE.unknown } }) : undefined);
+    return count;
+};
+/** The panel stops asking by itself, well before the refusals run out. */
+const stops = async (count) => {
+    for (let i = 0; i < 4; i++) await settle();
+    const n = host.commands.length;
+    await settle();
+    assert.ok(count.n > 0 && count.n < 20, `${count.n} refusals`);
+    assert.equal(host.commands.length, n, "it stops");
+};
+
+test("a runtime whose every new token lists the top and is refused on an open folder is not asked for ever", async () => {
+    await setup();
+    await choose("work");
+    await open("a");
+    const count = refuse("files.list", (c) => c.path !== "");
+    await open("b");
+    await stops(count);
+    assert.ok(row("read.md"), "the control: the top is listed");
+    assert.ok([...root.querySelectorAll(".fp-body .fp-error")].some((e) => e.textContent === ROOT_GONE), "what the person reads in the folder then");
+});
+
+test("a runtime whose every new token lists the folder and is refused on a thumbnail is not asked for ever", async (t) => {
+    const real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
+    t.after(() => { globalThis.IntersectionObserver = real; });
+    await setup({ mode: "grid" });
+    const count = refuse("files.thumbnail", () => true);
+    await choose("work");
+    await stops(count);
+    assert.ok(row("read.md"), "the control: the top is listed");
+});
+
+test("a runtime whose every new token lists the folder and is refused on the open file is not asked for ever", async () => {
+    await setup();
+    await choose("work");
+    const count = refuse("files.preview", () => true);
+    await open("read.md");
+    await stops(count);
+});
+
+test("new tokens a minute apart are each read afresh, however many; the fourth within a minute is not", async (t) => {
+    await setup();
+    await choose("work");
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const only = (n) => [{ name: "work", children: [file(`v${n}.txt`)] }, ROOTS()[1]];
+    for (let n = 1; n <= 5; n++) {
+        now += 60_000;
+        await renew(only(n));
+        assert.deepEqual(names(), [`v${n}.txt`]);
+    }
+    for (let n = 6; n <= 7; n++) { now += 59_999; await renew(only(n)); assert.deepEqual(names(), [`v${n}.txt`]); }
+    now += 59_999;
+    await renew(only(8));
+    assert.deepEqual(names(), ["v7.txt"], "the fourth in a row: 5, 6 and 7 came before it");
+    await choose("notes"); await choose("work");
+    assert.deepEqual(names(), ["v8.txt"], "choosing the root again starts afresh");
+});

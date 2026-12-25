@@ -575,7 +575,8 @@ roots". What to keep when changing it:
 - **A root listed again under a new token is another listing.** `onRootRenewed` makes the panel retire its tree
   (`FilesTree.retire`) and build a new one, then open again the folders that were open and still exist. An answer still
   on its way to the old tree is dropped, so when the tree's own request finds the renewal, that one folder is sent
-  twice. After three renewals with no clean listing (`RENEWALS_MAX`) the panel stops rebuilding.
+  twice. After three renewals (`RENEWALS_MAX`), each less than a minute after the one before (`RENEWALS_APART_MS`), the
+  panel stops rebuilding; a clean listing does not end the row.
 - **A refused cursor is not a refused token.** Both answer `invalid`; the sentence (`MOUNT_SENTENCE`) tells them apart.
   A refused cursor lists that folder again from its start, once.
 - **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
