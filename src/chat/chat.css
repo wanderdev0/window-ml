@@ -1045,8 +1045,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    to the LEFT of the reply where it does not cost a row. */
 .chat.calm .msg.asst { display: flex; flex-direction: column; position: relative; }
 .chat.calm .msg.asst > .mrow { order: 2; margin: 6px 0 0; }
-/* The time ends the row, on the column's edge, where a phone's order (below) would put the buttons after it. */
-.chat.calm .msg.asst:not(.capped) > .mrow > .tt:has(> .time) { order: 3; }
+/* A reply's row, and a remark's, start under the words: the status first where there is one, then the time, then the
+   buttons, so the time stays put when a button is absent. Your own bubble's row stays on the right. */
+.chat.calm .msg.asst > .mrow > .sp, .chat.calm .aturn-prose > .prose-meta > .sp { display: none; }
+.chat.calm .msg.asst > .mrow > .tt:has(> .time), .chat.calm .aturn-prose > .prose-meta > .tt:has(> .time) { order: 1; }
+.chat.calm .msg.asst > .mrow > :is(.tt:has(> .icon-btn), .raw-btn), .chat.calm .aturn-prose > .prose-meta > :is(.tt:has(> .icon-btn), .icon-btn) { order: 2; }
 /* The dot rides inside its own tooltip wrapper, so hiding the dot alone would leave the shell holding a gap —
    the same shape the panel's focus mode has to handle for the model pill. */
 .chat.calm .msg.asst:not(.err):not(.capped):not(.streaming) > .mrow > .tt:has(> .dot) { display: none; }
@@ -1055,7 +1058,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    either side, so a chevron alone on the left was the one control in the transcript that did not line up with
    anything, sitting under the text's first character as though it belonged to the paragraph. */
 .chat.calm:not(.narrow) .msg.asst > .mrow > .who-toggle { position: absolute; top: 7px; left: -20px; margin: 0; }
-.chat.calm.narrow .msg.asst > .mrow > .who-toggle { order: 1; }
+/* At a phone's width the chevron is in the row, and keeps to its right end. */
+.chat.calm.narrow .msg.asst > .mrow > .who-toggle { order: 3; margin-left: auto; }
 /* It centres on the FIRST LINE (a 25.5px line, an 11px glyph), and in the gutter it is a thing you reach for, not
    something to read past: it arrives with the pointer over the reply and leaves with it. A touch screen keeps it. */
 @media (hover: hover) and (pointer: fine) {
