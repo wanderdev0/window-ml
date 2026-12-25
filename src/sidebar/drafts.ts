@@ -372,6 +372,14 @@ export function onDraftRestored(cb: (key: string) => void): () => void {
     return () => listeners.delete(cb);
 }
 
+/** Put what was sent back into the saved draft for `key`, in front of anything typed since, and tell every listener. */
+export function putBackDraft(key: string, text: string, imgs: readonly string[], attached: readonly SentFile[]): void {
+    saveDraft(key, joinDraft(text, read<string>(DRAFT + key) ?? ""));
+    saveDraftImages(key, [...imgs, ...loadDraftImages(key)]);
+    saveDraftFiles(key, [...attached, ...loadDraftFiles(key)]);
+    for (const cb of listeners) cb(key);
+}
+
 /**
  * Send, holding what was sent until the result says it arrived. The caller empties its box first; on a failure the
  * text and images come back into the saved draft for `key` (in front of anything typed meanwhile) and every listener
@@ -390,12 +398,7 @@ export async function sendHeld(key: string, text: string, imgs: string[], send: 
     try { r = await send(); } catch (e) { r = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
     write(SENDING + key, (read<Held[]>(SENDING + key) ?? []).filter((h) => h.id !== id));
     const held = heldImages.get(id) ?? [];
-    if (!r.ok) {
-        saveDraft(key, joinDraft(text, read<string>(DRAFT + key) ?? ""));
-        saveDraftImages(key, [...held, ...loadDraftImages(key)]);
-        saveDraftFiles(key, [...(heldFiles.get(id) ?? []), ...loadDraftFiles(key)]);
-        for (const cb of listeners) cb(key);
-    }
+    if (!r.ok) putBackDraft(key, text, held, heldFiles.get(id) ?? []);
     // After the failure path has saved them again, so a death in between loses nothing.
     if (imgs.length) dropHeld(id);
     if (attached.length) { heldFiles.delete(id); persist(HELDF + id, "", []); }

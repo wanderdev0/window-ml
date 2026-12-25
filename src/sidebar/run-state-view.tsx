@@ -4,6 +4,7 @@
 // It is a snapshot of something mutable, not a replay of events, so it says when it was taken and re-reads on a
 // short interval while open. Every declared member is listed, including one holding nothing for this run: an absent
 // row would read as "this kind of state does not exist", which is the question the panel is for.
+import { mayDecide } from "./send-decision";
 import { signal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -161,7 +162,7 @@ export function addWatch(expr: string): void {
 /** Stop watching one expression, and stop sharing it; its note goes with it. */
 function removeWatch(expr: string): void {
     setWatches(watches.value.filter((w) => w !== expr));
-    if (shared.value.includes(expr)) setShared(shared.value.filter((w) => w !== expr));
+    if (shared.value.includes(expr)) setShared((now) => now.filter((w) => w !== expr));
     if (expr in notes.value) setNote(expr, "");
 }
 
@@ -171,10 +172,13 @@ export const notes = signal<Readonly<Record<string, string>>>({});
 /** Set or clear (an empty text) one watch's note, and remember it. */
 export function setNote(expr: string, text: string): void {
     const t = text.trim().slice(0, MAX_NOTE_CHARS);
-    const next = { ...notes.value };
-    if (t) next[expr] = t; else delete next[expr];
-    notes.value = next;
-    try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        const next = { ...notes.value };
+        if (t) next[expr] = t; else delete next[expr];
+        notes.value = next;
+        try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    });
 }
 
 /** The line under a SHARED watch where the person says why they shared it. Saved on Enter or when it loses focus. */
@@ -200,13 +204,19 @@ export const shared = signal<readonly string[]>([]);
 /** Share a watch with the model, or stop sharing it. A watch over `inspector.` is never shared, and past
  *  {@link MAX_SHARED_WATCHES} nothing more is. */
 export function toggleShared(expr: string): void {
-    if (shared.value.includes(expr)) return setShared(shared.value.filter((w) => w !== expr));
-    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared([...shared.value, expr]);
+    if (shared.value.includes(expr)) return setShared((now) => now.filter((w) => w !== expr));
+    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared((now) => now.includes(expr) || now.length >= MAX_SHARED_WATCHES ? now : [...now, expr]);
 }
 
-function setShared(next: readonly string[]): void {
-    shared.value = next;
-    try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+function setShared(change: (now: readonly string[]) => readonly string[]): void {
+    // What the model may read: written only when the worker says the change may be the person's. Changed from the list as
+    // it is by then, so two clicks before the first answer both land.
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        const next = change(shared.value);
+        shared.value = next;
+        try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+    });
 }
 
 /** The share toggle's tooltip: what sharing does, or why this watch cannot be shared. */

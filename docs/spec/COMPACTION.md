@@ -1,6 +1,6 @@
 # Open topic: compaction of long sessions
 
-**Status: open, not started** (noted 2026-09-15). Nothing here is decided.
+**Status: open, not started** (noted 2026-09-15). Nothing is decided but the rules for stopping one (2026-12-25, below).
 
 ## The problem
 
@@ -28,9 +28,33 @@ segments and a seen-ledger rather than copied from frozen strings.
 **Compaction manages the register only** (SESSION_HISTORY_STORE.md, "3a. The log and the register"): it writes a
 view of what the model is sent and never changes the session's log, what the person reads.
 
+## Stopping a compaction, and who has to think about it
+
+Added 2026-12-25, from a morning in which a person stopped their tool to stop its compaction and lost the work that was
+running with it. Shane, that day: "I stopped this to stop the compaction", "Idk why it cancelled your operations", and
+for this project: "Let's make sure our wrapper doesn't behave stupidly like this". Nothing here is built ("It doesn't
+have the mechanism yet at all"). These rules hold for whichever mechanism does the compacting, the harness default
+here or one a model changed ([`AGENT_COMPACTION.md`](AGENT_COMPACTION.md)).
+
+- **A compaction has its own Stop, and it stops only the compaction.** The run goes on from the context as it was. Its
+  running calls, its waiting approvals, its queued messages and its background tasks are not touched. The run's Stop is
+  a separate control and keeps its meaning.
+- **A compaction takes effect only when it is complete.** Until then the model is sent the context it had. A stopped or
+  failed compaction leaves no partial view behind.
+- **A compaction a person stopped does not start again by itself at once.** The same morning: "I had to stop it again
+  because it started compacting again". When it may start again (the next message, a new threshold, only when asked) is
+  open below. If the context cannot take the next turn meanwhile, the run says so and waits; it does not compact
+  against the stop.
+- **Changing the limit never stops a run.** A new threshold applies from the next check.
+- **The person is not the mechanism.** "Either way models should manage their own context and I do not want to manage
+  any of this". A session never needs a person to choose the moment, to write the checkpoint or to press anything for a
+  compaction to go well. Where it does today (AGENT_COMPACTION.md, "The checkpoint"), that is the gap, not the design.
+
 ## Open questions
 
 - When: at a threshold of the context window, on resume, or only when asked?
 - What goes first: old tool outputs (to pointers), then old turns (to a summary by the utility model)?
 - Where it lives: the harness only, or the server too (which knows the real token counts and the cache)?
 - How the lane and the log show it: a compaction is an event in the session, and should be visible as one.
+- After a person stops a compaction, what lets it start again: the next message, a higher threshold, only a request?
+- What does the person see while one runs, so that its Stop is found without stopping the run?

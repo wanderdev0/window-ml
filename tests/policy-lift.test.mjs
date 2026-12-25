@@ -169,7 +169,7 @@ test("a character prefix over a URL or a path lifts only when it ends at a segme
 
 test("a regex lifts only when anchored and literal, with at most one group of literal alternatives", () => {
     const r = liftPolicy('(c) => !c.argv.some((a) => /^--(output|ext-diff)/.test(a))', "sh");
-    assert.deepEqual(r.tree, { op: "not", of: { op: "some", list: ["argv"], test: { op: "startsWith", field: ["@"], values: ["--output", "--ext-diff"] } } });
+    assert.deepEqual(r.tree, { op: "not", of: { op: "some", list: ["argv"], test: { op: "startsWith", field: ["@"], values: ["--output", "--ext-diff"], re: true } } });
     for (const src of [
         "(c) => /--output/.test(c.argv[1])",            // unanchored
         "(c) => /^--out.*/.test(c.argv[1])",            // not literal

@@ -389,6 +389,7 @@ run with `python_exec`, or an attended run with `exec`. An unattended `exec` run
 `ml.fs`. A run the page hosts has no `/files/` and is not told. The wording is the coordinator's.
 
 **Not in this slice**: an embed, `![label](/files/…)`, which stays text.
+[REPLY_IMAGES.md](REPLY_IMAGES.md) is the draft for it.
 
 ## Tests
 
