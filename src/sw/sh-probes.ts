@@ -25,7 +25,7 @@ import { unprovedFlags } from "./sh-proof";
  */
 export const SH_PROBE_CAP = 2048;
 
-/** What a probe varies: the program, one flag or subcommand, a path, where and how the call runs, or an `ml.sh.put`; `call` is one the run made. */
+/** What a probe varies: the program, one flag or subcommand, a path, where and how the call runs or how few words it has, or an `ml.sh.put`; `call` is one the run made. */
 export type ShProbeKind = "program" | "flag" | "path" | "context" | "put" | "call";
 
 /** One flag or primary a probe carries, and the subcommands it was written under. */
@@ -439,6 +439,15 @@ function* contextProbes(base: Draft): Generator<ShProbe> {
     yield { kind: "context", facts: factsOf(unread) };
 }
 
+/** A base call cut to each smaller number of words up to the tree's reach: the calls without an argument the tree names. */
+function* shortProbes(base: Draft, reach: number): Generator<ShProbe> {
+    for (let n = 1; n <= reach && n < base.host.argv.length; n++) {
+        const d = copy(base);
+        d.host.argv = d.host.argv.slice(0, n);
+        yield { kind: "context", facts: factsOf(d) };
+    }
+}
+
 /** The probes that vary which program runs: every other shipped one, one no manifest knows, and the same name elsewhere. */
 function* programProbes(base: Draft, manifests: Manifests): Generator<ShProbe> {
     const vary = (f: (h: HostFacts) => void): ShProbe => { const d = copy(base); f(d.host); return { kind: "program", facts: factsOf(d) }; };
@@ -474,7 +483,7 @@ const programsFor = (tree: PolicyTree, b: Breadth): Set<string> => new Set([...p
 /**
  * The calls a tree is judged on, one at a time, for the programs the tree names or its derivation admits: for each, its manifest's every
  * flag, primary and subcommand, then the program, path and context variations of the calls the tree's own constants
- * describe, and last the puts. Random names are drawn afresh each time, so no rule can name what it has to miss.
+ * describe and those calls with fewer words, and last the puts. Random names are drawn afresh each time, so no rule can name what it has to miss.
  * @param tree the lifted rule
  * @param breadth what was derived of it, read for the programs it admits
  * @param manifests the manifests it was derived over (default: the shipped ones)
@@ -485,7 +494,7 @@ export function* shProbes(tree: PolicyTree, breadth: Breadth, manifests: Manifes
         const bases = basesFor(tree, all, program, manifests);
         for (const m of candidateManifests(program, Object.values(manifests))) yield* tokenProbes(tree, bases, m);
         yield* programProbes(bases[0], manifests);
-        for (const b of bases) { yield* pathProbes(tree, b); yield* contextProbes(b); }
+        for (const b of bases) { yield* pathProbes(tree, b); yield* contextProbes(b); yield* shortProbes(b, reachOf(tree)); }
     }
     yield* putProbes();
 }
