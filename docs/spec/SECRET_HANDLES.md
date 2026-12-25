@@ -250,8 +250,8 @@ on real captured output in its PR.
     was stored is scrubbed from what a resumed model is sent, though the stored session still holds it;
   - the utility model's calls ([`forModelMessages`](../../src/sw/sw-scrub.ts), on `utilityCall`): a session's title,
     made from its task, and every `side.call`, in every role, on copies; the call is not sent when the registry cannot
-    be read. A run's call that carries an image has its text masked the same way, its images go unchanged, and it is
-    not sent when the registry cannot be read;
+    be read. A call a run makes to a separate model that reads an image has its text masked the same way, its images go
+    unchanged, and it is not sent when the registry cannot be read;
   - the run log's `key`, which keeps an error's raw text for extension pages: the registry's values are scrubbed from
     it, and the backend's own URL, key and filter stay there as today;
   - what the run keeps beside a tool result (`forStored`, the loop's `scrubStored`): the tool's Out render, which the
