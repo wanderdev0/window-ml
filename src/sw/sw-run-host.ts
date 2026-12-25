@@ -91,7 +91,8 @@ import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { hostPageTools, promptWithPageTools } from "./page-tool-route";
 import { answerCuts } from "./page-tool-text";
-import { pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { noCurrentText } from "../ml/ml-member-tools";
+import { readsCurrent, pageToolsDropOf, onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer, sessionsLoaded } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -791,6 +792,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** Whether this run may ask the person to install a Python package (`python_install`): one the worker built, whose
      *  tools offer it (`OFFER_PYTHON_INSTALL`, sw-run-start.ts). */
     const offersInstall = (): boolean => p.builtBy === "worker" && byWorker() && runsInWorker(p, "python_install");
+    /** What makes this run's `ml.current` in the worker, for a survey and an isolated exec alike, or undefined where it has
+     *  none: a run a page built (`readsCurrent`), or `selfIntrospection` off. */
+    const currentSource = (): ReturnType<typeof contextByRun.get> =>
+        readsCurrent(p) && p.selfIntrospection !== false ? contextByRun.get(runId) : undefined;
+    /** Whether the run's payload holds a tool by that name. */
+    const holdsTool = (name: string): boolean => p.tools.some((t) => t.name === name);
+    /** The refusal of an exec whose script names `ml.current` in a run that has none, or null. Said before any page leg or
+     *  card: approved, such a script could only fail. */
+    const noCurrentRefusal = (js: unknown): string | null =>
+        !readsCurrent(p) && typeof js === "string" && execNames(js).current ? `Error: ${noCurrentText(holdsTool)}` : null;
     /** Whether this run may ask to change a setting (`change_setting`): one the worker built, whose tools offer it. */
     const offersSetting = (): boolean => p.builtBy === "worker" && byWorker() && runsInWorker(p, "change_setting");
     /** `p` as the run is stored for a later turn or a worker restart: a run handed to the worker during this turn
@@ -1632,6 +1643,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             if (name === "python_exec") return tryPythonInside(args, call?.seq);
             // With `autoApproveReadonly` off, only an exec the person approved is surveyed (a run with no tab, after its card).
             if (name !== "exec" || !(p.autoApproveReadonly || approved)) return null;
+            const noCurrent = noCurrentRefusal(args.js);
+            if (noCurrent) { noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } }); return { result: noCurrent, renderIn: execCodeIn(args.js as string), renderOut: { type: "exec-out", error: noCurrent.replace(/^Error: /, "") } }; }
             // Every decision below reads `byWorker()`: a navigation's hand-over must be decided first, as delegateTool does.
             await handOverSettled(tabId);
             // A call that names its world: one it cannot have goes to the precheck, which says why, and one that asked
@@ -1657,9 +1670,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // answered here, where the run's context and pointers live, and never enters the page. One that reaches
             // for the page comes back `needs-page` and goes there only when its page leg is open above (for a run the
             // worker built, a script naming none of `ml.sh`, `ml.current` or a pointer); otherwise it reaches the person.
-            // `selfIntrospection` off: no `ml.current` at all (a survey naming it then reaches the person: for a run
-            // the worker built its script closes the page leg).
-            const snap = p.selfIntrospection === false ? undefined : contextByRun.get(runId);
+            // `selfIntrospection` off: no `ml.current` at all, so a survey naming it reaches the person (its script closes
+            // the page leg). A run that never has the member was answered above, and `hidden` answers the spellings that miss.
+            const snap = currentSource();
             const wantsLog = typeof args.js === "string" && /\bcurrent\b/.test(args.js);
             const log = snap && wantsLog ? eventsForRun(await runLog.all(), runId) : [];
             // Made once, here, only for a script that names `current`: the person's shared watches are evaluated
@@ -1686,6 +1699,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
                 ml: { ...workerReadonlyMl(shownUrl(tabId, tabPageUrl.get(tabId) ?? ""), derefByRun.get(runId), runId, surveyForms, byWorker()), ...(sh ? { sh: sh.host } : {}) },
+                ...(readsCurrent(p) ? {} : { hidden: new Map([["current", noCurrentText(holdsTool)]]) }),
                 live,
                 signal: abortCtl.signal,
                 ...(shellOffered ? { shell: true } : {}),
@@ -1940,6 +1954,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // A page-built run's exec runs in its page's world or not at all. Unpinned on purpose: it stands in front of an
                     // approval's edited `arguments` (`args = d.arguments` in agent-loop.ts), which no resolve path produces today.
                     if (name === "exec" && !byWorker()) { const refused = pageWorldRefusal((args as { world?: unknown }).world); if (refused) return { result: refused }; }
+                    if (name === "exec" && !p.tools.some((t) => t.name === name && !!t.remote)) { const refused = noCurrentRefusal((args as { js?: unknown }).js); if (refused) return { result: refused }; }
                     if (js !== undefined) {
                         // The document FIRST, then its URL: the call is pinned to that document, so a navigation after this
                         // read makes the send fail instead of landing on the next page, whatever the URL then says. The URL
@@ -1949,7 +1964,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         recordRunLog(runId, { subsystem: "routing", kind: `exec-${route.where}`, reason: route.reason, detail: { tool: name, ...(route.where === "isolated" ? { how: route.how } : {}) } });
                         if (route.where === "refused") return { result: route.result, renderIn: execCodeIn(js) };
                         if (route.where === "isolated") {
-                            const snap = p.selfIntrospection === false ? undefined : contextByRun.get(runId);
+                            const snap = currentSource();
                             // Never unpinned: what it is given is the run's, so with no document to hold it to, it does not run.
                             if (!execDoc) return { result: "Error: could not tell which page the tab holds now, so this exec was not run. Run it again.", renderIn: execCodeIn(js) };
                             const reads = await preReadsFor(runId, js, true);
@@ -2503,6 +2518,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         const r = installRequest(args);
                         return typeof r === "string" ? r : null;
                     }
+                    if (name === "exec") { const refused = noCurrentRefusal(args.js); if (refused) return refused; }
                     // A worker-built run's exec is checked here, never on the page: its checks need nothing of the page's, and
                     // the page is not shown a call that may run in another world. A `world` it cannot have is refused before
                     // the person is asked to approve it (a call without one is routed after approval, as before).

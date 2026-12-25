@@ -70,6 +70,8 @@ export interface DocsSource {
     config(): Promise<MlPublicConfig | null>;
     /** Whether the run has the free `ml.settings()`: true only for a run the worker built (absent: it does not). */
     freeSettings?(): boolean;
+    /** Whether the run has `ml.current`: true only for a run the worker started for the person (absent: it does not). */
+    hasCurrent?(): boolean;
 }
 
 /** A page-hosted run's source: the background, through the content-script relay. */
@@ -410,8 +412,8 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
             // path) collapses chunks already printed earlier in the dig to one-line stubs.
             const mem = ctx?.docsMemory;
             if (mem) { mem.sinceDocs = 0; if (args.fresh) mem.shown.clear(); }
-            // A member this run does not have (its tool is not in the toolset) is not in its reference either.
-            const absent = ctx?.hasTool ? hiddenMlMembers(ctx.hasTool) : new Map<string, string>();
+            // A member this run does not have (its tool is not in the toolset, or a page built the run) is not in its reference either.
+            const absent = hiddenMlMembers(ctx?.hasTool ?? ((n) => n !== "chat_metadata"), !!src.hasCurrent?.());
             const parts = absent.size ? withoutMembers(ML_API_PARTS, [...absent.keys()]) : ML_API_PARTS;
             for (const [member, why] of agentHiddenWhy(ctx?.hasTool)) absent.set(member, why);
             // A tool of this run asked for as a member is pointed at its own docs, not answered "Not found". A member of
