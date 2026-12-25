@@ -259,9 +259,10 @@ loop the page hosts ends with its page, and is unchanged.
 - **Limit: the tab a run's own `navigate` opened from no tab is not held to one document**, since a site that redirects
   itself after it loads would drop every such move; the arrival judge decides each page it lands on
   (`docs/spec/TABLESS_RUN.md`), and nothing of the run is sent to a page it holds.
-- **A placement sends the worker's form of the run**, whoever built it: no model name, no vision fact, and no tool name but
-  the extension's own, read from the tool registry (`pageRebuild`). A tool the old page's site declared stays behind; a
-  call to it is answered as a tool the page does not have.
+- **A placement gives the page's code the worker's form of the run**, whoever built it: no model name, no vision fact, and
+  no tool name but the extension's own, read from the tool registry (`pageRebuild`). A tool the old page's site declared
+  stays behind; a call to it is answered as a tool the page does not have. The card's own events, which the page's code
+  cannot read, still name the model for the person.
 - **The per-tab grants stay behind** (step 1), and the old origin is not carried as the run's start (step 4).
 - **Moving a run to a page discloses the run to nothing.** The destination page learns no more than it does when a run
   the person started there runs on it: the presence rules (`docs/dev/site-access.md`, "Presence") hold unchanged.
