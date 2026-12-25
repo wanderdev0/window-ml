@@ -44,10 +44,10 @@ const draw = async (text, layout) => { size = layout; render(null, root); render
 // --- the steps: words, then anywhere, then cut ---
 
 test("a name that fits two lines is drawn whole, and may break after _ and -, before a dot and around a marker, with no character added", async () => {
-    const n = await draw("north_sales-draft\u202e.csv", tile(20));
+    const n = await draw("north_sales-draft\u202ev2.csv", tile(20));
     assert.equal(n.dataset.fit, "words");
-    assert.equal(n.textContent, "north_sales-draft⟨U+202E⟩.csv");
-    assert.equal(n.querySelector("bdi").innerHTML, 'north_<wbr>sales-<wbr>draft<wbr><span class="ctl-mark">⟨U+202E⟩</span><wbr>.csv');
+    assert.equal(n.textContent, "north_sales-draft⟨U+202E⟩v2.csv");
+    assert.equal(n.querySelector("bdi").innerHTML, 'north_<wbr>sales-<wbr>draft<wbr><span class="ctl-mark">⟨U+202E⟩</span><wbr>v2<wbr>.csv');
 });
 
 test("a name that fits two lines only when broken anywhere is drawn whole", async () => {
@@ -118,6 +118,8 @@ test("the first line of a cut name takes its direction from the name, so a right
 test("a tile that becomes wider draws the whole name again, and one that keeps its width measures nothing", async () => {
     const n = await draw("quarterly_revenue_by_region.xlsx", tile(12));
     assert.equal(n.dataset.fit, "cut");
+    // The same width, in a layout the whole name would fit: only a tile that was not measured again stays cut.
+    size = (el) => ({ ...tile(20)(el), clientWidth: 12, scrollWidth: 12 });
     for (const o of observers) o.fn();
     await settle();
     assert.equal(n.dataset.fit, "cut");
