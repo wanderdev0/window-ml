@@ -301,6 +301,9 @@ Two differences from other files that a person can see:
    314 to 336 ms with inline strings (openpyxl, 0.9 MB) and 317 to 330 ms with shared strings (xlsxwriter, 1.2 MB),
    against the 10 s bound. `XLSX_MEASURE=<file>` on `tests/e2e/xlsx-preview.spec.mjs` repeats it.
 3. BUILT: the same for a file in a folder on disk, whose bytes come through the host ("A file in a folder on disk").
+   Measured as slice 2 was, five opens each, with host 0.14.0, whole-second file times and no registered secret, median
+   and longest: 247 and 314 ms for 20,000 rows by 10 columns (1.3 MB), and 956 and 1,000 ms for a 16.6 MB file just
+   under the 16 MiB bound. The 10 s stays.
 
 ## Ruled (2026-12-24)
 
