@@ -709,5 +709,15 @@ test("selecting rows: on a touch screen a long press selects, with no press of t
     await expect(page.locator(".task-stop-all")).toHaveText("Stop 1 selected");
     await expect(rowOf(page, "t1")).toHaveClass(/task-selected/);
     expect(await calls(page)).toEqual([]);
+    // While one is selected a real tap selects, and a finger that drags the list selects nothing.
+    await rowOf(page, "t2").locator(".task-sum").tap();
+    await expect(page.locator(".task-stop-all")).toHaveText("Stop 2 selected");
+    const other = await rowOf(page, "t5").locator(".task-sum").boundingBox();
+    const from = { x: other.x + 20, y: other.y + other.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+    for (const dy of [30, 60, 90]) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - dy }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await rowOf(page, "t2").locator(".task-sum").tap();
+    await expect(page.locator(".task-stop-all")).toHaveText("Stop 1 selected");
     await context.close();
 });

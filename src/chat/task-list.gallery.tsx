@@ -20,11 +20,12 @@ const TITLES: Record<string, string> = { [KEYS.waiting]: "Cheapest AMS → LIS f
 /** Which rows a variant draws. */
 type Variant = "empty" | "one session" | "queued cell" | "every status" | "gone session" | "long list";
 
-/** A variant that draws "every status" and then acts on it: a filter chip pressed, rows selected, Stop all pressed. */
-const ACTS: Record<string, { chip?: string; select: string[]; ask?: boolean }> = {
+/** A variant that draws "every status" (or `rows`) and then acts on it: a filter chip pressed, rows selected, Stop all pressed. */
+const ACTS: Record<string, { rows?: Variant; chip?: string; select: string[] | number; ask?: boolean }> = {
     "two selected": { select: ["t1", "t2"] },
     "one selected, filtered": { chip: "Running", select: ["t5"] },
     "two selected, confirm": { select: ["t1", "t2"], ask: true },
+    "twelve selected": { rows: "long list", select: 12 },
 };
 
 /** Do a variant's {@link ACTS} once its rows are drawn; `live` says whether that drawing is still the one shown. */
@@ -34,7 +35,9 @@ async function act(el: Element, a: (typeof ACTS)[string], live: () => boolean): 
     if (!live()) return;
     if (a.chip) [...el.querySelectorAll<HTMLElement>(".task-filter")].find((b) => b.textContent?.startsWith(a.chip!))?.click();
     await frame();
-    for (const id of a.select) el.querySelector(`.task-row[data-task="${id}"] .task-sum`)?.dispatchEvent(
+    const picked = typeof a.select === "number" ? [...el.querySelectorAll(".task-row[data-sel] .task-sum")].slice(0, a.select)
+        : a.select.map((id) => el.querySelector(`.task-row[data-task="${id}"] .task-sum`));
+    for (const sum of picked) sum?.dispatchEvent(
         new MouseEvent("click", { bubbles: true, cancelable: true, ...(isMacPlatform() ? { metaKey: true } : { ctrlKey: true }) }));
     await frame();
     if (a.ask) el.querySelector<HTMLElement>(".task-stop-all")?.click();
@@ -82,7 +85,7 @@ export const gallery: GalleryEntry[] = [{
         const draw = (p: unknown) => {
             const variant = (p as { variant?: string })?.variant ?? "every status";
             const acts = ACTS[variant], mine = ++drawing;
-            const rows = rowsFor(acts ? "every status" : variant as Variant);
+            const rows = rowsFor(acts ? acts.rows ?? "every status" : variant as Variant);
             const feed = fixtureTaskService("laptop", rows, () => NOW);
             const cancel = feed.cancel;
             installServices({ ...before, tasks: feed.list, tasksRuntime: "laptop",

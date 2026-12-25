@@ -431,6 +431,9 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const planNow = (): StopAllPlan => (selected.size
         ? { ...stopAllPlan(stoppable.filter((r) => selected.has(rowKey(r)))), selected: true }
         : stopAllPlan(stoppable));
+    const stopButton = useRef<HTMLButtonElement>(null);
+    // The focus goes first: the Clear button is gone once nothing is selected.
+    const clearByButton = () => { stopButton.current?.focus(); clear(); };
     const selectTip = selectHint(isMacPlatform(), globalThis.matchMedia?.("(pointer: coarse)").matches === true);
     return (
         <main class="chat-main chat-settings chat-tasks" aria-label="Background tasks">
@@ -450,9 +453,10 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                             ) : null}
                             <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
-                            <button type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
+                            <button ref={stopButton} type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
                                 {...(services().cancelTask ? cursorTipOn(selectTip) : {})}
                                 onClick={() => { cursorTip.value = null; setPlan(planNow()); }}><IconStop />{stopAllLabel(planNow().tasks.length, statuses.size > 0 || !!text.trim(), selected.size)}</button>
+                            {selected.size ? <button type="button" class="btn task-clear" onClick={clearByButton}>Clear</button> : null}
                         </div>
                     ) : null}
                     {report ? <p class="task-report" role="status">{report}</p> : null}

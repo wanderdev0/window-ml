@@ -1785,6 +1785,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
 /* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
+.chat-tasks { --task-radius: 10px; }
 .task-tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
 /* The tasks page's filter chips: one line, scrolled sideways where it does not fit. The padding keeps a focus ring inside the scroller. */
 .task-filters { flex: 0 0 100%; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
@@ -1796,16 +1797,20 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A chip's dot: its rows' colour, held still. An empty inline block sits on the baseline, which centres it on the capitals. */
 .task-filter .dot { display: inline-block; margin-right: 6px; animation: none; }
 /* The tasks page's text search. */
-.task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; }
+.task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; }
 /* Its keyboard focus: the accent ring this page's other controls take, since the box has no border to tint. */
 .task-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
    "Stop 99 selected", so the search beside it keeps its width while the count changes. */
-.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 12em; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
+.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 12em; white-space: nowrap; padding: 0 14px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
 .task-stop-all:focus-visible:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); }
 @media (hover: hover) { .task-stop-all:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); } }
 .task-stop-all:disabled { opacity: .5; cursor: default; }
-@media (pointer: coarse) { .task-filter, .task-find, .task-stop-all { min-height: 40px; } }
+/* Clear, beside Stop while rows are selected: it gives the selection up and stops nothing, so it is never red. */
+.task-clear { flex: 0 0 auto; padding: 0 10px; border: none; border-radius: var(--task-radius); background: none; color: var(--fg-dim); font: inherit; font-size: .92em; cursor: pointer; }
+.task-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .task-clear:hover { background: var(--panel); color: var(--fg); } }
+@media (pointer: coarse) { .task-filter, .task-find, .task-stop-all, .task-clear { min-height: 40px; } }
 /* How many stops Stop all could not confirm. */
 .task-report { color: var(--warn); margin: 0 0 10px; padding: 0 12px; }
 /* One session's background tasks on the tasks page, under its header. */
@@ -1817,8 +1822,14 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 @media (pointer: coarse) { .chat-link.task-head-go::after { content: ""; position: absolute; inset: -11px -6px; } }
 /* A gone session's header on the tasks page: its last known title, as text. */
 .task-gone { color: var(--fg-dim); }
-/* A SELECTED task row, in the files panel's selected tint. The shadows carry it 8px past each side without moving anything. */
-.task-row.task-selected { --task-tint: color-mix(in srgb, var(--accent) 18%, transparent); background: var(--task-tint); box-shadow: -8px 0 0 var(--task-tint), 8px 0 0 var(--task-tint); }
+/* A SELECTED task row, in the files panel's selected tint, 8px past each side without moving anything. Adjacent ones are
+   one block, rounded at its two ends. */
+.task-row.task-selected { position: relative; isolation: isolate; }
+.task-row.task-selected::before { content: ""; position: absolute; inset: 0 -8px; z-index: -1; pointer-events: none; border-radius: var(--task-radius); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.task-row.task-selected:has(+ .task-selected)::before { bottom: -1px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.task-row.task-selected + .task-selected::before { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* No rule line against a block's rounded ends. */
+.task-row.task-selected:not(:has(+ .task-selected)), .task-row:not(.task-selected):has(+ .task-selected) { border-bottom-color: transparent; }
 /* "Selected", for assistive technology only. */
 .task-sel-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A long press selects a row, so it must not also start the browser's text selection. The open detail keeps it. */

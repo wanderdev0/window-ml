@@ -1,4 +1,5 @@
-// task-select.ts — which rows of the tasks page are selected and the gestures that select them: a Ctrl or Cmd click, a long press, Ctrl or Cmd+Enter.
+// task-select.ts — which rows of the tasks page are selected and the gestures that select them: a Ctrl or Cmd click, a long press, Ctrl or Cmd+Enter,
+// and, while something is selected, a finger's tap.
 //
 // A selectable row carries its key in `data-sel`; the handlers are the page's, not each row's. All are capture handlers
 // where a press must not reach the row's own buttons. The open detail is left alone: people select text in it.
@@ -16,6 +17,9 @@ function rowKeyAt(t: EventTarget | null): string | null {
     if (el?.closest?.(".task-detail")) return null;
     return el?.closest?.<HTMLElement>("[data-sel]")?.dataset.sel ?? null;
 }
+
+/** Whether an event came from a row's own button or link, whose tap keeps its meaning. */
+const onControl = (t: EventTarget | null) => !!(t as Element | null)?.closest?.("button, a");
 
 /**
  * The tasks page's row selection. A key that is no longer selectable leaves it for good, and `selected` never holds one,
@@ -51,7 +55,9 @@ export function useTaskSelection(selectable: readonly string[]): {
                 if (key == null) return;
                 // The click a long press ends in: it did its work, so it presses nothing.
                 if (press.swallow()) return stop(e);
-                if (!hasGoToModifier(e)) return;
+                // A finger's tap does it too, once something is selected. A keyboard's click has no `detail`.
+                const tap = press.touch.current && e.detail !== 0 && sel.keys.size > 0 && !onControl(e.target);
+                if (!hasGoToModifier(e) && !tap) return;
                 stop(e);
                 toggle(key);
             },

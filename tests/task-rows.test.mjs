@@ -1062,3 +1062,69 @@ test("selecting: the Stop all tooltip says how, by platform and pointer", () => 
     assert.equal(T.selectHint(true, false), "Cmd click tasks to stop only those.");
     assert.equal(T.selectHint(true, true), "Long press tasks to stop only those.");
 });
+
+// A finger's tap: the pointer events a touch screen sends, then the click that ends them.
+const tapOn = async (p, el, pointerType = "touch") => {
+    await p.pointer(el, "PointerDown", { pointerType });
+    await p.pointer(el, "PointerUp", { pointerType });
+    return p.click(el);
+};
+
+test("selecting by tap: with none selected a tap selects nothing; once one is, a tap selects and a second one takes it out, until the last is gone", async () => {
+    const p = await openTasks();
+    try {
+        await tapOn(p, p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "none selected: a tap selects nothing");
+        await p.mod(p.sum("t1"));
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1", "t2"]);
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1"], "a second tap takes it out");
+        await tapOn(p, p.sum("t9"));
+        assert.deepEqual(p.selected(), ["t1"], "nothing to stop there");
+        await tapOn(p, p.sum("t2"), "mouse");
+        assert.deepEqual(p.selected(), ["t1"], "a mouse click never selects");
+        await tapOn(p, p.sum("t1"));
+        assert.deepEqual(p.selected(), [], "the last one");
+        await tapOn(p, p.sum("t2"));
+        assert.deepEqual(p.selected(), [], "so the next tap selects nothing");
+    } finally { p.end(); }
+});
+
+test("selecting by tap: a tap on a row's button or in its open detail does what it did and leaves the selection", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await tapOn(p, p.li("t2").querySelector(".task-disc"));
+        assert.ok(p.q(".task-detail"), "the arrow opened the detail");
+        await tapOn(p, p.q(".task-detail .task-out"));
+        await tapOn(p, p.stop("t4"));
+        assert.deepEqual([p.selected(), p.calls()], [["t1"], ["t4"]]);
+    } finally { p.end(); }
+});
+
+test("selecting by tap: the click that follows a long press does not take the row out again", async () => {
+    const p = await openTasks();
+    try {
+        await p.mod(p.sum("t1"));
+        await p.pointer(p.sum("t2"), "PointerDown");
+        await tick(LONG_PRESS_MS);
+        await p.pointer(p.sum("t2"), "PointerUp");
+        await p.click(p.sum("t2"));
+        assert.deepEqual(p.selected(), ["t1", "t2"]);
+    } finally { p.end(); }
+});
+
+test("selecting: Clear is there only while a row is selected; it empties the selection, stops nothing and focuses Stop all", async () => {
+    const p = await openTasks();
+    try {
+        assert.equal(p.q(".task-clear"), null, "none selected");
+        await p.mod(p.sum("t1"));
+        await p.mod(p.sum("t2"));
+        assert.equal(p.q(".task-clear").textContent, "Clear");
+        await p.click(p.q(".task-clear"));
+        assert.deepEqual([p.selected(), p.calls(), p.button()], [[], [], "Stop all"]);
+        assert.equal(document.activeElement, p.q(".task-stop-all"));
+        assert.equal(p.q(".task-clear"), null);
+    } finally { p.end(); }
+});
