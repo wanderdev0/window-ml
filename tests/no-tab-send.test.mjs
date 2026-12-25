@@ -71,24 +71,25 @@ async function sendAsClient(w, hash, seen, text = "what came back?") {
 
 /**
  * A run whose first turn has ended and, with `task`, one of whose detached calls has ended with its result unread.
- * `start: "detached"` has no tab from the start; `"tab"` runs on tab 7, which `closeTab` then closes.
+ * `capped`: that turn ended at its step limit. `start: "detached"` has no tab from the start; `"tab"` runs on tab 7, which `closeTab` then closes.
  */
-async function ran({ start = "detached", task = true, config } = {}) {
+async function ran({ start = "detached", task = true, config, capped = false } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const idb = new IDBFactory();
     const openTabs = [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }];
     const w = worker({ idb, openTabs, config });
     let hash;
+    if (capped) w.script.push({ name: "nothing_by_this_name", args: {} });   // its one step is spent on a call
     if (start === "detached") {
-        const r = await w.command({ type: "agent.start", runtime: "local", task: "probe", target: { kind: "detached" } });
+        const r = await w.command({ type: "agent.start", runtime: "local", task: "probe", target: { kind: "detached" }, ...(capped ? { maxSteps: 1 } : {}) });
         assert.ok(r.ok, JSON.stringify(r));
         hash = r.data.session.hash;
     } else {
         w.bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
-        ({ hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 }, { keep: true }));
+        ({ hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: capped ? 1 : 5 }, { keep: true }));
     }
     assert.ok(await until(() => w.turns().length >= 1 && w.idle(hash)()), "the first turn settles");
-    assert.ok(await until(() => w.rows().get(hash)?.saved && w.rows().get(hash)?.status === "done"), JSON.stringify(w.rows().get(hash)));
+    assert.ok(await until(() => w.rows().get(hash)?.saved && w.rows().get(hash)?.status === (capped ? "capped" : "done")), JSON.stringify(w.rows().get(hash)));
     if (task) {
         const t = w.bg.context.__mlDetachTaskForTest(hash, "python_exec");
         t.finish({ text: "THE-CELL-RESULT" });
@@ -134,6 +135,31 @@ for (const start of ["detached", "tab"]) {
         assert.ok(JSON.stringify(w.turns()[0].body).includes("[this session was resumed with no tab"), "told it has no tab, by the worker's hold");
     });
 }
+
+// --- Continue on a run with no tab that the worker no longer holds ---
+
+test("evicted, stopped at its step limit with a waiting result, no tab: Continue goes on with the result", T, async () => {
+    const r = await ran({ capped: true });
+    const w = await r.evict();
+    assert.equal(w.rows().get(r.hash).background?.noTab, true, JSON.stringify(w.rows().get(r.hash)));
+    assert.equal(w.rows().get(r.hash).status, "capped");
+    assert.deepEqual(structuredClone(await w.command({ type: "session.continue", session: sessionOf(r.hash) })), { ok: true, data: {} });
+    assert.ok(await until(() => w.turns().length > 0 && w.idle(r.hash)()), "the run goes on");
+    assert.equal(JSON.stringify(w.turns()[0].body).split("THE-CELL-RESULT").length - 1, 1, "the waiting result is in the request, once");
+});
+
+test("evicted, stopped at its step limit, no tab, its last page covered by privacy mode: Continue goes on, and is told of no page", T, async () => {
+    const r = await ran({ start: "tab", capped: true });
+    await r.closeTab();
+    r.w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    const w = await r.evict();
+    assert.equal(w.rows().get(r.hash).background?.noTab, true, JSON.stringify(w.rows().get(r.hash)));
+    assert.deepEqual(structuredClone(await w.command({ type: "session.continue", session: sessionOf(r.hash) })), { ok: true, data: {} });
+    assert.ok(await until(() => w.turns().length > 0 && w.idle(r.hash)()), "the run goes on");
+    const note = /\[this session was resumed with no tab[^\]]*\]/.exec(JSON.stringify(w.turns()[0].body.messages))?.[0];
+    assert.ok(note, JSON.stringify(w.turns()[0].body.messages));
+    assert.ok(!note.includes("site.example"), "the note names no page");
+});
 
 // --- the same after the run's release (closedRunGraceMin) ---
 
@@ -205,15 +231,34 @@ test("control: an archived session (no live row) takes no message and is not bro
     assert.ok(!ops.includes("read"), "nothing was unarchived");
 });
 
-test("control: a run on a tab privacy mode covers takes no message after an eviction", T, async () => {
-    const r = await ran({ start: "tab" });
-    r.w.bg.localStore.privacyMode = { all: true, tabs: [] };
-    const w = await r.evict();
-    const before = w.turns().length;
-    const sent = await w.command({ type: "session.send", session: sessionOf(r.hash), text: "hello" });
-    assert.equal(sent.ok, false, JSON.stringify(sent));
+test("a run on a tab privacy mode covers takes no message, and takes it once the mode is off", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const say = async () => structuredClone(await r.w.command({ type: "session.send", session: sessionOf(r.hash), text: "hello" }));
+    const before = r.w.turns().length;
+    r.w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    const refused = await say();
+    assert.equal(refused.ok, false, JSON.stringify(refused));
+    assert.equal(refused.error.code, "forbidden", JSON.stringify(refused));
     await new Promise((res) => setTimeout(res, 200));
-    assert.equal(w.turns().length, before, "no turn ran");
+    assert.equal(r.w.turns().length, before, "no turn ran");
+    r.w.bg.setLocal({ privacyMode: { all: false, tabs: [] } });
+    assert.deepEqual(await say(), { ok: true, data: { mode: "turn" } }, "the same run, uncovered");
+    assert.ok(await until(() => r.w.turns().length > before && r.w.idle(r.hash)()));
+});
+
+test("a run at its step limit on a tab privacy mode covers is not continued, and is once the mode is off", T, async () => {
+    const r = await ran({ start: "tab", capped: true, task: false });
+    const go = async () => structuredClone(await r.w.command({ type: "session.continue", session: sessionOf(r.hash) }));
+    const before = r.w.turns().length;
+    r.w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    const refused = await go();
+    assert.equal(refused.ok, false, JSON.stringify(refused));
+    assert.equal(refused.error.code, "forbidden", JSON.stringify(refused));
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal(r.w.turns().length, before, "no turn ran");
+    r.w.bg.setLocal({ privacyMode: { all: false, tabs: [] } });
+    assert.deepEqual(await go(), { ok: true, data: {} }, "the same run, uncovered");
+    assert.ok(await until(() => r.w.turns().length > before && r.w.idle(r.hash)()));
 });
 
 const PRIVACY_REFUSAL = "Privacy mode is on: the person has paused your access to this. Do not retry it or reach it another way. Continue without it, or finish and say what you could not do.";
