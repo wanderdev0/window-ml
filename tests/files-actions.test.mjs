@@ -2,6 +2,7 @@
 // what a row offers, which command each gesture sends and which send none, over the client store and the fake host.
 import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -164,9 +165,9 @@ test("a runtime that manages no files offers nothing, by menu or key", async () 
     await select("agent/a.txt");
     await key(row("agent/a.txt"), "F2");
     await key(row("agent/a.txt"), "Delete");
-    assert.equal(field(), null);
-    assert.equal($(".chat-dialog"), null);
-    assert.equal($(".fp-seldelete"), null);
+    sameNode(field(), null);
+    sameNode($(".chat-dialog"), null);
+    sameNode($(".fp-seldelete"), null);
 });
 
 test("a name with a glob character has a menu with no hide item", async () => {
@@ -182,9 +183,9 @@ test("several rows: the bar and the menu offer what every one offers", async () 
     await panel();
     await select("agent/a.txt", "agent/secret.txt");
     assert.ok($(".fp-seldelete"));
-    assert.equal($(".fp-selmove"), null, "one is hidden");
+    sameNode($(".fp-selmove"), null, "one is hidden");
     await select("agent/a.txt", "agent/twin\u00001\u00001795100000000\u00000");
-    assert.equal($(".fp-seldelete"), null, "one is shared");
+    sameNode($(".fp-seldelete"), null, "one is shared");
 });
 
 // --- rename ---
@@ -198,14 +199,14 @@ test("F2 renames the one selected row; Enter sends one rename within the folder"
     await key(field(), "Enter");
     assert.deepEqual(sent(), ["rename agent/a.txt > agent/c.txt"]);
     await until(() => row("agent/c.txt"));
-    assert.equal(field(), null);
+    sameNode(field(), null);
 });
 
 test("F2 with two rows selected opens no field", async () => {
     await panel();
     await select("agent/a.txt", "agent/b.txt");
     await key(row("agent/b.txt"), "F2");
-    assert.equal(field(), null);
+    sameNode(field(), null);
 });
 
 test("an untouched field sends nothing, a masked file's included, which starts with the stored name", async () => {
@@ -215,7 +216,7 @@ test("an untouched field sends nothing, a masked file's included, which starts w
         await key(row(path), "F2");
         assert.equal(field().value, starts);
         await key(field(), "Enter");
-        assert.equal(field(), null);
+        sameNode(field(), null);
     }
     assert.deepEqual(sent(), []);
     assert.deepEqual(A.renameTarget({ path: "agent/fake-key.txt", entry: { name: "fake-key.txt", realName: "real key.txt" } }, "fake-key.txt"), "same", "typing the shown name is the same path");
@@ -412,7 +413,7 @@ test("Delete opens the dialog with the counts and sends nothing until its button
     await until(() => $(".chat-dialog"));
     assert.equal($(".chat-dialog h2").textContent, "Delete 2 items?");
     assert.deepEqual($$(".fdlg-body").map((p) => p.textContent), ["This removes them and the 3 files in the folder. It can't be undone.", "1 of them is hidden from the model."]);
-    assert.equal(document.activeElement, button("Cancel"));
+    sameNode(document.activeElement, button("Cancel"));
     await key(document.activeElement, "Enter");
     assert.deepEqual(sent(), []);
     await click(button("Delete"));
@@ -425,10 +426,10 @@ test("Cancel and Escape send nothing", async () => {
     await select("agent/a.txt");
     await key(row("agent/a.txt"), "Delete");
     await click(button("Cancel"));
-    assert.equal($(".chat-dialog"), null);
+    sameNode($(".chat-dialog"), null);
     await item("agent/a.txt", "Delete…");
     await key(document.body, "Escape");
-    assert.equal($(".chat-dialog"), null);
+    sameNode($(".chat-dialog"), null);
     assert.deepEqual(sent(), []);
 });
 
@@ -440,7 +441,7 @@ test("Backspace asks to delete on a Mac and does nothing elsewhere", async () =>
     try {
         on("Linux x86_64");
         await key(row("agent/a.txt"), "Backspace");
-        assert.equal($(".chat-dialog"), null);
+        sameNode($(".chat-dialog"), null);
         on("MacIntel");
         await key(row("agent/a.txt"), "Backspace");
         await until(() => $(".chat-dialog"));
@@ -453,15 +454,15 @@ test("the keys do nothing from a text field, or under a dialog, a menu or a ligh
     await select("agent/a.txt");
     await click($(".fp-path-edit"));
     for (const k of ["Delete", "F2"]) await key($(".fp-path-input"), k);
-    assert.equal(field(), null);
-    assert.equal($(".chat-dialog"), null);
+    sameNode(field(), null);
+    sameNode($(".chat-dialog"), null);
     await key($(".fp-path-input"), "Escape");
     for (const cls of ["chat-dialog", "chat-menu", "chat-lightbox"]) {
         const over = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls }));
         for (const k of ["Delete", "F2"]) await key(row("agent/a.txt"), k);
         over.remove();
-        assert.equal(field(), null, cls);
-        assert.equal($(".chat-dialog"), null, cls);
+        sameNode(field(), null, cls);
+        sameNode($(".chat-dialog"), null, cls);
     }
     await key(row("agent/a.txt"), "F2");
     assert.ok(field(), "the control: with nothing over the panel the key works");
@@ -474,7 +475,7 @@ test("a folder that cannot be counted opens no dialog and says so", async () => 
     await key(row("agent/plots"), "Delete");
     await until(() => notes().length);
     assert.deepEqual(notes(), ["The session's files could not be changed."]);
-    assert.equal($(".chat-dialog"), null);
+    sameNode($(".chat-dialog"), null);
 });
 
 test("a count whose selection changed meanwhile opens no dialog", async () => {
@@ -488,7 +489,7 @@ test("a count whose selection changed meanwhile opens no dialog", async () => {
     await select("agent/a.txt");
     release();
     await flush(30);
-    assert.equal($(".chat-dialog"), null);
+    sameNode($(".chat-dialog"), null);
 });
 
 test("a partly refused delete keeps the dialog on the refused rows and names them", async () => {
@@ -501,7 +502,7 @@ test("a partly refused delete keeps the dialog on the refused rows and names the
     assert.equal($(".chat-dialog [role=alert]").textContent, "b.txt: The files changed while this ran. Try again.");
     assert.equal($(".chat-dialog h2").textContent, "Delete b.txt?");
     await until(() => !row("agent/a.txt"));
-    assert.equal(row("agent/a.txt"), undefined, "what was deleted stays deleted");
+    sameNode(row("agent/a.txt"), undefined, "what was deleted stays deleted");
 });
 
 // --- move ---
@@ -576,7 +577,7 @@ test("a move dialog closed while its folder is being looked up moves nothing", a
     await click(button("Move"));
     await until(() => release);
     await click(button("Cancel"));
-    assert.equal($(".chat-dialog"), null);
+    sameNode($(".chat-dialog"), null);
     store.listFiles = real;
     release();
     await flush(30);
@@ -593,7 +594,7 @@ test("a partly refused move keeps the moved rows moved and names the rest", asyn
     assert.deepEqual($$(".chat-dialog [role=alert]").map((n) => n.textContent), ["b.txt: A file or folder named b.txt is already in agent/to."]);
     assert.equal($(".chat-dialog h2").textContent, "Move b.txt");
     await until(() => !row("agent/a.txt"));
-    assert.equal(row("agent/a.txt"), undefined);
+    sameNode(row("agent/a.txt"), undefined);
 });
 
 test("a refused folder keeps the selected row inside it in the dialog, to try again", async () => {
@@ -628,7 +629,7 @@ test("dragging the selection onto a folder renames each row into it", async () =
     await drag(row("agent/a.txt") ?? document.body, "dragend", t);
     await until(() => sent().length === 2);
     assert.deepEqual(sent(), ["rename agent/a.txt > agent/plots/a.txt", "rename agent/b.txt > agent/plots/b.txt"]);
-    assert.equal($(".fp-drop"), null);
+    sameNode($(".fp-drop"), null);
 });
 
 test("a drop with no drag of this panel under way sends nothing, whatever it carries", async () => {
@@ -772,7 +773,7 @@ const HOSTILE = "a\u202e<img src=x>.txt";
 const drawnSafely = (el) => {
     assert.ok(el, "the place is drawn");
     assert.ok(el.querySelector(".ctl-mark"), `the direction character is marked: ${el.innerHTML}`);
-    assert.equal(el.querySelector("img"), null, "markup stays text");
+    sameNode(el.querySelector("img"), null, "markup stays text");
     assert.ok(!el.textContent.includes("\u202e"), "no raw override");
 };
 
@@ -792,7 +793,7 @@ test("a hostile name is marked in the rename field, the delete dialog, the move 
     await moveTo("agent/to");
     await until(() => $(".chat-dialog [role=alert]"));
     drawnSafely($(".chat-dialog [role=alert]"));
-    assert.equal(document.querySelector("img, [title]"), null);
+    sameNode(document.querySelector("img, [title]"), null);
 });
 
 test("a hostile name is marked in the panel's note", async () => {
@@ -846,7 +847,7 @@ test("readFiles and manageFiles are asked apart", async () => {
     await panel({ rt: runtime({ readFiles: false }) });
     assert.deepEqual(await labelsOf("agent/a.txt"), ["Hide from the model", "Rename…", "Move to…", "Delete…"]);
     await select("agent/a.txt");
-    assert.equal($(".fp-seldownload"), null);
+    sameNode($(".fp-seldownload"), null);
 });
 
 test("a hub client's listing and a mount offer no Download", async () => {
@@ -854,7 +855,7 @@ test("a hub client's listing and a mount offer no Download", async () => {
     host.filesDetail = false;
     root = await mount();
     await openFolder("agent");
-    assert.equal(await menuOf("agent/a.txt"), null);
+    sameNode(await menuOf("agent/a.txt"), null);
 });
 
 test("the bar has Download for exactly one row, and neither the bar nor the menu has it for two", async () => {
@@ -863,7 +864,7 @@ test("the bar has Download for exactly one row, and neither the bar nor the menu
     const bar = $$(".fp-selbtn").map((b) => b.getAttribute("aria-label"));
     assert.deepEqual(bar, ["Move to…", "Download", "Delete…", "Clear selection"]);
     await select("agent/a.txt", "agent/b.txt");
-    assert.equal($(".fp-seldownload"), null);
+    sameNode($(".fp-seldownload"), null);
     await fire(row("agent/b.txt"), "contextmenu");
     assert.ok(!$$(".fp-menu .chat-menu-item").some((b) => b.textContent === "Download"));
 });
@@ -1051,7 +1052,7 @@ test("the note stays through a selection, another action, a folder change, a cha
     assert.deepEqual(notes(), [noteFor("keys.json")], "after a folder change");
     await store.send({ type: "files.delete", session: { runtime: "r", hash: "aaaa0001" }, path: "agent/plain.txt" });
     await until(() => !row("agent/plain.txt"));
-    assert.equal(row("agent/plain.txt"), undefined, "listed again");
+    sameNode(row("agent/plain.txt"), undefined, "listed again");
     assert.deepEqual(notes(), [noteFor("keys.json")], "after a re-listing");
 });
 
@@ -1120,7 +1121,7 @@ test("the name in the note has its direction and invisible characters marked, ne
         await save(`agent/${name}`);
         assert.deepEqual(notes(), [noteFor(`a${mark}<b>.txt`)]);
         assert.equal($(".fp-act-note bdi .ctl-mark").textContent, mark);
-        assert.equal($(".fp-act-note b"), null, "the name is text");
+        sameNode($(".fp-act-note b"), null, "the name is text");
     }
 });
 
@@ -1450,7 +1451,7 @@ test("the live region is in the panel, empty, before a Download, and the note ap
     assert.equal(before.getAttribute("aria-atomic"), "false");
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
     await save("agent/keys.json");
-    assert.equal(region(), before, "the same node");
+    sameNode(region(), before, "the same node");
     assert.equal(before.textContent, noteFor("keys.json"));
     await tick(t, 9_900);
     assert.equal(leavingSlots(), 0, "none of its time had run before it was there");
@@ -1470,7 +1471,7 @@ test("a note waiting when the panel opens is put into the region after it has mo
     assert.ok(at);
     assert.equal(at.textContent, "", "the region first, alone");
     await tick(t, A.LIVE_REGION_DELAY_MS);
-    assert.equal(region(), at);
+    sameNode(region(), at);
     assert.equal(at.textContent, noteFor("keys.json"));
     await tick(t, 9_900);
     assert.equal(leavingSlots(), 0, "the wait for the region took nothing from its time");

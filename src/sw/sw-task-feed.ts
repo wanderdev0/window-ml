@@ -1,7 +1,7 @@
 // sw-task-feed.ts — the person's background-task list from the worker's side: every run's task table as `TaskRow`s (TASK_LIST), one task's output (TASK_TAIL) and the person's Stop (TASK_CANCEL), all for extension pages only.
 
 import type { SessionServer } from "../session/session-server";
-import type { TaskFeed, TaskRow, TaskTailAnswer } from "../contract/contract-debug";
+import type { TaskFeed, TaskRow, TaskTailAnswer, TaskStopAnswer } from "../contract/contract-debug";
 import { hydrateTasks, stopTaskByPerson, summaryText, taskOutputOf, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
 import { bgRuns } from "./sw-runs";
 import { runCovered } from "./run-covered";
@@ -62,6 +62,7 @@ export function taskRowOf(row: StoredTask, owner: TaskRow["owner"], hidden: bool
         summary: hidden ? "" : (row.summary ?? ""),
         status: row.status,
         startedMs: row.startedMs,
+        ...(row.status === "running" && row.queuedBehind !== undefined ? { queuedBehind: row.queuedBehind } : {}),
         owner,
         ...(row.status !== "running" && typeof row.endedMs === "number" ? { end: { ms: row.endedMs, code: row.code ?? null } } : {}),
         waiting: row.status !== "running" && !row.delivered,
@@ -98,16 +99,19 @@ export const UNKNOWN_TASK = "UnknownTask";
 /**
  * The person's Stop on one row (TASK_CANCEL). The session key is split on its LAST ':'; a runtime that is not this
  * browser's, a run that is not the session's, or an id the run does not hold stops nothing.
- * @param payload `{ session, run, id }` as the list sent it
- * @returns whether the stop is confirmed, or why nothing was stopped
+ *
+ * `ifQueued` counts only when it is `true`. Absent (an older client) or anything else, the Stop is unconditional; an older
+ * worker ignores it and never answers `owed`, so either side may be the newer one.
+ * @param payload `{ session, run, id, ifQueued? }` as the list sent it
+ * @returns whether the stop is confirmed, whether the confirm is still owed (`stopTaskByPerson`), or why nothing was stopped
  */
-export async function personCancel(payload: unknown): Promise<{ confirmed: boolean; error?: string }> {
-    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
+export async function personCancel(payload: unknown): Promise<TaskStopAnswer & { error?: string }> {
+    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown; ifQueued?: unknown };
     if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { confirmed: false, error: "session, run and id must be strings" };
     const at = p.session.lastIndexOf(":");
     const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
     if (at < 1 || !isLocal(runtime) || hash !== p.run) return { confirmed: false, error: UNKNOWN_TASK };
-    const r = await stopTaskByPerson(hash, p.id);
+    const r = await stopTaskByPerson(hash, p.id, { ifQueued: p.ifQueued === true });
     return r ?? { confirmed: false, error: UNKNOWN_TASK };
 }
 

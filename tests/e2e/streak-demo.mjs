@@ -203,7 +203,7 @@ await page.getByRole("menuitem", { name: "Settings" }).click();
 await page.getByRole("tab", { name: "This page" }).click();
 await sleep(700);
 await shot("10-the-toggle");
-await page.getByRole("radiogroup", { name: "Group all tool calls" }).getByRole("radio", { name: "On" }).click();
+await page.getByRole("switch", { name: "Group all tool calls" }).check();
 await page.getByRole("button", { name: "Close settings" }).click();
 await sleep(BEAT + 800);
 await shot("11-everything-grouped");

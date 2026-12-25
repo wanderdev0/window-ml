@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { notSameNodeLoose, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { chatStart, chatResult, agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
@@ -184,12 +185,12 @@ test("a streamed chat turn draws its reply SO FAR in a streaming bubble, and the
     assert.match(live.querySelector(".asst-body .md").textContent.trim(), /^The answer is$/);
 
     await w.dispatch(chatResult("str", 0, "The answer is 42."));
-    assert.equal(w.shadow.querySelector(".msg.asst.streaming"), null, "settled");
+    sameNodeLoose(w.shadow.querySelector(".msg.asst.streaming"), null, "settled");
     assert.match(w.shadow.querySelector(".msg.asst .asst-body .md").textContent, /The answer is 42\./);
 
     // A preview arriving after the result (events can reorder) does not reopen the turn.
     await w.dispatch(preview({ content: "The ans" }));
-    assert.equal(w.shadow.querySelector(".msg.asst.streaming"), null, "a late preview is ignored");
+    sameNodeLoose(w.shadow.querySelector(".msg.asst.streaming"), null, "a late preview is ignored");
 });
 
 test("agent runs render as their own session with steps + a final answer", async () => {
@@ -367,7 +368,7 @@ test("inline $…$ follows the delimiter rule: currency stays literal; a rare pa
     w.shadow.querySelector(".row").click();
     await w.tick();
     const body = w.shadow.querySelector(".msg.asst .md");
-    assert.equal(body.querySelector(".katex"), null, "currency is not math (space-adjacency guard)");
+    sameNodeLoose(body.querySelector(".katex"), null, "currency is not math (space-adjacency guard)");
     assert.match(body.textContent, /costs \$5 or \$10 depending/, "currency prose stays literal");
 });
 
@@ -390,7 +391,7 @@ test("thinking: a reply with reasoning shows a collapsed thinking block; without
     await w.tick();
     [...w.shadow.querySelectorAll(".row")].find(r => /q2/.test(r.textContent))?.click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".msg.asst details.thinking"), null, "no thinking block without reasoning");
+    sameNodeLoose(w.shadow.querySelector(".msg.asst details.thinking"), null, "no thinking block without reasoning");
 });
 
 // --- the composer and its usage gauge --------------------------------------------------------------------
@@ -439,7 +440,7 @@ test("composer usage gauge: a new figure rolls only the digit that changed, draw
     assert.equal(pct().textContent, "40%");
     const rolled = [...pct().querySelectorAll(".tick-d.rolled")].map((e) => e.textContent);
     assert.deepEqual(rolled, ["4"], "one roll for the update: only the tens digit changed (0 stayed)");
-    assert.notEqual(pct().querySelector(".tick-d"), tens, "the changed digit is a new element");
+    notSameNodeLoose(pct().querySelector(".tick-d"), tens, "the changed digit is a new element");
     const css = (await import("node:fs")).readFileSync(new URL("../src/sidebar/sidebar.css", import.meta.url), "utf8");
     assert.match(css, /\.usage-gauge \.tick-d\.rolled[^{]*\{ animation: chat-tick-in/, "the roll reaches the panel");
     assert.match(css, /@keyframes chat-tick-in/, "the keyframes ship in the stylesheet the panel and the chat page both load");
@@ -740,7 +741,7 @@ test("provenance: a utility-profile call shows the resolved model in the row, he
 
     const row = w.shadow.querySelector(".row");
     assert.ok(row.querySelector(".profile"), "row shows the utility badge");
-    assert.equal(row.querySelector(".model"), null, "the model name is not shown in the list row");
+    sameNodeLoose(row.querySelector(".model"), null, "the model name is not shown in the list row");
 
     row.click();
     await w.tick();
@@ -763,7 +764,7 @@ test("provenance: a pending turn resolves its model from the config (not 'defaul
     // longer shows a model at all.
     const rows = [...w.shadow.querySelectorAll(".row")];
     assert.equal(rows.length, 2);
-    assert.equal(rows[0].querySelector(".model"), null, "no model in the row");
+    sameNodeLoose(rows[0].querySelector(".model"), null, "no model in the row");
 
     rows[1].click();   // pend (default), older → second
     await w.tick();
@@ -785,7 +786,7 @@ test("provenance: an explicitly-requested model gets no (default)/(utility) tag"
     w.shadow.querySelector(".row").click();
     await w.tick();
     assert.equal(w.shadow.querySelector(".msg.asst .model-name").textContent, "llama3:70b");
-    assert.equal(w.shadow.querySelector(".msg.asst .profile-inline"), null, "no profile tag when the model was explicit");
+    sameNodeLoose(w.shadow.querySelector(".msg.asst .profile-inline"), null, "no profile tag when the model was explicit");
 });
 
 test("provenance: a default-resolved reply is tagged (default)", async () => {
@@ -947,8 +948,8 @@ test("a hostile tool name in neverStarted is literal text: no element, no markdo
     w.shadow.querySelector(".astep-head").click();
     await w.tick();
     const line = w.shadow.querySelector(".never-started");
-    assert.equal(line.querySelector("img"), null);
-    assert.equal(line.querySelector("strong, b"), null);
+    sameNodeLoose(line.querySelector("img"), null);
+    sameNodeLoose(line.querySelector("strong, b"), null);
     assert.ok(line.textContent.includes(HOSTILE));
 });
 
@@ -957,14 +958,14 @@ test("a step of its own with neverStarted (no seq, no tool) renders just that li
     const turn = w.shadow.querySelector(".aturn");
     assert.ok(turn, "the turn is drawn");
     assert.match(turn.textContent, /Never started: exec, read_page — not sent to the model after the resume\./);
-    assert.equal(turn.querySelector(".aturn-prose, .athought, .astep, .step-pill"), null);
+    sameNodeLoose(turn.querySelector(".aturn-prose, .athought, .astep, .step-pill"), null);
 });
 
 test("UPGRADE: a step from before these fields renders with neither mark", async () => {
     const w = await cutRun("cut4", [agentStep("cut4", 1, { seq: 1, tool: "exec", arguments: { js: "1" }, result: "ok" })]);
     w.shadow.querySelector(".astep-head").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".resume-result"), null);
-    assert.equal(w.shadow.querySelector(".never-started"), null);
+    sameNodeLoose(w.shadow.querySelector(".resume-result"), null);
+    sameNodeLoose(w.shadow.querySelector(".never-started"), null);
     assert.doesNotMatch(w.shadow.querySelector(".astep.tool").textContent, /Never started|No result:/);
 });

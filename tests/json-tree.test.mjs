@@ -3,6 +3,7 @@
 // given no path (a tool's schema, the raw In) behaves exactly as before.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -129,12 +130,12 @@ test("with `times` a time shows as a clock time and an age, the exact value on h
     assert.ok(since.querySelector(".jt-time"), "drawn as a time");
     assert.match(since.textContent, /ago/);
     assert.ok(rowWith(host, '"ts":').querySelector(".jt-time"), "and in every member below");
-    assert.equal(rowWith(host, '"step":').querySelector(".jt-time"), null, "a plain number stays a number");
+    sameNode(rowWith(host, '"step":').querySelector(".jt-time"), null, "a plain number stays a number");
     rightClick(since);
     await run("Copy value");
     assert.deepEqual(copied, [String(v.since)], "copying copies the number, not the label");
     host = show({ v, allOpen: true });
-    assert.equal(host.querySelector(".jt-time"), null, "no `times`, no change");
+    sameNode(host.querySelector(".jt-time"), null, "no `times`, no change");
     assert.match(rowWith(host, '"since":').textContent, new RegExp(String(v.since)));
 });
 
@@ -144,7 +145,7 @@ test("a labelled root with nothing to open keeps the chevron's width, so its nam
     assert.ok(space, "a spacer");
     assert.equal(space.nextElementSibling.className, "L", "before the label");
     const plain = show({ v: { a: 7 }, allOpen: true });
-    assert.equal(plain.querySelector(".jt-tri-space"), null, "only for a caller's labelled root");
+    sameNode(plain.querySelector(".jt-tri-space"), null, "only for a caller's labelled root");
 });
 
 // --- commas: every member another follows ends in `,`, as the JSON would ---
@@ -167,10 +168,10 @@ test("a scalar's comma is INSIDE its value, so a string that wraps ends its last
     for (const re of [/stderr/, /ok/]) {
         const row = [...host.querySelectorAll(".jt-row")].find((r) => re.test(r.textContent));
         assert.equal(row.querySelector(".jt-val > .jt-comma")?.textContent, ",", `${re}: the comma is the value's own last child`);
-        assert.equal(row.querySelector(":scope > .jt-comma"), null, `${re}: and not a separate flex item of the row`);
+        sameNode(row.querySelector(":scope > .jt-comma"), null, `${re}: and not a separate flex item of the row`);
     }
     const last = [...host.querySelectorAll(".jt-row")].find((r) => /"n"/.test(r.textContent));
-    assert.equal(last.querySelector(".jt-comma"), null, "the last member takes none");
+    sameNode(last.querySelector(".jt-comma"), null, "the last member takes none");
 });
 
 test("a marker row takes no comma, and the member before it takes one only if a real member follows", () => {

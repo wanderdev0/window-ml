@@ -12,12 +12,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     BOX_JOBS, BOX_REASONS, BOX_STATES, boxLabel, boxRunId, boxStatus, boxState, boxFailureLine, boxRefusal,
-    attemptBoxJob, capTimedOut, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
+    attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
     autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE,
 } from "../scripts/test-slot-box.mjs";
-import { acquire, autoRouteCandidate, autoRouteEnvRefusal, boxWouldWait, routeToBox, startTime, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
+import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
@@ -30,6 +30,9 @@ const HEAD = "fedcba9876543210fedcba9876543210fedcba98";
 const sentRunId = (r) => JSON.parse(r.body).dagRunId;
 /** Reply with the run id the client chose, as the box does. */
 const replyRunId = (r, res) => res.end(JSON.stringify({ dagRunId: sentRunId(r) }));
+/** Reply to the box queue read with the counts automatic routing checks. */
+const queueReply = (res, { queuedCount = 0, runningCount = 0, maxConcurrency = 2 } = {}) =>
+    res.end(JSON.stringify({ name: "tests", type: "global", maxConcurrency, runningCount, queuedCount, running: [] }));
 
 /** A local fake box: records every request (method, path, headers, body), then calls `handler`. */
 async function fakeBox(handler = null) {
@@ -464,7 +467,7 @@ test("the client chooses a 128-bit run id and sends it beside params in the enqu
     try {
         const r = await attempt(box);
         assert.equal(r.ok, true);
-        const body = JSON.parse(box.requests[0].body);
+        const body = JSON.parse(box.requests.find((x) => x.method === "POST" && x.path.endsWith("/enqueue")).body);
         assert.deepEqual(Object.keys(body).sort(), ["dagRunId", "params"]);
         assert.match(body.dagRunId, /^[0-9a-f]{32}$/);
         assert.deepEqual(JSON.parse(body.params), { commit: SHA });
@@ -525,7 +528,7 @@ test("a failed enqueue reply (HTTP 500 or malformed JSON) queries its own id, st
             });
             try {
                 const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 1 });
-                const own = sentRunId(box.requests[0]);
+                const own = sentRunId(box.requests.find((x) => x.path.endsWith("/enqueue")));
                 assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, `${mode}/${state}`);
                 const expected = ["POST /dags/unit/enqueue", `GET /dag-runs/unit/${own}`];
                 if (state === "found") expected.push(`POST /dag-runs/unit/${own}/stop`);
@@ -605,30 +608,274 @@ test("a lost enqueue reply whose own-id state query times out or cannot reach th
     }
 });
 
-test("a cap-ended failed run is timeout fallback with its raw log saved 0600, never a box test result", async () => {
-    const capLog = "step stopped: exit status 124\nthe job ran out of time\n";
-    const box = await fakeBox((r, res) => {
-        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
-        else if (r.path.endsWith("/log/download")) res.end(capLog);
-        else if (r.path.endsWith("/stop")) res.end("{}");
-        else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
-    });
-    try {
-        const logDir = TMP();
-        const r = await attempt(box, { logDir });
-        assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
-        assert.equal("summary" in r, false, "no box summary or counts");
-        const files = fs.readdirSync(logDir);
-        assert.equal(files.length, 1, "raw log still saved on the laptop");
-        const file = path.join(logDir, files[0]);
-        assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-        assert.equal(fs.readFileSync(file, "utf8"), capLog);
-        assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0);
-        assertNoLeak(JSON.stringify(r), box.base, KEY);
-    } finally { await box.close(); }
+/** The status fields of a failed run as the box sends them: the exit code starts the step's error text, its stderr tail follows. */
+const failedStep = (code, tail = "...") => ({ nodes: [{ statusLabel: "failed", error: `exit status ${code}\nrecent stderr (tail):\n${tail}` }] });
+
+test("a failed run the box stopped for memory with structured exit 80 keeps readable counts and adds the clause, or prints the fixed line without counts", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const stop = "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n";
+    const rows = [
+        ["step code 80 with all-pass counts", counts, failedStep(80), "unit", true],
+        ["step code 80 with a failure count and the stop line", `exit status 80\n${stop}ℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n`, failedStep(80), "unit", true],
+        ["step code 80 whose stderr tail names other codes, with counts", counts, failedStep(80, "exit status 1\nexit status 124\nout of time"), "unit", true],
+        ["step code 80 without counts or stop line", "nothing else\n", failedStep(80), "unit", false],
+        ["step code 80 with no stderr tail, without counts", "exit status 80\n", { nodes: [{ error: "exit status 80" }] }, "unit", false],
+        ["a build job with structured exit 80", counts, failedStep(80), "build", false],
+    ];
+    for (const [what, log, detail, job, hasCounts] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
+        });
+        try {
+            const logDir = TMP();
+            const r = await attempt(box, { job, logDir });
+            assert.equal(r.ok, true, what);
+            assert.equal(r.state, "failed", what);
+            assert.equal(r.exit, 1, what);
+            assert.equal(r.fallback, undefined, `${what}: no laptop fallback`);
+            assert.equal(r.resubmit, undefined, `${what}: no resubmit`);
+            assert.equal(r.memoryStopped, true, what);
+            assert.equal(r.timedOut, undefined, what);
+            const want = hasCounts
+                ? `${formatBoxSummary({ job, sha: SHA, state: "failed", logText: log })}; ${boxMemoryStopClause}`
+                : boxMemoryStopLine(job, SHA);
+            assert.equal(r.summary, want, what);
+            if (hasCounts) {
+                assert.ok(r.summary.includes("tests "), `${what}: counts kept`);
+                assert.ok(r.summary.endsWith(`; ${boxMemoryStopClause}`), `${what}: clause added`);
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; tests 7, pass ${what.includes("failure") ? 6 : 7}, fail ${what.includes("failure") ? 1 : 0}, skipped 0; ${boxMemoryStopClause}`, what);
+            } else {
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of memory on the box, not a test result`, what);
+                assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            }
+            const files = fs.readdirSync(logDir);
+            assert.equal(files.length, 1, `${what}: raw log still saved on the laptop`);
+            const file = path.join(logDir, files[0]);
+            assert.equal(fs.statSync(file).mode & 0o777, 0o600, what);
+            assert.equal(fs.readFileSync(file, "utf8"), log, what);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 1, `${what}: one enqueue`);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0, `${what}: no stop`);
+            assertNoLeak(JSON.stringify(r), box.base, KEY);
+        } finally { await box.close(); }
+    }
 });
 
-test("counts plus the cap text are still timeout fallback and print no counts", async () => {
+test("a failed run the box stopped out of time with structured exit 124 keeps readable counts, all-pass included, or prints the fixed line", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const stop = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
+    const rows = [
+        ["step code 124 with failing counts", counts, failedStep(124), "unit", true],
+        ["step code 124 with all-pass counts", allPass, failedStep(124), "unit", true],
+        ["step code 124 whose stderr tail names other codes, with counts", allPass, failedStep(124, "exit status 1\nexit status 80\nstopped: out of memory"), "unit", true],
+        ["step code 124 with counts and the stop line", `exit status 124\n${stop}${allPass}`, failedStep(124), "unit", true],
+        ["step code 124 without counts", "nothing else\n", failedStep(124), "unit", false],
+        ["step code 124 with no stderr tail, without counts", "exit status 124\n", { nodes: [{ error: "exit status 124" }] }, "unit", false],
+        ["a build job with structured exit 124", allPass, failedStep(124), "build", false],
+    ];
+    for (const [what, log, detail, job, hasCounts] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
+        });
+        try {
+            const logDir = TMP();
+            const r = await attempt(box, { job, logDir });
+            assert.equal(r.ok, true, what);
+            assert.equal(r.state, "failed", what);
+            assert.equal(r.exit, 1, what);
+            assert.equal(r.fallback, undefined, `${what}: no laptop fallback`);
+            assert.equal(r.resubmit, undefined, `${what}: no resubmit`);
+            assert.equal(r.timedOut, true, what);
+            assert.equal(r.memoryStopped, undefined, what);
+            const want = hasCounts
+                ? `${formatBoxSummary({ job, sha: SHA, state: "failed", logText: log })}; ${boxTimeStopClause}`
+                : boxTimeStopLine(job, SHA);
+            assert.equal(r.summary, want, what);
+            if (hasCounts) {
+                assert.ok(r.summary.includes("tests "), `${what}: counts kept`);
+                assert.ok(r.summary.endsWith(`; ${boxTimeStopClause}`), `${what}: clause added`);
+            } else {
+                assert.equal(r.summary, `${boxLabel(job, SHA)}: failed; stopped: out of time on the box, not a test result`, what);
+                assert.equal(r.summary.includes("tests "), false, `${what}: no counts in a stopped line`);
+            }
+            const files = fs.readdirSync(logDir);
+            assert.equal(files.length, 1, `${what}: raw log still saved on the laptop`);
+            const file = path.join(logDir, files[0]);
+            assert.equal(fs.statSync(file).mode & 0o777, 0o600, what);
+            assert.equal(fs.readFileSync(file, "utf8"), log, what);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 1, `${what}: one enqueue`);
+            assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0, `${what}: no stop`);
+            assertNoLeak(JSON.stringify(r), box.base, KEY);
+        } finally { await box.close(); }
+    }
+});
+
+test("the failed-run cells a to d for memory and time follow structured code first, then readable counts, then markers", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const memLine = "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n";
+    const timeLine = "test-slot: stopped: out of time, cap 100 min. Not a test result\n";
+    const rows = [
+        // cell a: structured 80 or 124
+        ["memory a structured 80 no counts", "nothing\n", failedStep(80), "memory-line"],
+        ["memory a structured 80 with counts", allPass, failedStep(80), "memory-counts"],
+        ["time a structured 124 no counts", "nothing\n", failedStep(124), "time-line"],
+        ["time a structured 124 with all-pass counts", allPass, failedStep(124), "time-counts"],
+        // cell b: no structured stop code, counts readable; markers are test text
+        ["memory b counts with box line", memLine + counts, null, "counts"],
+        ["memory b counts with worker phrase", "worker stopped: out of memory" + counts, null, "counts"],
+        ["time b counts with box line", timeLine + counts, null, "counts"],
+        ["time b counts with pair", "exit status 124\nout of time" + counts, null, "counts"],
+        // cell c: no structured code, no counts, marker
+        ["memory c no counts with box line", memLine, null, "memory-line"],
+        ["memory c no counts with worker phrase", "worker stopped: out of memory\n", null, "memory-line"],
+        ["time c no counts with box line", timeLine, null, "time-line"],
+        ["time c no counts with pair", "exit status 124\nout of time\n", null, "time-line"],
+        // cell d: no structured code, no counts, no marker: as before PR
+        ["memory d no counts no marker", "nothing parseable here\n", null, "bad-reply"],
+        ["time d no counts no marker", "ran out of time\n", null, "bad-reply"],
+    ];
+    for (const [what, log, detail, want] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...(detail ?? {}) } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            if (want === "bad-reply") {
+                assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, what);
+                continue;
+            }
+            assert.equal(r.ok, true, what);
+            assert.equal(r.state, "failed", what);
+            assert.equal(r.exit, 1, what);
+            assert.equal(r.fallback, undefined, what);
+            if (want === "memory-line" || want === "memory-counts") assert.equal(r.memoryStopped, true, what);
+            else assert.equal(r.memoryStopped, undefined, what);
+            if (want === "time-line" || want === "time-counts") assert.equal(r.timedOut, true, what);
+            else assert.equal(r.timedOut, undefined, what);
+            if (want === "memory-line") {
+                assert.equal(r.summary, boxMemoryStopLine("unit", SHA), what);
+                assert.equal(r.summary.includes("tests "), false, what);
+            } else if (want === "time-line") {
+                assert.equal(r.summary, boxTimeStopLine("unit", SHA), what);
+                assert.equal(r.summary.includes("tests "), false, what);
+            } else if (want === "memory-counts") {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0; ${boxMemoryStopClause}`, what);
+            } else if (want === "time-counts") {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0; ${boxTimeStopClause}`, what);
+            } else {
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 6, fail 1, skipped 0`, `${what}: counts kept with no stop clause`);
+                assert.equal(r.summary.includes("on the box"), false, what);
+                assert.equal(r.summary.includes("not a test result"), false, what);
+            }
+        } finally { await box.close(); }
+    }
+});
+
+test("a failed run with readable counts keeps them and adds no clause whatever stop-like phrase its log holds, with no structured reply code", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const allPass = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const phrases = [
+        "test-slot: stopped: out of memory, cap 12 GB. Not a test result",
+        "worker stopped: out of memory",
+        "stopped: out of memory",
+        "test-slot: stopped: out of time, cap 100 min. Not a test result",
+        "worker stopped: out of time",
+        "✖ a test titled stopped: out of time (1ms)",
+        "stopped: out of time",
+        "exit status 124\nout of time",
+        "exit status 80",
+        "exit status 137\nstopped: out of memory, cap 8 GB. Not a test result\nstopped: out of time, cap 8 min. Not a test result",
+    ];
+    for (const phrase of phrases) {
+        for (const pass of [false, true]) {
+            const log = phrase + (pass ? allPass : counts);
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+                else if (r.path.endsWith("/log/download")) res.end(log);
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
+            });
+            try {
+                const r = await attempt(box, { requestTimeoutMs: 2000 });
+                const what = `${JSON.stringify(phrase)} ${pass ? "all-pass" : "failing"}`;
+                assert.equal(r.ok, true, what);
+                assert.equal(r.state, "failed", what);
+                assert.equal(r.exit, 1, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass ${pass ? 7 : 6}, fail ${pass ? 0 : 1}, skipped 0`, what);
+            } finally { await box.close(); }
+        }
+    }
+});
+
+test("a structured non-stop reply code makes no marker a stop: counts are normal, and unit without counts stays bad reply", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
+    const rows = [
+        ["structured exit 1 with counts and both stop lines", "stopped: out of memory\nstopped: out of time\nexit status 124\nout of time\n" + counts, failedStep(1), "counts"],
+        ["structured exit 1 without counts and a memory stop line", "stopped: out of memory\n", failedStep(1), "bad-reply"],
+        ["structured exit 124 is a time stop even with another stop-like line", "stopped: out of memory\n", failedStep(124), "time-line"],
+    ];
+    for (const [what, log, detail, want] of rows) {
+        const box = await fakeBox((r, res) => {
+            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            else if (r.path.endsWith("/log/download")) res.end(log);
+            else if (r.path.endsWith("/stop")) res.end("{}");
+            else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed", ...detail } }));
+        });
+        try {
+            const r = await attempt(box, { requestTimeoutMs: 2000 });
+            if (want === "bad-reply") assert.deepEqual(r, { ok: false, fallback: true, reason: "bad reply" }, what);
+            else if (want === "counts") {
+                assert.equal(r.ok, true, what);
+                assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 6, fail 1, skipped 0`, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+            } else {
+                assert.equal(r.ok, true, what);
+                assert.equal(r.timedOut, true, what);
+                assert.equal(r.summary, boxTimeStopLine("unit", SHA), what);
+            }
+        } finally { await box.close(); }
+    }
+});
+
+test("the stop markers are read as the box writes them, and boxExitCode prefers the code in a reply's step error to the log's marker", () => {
+    assert.equal(capTimedOut("the job ran out of time\n"), false, "bare words in a test message are not a stop");
+    assert.equal(capTimedOut("out of time\n"), false, "bare out of time is not a stop");
+    assert.equal(capTimedOut("exit status 124\n"), false, "a code alone is not a time stop");
+    assert.equal(capTimedOut("exit status 124\nout of time\n"), true, "the pair names a time stop");
+    assert.equal(capTimedOut("test-slot: stopped: out of time, cap 100 min. Not a test result\n"), true, "the box stop line is a time stop");
+    assert.equal(boxTimeStopped("test-slot: stopped: out of time, cap 8 min. Not a test result\n"), true);
+    assert.equal(boxTimeStopped("ran out of time\n"), false);
+    assert.equal(boxMemoryStopped("stopped: out of memory, cap 12 GB. Not a test result\n"), true);
+    assert.equal(boxMemoryStopped("stopped: out of memory, cap 8 GB. Not a test result\n"), true, "the cap figure may change");
+    assert.equal(boxMemoryStopped("out of memory\n"), false, "the whole phrase names a stop, not an OOM message from a test");
+    const reply = (error) => ({ dagRunDetails: { statusLabel: "failed", nodes: [{ statusLabel: "failed", error }] } });
+    for (const [error, code] of [["exit status 124", 124], ["exit status 80\nrecent stderr (tail):\nexit status 1\n", 80], ["exit status 1\nrecent stderr (tail):\nexit status 124\nout of time\n", 1]]) {
+        assert.equal(boxReplyExitCode(reply(error)), code, `${error}: only the number that starts the text`);
+    }
+    for (const error of ["context canceled", "recent stderr (tail):\nexit status 80\n", "the test said exit status 124", "\nexit status 80", "exit status 80x", "exit status ", "", null, 80]) {
+        assert.equal(boxReplyExitCode(reply(error)), null, `${JSON.stringify(error)}: no code known`);
+    }
+    for (const none of [null, [], {}, { dagRunDetails: { statusLabel: "failed" } }, { dagRunDetails: { nodes: [] } }, { dagRunDetails: { exitCode: 80 } }, { exit_code: 124 }]) {
+        assert.equal(boxReplyExitCode(none), null, `${JSON.stringify(none)}: the box sends no field for the code`);
+    }
+    assert.equal(boxExitCode(reply("exit status 80\n"), "exit status 124\n"), 80);
+    assert.equal(boxExitCode({ dagRunDetails: { statusLabel: "failed" } }, "exit status 1\nexit status 124\n"), 124, "the last marker is the run's exit");
+    assert.equal(boxExitCode({ dagRunDetails: { statusLabel: "failed" } }, "nothing\n"), null);
+});
+
+test("counts plus a time-stop line and no structured code stay a normal failed result with counts", async () => {
     const capLog = "exit status 124\nout of time\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
     const box = await fakeBox((r, res) => {
         if (r.path.endsWith("/enqueue")) replyRunId(r, res);
@@ -636,10 +883,16 @@ test("counts plus the cap text are still timeout fallback and print no counts", 
         else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
     });
     try {
-        const r = await attempt(box, { logDir: TMP() });
-        assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
-        assert.ok(!JSON.stringify(r).includes("tests 7"), "no counts leave the client");
-        assert.ok(!JSON.stringify(r).includes("pass 7"));
+        const logDir = TMP();
+        const r = await attempt(box, { logDir });
+        assert.equal(r.ok, true);
+        assert.equal(r.state, "failed");
+        assert.equal(r.exit, 1);
+        assert.equal(r.timedOut, undefined);
+        assert.equal(r.fallback, undefined);
+        assert.equal(r.summary, `${boxLabel("unit", SHA)}: failed; tests 7, pass 7, fail 0, skipped 0`);
+        assert.equal(r.summary.includes("on the box"), false);
+        assert.equal(fs.readdirSync(logDir).length, 1, "raw log saved");
         assertNoLeak(JSON.stringify(r), box.base, KEY);
     } finally { await box.close(); }
 });
@@ -659,9 +912,9 @@ test("a failed unit run with no cap text and no parseable counts is bad reply fa
     } finally { await box.close(); }
 });
 
-test("an unanswering poll followed by a cap-ended failed state reports timeout, never counts", async () => {
+test("an unanswering poll followed by a failed time-stop state with no counts reports a time stop end result", async () => {
     let statusCalls = 0;
-    const capLog = "exit status 124\nout of time\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const capLog = "exit status 124\nout of time\n";
     const box = await fakeBox((r, res) => {
         if (r.path.endsWith("/enqueue")) replyRunId(r, res);
         else if (r.path.endsWith("/log/download")) res.end(capLog);
@@ -669,10 +922,17 @@ test("an unanswering poll followed by a cap-ended failed state reports timeout, 
         else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "failed" } }));
     });
     try {
-        const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 5, pollMs: 0 });
-        assert.deepEqual(r, { ok: false, fallback: true, reason: "timeout" });
+        const logDir = TMP();
+        const r = await attempt(box, { requestTimeoutMs: 2000, maxPolls: 5, pollMs: 0, logDir });
+        assert.equal(r.ok, true);
+        assert.equal(r.state, "failed");
+        assert.equal(r.exit, 1);
+        assert.equal(r.timedOut, true);
+        assert.equal(r.fallback, undefined);
+        assert.equal(r.summary, boxTimeStopLine("unit", SHA));
         assert.equal(statusCalls, 2, "one unanswered poll then the failed state");
         assert.ok(!JSON.stringify(r).includes("tests 7"));
+        assert.equal(fs.readdirSync(logDir).length, 1, "raw log saved");
         assert.equal(box.requests.filter((x) => x.path.endsWith("/stop")).length, 0);
         assertNoLeak(JSON.stringify(r), box.base, KEY);
     } finally { await box.close(); }
@@ -1108,9 +1368,20 @@ test("after a failed enqueue reply, an own-id query that answers 200 in any shap
     }
 });
 
-test("one cap marker alone, or both in a run that did not fail, leaves the box result as it is", async () => {
+test("a failed run with counts and stop-like text but no structured code stays a normal failed result, and a succeeded run keeps its counts", async () => {
     const counts = "\nℹ tests 7\nℹ pass 6\nℹ fail 1\nℹ skipped 0\n";
-    for (const [state, text, exit] of [["failed", "exit status 124", 1], ["failed", "out of time", 1], ["succeeded", "exit status 124\nout of time", 0]]) {
+    const rows = [
+        ["failed", "a test message ran out of time"],
+        ["failed", "exit status 124"],
+        ["failed", "out of time"],
+        ["failed", "exit status 124\nout of time"],
+        ["failed", "test-slot: stopped: out of time, cap 100 min. Not a test result"],
+        ["failed", "worker stopped: out of memory"],
+        ["failed", "stopped: out of memory\nstopped: out of time"],
+        ["succeeded", "exit status 124\nout of time"],
+        ["succeeded", "test-slot: stopped: out of memory, cap 12 GB. Not a test result"],
+    ];
+    for (const [state, text] of rows) {
         const box = await fakeBox((r, res) => {
             if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/log/download")) res.end(text + counts);
@@ -1118,9 +1389,45 @@ test("one cap marker alone, or both in a run that did not fail, leaves the box r
         });
         try {
             const r = await attempt(box, { requestTimeoutMs: 2000 });
-            assert.equal(r.summary, `${boxLabel("unit", SHA)}: ${state}; tests 7, pass 6, fail 1, skipped 0`, text);
-            assert.equal(r.exit, exit, text);
+            assert.equal(r.ok, true, text);
+            assert.equal(r.summary, `${boxLabel("unit", SHA)}: ${state}; tests 7, pass 6, fail 1, skipped 0`, `${text}: counts kept`);
+            assert.equal(r.exit, state === "succeeded" ? 0 : 1, text);
+            assert.equal(r.timedOut, undefined, text);
+            assert.equal(r.memoryStopped, undefined, text);
         } finally { await box.close(); }
+    }
+});
+
+test("a box result that passed and whose log carries either stop marker stays passed, with its summary and exit 0", async () => {
+    const counts = "\nℹ tests 7\nℹ pass 7\nℹ fail 0\nℹ skipped 0\n";
+    const markers = [
+        "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n",
+        "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
+        "exit status 80\n" + "test-slot: stopped: out of memory, cap 12 GB. Not a test result\n",
+        "exit status 124\n" + "test-slot: stopped: out of time, cap 100 min. Not a test result\n",
+        "worker stopped: out of memory\n",
+        "worker stopped: out of time\n",
+        "✖ a test titled stopped: out of time (1ms)\n",
+    ];
+    for (const job of ["unit", "build"]) {
+        for (const marker of markers) {
+            const box = await fakeBox((r, res) => {
+                if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+                else if (r.path.endsWith("/log/download")) res.end(marker + (job === "unit" ? counts : ""));
+                else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+            });
+            try {
+                const r = await attempt(box, { job, requestTimeoutMs: 2000 });
+                const what = `${job}: ${JSON.stringify(marker)}`;
+                assert.equal(r.ok, true, what);
+                assert.equal(r.state, "succeeded", what);
+                assert.equal(r.exit, 0, what);
+                assert.equal(r.memoryStopped, undefined, what);
+                assert.equal(r.timedOut, undefined, what);
+                const want = job === "unit" ? `${boxLabel("unit", SHA)}: succeeded; tests 7, pass 7, fail 0, skipped 0` : `${boxLabel("build", SHA)}: succeeded`;
+                assert.equal(r.summary, want, what);
+            } finally { await box.close(); }
+        }
     }
 });
 
@@ -1319,7 +1626,7 @@ test("a successful poll resets the transport failure streak", async () => {
     } finally { await flaky.close(); }
 });
 
-// --- which commands may route, the fixed switch and waiting trigger ---
+// --- which commands may route, the fixed switch and box-first queue check ---
 
 test("boxJobFor allows only the exact full unit suite, never build shapes, genres, files, patterns or arbitrary commands", () => {
     const unit = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
@@ -1358,7 +1665,7 @@ test("auto routing is off without the fixed switch file, even when TEST_SLOT_BOX
         const r = await routeToBox({
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env, log: (s) => said.push(s), out: (s) => said.push(s),
-            deps: { autoRouteConfigDir: empty, boxWait: () => true, headSha: () => SHA },
+            deps: { autoRouteConfigDir: empty, headSha: () => SHA },
         });
         assert.equal(r, null);
         assert.equal(box.requests.length, 0, "no box request when the fixed switch is absent");
@@ -1368,27 +1675,243 @@ test("auto routing is off without the fixed switch file, even when TEST_SLOT_BOX
     } finally { await box.close(); }
 });
 
-test("boxWouldWait measures startNext's running count against maxRuns and room against the booked price", () => {
-    const GB = 1024 ** 3;
-    const dir = TMP();
-    const started = startTime(process.pid);
-    const held = {
-        ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: ROOT,
-        by: { pid: process.pid, started }, state: "running", sv: SCRIPT_VERSION, pid: process.pid,
-        started, grantedAt: new Date().toISOString(), jobs: 2,
-    };
-    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs: [held] }));
-    const cmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
-    const baseDeps = { memory: () => ({ available: 20 * GB, total: 32 * GB, cores: 15 }), kind: () => ({ price: { base: GB, slope: 0.4 * GB }, cap: 8 }), resident: () => 0, tree: () => ({ clone: ROOT, head: "abc", dirty: null }) };
-    assert.equal(boxWouldWait({ cmd, cwd: ROOT, kind: "unit", dir, deps: { ...baseDeps, maxRuns: 1 } }), true, "one running run at maxRuns 1 blocks admission");
-    assert.equal(boxWouldWait({ cmd, cwd: ROOT, kind: "unit", dir, deps: { ...baseDeps, maxRuns: 3 } }), false, "room and a free run slot start it now");
-    const tight = { ...baseDeps, maxRuns: 3, memory: () => ({ available: 9 * GB, total: 32 * GB, cores: 15 }) };
-    assert.equal(boxWouldWait({ cmd, cwd: ROOT, kind: "unit", dir, deps: tight }), true, "1 GB above the reserve cannot book the 2-worker floor at 1 GB + 0.4 GB a worker");
+// --- automatic routing is box-first, after the box queue reports a free slot ---
+
+const unitCmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
+const autoBoxDeps = (dir, extra = {}) => ({
+    autoRouteConfigDir: dir, headSha: () => SHA,
+    boxAttemptOptions: {
+        cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+        remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
+        ...extra,
+    },
+});
+
+test("box-first: a free box slot sends an eligible full suite to the box even when the laptop is free", async () => {
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") queueReply(res, { queuedCount: 0, runningCount: 0, maxConcurrency: 2 });
+        else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        else if (r.path.endsWith("/log/download")) res.end(unitContractLog());
+        else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    const env = { TEST_SLOT_DIR: TMP() };
+    const said = [];
+    try {
+        const r = await routeToBox({ cmd: unitCmd, cwd: ROOT, kind: "unit", env, log: (x) => said.push(x), out: (x) => said.push(x), deps: autoBoxDeps(dir) });
+        assert.equal(r.box, true);
+        assert.equal(r.code, 0);
+        assert.equal(r.ticket, `box unit ${SHA}`);
+        assert.deepEqual(box.requests.slice(0, 2).map((x) => `${x.method} ${x.path}`), ["GET /queues/tests", "POST /dags/unit/enqueue"], "the queue is read before the run is sent");
+        assert.ok(!said.some((x) => x.includes("falling back")), "no fallback line on a box result");
+        assert.equal(fs.existsSync(path.join(env.TEST_SLOT_DIR, "queue.json")), false, "no laptop ticket when the box took it");
+    } finally { await box.close(); }
+});
+
+test("box-first: a full box takes the laptop at once, with one queue read and no enqueue", async () => {
+    const sleeps = [];
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") queueReply(res, { queuedCount: 0, runningCount: 2, maxConcurrency: 2 });
+        else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    const said = [];
+    try {
+        const r = await routeToBox({
+            cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() },
+            log: (x) => said.push(x), out: (x) => said.push(x),
+            deps: autoBoxDeps(dir, { sleep: async (ms) => { sleeps.push(ms); } }),
+        });
+        assert.equal(r, null);
+        assert.deepEqual(said, [], "no failure line for a full box");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["GET /queues/tests"], "no enqueue and no probe beyond the queue read");
+        assert.deepEqual(sleeps, [], "a full box is decided from the first snapshot");
+    } finally { await box.close(); }
+});
+
+test("box-first: a queued run still counted inside a free slot is re-read after the pause, then the run goes to the box", async () => {
+    let reads = 0;
+    const sleeps = [];
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") {
+            reads++;
+            queueReply(res, reads === 1 ? { queuedCount: 1, runningCount: 0, maxConcurrency: 2 } : { queuedCount: 0, runningCount: 0, maxConcurrency: 2 });
+        } else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        else if (r.path.endsWith("/log/download")) res.end(unitContractLog());
+        else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    try {
+        const r = await routeToBox({
+            cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {},
+            deps: autoBoxDeps(dir, { sleep: async (ms) => { sleeps.push(ms); } }),
+        });
+        assert.equal(r.box, true);
+        assert.equal(reads, 2, "the ambiguous queued snapshot was read again");
+        assert.deepEqual(sleeps, [2500], "the recheck waits about 2.5s");
+        assert.equal(box.requests.filter((x) => x.method === "POST" && x.path.endsWith("/enqueue")).length, 1);
+    } finally { await box.close(); }
+});
+
+test("box-first: a queue that still has a waiting run after the recheck sends nothing and takes the laptop", async () => {
+    let reads = 0;
+    const sleeps = [];
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") {
+            reads++;
+            queueReply(res, { queuedCount: 1, runningCount: 1, maxConcurrency: 2 });
+        } else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    const said = [];
+    try {
+        const r = await routeToBox({
+            cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() },
+            log: (x) => said.push(x), out: (x) => said.push(x),
+            deps: autoBoxDeps(dir, { sleep: async (ms) => { sleeps.push(ms); } }),
+        });
+        assert.equal(r, null);
+        assert.deepEqual(said, [], "a busy queue takes the laptop silently");
+        assert.equal(reads, 2);
+        assert.deepEqual(sleeps, [2500]);
+        assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 0, "never waits in the box queue");
+    } finally { await box.close(); }
+});
+
+test("box-first: a run that took the laptop queue after a full box never asks the box again while waiting or after it starts", { timeout: 20_000 }, async () => {
+    let reads = 0, full = true;
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") {
+            reads++;
+            queueReply(res, full ? { queuedCount: 0, runningCount: 2, maxConcurrency: 2 } : { queuedCount: 0, runningCount: 0, maxConcurrency: 2 });
+        } else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    // A stand-in npm named npm in a temp folder, so the command passes boxJobFor as a full unit suite without running it.
+    const bin = TMP();
+    const fakeNpm = path.join(bin, "npm");
+    const marker = path.join(bin, "ran");
+    fs.writeFileSync(fakeNpm, `#!/bin/sh\nprintf ran > "$MUTANT_RAN_MARKER"\n`);
+    fs.chmodSync(fakeNpm, 0o755);
+    const holder = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    const queueDir = TMP();
+    const queueFile = path.join(queueDir, "queue.json");
+    const started = startTime(holder.pid);
+    fs.writeFileSync(queueFile, JSON.stringify({
+        jobs: Array.from({ length: MAX_RUNS }, (_, i) => ({
+            ticket: `held-${i}`, mode: "attached", kind: "unit", cmd: ["x"], cwd: ROOT, key: `k${i}`, clone: ROOT,
+            by: { pid: holder.pid, started }, state: "running", sv: SCRIPT_VERSION, pid: holder.pid,
+            started, grantedAt: new Date().toISOString(), jobs: 1,
+        })),
+    }));
+    const env = autoRouteChildEnv({ TEST_SLOT_DIR: queueDir, MUTANT_RAN_MARKER: marker });
+    const readState = () => { try { return JSON.parse(fs.readFileSync(queueFile, "utf8")); } catch { return null; } };
+    try {
+        const acquiring = acquire({
+            cmd: [fakeNpm, "test"], cwd: ROOT, kind: "unit", env, log: () => {}, out: () => {},
+            deps: autoBoxDeps(dir),
+        });
+        let ticket = null;
+        for (let i = 0; i < 400; i++) {
+            ticket = readState()?.jobs?.find((j) => !String(j.ticket).startsWith("held-"));
+            if (ticket) break;
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.ok(ticket, "the full box sent the run to the laptop queue");
+        assert.equal(ticket.state, "queued", "the run waits behind the held jobs");
+        full = false; // the box queue is now free
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(reads, 1, "the waiting ticket does not read the box queue again");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["GET /queues/tests"], "no send and one read while waiting");
+        holder.kill("SIGKILL");
+        const r = await acquiring;
+        assert.equal(r.code, 0);
+        assert.equal(r.box, undefined, "the result came from the laptop run");
+        assert.equal(fs.readFileSync(marker, "utf8"), "ran", "the laptop ticket started and ran its command");
+        assert.equal(reads, 1, "the started ticket does not read the box queue again");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`), ["GET /queues/tests"], "no send and one read after it starts");
+    } finally {
+        try { holder.kill("SIGKILL"); } catch { /* gone */ }
+        await box.close();
+    }
+});
+
+test("box-first: a box that does not answer the queue read falls back to the laptop with the fixed line", async () => {
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") return; // never answer
+        res.end("{}");
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    const said = [];
+    try {
+        const r = await routeToBox({
+            cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() },
+            log: (x) => said.push(x), out: (x) => said.push(x),
+            deps: autoBoxDeps(dir, { requestTimeoutMs: 50 }),
+        });
+        assert.equal(r, null);
+        assert.deepEqual(said, [boxFailureLine("timeout")], "one fixed fallback line, no raw error text");
+        assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 0);
+        assertNoLeak(said.join("\n"), box.base, KEY);
+    } finally { await box.close(); }
+});
+
+test("box-first: a malformed queue reply falls back as bad reply and sends nothing", async () => {
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") res.end(JSON.stringify({ queuedCount: 0, runningCount: 0 }));
+        else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    const said = [];
+    try {
+        const r = await routeToBox({
+            cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() },
+            log: (x) => said.push(x), out: (x) => said.push(x),
+            deps: autoBoxDeps(dir),
+        });
+        assert.equal(r, null);
+        assert.deepEqual(said, [boxFailureLine("bad reply")]);
+        assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 0);
+    } finally { await box.close(); }
+});
+
+test("box-first: a run that does not qualify never reads the box queue", async () => {
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") queueReply(res);
+        else replyRunId(r, res);
+    });
+    const dir = configFor(box.base);
+    fs.writeFileSync(path.join(dir, "auto_route"), "");
+    try {
+        for (const bad of [
+            { cleanTree: () => false },
+            { remoteHeads: () => [] },
+            { remoteHeads: () => [HEAD], isAncestor: () => false },
+        ]) {
+            const said = [];
+            const r = await routeToBox({
+                cmd: unitCmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() },
+                log: (x) => said.push(x), out: (x) => said.push(x),
+                deps: autoBoxDeps(dir, bad),
+            });
+            assert.equal(r, null, JSON.stringify(Object.keys(bad)));
+            assert.deepEqual(said, [], "an unqualified run falls back silently");
+        }
+        assert.equal(box.requests.length, 0, "a dirty, untracked or unpushed run asked the box nothing");
+    } finally { await box.close(); }
 });
 
 test("routeToBox sends only the named job and commit sha, writes the raw log locally, and returns the box label", async () => {
     const box = await fakeBox((r, res) => {
-        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        if (r.path === "/queues/tests") queueReply(res);
+        else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
         else if (r.path.endsWith("/log/download")) res.end(unitContractLog());
         else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
     });
@@ -1401,7 +1924,7 @@ test("routeToBox sends only the named job and commit sha, writes the raw log loc
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs"), "--jobs=4"], cwd: ROOT, kind: "unit",
             env, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, boxWait: () => true, headSha: () => SHA,
+                autoRouteConfigDir: dir, headSha: () => SHA,
                 boxAttemptOptions: {
                     cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
@@ -1417,10 +1940,11 @@ test("routeToBox sends only the named job and commit sha, writes the raw log loc
         assert.ok(said.some((s) => s.startsWith("raw log: ")));
         assert.ok(r.rawLogPath.startsWith(logDir) && fs.existsSync(r.rawLogPath));
         assert.equal(fs.statSync(r.rawLogPath).mode & 0o777, 0o600);
-        const body = JSON.parse(box.requests[0].body);
+        const body = JSON.parse(box.requests.find((x) => x.method === "POST" && x.path.endsWith("/enqueue")).body);
         assert.deepEqual(Object.keys(body).sort(), ["dagRunId", "params"]);
         assert.deepEqual(JSON.parse(body.params), { commit: SHA });
-        assert.ok(box.requests.every((x) => x.path.startsWith("/dags/unit/") || x.path.startsWith("/dag-runs/unit/")), "the job name, never command text");
+        assert.deepEqual(box.requests.map((x) => `${x.method} ${x.path}`).filter((p) => !p.includes("/dag-runs/unit/") && !p.includes("/dags/unit/")), ["GET /queues/tests"]);
+        assert.ok(box.requests.every((x) => x.path === "/queues/tests" || x.path.startsWith("/dags/unit/") || x.path.startsWith("/dag-runs/unit/")), "the queue read and job name, never command text");
         const raw = box.requests.map((x) => x.path + x.body).join("\n");
         assert.ok(!raw.includes("test.mjs") && !raw.includes("--jobs"), "no command text left the client");
         assertNoLeak(said.join("\n") + JSON.stringify(r), box.base, KEY);
@@ -1429,7 +1953,10 @@ test("routeToBox sends only the named job and commit sha, writes the raw log loc
 });
 
 test("a box failure in automatic routing prints the fixed line once and returns null for the laptop queue; no config makes zero requests", async () => {
-    const box = await fakeBox((r, res) => { res.statusCode = 500; res.end(KEY); });
+    const box = await fakeBox((r, res) => {
+        if (r.path === "/queues/tests") queueReply(res);
+        else { res.statusCode = 500; res.end(KEY); }
+    });
     const dir = configFor(box.base);
     fs.writeFileSync(path.join(dir, "auto_route"), "");
     const said = [];
@@ -1438,7 +1965,7 @@ test("a box failure in automatic routing prints the fixed line once and returns 
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, boxWait: () => true, headSha: () => SHA,
+                autoRouteConfigDir: dir, headSha: () => SHA,
                 boxAttemptOptions: {
                     cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
@@ -1448,6 +1975,7 @@ test("a box failure in automatic routing prints the fixed line once and returns 
         assert.equal(r, null);
         assert.deepEqual(said, [boxFailureLine("bad reply")]);
         assert.equal(box.requests.filter((x) => x.path.endsWith("/enqueue")).length, 1, "one box attempt, then laptop");
+        assert.equal(box.requests.filter((x) => x.path === "/queues/tests").length, 1, "the queue was read once before sending");
         assertNoLeak(said.join("\n"), box.base, KEY);
     } finally { await box.close(); }
     let fetches = 0;
@@ -1459,7 +1987,7 @@ test("a box failure in automatic routing prints the fixed line once and returns 
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said2.push(s), out: (s) => said2.push(s),
             deps: {
-                autoRouteConfigDir: noConfig, boxWait: () => true, headSha: () => SHA,
+                autoRouteConfigDir: noConfig, headSha: () => SHA,
                 boxAttemptOptions: {
                     cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false,
@@ -1475,7 +2003,8 @@ test("a box failure in automatic routing prints the fixed line once and returns 
 
 test("acquire returns a box result before spawning a supervisor, with the box label as ticket", async () => {
     const box = await fakeBox((r, res) => {
-        if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+        if (r.path === "/queues/tests") queueReply(res);
+        else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
         else if (r.path.endsWith("/log/download")) res.end(unitContractLog());
         else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "succeeded" } }));
     });
@@ -1487,7 +2016,7 @@ test("acquire returns a box result before spawning a supervisor, with the box la
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, boxWait: () => true, headSha: () => SHA,
+                autoRouteConfigDir: dir, headSha: () => SHA,
                 boxAttemptOptions: {
                     cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
@@ -1508,7 +2037,7 @@ test("auto routing leaves build shapes, env-selected runs and below-floor copies
     fs.writeFileSync(path.join(configDir, "auto_route"), "");
     const unit = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
     const deps = {
-        autoRouteConfigDir: configDir, boxWait: () => true, headSha: () => SHA,
+        autoRouteConfigDir: configDir, headSha: () => SHA,
         boxAttemptOptions: {
             cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
@@ -1537,7 +2066,7 @@ test("auto routing leaves build shapes, env-selected runs and below-floor copies
         const floor = SCRIPT_VERSION + 1;
         const queueDir = TMP();
         fs.writeFileSync(path.join(queueDir, "script-version"), `${floor}\n`);
-        await assert.rejects(routeToBox({ cmd: unit, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, deps: { ...deps, boxWait: () => { throw new Error("boxWait must not run below the floor"); } } }),
+        await assert.rejects(routeToBox({ cmd: unit, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, deps: { ...deps, attemptBoxJob: () => { throw new Error("box must not run below the floor"); } } }),
             (e) => e.code === "TEST_SLOT_REFUSED" && e.message.includes(versionRefusal(floor)));
         assert.equal(fs.existsSync(path.join(queueDir, "queue.json")), false, "the queue was not opened or rewritten below the floor");
         assert.equal(box.requests.length, 0, "a below-floor copy reached no box endpoint");
@@ -1550,7 +2079,8 @@ test("a spawned auto-routed run stops its own box job once on SIGINT, SIGTERM or
         let statusSeen;
         const firstStatus = new Promise((resolve) => { statusSeen = resolve; });
         const box = await fakeBox((r, res) => {
-            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            if (r.path === "/queues/tests") queueReply(res);
+            else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/stop")) res.end("{}");
             else { res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } })); statusSeen(); }
         });
@@ -1567,7 +2097,7 @@ test("a spawned auto-routed run stops its own box job once on SIGINT, SIGTERM or
                 await Promise.race([firstStatus, done]);
                 child.kill(sig);
                 const r = await done;
-                const own = sentRunId(box.requests[0]);
+                const own = sentRunId(box.requests.find((x) => x.method === "POST" && x.path.endsWith("/enqueue")));
                 assert.equal(r.code, code, `${sig} exits like the explicit --box path`);
                 assert.ok(!r.stdout.includes("box "), "no box summary is printed");
                 assert.deepEqual(box.requests.filter((x) => x.path.endsWith("/stop")).map((x) => `${x.method} ${x.path}`), [`POST /dag-runs/unit/${own}/stop`]);
@@ -1641,7 +2171,7 @@ test("acquire leaves no signal handlers behind after a box result or a rejected 
     const names = ["SIGINT", "SIGTERM", "SIGHUP"];
     const counts = () => Object.fromEntries(names.map((s) => [s, process.listenerCount(s)]));
     const before = counts();
-    const baseDeps = { autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA };
+    const baseDeps = { autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA };
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {},
         deps: {
@@ -1669,7 +2199,7 @@ test("acquire passes the caller's own signal to the box attempt and installs no 
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {}, signal: ac.signal,
         deps: {
-            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA,
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
             attemptBoxJob: async ({ signal }) => {
                 seenSignal = signal;
                 during = counts();
@@ -1690,7 +2220,7 @@ test("a signal during a box attempt that then falls back returns cancelled with 
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, log: () => {}, out: () => {},
         deps: {
-            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxWait: () => true, headSha: () => SHA,
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
             attemptBoxJob: async () => {
                 const added = process.listeners("SIGINT").filter((fn) => !beforeSIGINT.has(fn));
                 assert.equal(added.length, 1, "acquire installed one SIGINT handler");

@@ -635,10 +635,13 @@ Accept does not ask for the code side to be seen. Six rules hold for how it is d
 
 - What else a rule covers, in its box, is closed on every card. The closed line names every kind of effect in the box with
   how many options have it ("This also covers: names a path (12), runs a program (14), writes a file (5)"), in the
-  extension's own words and with no text of the rule. One click opens the full list. A program no manifest describes is
-  always said outside the closed part. On an ask or a deny the other warnings are named on the closed line in full; on an
-  allow, which is what lets a call run, they stay outside it too. A box with no option in it is not closed, and one with
-  nothing in it is not drawn. The Markdown, PDF and JSON exports keep the full list.
+  extension's own words and with no text of the rule. A write to a declared API resource is named "changes data online",
+  apart from "writes a file"; an option that does both is counted under each, and an option annotated only as reaching
+  the network is named that way and no more; the annotation does not say whether the request changes anything. One click
+  opens the full list. A program no manifest describes is always said outside the closed part. On an ask or a deny the
+  other warnings are named on the closed line in full; on an allow, which is what lets a call run, they stay outside it
+  too. A box with no option in it is not closed, and one with nothing in it is not drawn. The Markdown, PDF and JSON
+  exports keep the full list.
 - A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
   one, the row is on the side the card opens on, visible without a click or on a card of the deck that must be shown
   before Accept works, and a folder named by its path does not say that it is outside the workspace, so that warning

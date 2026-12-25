@@ -9,6 +9,7 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import { startPackages } from "../src/python/python-env.ts";
 // Static (not conditional-require) — python-runtime.ts is chrome-free and side-effect-free,
 // so importing it costs nothing when the wheels are absent; `skip` still gates every test.
 import { wrapUserCode, harden, unharden, takeIpc, stdoutWriter } from "../src/python/python-runtime.ts";
@@ -25,12 +26,7 @@ before(async () => {
     if (!hasPyodide) return;
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
-    // The PRELUDE imports numpy/PIL/pandas; read_html needs bs4 + html5lib. (scipy is load-only in
-    // the real sandbox and unused by the prelude, so it's skipped here.)
-    // pyarrow too, when its wheel was fetched, and PREPARED before any test runs pandas — the worker's own order.
-    const withArrow = fs.readdirSync(PYODIDE_DIR).some((f) => f.startsWith("pyarrow-"));
-    await py.loadPackage(["numpy", "pillow", "pandas", "beautifulsoup4", "html5lib", "sympy", ...(withArrow ? ["pyarrow"] : [])]);
-    if (withArrow) py.runPython((await import("../src/python/python-env.ts")).PY_STARTUP_PREPARE);
+    await startPackages(py);
 }, { timeout: 180000 });
 
 // `ml.table` without the worker: a transport that answers each `table` call from `tables` (source → the answer's value,

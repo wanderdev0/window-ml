@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 
@@ -50,7 +51,7 @@ test("a waiting ask is a card under its step that shows the call's facts, never 
     const warned = [...card.querySelectorAll(".ask-facts .warn dt")].map((d) => d.textContent);
     assert.ok(warned.includes("Sandbox"), "an unsandboxed call is flagged");
     assert.ok(warned.includes("Does"), "unknown effects are flagged");
-    assert.equal(card.querySelector(".appr-btn.remember"), null, "an ask has no Keep: widening is a policy, never a button");
+    sameNodeLoose(card.querySelector(".appr-btn.remember"), null, "an ask has no Keep: widening is a policy, never a button");
     // The code the command came from stays open above the card, in the panel as in the reading view: the card names one call,
     // and the script is the context for which. (It used to stay shut, the step saying "needs approval" in its row.)
     const step = w.shadow.querySelector(".astep.tool");
@@ -72,7 +73,7 @@ test("Approve on an ask posts its id beside the step's seq, and the card goes at
     // Decided here, so it is not a card to answer again while the worker answers. In the calm view it eases away for a beat
     // (`leaving`), without its buttons and out of the accessibility tree; anywhere else it is simply gone.
     assert.equal(w.shadow.querySelectorAll(".astep-approve.ask:not(.leaving)").length, 0, "decided here, so not drawn again while the worker answers");
-    assert.equal(w.shadow.querySelector(".astep-approve.ask.leaving .appr-btn"), null, "a card on its way out has nothing left to press");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve.ask.leaving .appr-btn"), null, "a card on its way out has nothing left to press");
 });
 
 // --- a program that reveals other processes: the card's third answer (PROGRAM_MANIFEST.md, ruling 31) ---
@@ -105,7 +106,7 @@ test("no Always allow on a call that asks for any other reason, or with no revea
     await w.dispatch(agentStart("rev2", "list processes"));
     await w.dispatch(running("rev2", [ask({ facts: { ...PS_FACTS, effects: "unknown" } })]));
     await open(w);
-    assert.equal(w.shadow.querySelector(".appr-always"), null, "without the reveals cause, two answers");
+    sameNodeLoose(w.shadow.querySelector(".appr-always"), null, "without the reveals cause, two answers");
     assert.equal(w.syncStore.shellRevealsAllow, undefined, "and nothing is written");
 });
 
@@ -114,9 +115,9 @@ test("answered calls gather in ONE footer in the step's body: a row each, with h
     await w.dispatch(agentStart("ask3", "check the repo"));
     await w.dispatch(running("ask3", [ask({ state: "allowed", answeredAt: 4000 }), ask({ id: "a1123456789abcdef01234567", state: "denied", answeredAt: 9000, note: "not that branch", facts: { ...FACTS, argv: ["git", "checkout", "main"] } })]));
     await open(w);
-    assert.equal(w.shadow.querySelector(".shcalls"), null, "a collapsed step carries no footer: it folds with the step");
+    sameNodeLoose(w.shadow.querySelector(".shcalls"), null, "a collapsed step carries no footer: it folds with the step");
     await openStep(w);
-    assert.equal(w.shadow.querySelector(".astep-approve.ask"), null);
+    sameNodeLoose(w.shadow.querySelector(".astep-approve.ask"), null);
     assert.equal(w.shadow.querySelectorAll(".shcalls").length, 1, "one footer for the step, not a block per call");
     assert.match(w.shadow.querySelector(".shcalls .disc-head").textContent, /ml\.sh\s*2 calls.*2 asked.*1 denied/);
     const rows = [...w.shadow.querySelectorAll(".shc-entry")];
@@ -126,8 +127,8 @@ test("answered calls gather in ONE footer in the step's body: a row each, with h
     assert.match(rows[1].textContent, /not that branch/, "the person's note is in the row's body");
     assert.ok(rows[1].querySelector(".shc-row .dot.err.hollow"), "a denied call is a ring: it never ran, which is not the same as failing");
     assert.match(rows[1].querySelector(".shc-row .dot-tip-line").textContent, /Denied: the call never ran.*threw Denied/);
-    assert.equal(rows[0].querySelector(".shc-row .dot.hollow"), null, "a call that ran is a disc");
-    assert.equal(w.shadow.querySelector(".shcalls .appr-btn"), null, "an answered call has no buttons");
+    sameNodeLoose(rows[0].querySelector(".shc-row .dot.hollow"), null, "a call that ran is a disc");
+    sameNodeLoose(w.shadow.querySelector(".shcalls .appr-btn"), null, "an answered call has no buttons");
 });
 
 test("an allowed ask that ran says what the host applied and what protected names changed during it, flagged on the row too", async () => {
@@ -194,7 +195,7 @@ test("an ask only the external channel answers is drawn without buttons", async 
     await open(w);
     const card = w.shadow.querySelector(".astep-approve.ask");
     assert.ok(card);
-    assert.equal(card.querySelector(".appr-btn"), null);
+    sameNodeLoose(card.querySelector(".appr-btn"), null);
     assert.match(card.textContent, /external approver/);
 });
 
@@ -229,7 +230,7 @@ test("HUD card: a waiting ask takes the card, Enter allows it by its id, and Esc
     await w.flush();
     assert.ok(w.shadow.querySelector(".card-body .astep-approve.ask"), "the ask's card is the HUD's body");
     assert.match(w.shadow.querySelector(".card-head")?.textContent || "", /Approval needed/);
-    assert.equal(w.shadow.querySelector(".card-foot-appr"), null, "the step gate's footer is not drawn for an ask");
+    sameNodeLoose(w.shadow.querySelector(".card-foot-appr"), null, "the step gate's footer is not drawn for an ask");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
     w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -290,7 +291,7 @@ test("by: a call a policy allowed while it waited names the policy on its row, a
     await openStep(w);
     const [named, odd] = [...w.shadow.querySelectorAll(".shc-entry .shc-row")];
     assert.ok(named.textContent.includes(`allowed by the policy "${label}" after 3 s`), named.textContent);
-    assert.equal(w.shadow.querySelector("#by-img"), null, "the label is text, never markup");
+    sameNodeLoose(w.shadow.querySelector("#by-img"), null, "the label is text, never markup");
     assert.match(odd.textContent, /git.*allowed after 3 s/);
     assert.doesNotMatch(odd.textContent, /policy/);
 });
@@ -304,7 +305,7 @@ test("by: an answered non-call ask a policy allowed names it on its line under t
     const done = w.shadow.querySelector(".astep-ask-done");
     assert.ok(done, "positive control: the answered ask draws its line");
     assert.ok(done.textContent.includes(`allowed by the policy "${label}"`), done.textContent);
-    assert.equal(w.shadow.querySelector("#x"), null, "the label is text, never markup");
+    sameNodeLoose(w.shadow.querySelector("#x"), null, "the label is text, never markup");
 });
 
 test("by: a denied ask that carries a `by` keeps the denied word on its line and names no policy", async () => {

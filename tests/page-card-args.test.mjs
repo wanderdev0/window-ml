@@ -1,6 +1,7 @@
 // page-card-args.test.mjs — how the page tool's card draws the arguments: as a JSON code block, the text exactly as the page receives it, and nothing in it clickable (src/sidebar/transcript/page-ask-card.tsx).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
 
@@ -83,7 +84,7 @@ test("the cut view draws as plain text with its cut marker, and Show all argumen
     const shown = root.querySelector("pre.code code");
     assert.equal(shown.textContent, line.shown, "exactly shown, marker included");
     assert.ok(shown.textContent.includes("more chars)"));
-    assert.equal(shown.querySelector("span[class^='hljs-']"), null, "the cut text does not parse, so it is plain");
+    sameNode(shown.querySelector("span[class^='hljs-']"), null, "the cut text does not parse, so it is plain");
     const full = root.querySelector("details pre.code code");
     assert.equal(full.textContent, line.full);
     assert.deepEqual(JSON.parse(full.textContent), { blob: "y".repeat(S.PAGE_ARGS_SHOWN + 500) });

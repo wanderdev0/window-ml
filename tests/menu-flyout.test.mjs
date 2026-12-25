@@ -4,6 +4,7 @@
 // layout, so the rectangles are stubbed; what is asserted is the rules, not pixels (the gallery's GearMenu flow shows those).
 import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -171,16 +172,16 @@ test("ArrowRight on a row opens the flyout and focuses its first item; Down and 
     row("Alpha").focus();
     key(row("Alpha"), "ArrowRight"); await flush();
     const [a, b] = flyouts()[0].querySelectorAll("button");
-    assert.equal(document.activeElement, a);
-    key(a, "ArrowDown"); assert.equal(document.activeElement, b);
-    key(b, "ArrowDown"); assert.equal(document.activeElement, a, "wraps");
-    key(a, "ArrowUp"); assert.equal(document.activeElement, b, "wraps back");
+    sameNode(document.activeElement, a);
+    key(a, "ArrowDown"); sameNode(document.activeElement, b);
+    key(b, "ArrowDown"); sameNode(document.activeElement, a, "wraps");
+    key(a, "ArrowUp"); sameNode(document.activeElement, b, "wraps back");
 });
 
 test("Enter on a row (a click with no pointer) opens it and focuses the first item", async () => {
     await mount();
     fire(row("Beta"), "click", { detail: 0 }); await flush();
-    assert.equal(document.activeElement, flyouts()[0].querySelector("button"));
+    sameNode(document.activeElement, flyouts()[0].querySelector("button"));
 });
 
 test("ArrowLeft and Escape return focus to the row and close the flyout, and Escape does not reach the menu's own listener", async () => {
@@ -193,7 +194,7 @@ test("ArrowLeft and Escape return focus to the row and close the flyout, and Esc
         key(document.activeElement, k); await sleep(200);
         document.removeEventListener("keydown", on);
         assert.equal(flyouts().length, 0, k);
-        assert.equal(document.activeElement, row("Alpha"), k);
+        sameNode(document.activeElement, row("Alpha"), k);
         assert.equal(reached, false, `${k} stops at the flyout, so the menu stays`);
     }
 });
@@ -222,18 +223,18 @@ test("on a narrow layout choosing a group row slides its rows over the menu unde
     await mount();
     const r = row("Alpha");
     assert.equal(r.getAttribute("aria-expanded"), "false");
-    assert.equal(root.querySelector(".chat-menu-page"), null, "nothing is drawn until it is chosen");
+    sameNode(root.querySelector(".chat-menu-page"), null, "nothing is drawn until it is chosen");
     fire(r, "pointerenter"); await sleep(FLYOUT_OPEN_MS + 40);
-    assert.equal(root.querySelector(".chat-menu-page"), null, "hover does nothing");
+    sameNode(root.querySelector(".chat-menu-page"), null, "hover does nothing");
     fire(r, "click", { detail: 1 }); await flush();
     assert.equal(r.getAttribute("aria-expanded"), "true");
     const page = root.querySelector(".chat-menu-page");
-    assert.equal(page.parentElement, root.querySelector(".chat-menu"), "a child of the sheet, so the sheet's contents are replaced");
+    sameNode(page.parentElement, root.querySelector(".chat-menu"), "a child of the sheet, so the sheet's contents are replaced");
     assert.equal(page.getAttribute("aria-label"), "Alpha");
     assert.deepEqual(rowsIn(page), ["Alpha", "Alpha-0", "Alpha-1"], "a back row named for the group, then its rows");
     assert.equal(page.querySelector(".chat-menu-back .chat-menu-ico svg") !== null, true, "the back row has the arrow");
     assert.equal(flyouts().length, 0);
-    assert.equal(document.activeElement, page.querySelector(".chat-menu-sub"), "focus goes to the first child");
+    sameNode(document.activeElement, page.querySelector(".chat-menu-sub"), "focus goes to the first child");
 });
 
 test("the back row slides it out and returns focus to the group row", async () => {
@@ -243,9 +244,9 @@ test("the back row slides it out and returns focus to the group row", async () =
     fire(root.querySelector(".chat-menu-back"), "click", { detail: 1 }); await flush();
     assert.ok(root.querySelector(".chat-menu-page.closing"), "it is on its way out, still mounted for the slide");
     assert.equal(row("Alpha").getAttribute("aria-expanded"), "false");
-    assert.equal(document.activeElement, row("Alpha"));
+    sameNode(document.activeElement, row("Alpha"));
     await sleep(250);
-    assert.equal(root.querySelector(".chat-menu-page"), null);
+    sameNode(root.querySelector(".chat-menu-page"), null);
 });
 
 test("only one page at a time: choosing Beta's replaces Alpha's", async () => {
@@ -269,10 +270,10 @@ test("Escape on the phone goes back first and closes the menu on the second pres
     assert.deepEqual([...menu().querySelectorAll(".chat-menu-section-head")].map((e) => e.textContent), ["mlbox", "This browser"]);
     key(document.activeElement, "Escape"); await sleep(250);
     assert.ok(menu(), "the first Escape leaves the menu open");
-    assert.equal(menu().querySelector(".chat-menu-page"), null, "and goes back");
-    assert.equal(document.activeElement, panels, "to the Panels row");
+    sameNode(menu().querySelector(".chat-menu-page"), null, "and goes back");
+    sameNode(document.activeElement, panels, "to the Panels row");
     key(document.activeElement, "Escape"); await sleep(250);
-    assert.equal(root.querySelector(".chat-gear-menu"), null, "the second closes the menu");
+    sameNode(root.querySelector(".chat-gear-menu"), null, "the second closes the menu");
 });
 
 // --- Panels under their runtimes ---
@@ -300,7 +301,7 @@ test("a section is a labelled group whose header is not a row: not a menuitem, n
     for (const g of groups) {
         const head = g.querySelector(".chat-menu-section-head");
         assert.equal(head.getAttribute("role"), "presentation");
-        assert.equal(head.closest("button"), null);
+        sameNode(head.closest("button"), null);
         assert.equal(head.tabIndex, -1, "not focusable");
         assert.equal(g.querySelectorAll('[role="menuitem"]').length, 1, "only the row is an item");
     }

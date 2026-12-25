@@ -2,6 +2,7 @@
 // is told to the person as information while the list stays up. What the worker offers is tested in tests/move-run.test.mjs.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -39,7 +40,7 @@ async function mountList(answer) {
 test("a running row carries the running dot, labelled Running; a settled one does not", async () => {
     const l = await mountList({ ok: true });
     assert.equal(l.row("Running one").querySelector(".dot.pending")?.getAttribute("aria-label"), "Running");
-    assert.equal(l.row("Settled one").querySelector(".dot"), null);
+    sameNode(l.row("Settled one").querySelector(".dot"), null);
 });
 
 test("a queued answer shows the worker's sentence, no error, keeps the list open and ends the card after about 2.5 s", async () => {
@@ -53,7 +54,7 @@ test("a queued answer shows the worker's sentence, no error, keeps the list open
         l.row("Running one").click();
         await tick();
         assert.ok(root().textContent.includes(SENTENCE), "the sentence is shown");
-        assert.equal(root().querySelector(".card-cmp-err"), null, "it is not an error");
+        sameNode(root().querySelector(".card-cmp-err"), null, "it is not an error");
         assert.ok(root().querySelector(".card-bring-list"), "the list stays open");
         assert.equal(l.done(), 0, "not done yet");
         assert.deepEqual(held.map((t) => t.ms), [2500], "one delay, long enough to read the sentence");
@@ -133,7 +134,7 @@ async function mountSearch(rows, brought = []) {
 }
 
 test("five sessions get no search box; six do", async () => {
-    assert.equal((await mountSearch(SIX.slice(0, 5))).box, null, "five are read at a glance");
+    sameNode((await mountSearch(SIX.slice(0, 5))).box, null, "five are read at a glance");
     assert.ok((await mountSearch(SIX)).box, "six get the box");
 });
 
@@ -172,7 +173,7 @@ test("a title with markup stays text: a match inside it is bolded without parsin
     const s = await mountSearch(rows);
     await s.type("shop");
     const row = [...root().querySelectorAll(".card-bring-row")].find((r) => r.textContent.includes("[a](b)"));
-    assert.equal(row.querySelector("img"), null, "no element from the title");
+    sameNode(row.querySelector("img"), null, "no element from the title");
     assert.equal(row.querySelector(".cmp-model-row-name").textContent, "<img src=x onerror=1> [a](b) *shop*");
 });
 
@@ -194,7 +195,7 @@ test("Detach from this tab sends the run's hash through detachRun and shows a qu
     m.item().click(); await tick();
     assert.deepEqual(asked, ["run9"]);
     assert.ok(root().textContent.includes(SENTENCE));
-    assert.equal(root().querySelector(".card-cmp-err"), null);
+    sameNode(root().querySelector(".card-cmp-err"), null);
     assert.equal(m.done(), 0, "the menu stays up so the sentence can be read");
     m = await mount({ error: "That run is not on this tab." });
     m.item().click(); await tick();
@@ -206,5 +207,5 @@ test("Detach from this tab sends the run's hash through detachRun and shows a qu
     render(null, root());
     render(h(DetachItem, { hash: "run9", onDone() {} }), root());
     await tick();
-    assert.equal(root().querySelector("button"), null);
+    sameNode(root().querySelector("button"), null);
 });

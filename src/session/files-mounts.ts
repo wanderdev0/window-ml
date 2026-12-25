@@ -5,6 +5,7 @@
 import { HostError, READ_CHUNK, bytesOf, type HostBasis, type HostClient, type HostMount, type HostMountFacts } from "../shell/host-protocol";
 import { resolveHidden, type HideEntry } from "../files-hide";
 import { isBinary } from "./cell-edits";
+import { MOUNT_SENTENCE } from "./files-mount-say";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { THUMB_HEAD_BYTES, THUMB_PIXELS_MAX, THUMB_SENTENCE, THUMB_SIDE, THUMB_SOURCE_MAX, isThumbImage, thumbFit, tooLargeBytes, tooLargePixels, type ThumbDrawRequest, type ThumbDrawn } from "./files-thumb-serve";
 import { imageHeader } from "./image-header";
@@ -27,18 +28,7 @@ const MOUNT_READS_IN_FLIGHT = 4;
 /** At most this many cursors kept per runtime; the oldest is forgotten first. */
 const MOUNT_CURSORS_MAX = 1024;
 
-/** The fixed sentences of the mount half: never a path, a name, a size or a byte of a file. */
-export const MOUNT_SENTENCE = {
-    unknown: "no such folder: list the roots again",
-    cursor: "this cursor is not one this listing gave",
-    notConnected: "the folder's host is not connected",
-    busy: "the folder could not be opened now, try again",
-    notAFolder: "not a folder",
-    noSuchFolder: "no such folder",
-    pageFull: "too many previews for one page: list the folder again",
-    protected: "this file is protected",
-    unavailable: "the folder could not be read",
-} as const;
+export { MOUNT_SENTENCE };
 
 /** The host calls a panel mount uses, and nothing else: no `store`, `remove`, `rename` or `put`. */
 export type PanelHostClient = Pick<HostClient, "mount" | "unmount" | "list" | "stat" | "fetch" | "isClosed">;

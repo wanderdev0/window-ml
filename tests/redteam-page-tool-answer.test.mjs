@@ -62,14 +62,25 @@ function ownClip(text) {
 }
 
 /** The storage a restarted worker reads, minus the test's own `ml_secret_registry` setup entry. `expected` is the
- *  exact setup entry the test wrote (or undefined when it wrote none), asserted before stripping so a product write
- *  into that key cannot hide under the test's own entry. */
+ *  setup entry the test wrote (or undefined when it wrote none), asserted before stripping so a product write into
+ *  that key cannot hide under the test's own entry; the setup entry is accepted as written or in its encrypted form. */
 function storageNoSetup(w, expected) {
     const raw = storageOf(w).local;
     if (expected === undefined) {
         assert.ok(!Object.hasOwn(raw, "ml_secret_registry"), `the stripped key was written by the product: ${JSON.stringify(raw.ml_secret_registry)}`);
     } else {
-        assert.deepEqual(raw.ml_secret_registry, expected, "the stripped ml_secret_registry is exactly the test's setup entry");
+        const got = raw.ml_secret_registry;
+        const sealed = got && typeof got === "object" && !Array.isArray(got) && got.v === 2 && Array.isArray(got.entries)
+            && Object.keys(got).length === 2
+            && got.entries.every((e) => e && typeof e === "object" && !Array.isArray(e)
+                && [...Object.keys(e)].sort().join(",") === "data,iv,keyId,name,purpose,v");
+        if (sealed) {
+            assert.deepEqual(got.entries.map((e) => e.name), expected.map((e) => e.name), "the encrypted ml_secret_registry holds exactly the test's setup names");
+            const text = JSON.stringify(got);
+            for (const e of expected) assert.ok(!text.includes(e.value), `the encrypted ml_secret_registry carries the plain value of ${e.name}`);
+        } else {
+            assert.deepEqual(got, expected, "the stripped ml_secret_registry is exactly the test's setup entry");
+        }
     }
     const { ml_secret_registry: _setup, ...local } = raw;
     return { local, session: storageOf(w).session };

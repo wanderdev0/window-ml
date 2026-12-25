@@ -3,6 +3,7 @@
 // says what a cut value or a risky setting does, and nothing about the key reaches a storage write.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -114,7 +115,7 @@ test("the passphrase step states why the length matters and holds Continue until
 const backupProps = (over) => ({ keyringSet: true, busy: false, message: "", result: null, onMake() {}, ...over });
 
 test("a plain or compressed backup offers the API-key box, off by default; an encrypted one does not", async () => {
-    assert.equal(show(M.BackupBody, backupProps()).querySelector("input[type=checkbox]"), null, "encrypted, the default");
+    sameNode(show(M.BackupBody, backupProps()).querySelector("input[type=checkbox]"), null, "encrypted, the default");
     for (const initialForm of ["plain", "gzip"]) {
         const box = show(M.BackupBody, backupProps({ initialForm })).querySelector("input[type=checkbox]");
         assert.ok(box, initialForm);

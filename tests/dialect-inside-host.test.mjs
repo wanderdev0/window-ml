@@ -19,24 +19,25 @@ const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test",
 
 /**
  * A worker-built run whose driver calls python_exec with `code` (one cell, or an array of them, one per turn), then answers. `pyInside(msg)` answers the inside
- * runs (absent: the stock core); `local` presets chrome.storage.local. Every gate is approved. Returns the sandbox's runs, the step events and the model's view.
+ * runs (absent: the stock core); `args(n)` adds to the nth call's arguments; `onFull(msg, bg)` answers a full-path run; `pyHeld` as in tests/helpers.js; `before(bg)` runs before the start; `local` presets chrome.storage.local. Every gate is approved. Returns the sandbox's runs, the step events and the model's view.
  */
-async function run(code, { pyInside, cfg = {}, local = {}, external = false } = {}) {
+async function run(code, { pyInside, cfg = {}, local = {}, external = false, args, onFull, pyHeld, before } = {}) {
     let turns = 0, last = null;
     const full = [];
     const bg = loadBackground({
-        config: { ...config, ...cfg }, local, siteGate: true, openTabs: [SITE], pyInside,
+        config: { ...config, ...cfg }, local, siteGate: true, openTabs: [SITE], pyInside, ...(pyHeld ? { pyHeld } : {}),
         onFetch: (c) => {
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             last = c.body.messages;
             const codes = [].concat(code);
             return ++turns <= codes.length
-                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${turns}`, type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: codes[turns - 1] }) } }] } }] })
+                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${turns}`, type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: codes[turns - 1], ...args?.(turns) }) } }] } }] })
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onPyRun: async (msg) => {
             if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
             full.push(plain(msg));
+            if (onFull) return onFull(msg, bg);
             return { ok: true, value: "FULL PATH", stdout: "" };
         },
         onTabMessage: async (_t, msg) => {
@@ -46,6 +47,7 @@ async function run(code, { pyInside, cfg = {}, local = {}, external = false } = 
             return msg.type === "RUN_TOOL_IN_PAGE" ? { result: "" } : undefined;
         },
     });
+    before?.(bg);
     await bg.context.__mlStartUserRunForTest(SITE.id, { task: "compute", surface: "hud" }, external ? { approvalRouting: "both" } : undefined);
     for (let i = 0; i < 3000 && turns <= [].concat(code).length; i++) {
         // The external channel (an orchestrator's `__mlApprovals`) answers the gate with source "external", not a person.
@@ -184,4 +186,43 @@ test("PYTHON_EXEC cannot ask for the lift: `bridges` in a payload is ignored, fr
     const ran = runs.filter((x) => x.type === "PY_RUN");
     assert.equal(ran.length, 1, "positive control: our own surface's cell did reach the sandbox");
     assert.equal("bridges" in ran[0], false, "whatever the payload said, nothing is lifted");
+});
+
+// --- a cell sent while the run's detached cell still runs: what is decided before its wait ---
+// docs/spec/ASYNC_CALLS.md, the cell queue; the wait itself is queued-cell.test.mjs.
+
+/** The first cell runs on the full path past a 20 ms lease and stays open, so it is the run's detached task; later ones are sent behind it. The
+ *  attached wait (PY_LEASE_MS, 15 s) is cut to 30 ms in the worker's realm. */
+const behindDetached = (codes, opts) => run(codes, {
+    args: () => ({ expect_ms: 20 }),
+    before: (bg) => { const real = bg.context.setTimeout; bg.context.setTimeout = (f, ms, ...a) => real(f, ms === 15_000 ? 30 : ms, ...a); },
+    onFull: async (msg, bg) => {
+        await bg.send({ type: "PY_STARTED", cell: msg.cell, client: msg.wire.client, startedAt: Date.now() }, { id: bg.context.chrome.runtime.id, url: bg.context.chrome.runtime.getURL("offscreen.html") });
+        return new Promise(() => {});
+    },
+    pyInside: (msg) => (msg.code.startsWith("import os") ? { ok: false, stdout: "", notInDialect: "not in dialect: import 'os' (line 1)" } : { ok: true, value: "INSIDE", stdout: "" }),
+    ...opts,
+});
+const FIRST = "import os\nawait long_job()";
+
+test("behind a detached cell in a sandbox marked by a cell outside the dialect, the person is asked before the wait and nothing is tried inside", T, async () => {
+    const r = await behindDetached([FIRST, "return 1 + 1"], { pyHeld: () => ({ count: 1, marked: true }) });
+    assert.equal(r.full.length, 1, "the first cell alone was sent: the second waits");
+    assert.deepEqual(r.asked.map((e) => plain(e.arguments).code), [FIRST, "return 1 + 1"], "both cells were asked about");
+    assert.ok(!r.inside.some((m) => m.code === "return 1 + 1"), "the second was not tried inside");
+    assert.match(r.result, /Queued: python_exec is task \S+, waiting for task \S+ to end\./, "the approved second cell waits as a task");
+});
+
+test("behind a detached cell in a sandbox that is not marked, no one is asked: the inside try waits", T, async () => {
+    const r = await behindDetached([FIRST, "return 1 + 1"], { pyHeld: () => ({ count: 1 }) });
+    assert.deepEqual(r.asked.map((e) => plain(e.arguments).code), [FIRST], "only the first cell was asked about");
+    assert.ok(!r.inside.some((m) => m.code === "return 1 + 1"), "the second has not been sent yet");
+    assert.match(r.result, /Queued: python_exec is task \S+, waiting for task \S+ to end\./);
+});
+
+test("with one cell running and one waiting, a third is refused before a person is asked about it", T, async () => {
+    const r = await behindDetached([FIRST, "import os\nreturn 2", "import os\nreturn 3"], { pyHeld: () => ({ count: 1, marked: true }) });
+    assert.deepEqual(r.asked.map((e) => plain(e.arguments).code), [FIRST, "import os\nreturn 2"], "no card for the third");
+    assert.equal(r.full.length, 1);
+    assert.match(r.result, /Error: busy: task \S+ is running in this run's Python and task \S+ is queued behind it/);
 });

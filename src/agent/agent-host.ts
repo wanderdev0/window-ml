@@ -65,7 +65,7 @@ export interface RunAgentHostDeps {
     // `onStream` (opt-in streaming) is forwarded to the PAGE tool as its ctx.stream, so live output
     // (console.log / print) streams back while the delegated tool runs. Omitted → no live output.
     /** `call.person`: a person approved the call on its card; trusted only where the loop is the worker's own (sw-run-host.ts). */
-    delegateTool(name: string, args: Record<string, unknown>, onStream?: (text: string, ts?: number) => void, call?: { seq: number; step: number; person?: boolean }): Promise<ToolRunResult>;
+    delegateTool(name: string, args: Record<string, unknown>, onStream?: (text: string, ts?: number) => void, call?: { seq: number; step: number; person?: boolean; external?: boolean }): Promise<ToolRunResult>;
     /** A step's result as the model may read it (agent-loop.ts `forModel`; sw-scrub.ts takes the config's secrets out). */
     forModel?: AgentLoopDeps["forModel"];
     /** The same crossing for a live output's view and the loop's appended lines (agent-loop.ts `scrubText`). */

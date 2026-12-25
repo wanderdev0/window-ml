@@ -183,22 +183,29 @@ test("a cell cannot write an attribute on a library function or module, or reach
     assert.equal(cell("import leak_f\nreturn leak_f.g()").value, 1);
 });
 
-test("a listed function that returns an unadmitted builtin is inert: the cell gets the value and cannot call it", async (t) => {
+test("a library whose function names a refused builtin is refused at load, so no cell can import it", async (t) => {
     if (skip) return t.skip(skip);
-    // `open`, `eval`, `exec`, `compile`, `setattr`, `getattr`, `globals` are effectful: a cell cannot call them
-    // directly, and a library handing one out must not widen that. `type` and `object` are already callable in the
-    // dialect, so they are a positive control below, not an escape.
-    const r = await load(lib("ret_builtin", "def f():\n    return open\ndef g():\n    return eval\ndef h():\n    return exec\ndef k():\n    return setattr\ndef m():\n    return getattr", ["f", "g", "h", "k", "m"]));
-    assert.equal(r.ret_builtin, "");
-    for (const call of ["f()('/etc/passwd')", "g()('1')", "h()('1')", "k()(1, 'x', 2)", "m()(1, '__class__')"]) {
-        const out = cell(`import ret_builtin\nreturn ret_builtin.${call}`);
-        assert.ok(out.refused, `a cell called ${call}: ${JSON.stringify(out)}`);
+    // `open`, `eval`, `exec` and `setattr` are refused names: the name check runs on the library source
+    // too, with no namespace of its own, so the load refuses the library before it is stored.
+    for (const [name, named, call, want] of [
+        ["ret_open", "open", "f()('/etc/passwd')", /not in dialect: the name open \(line 2\)/],
+        ["ret_eval", "eval", "f()('1')", /not in dialect: the name eval \(line 2\)/],
+        ["ret_exec", "exec", "f()('1')", /not in dialect: the name exec \(line 2\)/],
+        ["ret_setattr", "setattr", "f()(1, 'x', 2)", /not in dialect: the name setattr \(line 2\)/],
+    ]) {
+        const r = await load(lib(name, `def f():\n    return ${named}`, ["f"]));
+        assert.match(r[name], want, `${name}: load refusal`);
+        const out = cell(`import ${name}\nreturn ${name}.${call}`);
+        assert.ok(out.refused, `a cell imported and called ${name}: ${JSON.stringify(out)}`);
     }
-    // The value itself is handed out — that is allowed — but every call path is refused.
-    assert.match(JSON.stringify(cell("import ret_builtin\nreturn ret_builtin.f()")), /built-in function open/);
-    // Positive control: a builtin the dialect admits is callable however the cell reached it.
+    // getattr is not a refused name: the library loads, and the cell's call of the value it returns asks.
+    assert.equal((await load(lib("ret_getattr", "def f():\n    return getattr", ["f"]))).ret_getattr, "");
+    const got = cell("import ret_getattr\nreturn ret_getattr.f()(1, '__class__')");
+    assert.ok(got.refused, `a cell called the returned getattr: ${JSON.stringify(got)}`);
+    // Positive control: a library returning a builtin the dialect admits loads and runs, and type(1) still works.
+    assert.equal((await load(lib("ret_type", "def f():\n    return type", ["f"]))).ret_type, "");
+    assert.equal(cell("import ret_type\nreturn ret_type.f()(1)").value, "<class 'int'>");
     assert.equal(cell("return type(1)").value, "<class 'int'>");
-    assert.equal(cell("import ret_builtin\nreturn ret_builtin.h()").value !== undefined, true, "exec is handed out as a value");
 });
 
 test("a non-admitted module attribute is refused at the body's run, even when the shape rule admitted the def", async (t) => {
@@ -213,26 +220,27 @@ test("a non-admitted module attribute is refused at the body's run, even when th
 
 // --- callback laundering: an inert builtin passed to an admitted HOF is refused at every consumption ---
 
-test("a map or filter holding an inert builtin constructs, and every consumption of it is refused", async (t) => {
+test("a map or filter holding an inert builtin a library still returns is refused at every consumption", async (t) => {
     if (skip) return t.skip(skip);
-    assert.equal((await load(lib("op", "def f():\n    return open", ["f"]))).op, "");
+    assert.match((await load(lib("op", "def f():\n    return open", ["f"]))).op, /not in dialect: the name open \(line 2\)/);
+    assert.equal((await load(lib("opg", "def f():\n    return getattr", ["f"]))).opg, "", "getattr is not a refused name, so the library loads");
     const launder = [
-        "import op\nreturn next(map(op.f(), ['a']))",
-        "import op\nm = map(op.f(), ['a'])\nreturn next(m)",
-        "import op\nreturn [x for x in map(op.f(), ['a'])]",
-        "import op\nfor x in map(op.f(), ['a']):\n    return x",
-        "import op\n(a,) = map(op.f(), ['a'])\nreturn a",
-        "import op\nreturn list(filter(op.f(), ['a']))",
-        "import op\nm = map(op.f(), ['a'])\nreturn list(m)",
-        "import op\nreturn sorted(map(op.f(), ['a']))",
-        "import op\nreturn sorted(['a'], key=op.f())",
-        "import op\nreturn max(['a'], key=op.f())",
-        "import op\nreturn min(['a'], key=op.f())",
-        "import op\nreturn all(map(op.f(), ['a']))",
-        "import op\nreturn any(map(op.f(), ['a']))",
-        "import op\nreturn list(enumerate(map(op.f(), ['a'])))",
-        "import op\nreturn list(zip(map(op.f(), ['a']), [1]))",
-        "import op\nm = map(op.f(), ['a'])\nreturn next(m, None)",
+        "import opg\nreturn next(map(opg.f(), ['a']))",
+        "import opg\nm = map(opg.f(), ['a'])\nreturn next(m)",
+        "import opg\nreturn [x for x in map(opg.f(), ['a'])]",
+        "import opg\nfor x in map(opg.f(), ['a']):\n    return x",
+        "import opg\n(a,) = map(opg.f(), ['a'])\nreturn a",
+        "import opg\nreturn list(filter(opg.f(), ['a']))",
+        "import opg\nm = map(opg.f(), ['a'])\nreturn list(m)",
+        "import opg\nreturn sorted(map(opg.f(), ['a']))",
+        "import opg\nreturn sorted(['a'], key=opg.f())",
+        "import opg\nreturn max(['a'], key=opg.f())",
+        "import opg\nreturn min(['a'], key=opg.f())",
+        "import opg\nreturn all(map(opg.f(), ['a']))",
+        "import opg\nreturn any(map(opg.f(), ['a']))",
+        "import opg\nreturn list(enumerate(map(opg.f(), ['a'])))",
+        "import opg\nreturn list(zip(map(opg.f(), ['a']), [1]))",
+        "import opg\nm = map(opg.f(), ['a'])\nreturn next(m, None)",
     ];
     for (const src of launder) {
         const out = cell(src);
@@ -243,12 +251,12 @@ test("a map or filter holding an inert builtin constructs, and every consumption
     assert.deepEqual(cell("return list(map(sum, [[1], [2]]))").value, [1, 2]);
 });
 
-test("a library function that iterates a map it is given still cannot call the inert builtin inside", async (t) => {
+test("a library function that iterates a map still cannot call an inert builtin inside", async (t) => {
     if (skip) return t.skip(skip);
     assert.equal((await load(lib("it", "def g(m):\n    return list(m)", ["g"]))).it, "");
-    assert.equal((await load(lib("op2", "def f():\n    return open", ["f"]))).op2, "");
+    assert.equal((await load(lib("op2", "def f():\n    return getattr", ["f"]))).op2, "", "getattr is not a refused name");
     const out = cell("import it, op2\nreturn it.g(map(op2.f(), ['a']))");
-    assert.ok(out.refused, `the library's own iteration called open: ${JSON.stringify(out)}`);
+    assert.ok(out.refused, `the library's own iteration called getattr: ${JSON.stringify(out)}`);
     assert.deepEqual(cell("import it\nreturn it.g(map(len, ['ab']))").value, [2], "positive control");
 });
 
@@ -261,10 +269,10 @@ test("PROBED AND NOT GOTTEN: the channels this pass tried against the load and t
         "a shape-admitted def listed under a dunder name is refused at load (shape and load disagree; the load rules)",
         "a mutable global, a mutable default and a mutable nested tuple are refused at load",
         "a cell cannot write an attribute on a library function or module, or reach __dict__/__defaults__/__code__, or call setattr",
-        "a listed function that returns open/eval/exec/setattr/getattr hands out an inert value; every call path is refused",
+        "a library function that names open/eval/exec/setattr is refused at load; one naming getattr loads and its returned builtin asks when called",
         "a non-admitted module attribute (math.sqrt) is refused at the body's run; math.fsum works",
-        "map/filter holding an inert builtin constructs, and every consumption (next, list, for, unpack, sorted(key=), max/min(key=), all/any, enumerate, zip, next(m, None)) is refused",
-        "a library function that iterates the map it is given still cannot call the inert builtin inside",
+        "a map/filter holding a builtin a library still returns (getattr) constructs, and every consumption (next, list, for, unpack, sorted(key=), max/min(key=), all/any, enumerate, zip, next(m, None)) is refused",
+        "a library function that iterates a map holding that inert builtin is refused when the map is consumed, since the builtin cannot be called",
     ];
     assert.equal(closed.length, 9);
     assert.ok(closed.every((s) => s.length > 20));

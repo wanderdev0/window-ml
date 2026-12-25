@@ -176,7 +176,7 @@ function actCard(effects) {
 }
 
 test("a flag whose one effect is a resource term is on the card by what its op does, and a card without it is not proved: every op the schema admits", () => {
-    const kinds = { read: ["network"], write: ["network", "writes"] };
+    const kinds = { read: ["network"], write: ["api-writes", "network"] };
     assert.deepEqual(SCHEMA_OPS, Object.keys(kinds).sort(), "an op joins the schema with its kinds here");
     for (const op of SCHEMA_OPS) {
         assert.deepEqual(SHIPPED_DESCRIBE.validateManifest(actsBy([onRepo(op)]).hubber), [], `control: ${op} is a valid term`);
@@ -191,8 +191,20 @@ test("a flag whose one effect is a resource term is on the card by what its op d
 
 test("a resource term with an op the code does not know, or none, is listed as a change and asks for its proof", () => {
     for (const op of ["delete", "READ", "", null, undefined])
-        assert.deepEqual(actCard([onRepo(op)]), { listed: ["network", "writes"], unproved: ["--act"], withCard: [] }, String(op));
-    assert.deepEqual(actCard([onRepo("read"), onRepo("write")]).listed, ["network", "writes"], "a read beside a write hides nothing");
+        assert.deepEqual(actCard([onRepo(op)]), { listed: ["api-writes", "network"], unproved: ["--act"], withCard: [] }, String(op));
+    assert.deepEqual(actCard([onRepo("read"), onRepo("write")]).listed, ["api-writes", "network"], "a read beside a write hides nothing");
+});
+
+test("a flag that writes a file and one that writes to an API are told apart, and one that does both is proved only with both on the card", () => {
+    assert.deepEqual(actCard(["write"]).listed, ["writes"]);
+    assert.deepEqual(flagKinds({ valueIsPath: "write" }), ["writes", "path-flag"]);
+    assert.deepEqual(flagKinds({ argIsPath: "write" }), ["writes", "path-flag"]);
+    for (const effects of [["write", onRepo("write")], ["write-names", onRepo("later-op")]]) {
+        assert.deepEqual(actCard(effects), { listed: ["api-writes", "network", "writes"], unproved: ["--act"], withCard: [] });
+        const manifests = actsBy(effects), tree = lift('(c) => c.argv[0] === "hubber"'), breadth = deriveBreadth(tree, manifests);
+        for (const kind of ["writes", "api-writes"])
+            assert.deepEqual(unprovedFlags(tree, { ...breadth, warnings: breadth.warnings.filter((w) => w.kind !== kind) }, ["hubber"], manifests), ["--act"], `without ${kind}`);
+    }
 });
 
 test("control: a flag with no resource term keeps the kinds it had", () => {

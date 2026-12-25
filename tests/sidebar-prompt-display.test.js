@@ -5,6 +5,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
@@ -56,7 +57,7 @@ test("a follow-up with an element is drawn the same way as the task", async () =
     await w.dispatch(agentResult("ask2", "ok", 0));
     await w.dispatch(sayWith("ask2", "and this?"));
     await openRun(w);
-    assert.equal(bubble(w, 0).toggle, null, "a plain task has no switch: its text IS what was typed");
+    sameNodeLoose(bubble(w, 0).toggle, null, "a plain task has no switch: its text IS what was typed");
     const b = bubble(w, 1);
     assert.equal(b.text, "and this?");
     assert.ok(b.chip && b.toggle);
@@ -89,7 +90,7 @@ test("UPGRADE: a session recorded before the display existed shows its framed ta
     await openRun(w);
     const b = bubble(w);
     assert.match(b.text, /SELECTED CONTENT[\s\S]*User's question: is this cheap\?/);
-    assert.equal(b.toggle, null);
+    sameNodeLoose(b.toggle, null);
     assert.equal(w.shadow.querySelectorAll(".sent-ctx").length, 0);
 });
 

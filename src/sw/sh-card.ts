@@ -42,7 +42,7 @@ export const SH_CARD = {
     placement: { "host-sandbox": "in the sandbox on this computer", "host-plain": "on this computer without the sandbox", container: "in a container" } as Readonly<Record<string, string>>,
     /** Heads the warnings. An ask or a deny allows nothing: the same items are calls it covers. */
     also: { allow: "This also allows:", ask: "This also covers:", deny: "This also covers:" } satisfies Record<PolicyEffect, string>,
-    flag: { runner: "runs a program", writes: "writes a file", network: "reaches the network", "path-flag": "names a path" },
+    flag: { runner: "runs a program", writes: "writes a file", "api-writes": "changes data online", network: "reaches the network", "path-flag": "names a path" },
     outside: `a path outside your ${folders}`, outsideCwd: `a working folder outside your ${folders}`, secret: "a secret file",
     unannotated: "no manifest describes this program, so what it can do is unknown",
     label: "The model calls this rule",

@@ -339,7 +339,7 @@ const HELD = [
 test("F. a name the secret scrub would change, written or cleaned, is not kept and its view is unrecorded on both paths; a scrub missing or unable to read the secrets says the same fixed line", T, async () => {
     for (const [path, how] of [["tool", "userScripts"], ["function", "userScripts"], ["function", "cdp"]]) {
         const js = (written) => (tpl, id) => `const r = await ml.view.compile(${JSON.stringify(tpl)}, "@tool:${id}", { name: ${JSON.stringify(written.slice(0, 5))} + ${JSON.stringify(written.slice(5))} }); return JSON.stringify({ named: "name" in r, note: r.note, compiled: !!r.view, all: r });`;
-        const reg = HELD.map(([, value], k) => ({ name: `r${k}`, value }));
+        const reg = HELD.map(([, value], k) => ({ name: `R${k}`, value }));
         const { results, steps, hash } = await compiles(path, how, [...HELD.map(([, , written]) => [TPL_A, written, js(written)]), [TPL_A, "plain", js("plain")]], VALUE,
             { onBg: (bg) => bg.setLocal({ ml_secret_registry: reg }) });
         // The call's own arguments are a stated limit (they stay as the model wrote them); the exports below carry none.

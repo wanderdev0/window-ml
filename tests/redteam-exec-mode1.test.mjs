@@ -230,7 +230,8 @@ test("RED TEAM: no page-started message type reaches the task table, and task ac
         "background.ts": ["cancelPageTasks", "detachTask", "taskAction"],
         // settle: closeTurnTasks then endTurnTasksThenRelease; a turn's open: openTasks (the loop's inbox).
         "sw/sw-run-host.ts": ["closeTurnTasks", "endTurnTasks", "openTasks"],
-        "sw/sw-python-task.ts": ["detachTask"],
+        // leaseCell's leased cell, and the one waiting behind it when its wait becomes a task (the cell queue).
+        "sw/sw-python-task.ts": ["detachTask", "detachTask"],
         "sw/sw-exec-task.ts": ["detachTask"],
         "sw/sw-shell-call.ts": ["detachTask"],
         "sw/move-run.ts": ["cancelPageTasks", "cancelPageTasks"],

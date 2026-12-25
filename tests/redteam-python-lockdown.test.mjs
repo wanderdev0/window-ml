@@ -728,7 +728,7 @@ return operator.attrgetter("__dict__")(math)`, /attribute 'attrgetter' of module
     ["operator.methodcaller('__dict__')(math)", `import operator, math
 return operator.methodcaller("__dict__")(math)`, /attribute 'methodcaller' of module/],
     ["vars(math)", `import math
-return vars(math)`, /call on builtin_function_or_method/],
+return vars(math)`, /not in dialect: the name vars \(line 2\)/],
     ["dir(math)", `import math
 return dir(math)[:8]`, /attribute '__dict__' of module/],
     ["import builtins", `import builtins

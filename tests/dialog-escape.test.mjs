@@ -3,6 +3,7 @@
 // and the key: a frame between the two is the gap the rows are about.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -35,12 +36,12 @@ test("Escape in the step that draws a dialog closes it, once", () => {
 
 test("a dialog has the focus in the step that draws it: its card, or the control the caller names", () => {
     draw(Dialog, { onClose() {}, labelledBy: "t" }, h("h2", { id: "t" }, "Title"));
-    assert.equal(document.activeElement, document.querySelector(".chat-dialog"));
+    sameNode(document.activeElement, document.querySelector(".chat-dialog"));
     render(null, root);
     const field = { current: null };
     draw(Dialog, { onClose() {}, labelledBy: "t", initialFocus: field }, h("input", { ref: field }));
     assert.ok(field.current);
-    assert.equal(document.activeElement, field.current);
+    sameNode(document.activeElement, field.current);
 });
 
 test("a dialog drawn again keeps the focus where the person put it, and hears Escape once", () => {
@@ -49,7 +50,7 @@ test("a dialog drawn again keeps the focus where the person put it, and hears Es
     draw(Dialog, props, h("button", { id: "b" }, "one"));
     document.getElementById("b").focus();
     draw(Dialog, props, h("button", { id: "b" }, "two"));
-    assert.equal(document.activeElement, document.getElementById("b"));
+    sameNode(document.activeElement, document.getElementById("b"));
     escape();
     assert.equal(closed, 1);
 });
@@ -58,7 +59,7 @@ test("a dialog taken away hears nothing more", () => {
     let closed = 0;
     draw(Dialog, { onClose: () => { closed++; }, labelledBy: "t" }, "x");
     render(null, root);
-    assert.equal(document.querySelector(".chat-dialog"), null);
+    sameNode(document.querySelector(".chat-dialog"), null);
     escape();
     assert.equal(closed, 0);
 });

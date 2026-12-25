@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -160,7 +161,7 @@ test("waiting, shown: Loading…, then waiting for the runtime by name, then tha
     const slow = mount(h(SessionWaiting, { wait: "slow", name: "Work laptop", onRetry: () => {} }));
     assert.equal(head(slow), "Waiting for Work laptop…");
     assert.equal(slow.querySelector(".chat-wait-note").textContent, "Nothing has arrived from it yet. This fills in as soon as it answers.");
-    assert.equal(slow.querySelector("button"), null, "nothing to press yet");
+    sameNode(slow.querySelector("button"), null, "nothing to press yet");
     let n = 0;
     const silent = mount(h(SessionWaiting, { wait: "silent", name: "Work laptop", onRetry: () => { n++; } }));
     assert.equal(head(silent), "Work laptop hasn't answered.");
@@ -182,7 +183,7 @@ test("waiting, shown: a hostile runtime name is inert text, bounded, and cannot 
     const name = `<img src=x onerror="globalThis.hit=1"><b>bold</b>‮⁦evil${"A".repeat(500)}`;
     for (const wait of ["slow", "silent"]) {
         const root = mount(h(SessionWaiting, { wait, name, onRetry: () => {} }));
-        assert.equal(root.querySelector("img, b"), null, "markup in the name is text");
+        sameNode(root.querySelector("img, b"), null, "markup in the name is text");
         const bdi = root.querySelector("bdi.chat-wait-name");
         assert.ok(bdi, "the name sits in its own bidi isolate");
         assert.equal(bdi.children.length, 0, "a text node, nothing else");
@@ -191,7 +192,7 @@ test("waiting, shown: a hostile runtime name is inert text, bounded, and cannot 
         assert.ok(bdi.textContent.startsWith("<img src=x"), "shown as written, not dropped");
         const words = head(root).replace(bdi.textContent, "");
         assert.equal(words, wait === "slow" ? "Waiting for …" : " hasn't answered.", "the words around it are outside the isolate");
-        assert.equal(root.querySelector("[title], [data-tip]"), null, "the name is not put in a tooltip");
+        sameNode(root.querySelector("[title], [data-tip]"), null, "the name is not put in a tooltip");
     }
     assert.equal(globalThis.hit, undefined);
 });

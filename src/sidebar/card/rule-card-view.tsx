@@ -24,14 +24,6 @@ function Text({ v }: { v: unknown }) {
 }
 
 /**
- * Keep an Enter pressed on a button here from reaching the window, where the corner card would take it as Accept. The
- * button itself still works: nothing is prevented.
- */
-export function enterStaysOnButton(e: KeyboardEvent): void {
-    if (e.key === "Enter" && (e.target as Element | null)?.closest?.("button")) e.stopPropagation();
-}
-
-/**
  * The model's own text of a rule, read from the call's arguments at the place the card names: `rules[place].when`, or
  * `when` for a call of one rule (place 0). Undefined unless there is a non-empty string there.
  * @param args the step's arguments, of any shape or missing
@@ -82,7 +74,7 @@ export function RuleCardRender({ card, source, children, args }: { card: RuleCar
     const lineRows = (outside: boolean) => lines.filter((l) => !!obj(l).outside === outside)
         .map((l, i) => <div class="rulec-line" key={i}>{obj(l).code ? <><code><Text v={obj(l).code} /></code>{": "}</> : null}<Text v={obj(l).text} /></div>);
     return (
-        <div class="rulec" data-effect={c.effect} onKeyDown={enterStaysOnButton}>
+        <div class="rulec" data-effect={c.effect}>
             <div class="rulec-head">
                 <div class="rulec-title"><Text v={c.title} /></div>
                 <button type="button" class="rulec-switch" aria-pressed={code ? "true" : "false"} onClick={() => { setCode(!code); setOwn(false); }}>code</button>

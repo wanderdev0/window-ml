@@ -202,6 +202,18 @@ test("inside, a hidden file is listed by name, and reading it raises PermissionE
     assert.equal(ok2.value, "a,b\n1,2\n");
 });
 
+test("inside, a mounted file is read after an outside cell had the wrapped open, through pathlib and through pandas", T, async () => {
+    await ctl("seed", "s1", "attached/h8/data.csv", "a,b\n3,4\n");
+    const FILE = "/files/attached/h8/data.csv";
+    for (let turn = 0; turn < 2; turn++) {
+        assert.equal(await ok(`print(open('${FILE}').read(), end='')`), "a,b\n3,4", `outside, turn ${turn}`);
+        for (const [code, out] of [[`from pathlib import Path\nreturn Path('${FILE}').read_text()`, "a,b\n3,4\n"], [`import pandas as pd\nreturn int(pd.read_csv('${FILE}')["b"].sum())`, 4]]) {
+            const r = await insideCell(code);
+            assert.deepEqual([r.notInDialect, r.error ?? "", r.value], [undefined, "", out], `turn ${turn}: ${code}`);
+        }
+    }
+});
+
 test("inside, a /files listing is charged a full page before each request, by the hook the worker sets", T, async () => {
     const r = await insideCell("import os\nreturn len(os.listdir('/files/attached/h9'))");
     assert.equal(r.notInDialect, undefined, r.notInDialect);

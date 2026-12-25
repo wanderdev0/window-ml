@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig, openRun, hoverTip } = require("./sidebar-helpers");
 
@@ -202,7 +203,7 @@ test("a cap stop the run went PAST becomes a seam saying what it stopped at and 
     w.shadow.querySelector(".row").click();
     await w.tick();
     // While it IS the end, it is an answer with a Continue button: nothing has superseded it.
-    assert.equal(w.shadow.querySelector(".cap-divider"), null, "not a seam while nothing follows it");
+    sameNodeLoose(w.shadow.querySelector(".cap-divider"), null, "not a seam while nothing follows it");
     assert.ok(w.shadow.querySelector(".continue-run"), "it is still the thing you act on");
 
     // Continue: the runtime raises the cap and the next stretch arrives.
@@ -215,8 +216,8 @@ test("a cap stop the run went PAST becomes a seam saying what it stopped at and 
     assert.match(seam.textContent, /stopped at\s*10 steps/, "what it stopped at");
     assert.match(seam.textContent, /continued with\s*30/, "and the budget it was then given");
     // It REPLACES the answer: the boilerplate the runtime wrote said strictly less than this does.
-    assert.equal(w.shadow.querySelector(".msg.asst.capped"), null, "the capped bubble is gone");
-    assert.equal(w.shadow.querySelector(".continue-run"), null, "…and so is a Continue for a run already continued");
+    sameNodeLoose(w.shadow.querySelector(".msg.asst.capped"), null, "the capped bubble is gone");
+    sameNodeLoose(w.shadow.querySelector(".continue-run"), null, "…and so is a Continue for a run already continued");
     // …and the words it replaced are still reachable, which is the standing rule: a view may be quiet, nothing
     // may become unavailable. (Both exports carry the answer whole regardless — they read `s.answers`.)
     assert.match(await hoverTip(w, seam.querySelector(".nav-label")), /Stopped at the 10-step cap/);
@@ -294,14 +295,14 @@ test("step-cap stop (sidebar): a normal (non-capped) or CANCELLED answer shows N
     await w.dispatch(agentResult("ok1", "All done.", 3, false));   // clean finish
     w.shadow.querySelector(".row").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".continue-run"), null, "a completed run has nothing to continue");
+    sameNodeLoose(w.shadow.querySelector(".continue-run"), null, "a completed run has nothing to continue");
     // A cancelled run is capped-styled but must NOT offer continue (the user stopped it deliberately).
     const w2 = await loadSidebarWorld();
     await w2.dispatch(agentStart("cx", "task", "m", 20));
     await w2.dispatch({ ...agentResult("cx", "Cancelled by the caller.", 2, false), cancelled: true });
     w2.shadow.querySelector(".row").click();
     await w2.tick();
-    assert.equal(w2.shadow.querySelector(".continue-run"), null, "a cancelled run offers no Continue");
+    sameNodeLoose(w2.shadow.querySelector(".continue-run"), null, "a cancelled run offers no Continue");
 });
 
 // A FAILED RUN OFFERED NO WAY FORWARD but to type something, and a failure is usually not about what was
@@ -589,7 +590,7 @@ test("UPGRADE: a resume divider with a page (the old form) and one with no tab (
     assert.match(divs[0].textContent, /resumed on/);
     assert.match(divs[0].querySelector(".nav-url").textContent, /new\.example\/page/);
     assert.match(divs[1].textContent, /resumed with no tab · after 1m/);
-    assert.equal(divs[1].querySelector(".nav-url"), null, "no page is named for a resume with no tab");
+    sameNodeLoose(divs[1].querySelector(".nav-url"), null, "no page is named for a resume with no tab");
     assert.doesNotMatch(divs[1].textContent, /undefined/);
 });
 
@@ -611,7 +612,7 @@ test("a resume divider says what the run's Python kept, under the seam, and a na
     assert.equal(lines[0].textContent, "Python: kept 12 names");
     assert.match(lines[1].textContent, /^Python: started fresh at .+, because it had no tab and no one came back to it in time \(<img src=x onerror=1>, df\)$/);
     assert.ok(lines[1].querySelector(".time"), "the reset's time is the transcript's own stamp");
-    assert.equal(lines[1].querySelector("img"), null, "a name is never parsed");
+    sameNodeLoose(lines[1].querySelector("img"), null, "a name is never parsed");
     assert.equal(lines[2].textContent, "Python: started fresh; why is not recorded");
 });
 
@@ -663,7 +664,7 @@ test("stream:true: live reasoning fills a live thinking block (ticking count); a
     // A real step landing supersedes the live preview.
     await w.dispatch(agentStep("st1", 1, { seq: 1, tool: "exec", arguments: { js: "1" }, result: "1", approval: "readonly" }));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".athinking.live"), null, "the live thinking clears when the step's real events land");
+    sameNodeLoose(w.shadow.querySelector(".athinking.live"), null, "the live thinking clears when the step's real events land");
 });
 
 test("stream:true: live reply CONTENT streams into the SAME reply bubble shape (model chip, no copy/raw yet)", async () => {
@@ -675,7 +676,7 @@ test("stream:true: live reply CONTENT streams into the SAME reply bubble shape (
     assert.ok(reply, "the streaming reply uses the same .msg.asst bubble (streaming variant)");
     assert.match(reply.textContent, /14 servers/, "the streaming answer text shows");
     assert.ok(reply.querySelector(".live-dot"), "with a live pulse (in place of the chevron/dot)");
-    assert.equal(reply.querySelector(".raw-btn"), null, "and no raw toggle yet (lands when it settles)");
+    sameNodeLoose(reply.querySelector(".raw-btn"), null, "and no raw toggle yet (lands when it settles)");
 });
 
 test("agent options: shows 'streaming: on' when the run streamed, 'off' otherwise", async () => {
@@ -721,7 +722,7 @@ test("agent options: the tool definitions viewer renders a JSON tree of each too
     // Collapsed by default: the name + badges show, the description/params don't.
     assert.match(def.querySelector(".tooldef-name").textContent, /click/, "the tool name");
     assert.ok(def.querySelector(".tooldef-warn"), "requiresApproval shows a warn marker (even collapsed)");
-    assert.equal(def.querySelector(".tooldef-desc"), null, "description hidden until expanded");
+    sameNodeLoose(def.querySelector(".tooldef-desc"), null, "description hidden until expanded");
     // Expand the card → description + params appear.
     def.querySelector(".tooldef-head.clickable").click();
     await w.tick();
@@ -782,7 +783,7 @@ test("agent options: no vision warning when a vision tool IS wired", async () =>
     await w.dispatch(agentStart("hv", "task", "qwen2.5vl", 10, cfg));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".block-head .arg-warn"), null, "no warning when look is present");
+    sameNodeLoose(w.shadow.querySelector(".block-head .arg-warn"), null, "no warning when look is present");
 });
 
 // The DevTools run-stats bar (RunStatsBar) — cumulative token SPEND + generation rate below the detail
@@ -845,5 +846,5 @@ test("DevTools run-stats bar: renders nothing before any usage is reported", asy
     await w.dispatch(agentStart("rstat3", "compute"));
     await w.dispatch(agentStep("rstat3", 1, { seq: 1, pending: true, tool: "look", arguments: {} }));   // no usage yet
     await openRun(w);
-    assert.equal(w.shadow.querySelector(".run-stats"), null, "no bar until the model reports token counts");
+    sameNodeLoose(w.shadow.querySelector(".run-stats"), null, "no bar until the model reports token counts");
 });

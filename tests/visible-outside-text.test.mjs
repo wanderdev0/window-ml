@@ -1,6 +1,7 @@
 // visible-outside-text.test.mjs — names, descriptions, notes and errors written outside the extension show control, direction and invisible characters visibly wherever the sidebar draws them: a tool's definition, a schema note, exec and python output, a cited value (src/sidebar/visible-text.tsx).
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stubbed before it is imported
@@ -51,7 +52,7 @@ function marked(el, ...tags) {
 function asTyped(el, ...tags) {
     assert.ok(el, `${tags[0]}: drawn`);
     for (const t of tags) assert.ok(el.textContent.includes(typed(t)), `${t}: ${JSON.stringify(el.textContent.slice(0, 300))}`);
-    assert.equal(el.querySelector(".ctl-mark"), null, `${tags[0]}: no marker`);
+    sameNodeLoose(el.querySelector(".ctl-mark"), null, `${tags[0]}: no marker`);
 }
 
 /** A redraw an effect or a click asked for has happened. */
@@ -282,7 +283,7 @@ test("the agent options' system prompt shows control and direction characters vi
 test("a system prompt of ordinary words is drawn as written", async () => {
     await promptOf(typed("prompt"), (pre) => {
         assert.equal(pre.textContent, typed("prompt"));
-        assert.equal(pre.querySelector(".ctl-mark"), null);
+        sameNodeLoose(pre.querySelector(".ctl-mark"), null);
     });
 });
 

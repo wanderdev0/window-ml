@@ -1143,16 +1143,16 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
         await page.getByRole("tab", { name: "This page" }).click();
     };
     await openGroupAllSettings();
-    const row = page.getByRole("radiogroup", { name: "Group all tool calls" });
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");   // ON by default in the reading view
+    const row = page.getByRole("switch", { name: "Group all tool calls" });
+    await expect(row).toBeChecked();   // ON by default in the reading view
 
     // TURNED OFF, the ordinary rule produces no MIXED group at all — it cannot, by construction — which is what
     // the toggle is for and what makes the assertions after it mean something.
-    await row.getByRole("radio", { name: "Off" }).click();
+    await row.uncheck();
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(page.locator(".astreak-calls")).toHaveCount(0);
     await openGroupAllSettings();
-    await row.getByRole("radio", { name: "On" }).click();
+    await row.check();
     await page.getByRole("button", { name: "Close settings" }).click();
 
     // The mixed run is one row now, counted in CALLS and naming every tool, because it can no longer name one.
@@ -1180,7 +1180,7 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
     // (The round trip through storage is `tests/chat-view-prefs.test.mjs`; a reload here would lose the steps
     // this test emitted, since the fake host's history lives in the page.)
     await openGroupAllSettings();
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    await expect(row).toBeChecked();
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4978,6 +4978,51 @@ test("files panel selection, by touch: a long press selects, and a tap opens a f
     await expect(page.locator(".fp-menu .chat-menu-item")).toHaveText(["Hide 2 items from the model", "Move to…", "Delete…"]);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+test("files panel, by touch: a row of a folder on disk is as tall as a row of the session's files, in the tree and the list", async () => {
+    for (const mode of ["tree", "list"]) {
+        const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode }, true);
+        const rows = page.locator(mode === "tree" ? ".fp-row" : ".fp-lrow");
+        const heights = () => rows.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        await rows.filter({ hasText: "agent" }).first().waitFor();
+        const shelf = await heights();
+        await page.locator(".fp-root").tap();
+        await page.locator(".fp-root-menu").getByText("work", { exact: true }).tap();
+        await rows.filter({ hasText: "README.md" }).waitFor();
+        await expect(page.locator(".fp-more-btn"), "a folder on disk is read-only: no row has a menu").toHaveCount(0);
+        const disk = await heights();
+        expect(Math.min(...disk), `${mode}: ${disk} beside ${shelf}`).toBeGreaterThanOrEqual(40);
+        expect(Math.min(...disk)).toBe(Math.min(...shelf));
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("files panel: a selected row of a folder on disk keeps its highlight under the pointer, in the tree, the list and the grid", async () => {
+    for (const mode of ["tree", "list", "grid"]) {
+        const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`, { "view.files": true, "view.filesMode": mode });
+        await page.locator(".fp-root").click();
+        await page.locator(".fp-root-menu").getByText("work", { exact: true }).click();
+        for (const name of ["README.md", "data"]) {
+            const row = page.locator(".fp-body [data-sel]").filter({ hasText: name });
+            // What is painted behind the name: the nearest box, from the row outward, that has a colour of its own.
+            const painted = () => row.evaluate((el) => {
+                for (let e = el; e && !e.matches(".fp-body"); e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (c !== "rgba(0, 0, 0, 0)") return c; }
+                return null;
+            });
+            await row.click();
+            await expect(page.locator('.fp-body [aria-selected="true"]')).toHaveCount(1);
+            expect(await row.evaluate((el) => el.matches(":hover")), "positive control: the pointer is on it").toBe(true);
+            const under = await painted();
+            await page.mouse.move(0, 0);
+            const away = await painted();
+            expect(away, `${mode}, ${name}: selected`).not.toBeNull();
+            expect(under, `${mode}, ${name}: selected, under the pointer`).toBe(away);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
 });
 
 // --- the dock remembers where each panel was put, and its size ---

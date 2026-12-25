@@ -3,6 +3,7 @@
 // empty sheet. Over the fake host, as file-preview-overlay.test.mjs.
 import { test, before, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -175,7 +176,7 @@ test("a formula with no stored result reads 'not calculated', with a tip of ours
 test("a workbook has no rendered/raw switch", async () => {
     await setup();
     await openFile("book.xlsx");
-    assert.equal(dialog().querySelector(".chat-preview-seg"), null);
+    sameNode(dialog().querySelector(".chat-preview-seg"), null);
 });
 
 // --- the sheets: what is asked for, what is marked, and an answer that comes late ---
@@ -187,7 +188,7 @@ test("the first open sends no sheet and marks the one the runtime chose; a hidde
     assert.ok(!("sheet" in previews()[0]));
     assert.equal(current(), "Main <i>rows</i>");
     assert.equal(pill("Draft").querySelector(".chat-sheet-hidden").textContent.trim(), "hidden");
-    assert.equal(pill("Empty").querySelector(".chat-sheet-hidden"), null);
+    sameNode(pill("Empty").querySelector(".chat-sheet-hidden"), null);
 });
 
 test("choosing a sheet asks for it; choosing the current one asks for nothing", async () => {
@@ -208,9 +209,9 @@ test("while a sheet loads the names stay, the body says Loading, and a late answ
     const held = holdEach();
     const row = dialog().querySelector(".chat-sheet-names");
     await click(pill("Draft"));
-    assert.equal(dialog().querySelector(".chat-sheet-names"), row, "the same row, so it keeps its scroll and focus");
+    sameNode(dialog().querySelector(".chat-sheet-names"), row, "the same row, so it keeps its scroll and focus");
     assert.ok(loading());
-    assert.equal(dialog().querySelector(".chat-sheet-table"), null);
+    sameNode(dialog().querySelector(".chat-sheet-table"), null);
     assert.equal(notice(), BASE);
     assert.equal(current(), "Draft");
     await click(pill("Empty"));
@@ -229,7 +230,7 @@ test("another file starts at the default sheet again, and shows nothing of the l
     const held = holdEach();
     openFilePreview(KEY, "other.xlsx", "other.xlsx");
     await frame();
-    assert.equal(dialog().querySelector(".chat-sheet-names"), null);
+    sameNode(dialog().querySelector(".chat-sheet-names"), null);
     assert.equal(notice(), null);
     held[0](); await frame();
     assert.ok(!("sheet" in previews().at(-1)));
@@ -241,14 +242,14 @@ test("a sheet with no rows says so and draws no grid", async () => {
     await openFile("book.xlsx");
     await click(pill("Empty"));
     await until(() => !loading());
-    assert.equal(dialog().querySelector(".chat-sheet-table"), null);
+    sameNode(dialog().querySelector(".chat-sheet-table"), null);
     assert.match(dialog().textContent, /No cell values in this sheet\./);
 });
 
 test("a workbook with one sheet has no row of names", async () => {
     await setup([{ name: "one.xlsx", size: 9, mtimeMs: 1, preview: { table: [{ sheets: [{ name: "Only" }], sheet: 0, columns: 1, cut: [], rows: [{ n: 1, cells: ["x"] }] }] } }]);
     await openFile("one.xlsx");
-    assert.equal(dialog().querySelector(".chat-sheet-names"), null);
+    sameNode(dialog().querySelector(".chat-sheet-names"), null);
     assert.ok(dialog().querySelector(".chat-sheet-table"));
 });
 

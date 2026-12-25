@@ -3,6 +3,7 @@
 // at once, when a tile swaps its icon for a picture, and what a hidden or removed file does to one.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -71,9 +72,9 @@ test("a tile asks only for an image file it may, and shows the kind icon until t
     assert.equal(state("a.png"), "drawn");
     const t = tile("a.png");
     assert.ok(t.querySelector("img.fp-thumb"), "the picture");
-    assert.equal(t.querySelector(".fp-kind-icon"), null, "and no icon under it");
+    sameNode(t.querySelector(".fp-kind-icon"), null, "and no icon under it");
     assert.equal(t.querySelector("img").getAttribute("alt"), "");
-    assert.equal(tile("d.txt").querySelector("img"), null);
+    sameNode(tile("d.txt").querySelector("img"), null);
 });
 
 test("the icon stays until the decode resolves, and stays for good when it fails; no notice either way", async () => {
@@ -85,8 +86,8 @@ test("the icon stays until the decode resolves, and stays for good when it fails
     await until(() => decodes.length > 0); await flush(10);   // the tile's effect runs on a timer: wait for the decode to be tried, not a fixed time
     assert.equal(state("a.png"), "icon");
     assert.equal(decodes.length > 0, true);
-    assert.equal(tile("a.png").querySelector("img"), null);
-    assert.equal(root.querySelector("[role=alert]"), null);
+    sameNode(tile("a.png").querySelector("img"), null);
+    sameNode(root.querySelector("[role=alert]"), null);
     assert.equal(store.notices?.value?.length ?? 0, 0);
 });
 
@@ -99,7 +100,7 @@ test("a tile is the icon, with no picture, while its decode is pending, and the 
     assert.equal(asked().length > 0, true, "the picture was fetched");
     assert.equal(held.length, 1, "and its decode is out");
     assert.equal(state("a.png"), "icon");
-    assert.equal(tile("a.png").querySelector("img"), null);
+    sameNode(tile("a.png").querySelector("img"), null);
     assert.ok(tile("a.png").querySelector(".fp-kind-icon"), "the icon stays under it");
     held[0].ok(); await flush(10);
     assert.equal(state("a.png"), "drawn");
@@ -119,7 +120,7 @@ test("a failed decode is held as a refusal: a relist and a fresh render of the g
     // leave the folder and come back: the tile is drawn afresh, and what the cache holds decides whether it decodes again
     root.querySelector(".fp-up").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
     await frame(); await flush(20);
-    assert.equal(tile("a.png"), undefined, "out of the folder");
+    sameNode(tile("a.png"), undefined, "out of the folder");
     [...root.querySelectorAll(".fp-tile")].find((t) => t.textContent.includes("agent")).dispatchEvent(new dom.window.Event("dblclick", { bubbles: true }));
     await frame(); await flush(30);
     assert.equal(state("a.png"), "icon");
@@ -133,7 +134,7 @@ test("a refused or failed file keeps its icon with no message, and is not asked 
     assert.equal(state("a.png"), "icon");
     assert.equal(state("b.png"), "icon");
     assert.equal(state("c.png"), "drawn");
-    assert.equal(root.querySelector("[role=alert]"), null);
+    sameNode(root.querySelector("[role=alert]"), null);
     await relist();
     assert.deepEqual(asked().sort(), ["agent/a.png", "agent/b.png", "agent/c.png"], "the relist asked for nothing again: the entries did not change");
 });
@@ -179,7 +180,7 @@ test("a file hidden after its picture was drawn goes back to its icon at the nex
     host.setFiles(KEY, [{ name: "agent", children: [file("a.png", { hidden: true })] }]);
     await relist();
     assert.equal(state("a.png"), "icon");
-    assert.equal(tile("a.png").querySelector("img"), null);
+    sameNode(tile("a.png").querySelector("img"), null);
     assert.equal(asked().length, before);
 });
 
@@ -195,7 +196,7 @@ test("a request in flight when its file is hidden or deleted draws nothing and l
     await relist();
     release(); await flush(30);
     assert.equal(state("a.png"), "icon");
-    assert.equal(tile("b.png"), undefined);
+    sameNode(tile("b.png"), undefined);
     const tree = [...root.querySelectorAll("img.fp-thumb")];
     assert.equal(tree.length, 0, "no picture anywhere in the panel");
     // shown again later: it has to be asked for again, nothing was kept from the discarded answer
@@ -227,9 +228,9 @@ test("only the grid asks: the list and the tree draw no picture and send no comm
     await until(() => state("a.png") === "drawn");   // the tile's effect runs on a timer: wait for it, not a fixed time, so the count below is final
     const n = asked().length;
     setFilesMode("list"); await flush(20);
-    assert.equal(root.querySelector("img.fp-thumb"), null);
+    sameNode(root.querySelector("img.fp-thumb"), null);
     setFilesMode("tree"); await flush(20);
-    assert.equal(root.querySelector("img.fp-thumb"), null);
+    sameNode(root.querySelector("img.fp-thumb"), null);
     assert.equal(asked().length, n);
 });
 
@@ -258,7 +259,7 @@ test("a handle folder's one image file is asked for under the handle folder's pa
 let tree, draw, watched, release;
 /** A tree over the fake host, its grid drawn in `agent`. The viewport is a recorded one: every tile reports in view when watched,
  *  and a test can report one out of view through `watched`. `hold` keeps every thumbnail answer back until `release()`. */
-async function treeSetup(t, children, { mount, hold = false } = {}) {
+async function treeSetup(t, children, { mount, hold = false, roots } = {}) {
     const realIO = globalThis.IntersectionObserver;
     watched = [];
     globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { watched.push({ el, cb: this.cb }); queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
@@ -266,6 +267,7 @@ async function treeSetup(t, children, { mount, hold = false } = {}) {
     decodeMode = "ok"; decodes.length = 0; held.length = 0;
     host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
     host.setFiles(KEY, [{ name: "agent", children }]);
+    if (roots) host.setRoots(KEY, roots);
     release = hold ? host.holdThumbnails() : () => undefined;
     store = new ChatStore(host);
     store.start(); await flush();
@@ -281,21 +283,11 @@ async function treeSetup(t, children, { mount, hold = false } = {}) {
 const settle = (done, cap = 400) => until(() => { draw?.(); return done(); }, cap);
 const cached = (name, over = {}) => tree.thumbs.cache.has(thumbKey(`agent/${name}`, over.size ?? 100, over.mtimeMs ?? 1795100000000));
 
-test("a mount listed in the grid is asked no thumbnail even from a runtime that draws them: each tile is the kind icon", async (t) => {
-    await treeSetup(t, [file("a.png"), file("b.jpg")], { mount: "files" });
-    assert.equal(runtime.capabilities.fileThumbnails, true);
-    await settle(() => !!tile("a.png") && !!tile("b.jpg"));
-    assert.ok(tile("a.png") && tile("b.jpg"), "both tiles are drawn");
-    // nothing must happen: poll a bounded stretch (long enough for the tiles' effects to run) that ends early only if a request goes out
-    await settle(() => asked().length > 0);
-    assert.deepEqual(asked(), [], "no thumbnail request");
-    assert.equal(tree.thumbs.inFlight, 0);
-    assert.deepEqual(tree.thumbs.waiting, []);
-    for (const n of ["a.png", "b.jpg"]) {
-        assert.equal(state(n), "icon", n);
-        assert.equal(tile(n).querySelector("img"), null, n);
-        assert.ok(tile(n).querySelector(".fp-kind-icon"), `${n} is the kind icon`);
-    }
+test("a root listed in the grid is asked its thumbnails by the runtime's token, never by the root's name", async (t) => {
+    await treeSetup(t, [file("a.png")], { mount: "work", roots: [{ name: "work", children: [{ name: "agent", children: [file("a.png"), file("b.jpg")] }] }] });
+    await settle(() => state("a.png") === "drawn" && state("b.jpg") === "drawn");
+    assert.deepEqual(asked(), ["agent/a.png", "agent/b.jpg"]);
+    for (const c of host.commands.filter((c) => c.type === "files.thumbnail")) assert.ok(c.mount && c.mount !== "work", "a token");
 });
 
 test("closing a folder withdraws its queued requests and drops the pictures it held", async (t) => {
