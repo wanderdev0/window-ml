@@ -60,6 +60,26 @@ test("a getter is refused and never run, on the list and on a record", () => {
     assert.equal(ran, 0);
 });
 
+test("a list Proxy is read through its descriptors: no get trap runs, for the list or for a list inside an object", () => {
+    const got = [], seen = (list) => new Proxy(list, { get(t, k, r) { got.push(String(k)); return Reflect.get(t, k, r); } });
+    assert.deepEqual(recordsTable(seen([{ a: 1 }, { a: 2 }])).rows, [[1], [2]]);
+    assert.match(fault({ results: seen([{ a: 1 }, { a: 2 }]) }).why, /"results" \(2\)/);
+    assert.match(fault(seen([])).why, /^the list is empty/);
+    assert.deepEqual(got, []);
+});
+
+test("a getter on a field that is not enumerable is not run, and the record is read without the field", () => {
+    let ran = 0;
+    const record = Object.defineProperty({ a: 1 }, "b", { enumerable: false, get() { ran++; return 2; } });
+    const t = recordsTable([record]);
+    assert.deepEqual([t.columns, t.rows, ran], [["a"], [[1]], 0]);
+});
+
+test("symbol-keyed fields and a list's own extra keys are not columns", () => {
+    const t = recordsTable(Object.assign([{ a: 1, [Symbol("s")]: 2 }], { extra: 3 }));
+    assert.deepEqual([t.columns, t.rows], [["a"], [[1]]]);
+});
+
 test("a whole number of 2^53 or more is refused on either side of zero, and one below it is read", () => {
     for (const v of [2 ** 53, -(2 ** 53), 6.02e23, JSON.parse("9007199254740993")]) assert.deepEqual(fault([{ id: v }]).long, [{ name: "id", at: 0 }]);
     assert.deepEqual(recordsTable([{ id: 2 ** 53 - 1 }, { id: 1.5 }]).rows, [[2 ** 53 - 1], [1.5]]);

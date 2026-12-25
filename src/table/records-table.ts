@@ -35,6 +35,8 @@ export class NotRecords extends Error {
 
 const count = (n: number): string => n.toLocaleString("en-US");
 const own = (o: object, k: string): PropertyDescriptor | undefined => Object.getOwnPropertyDescriptor(o, k);
+/** A list's length by its own descriptor, so a Proxy's get trap does not run; 0 when the Proxy answers no number. */
+const lengthOf = (list: unknown[]): number => { const n: unknown = own(list, "length")?.value; return typeof n === "number" ? n : 0; };
 
 /** Whether a text can be quoted whole in a refusal: short, and every character of it shows. */
 const printable = (s: string, max: number): boolean => s.length <= max && !markedParts(s, "prose", true).some((p) => p.mark);
@@ -46,7 +48,7 @@ const fieldSaid = (name: string, at: number): string => printable(name, NAME_MAX
 const listed = (fields: { name: string; at: number }[]): string =>
     fields.slice(0, NAMES_LISTED).map((f) => fieldSaid(f.name, f.at)).join(", ") + (fields.length > NAMES_LISTED ? ` and ${count(fields.length - NAMES_LISTED)} more` : "");
 
-/** An object made by a literal, `JSON.parse` or `Object.create(null)`, in any realm; a class's instance is not one. */
+/** An object whose prototype is null or has none of its own: a literal's or `JSON.parse`'s in any realm, `Object.create(null)`'s; an ordinary class's instance is not one. */
 function isPlain(v: unknown): v is object {
     if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
     const p = Object.getPrototypeOf(v);
@@ -69,7 +71,7 @@ function notAList(value: unknown): never {
     const lists: { name: string; n: number; at: number }[] = [];
     Object.keys(value).forEach((name, at) => {
         const v = own(value, name)?.value as unknown;
-        if (Array.isArray(v) && isPlain(own(v, "0")?.value)) lists.push({ name, n: v.length, at });
+        if (Array.isArray(v) && isPlain(own(v, "0")?.value)) lists.push({ name, n: lengthOf(v), at });
     });
     if (!lists.length) return refuse("it is an object, not a list of records");
     const said = lists.slice(0, NAMES_LISTED).map((l) => `${fieldSaid(l.name, l.at)} (${count(l.n)})`).join(", ");
@@ -102,7 +104,7 @@ function noteNested(c: Column, v: object): void {
  */
 export function recordsTable(value: unknown, now: () => number = () => performance.now()): TableLike {
     if (!Array.isArray(value)) return notAList(value);
-    const n = value.length;
+    const n = lengthOf(value);
     if (!n) return refuse("the list is empty, so it has no columns");
     if (n > PAGE_TABLE_CAPS.rows) throw new TableNotWhole(`has more than ${count(PAGE_TABLE_CAPS.rows)} rows`);
     const meter = new TableMeter(now), columns = new Map<string, Column>(), rows: TableCell[][] = [];

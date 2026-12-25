@@ -211,6 +211,10 @@ its rows have no other read to name, so their refusals end at the reason.
 - **The shape.** A list that is not empty, whose every element is a plain object, each field null, true or false, text or
   a finite number. The columns are every field name in the order first seen. A record without a field, or with it
   undefined, has null there, so a missing field and a null one look the same. Nothing is cast: `"007"` stays text.
+- **What is read of a list in hand.** A getter on a list slot or an enumerable record field is refused and not run; a
+  record whose prototype has a prototype of its own (an instance of an ordinary class), and a sparse list, are refused.
+  Symbol-keyed fields, fields that are not enumerable and a list's own extra keys are not columns. A Proxy is read
+  through its prototype, own keys and descriptors only, so its get trap does not run.
 - **Anything else is refused and no cell of it is used; a refusal prints field names and places, never a value:** a
   field holding an object or a list, an element that is not a record, an empty list, and an object around the list. An
   object is not unwrapped, since a list inside one is often one page of many; the refusal names the lists it holds.
