@@ -9,7 +9,7 @@ import { ChatStore } from "../src/chat/chat-store.ts";
 import { FakeHost } from "../src/chat/fake-host.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
 import { MOUNT_SENTENCE } from "../src/session/files-mount-say.ts";
-import { ROOT_GONE } from "../src/chat/files-roots.ts";
+import { ROOT_GONE, RENEWALS_APART_MS, RENEWALS_MAX } from "../src/chat/files-roots.ts";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true, url: "https://chat.test/" });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot, addEventListener: dom.window.addEventListener.bind(dom.window), removeEventListener: dom.window.removeEventListener.bind(dom.window) });
@@ -372,30 +372,46 @@ const stops = async (count) => {
     assert.ok(count.n > 0 && count.n < 20, `${count.n} refusals`);
     assert.equal(host.commands.length, n, "it stops");
 };
+/** The panel's clock, moved by hand: `at.now += ms`. */
+const clock = (t) => { const at = { now: Date.now() }; t.mock.method(Date, "now", () => at.now); return at; };
+/** How many listings of a folder on disk the runtime received since `from`, by folder. */
+const listings = (from) => {
+    const out = {};
+    for (const c of host.commands.slice(from)) if (c.type === "files.list" && c.mount) out[c.path || "top"] = (out[c.path || "top"] ?? 0) + 1;
+    return out;
+};
+const only = (n) => [{ name: "work", children: [file(`v${n}.txt`)] }, { name: "notes", children: [file(`n${n}.md`)] }];
 
-test("a runtime whose every new token lists the top and is refused on an open folder is not asked for ever", async () => {
+test("a runtime whose every new token lists the top and is refused on an open folder is not asked for ever", async (t) => {
+    clock(t);
     await setup();
     await choose("work");
-    await open("a");
+    const from = host.commands.length;
     const count = refuse("files.list", (c) => c.path !== "");
     await open("b");
     await stops(count);
-    assert.ok(row("read.md"), "the control: the top is listed");
-    assert.ok([...root.querySelectorAll(".fp-body .fp-error")].some((e) => e.textContent === ROOT_GONE), "what the person reads in the folder then");
+    assert.deepEqual(listings(from), { top: RENEWALS_MAX, b: 2 * (1 + RENEWALS_MAX) }, "the top once for each token followed; b as it was opened and once for each, each asked twice");
+    assert.ok(row("read.md"), "the top is listed");
+    assert.deepEqual([...root.querySelectorAll(".fp-body .fp-error")].map((e) => e.textContent), [ROOT_GONE], "what the person reads in the folder");
 });
 
 test("a runtime whose every new token lists the folder and is refused on a thumbnail is not asked for ever", async (t) => {
     const real = globalThis.IntersectionObserver;
     globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
     t.after(() => { globalThis.IntersectionObserver = real; });
+    clock(t);
     await setup({ mode: "grid" });
+    const from = host.commands.length;
     const count = refuse("files.thumbnail", () => true);
     await choose("work");
     await stops(count);
-    assert.ok(row("read.md"), "the control: the top is listed");
+    assert.deepEqual(listings(from), { top: 1 + RENEWALS_MAX }, "as it was chosen, and once for each token followed");
+    assert.equal(row("pic.png").getAttribute("data-thumb"), "icon", "what the person sees of the image");
+    assert.ok(row("pic.png").querySelector(".fp-kind-icon"));
 });
 
-test("a runtime whose every new token lists the folder and is refused on the open file is not asked for ever", async () => {
+test("a runtime whose every new token lists the folder and is refused on the open file is not asked for ever", async (t) => {
+    clock(t);
     await setup();
     await choose("work");
     const count = refuse("files.preview", () => true);
@@ -403,21 +419,47 @@ test("a runtime whose every new token lists the folder and is refused on the ope
     await stops(count);
 });
 
-test("new tokens a minute apart are each read afresh, however many; the fourth within a minute is not", async (t) => {
+test("new tokens a minute apart are each read afresh, however many", async (t) => {
+    const at = clock(t);
     await setup();
     await choose("work");
-    let now = Date.now();
-    t.mock.method(Date, "now", () => now);
-    const only = (n) => [{ name: "work", children: [file(`v${n}.txt`)] }, ROOTS()[1]];
-    for (let n = 1; n <= 5; n++) {
-        now += 60_000;
+    for (let n = 1; n <= RENEWALS_MAX + 2; n++) {
+        at.now += RENEWALS_APART_MS;
+        const from = host.commands.length;
         await renew(only(n));
         assert.deepEqual(names(), [`v${n}.txt`]);
+        assert.deepEqual(listings(from), { top: 1 }, "listed again once for it");
     }
-    for (let n = 6; n <= 7; n++) { now += 59_999; await renew(only(n)); assert.deepEqual(names(), [`v${n}.txt`]); }
-    now += 59_999;
-    await renew(only(8));
-    assert.deepEqual(names(), ["v7.txt"], "the fourth in a row: 5, 6 and 7 came before it");
-    await choose("notes"); await choose("work");
-    assert.deepEqual(names(), ["v8.txt"], "choosing the root again starts afresh");
+});
+
+for (const [apart, followed] of [[RENEWALS_APART_MS - 100, false], [RENEWALS_APART_MS, true]]) {
+    test(`after ${RENEWALS_MAX} new tokens in a row, one ${apart / 1000} s after the last is ${followed ? "read afresh" : "not followed"}, by the panel's own clock`, async (t) => {
+        const at = clock(t);
+        await setup();
+        await choose("work");
+        for (let n = 1; n <= RENEWALS_MAX; n++) {
+            at.now += RENEWALS_APART_MS - 100;
+            await renew(only(n));
+            assert.deepEqual(names(), [`v${n}.txt`], "the control: followed");
+        }
+        at.now += apart;
+        await renew(only(9));
+        assert.deepEqual(names(), [followed ? "v9.txt" : `v${RENEWALS_MAX}.txt`]);
+        if (followed) return;
+        await choose("notes"); await choose("work");
+        assert.deepEqual(names(), ["v9.txt"], "choosing the root again starts afresh");
+    });
+}
+
+test("the count is per root: one that was stopped does not stop another's listing", async (t) => {
+    clock(t);
+    await setup();
+    await choose("work");
+    for (let n = 1; n <= RENEWALS_MAX + 1; n++) await renew(only(n));
+    assert.deepEqual(names(), [`v${RENEWALS_MAX}.txt`], "the control: work is stopped");
+    await choose("notes");
+    for (let n = 5; n < 5 + RENEWALS_MAX; n++) {
+        await renew(only(n));
+        assert.deepEqual(names(), [`n${n}.md`], "notes is followed");
+    }
 });

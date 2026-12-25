@@ -13,6 +13,13 @@ export const ROOTS_MAX = 256;
 /** What the panel says of a root the runtime no longer lists. */
 export const ROOT_GONE = "this folder is not available now";
 
+/** How many times in a row a root listed under a new token is read afresh before the panel stops: a runtime that forgets
+ *  every token it gives would otherwise be asked for ever. */
+export const RENEWALS_MAX = 3;
+/** Renewals this far apart are not in a row. A clean listing does not end the row: the next refusal can be of a folder
+ *  below it or of a thumbnail. The runtime's own reason to forget, a port idle for minutes, is further apart. */
+export const RENEWALS_APART_MS = 60_000;
+
 const NONE: ReadonlyMap<string, string> = new Map();
 const gone = { ok: false, error: { code: "not-found", message: ROOT_GONE } } as const;
 /** Whether an answer refused the token itself: the code alone also covers a bad cursor and a path that is no file. */

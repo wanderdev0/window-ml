@@ -1519,11 +1519,13 @@ The chat page's half of the section above. It adds no command, wire field or hos
   person reads "this folder is not available now". Any other refusal is shown as it came and is not tried again.
   After a new token, the panel drops what it listed of that root and lists it again from its top, then the folders that
   were open and still exist, so what is shown is one folder's content and never a mix of the old and the new.
-  After 3 new tokens in a row, each less than a minute after the one before, the panel stops listing that root again by
-  itself. A listing that worked in between does not end the row, because the next refusal can be of a folder below it or
-  of a thumbnail. The person then reads "this folder is not available now" where the files of a refused folder would be,
-  and an image whose thumbnail was refused keeps its icon. Choosing the root again starts afresh, and so does a new token
-  a minute or more after the last one the panel followed.
+  After 3 new tokens in a row (`RENEWALS_MAX`), each less than a minute (`RENEWALS_APART_MS`) after the one before, the
+  panel stops listing that root again by itself. A listing that worked in between does not end the row, because the next
+  refusal can be of a folder below it or of a thumbnail. The person then reads "this folder is not available now" where
+  the files of a refused folder would be, and an image whose thumbnail was refused keeps its icon. Choosing the root
+  again starts afresh, and so does a new token a minute or more after the last one the panel followed. A runtime that
+  sends a new token a minute or more apart each time is followed each time, so the panel lists that root again at most
+  once a minute for it.
 - **Named cost.** The suffix that tells two roots of one name apart follows the order in Settings. After the roots are
   edited there, a name can mean another folder, and an open panel then shows that folder under the same name.
 

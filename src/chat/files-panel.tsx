@@ -32,6 +32,7 @@ import { FileRenameField } from "./files-dialogs";
 import { Name, VisibleText } from "../sidebar/visible-text";
 import { visibleControlsLine } from "../agent/security";
 import { MOUNT_SENTENCE } from "../session/files-mount-say";
+import { RENEWALS_APART_MS, RENEWALS_MAX } from "./files-roots";
 import { startHistory, visit, replaceAt, goBack, goForward } from "./files-history";
 import { PathBar, noSuchFolder, parsePath } from "./files-path";
 import { filePreviewOpen, noteListing, openFilePreview, previewSteps, type PreviewStep } from "./file-preview";
@@ -591,13 +592,6 @@ export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, roots, on
 export interface FilesLocation { mount?: string; path: string }
 
 export { mountLabel };
-
-/** How many times in a row a root listed under a new token is read afresh before the panel stops: a runtime that forgets
- *  every token it gives would otherwise be asked for ever. */
-const RENEWALS_MAX = 3;
-/** Renewals this far apart are not in a row. A clean listing does not end the row: the next refusal can be of a folder
- *  below it or of a thumbnail. The runtime's own reason to forget, a port idle for minutes, is further apart. */
-const RENEWALS_APART_MS = 60_000;
 
 /** The parent of a shown path (`""` for a top-level folder and for the root). */
 const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
