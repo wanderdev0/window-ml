@@ -451,7 +451,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                     ))}
                                 </div>
                             ) : null}
-                            <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
+                            <input type="search" class="task-find" placeholder="Search" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
                             <button ref={stopButton} type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
                                 {...(services().cancelTask ? cursorTipOn(selectTip) : {})}

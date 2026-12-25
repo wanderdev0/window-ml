@@ -74,7 +74,7 @@ function indexFor(rows: TaskRow[]): ReadonlyMap<SessionKey, SessionSummary> {
 export const gallery: GalleryEntry[] = [{
     id: "tasks-page",
     title: "Background tasks page",
-    summary: "The #/tasks page over a fixture feed: a header per session, status and text filters, Stop and Stop all.",
+    summary: "The #/tasks page over a fixture feed: a header per session, status and text filters, Stop, Stop all and stopping only selected rows.",
     groups: ["chat"],
     props: { variant: "every status" },
     variants: Object.fromEntries([...["empty", "one session", "queued cell", "every status", "gone session", "long list"], ...Object.keys(ACTS)].map((v) => [v, { variant: v }])),

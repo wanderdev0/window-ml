@@ -1784,9 +1784,10 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 /* A button that reads as a link inside a sentence (opening Settings from a note). */
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
-/* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
+/* The tasks page's one corner radius: its search, its buttons and a selected block. */
 .chat-tasks { --task-radius: 10px; }
-.task-tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
+/* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
+.task-tools { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
 /* The tasks page's filter chips: one line, scrolled sideways where it does not fit. The padding keeps a focus ring inside the scroller. */
 .task-filters { flex: 0 0 100%; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
 .task-filters::-webkit-scrollbar { display: none; }
@@ -1800,6 +1801,8 @@ input[type="search"]::-webkit-search-cancel-button:hover { background-color: var
 .task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; }
 /* Its keyboard focus: the accent ring this page's other controls take, since the box has no border to tint. */
 .task-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A narrow phone with rows selected: Stop and Clear leave the search little, so its padding gives way to its words. */
+@container (max-width: 300px) { .task-tools:has(.task-clear) .task-find { padding-left: 8px; padding-right: 6px; } }
 /* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
    "Stop 99 selected", so the search beside it keeps its width while the count changes. */
 .task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 12em; white-space: nowrap; padding: 0 14px; border: none; border-radius: var(--task-radius); background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
