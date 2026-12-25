@@ -33,7 +33,7 @@ beforeEach(() => { sent = []; });
 /** PanelMounts over `files`, its document reading with the real reader; `onFetch` may change the files, stall or throw. */
 async function world(files, { forms = async () => FORMS, onFetch, parse, hidden = [] } = {}) {
     const calls = [], asked = [], version = {};
-    const basis = (p) => ({ dev: 1, ino: 7, size: files[p].length, mtimeNs: 1e18 + (version[p] ?? 0) });
+    const basis = (p) => ({ dev: 1, ino: 7, size: files[p].length, mtimeNs: 1e18 + (version[p] ?? 0) * 1e6 });
     const w = { calls, asked, files, change: (p, bytes) => { files[p] = bytes; version[p] = (version[p] ?? 0) + 1; }, fetches: () => calls.filter((c) => c.call === "fetch") };
     const client = {
         isClosed: false,
