@@ -8,6 +8,7 @@ import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { evalReadonly, NotInDialect, Denied, ResourceStop } from "../src/readonly-exec.ts";
 import { METHODS_BY_KIND, SAFE_CONSTRUCTORS, CALLABLE_ROOTS, ANSWER_METHODS, SH_READONLY_METHODS, mlFacade } from "../src/readonly-exec/policy.ts";
+import { AnswerSet, makeAnswerFacade } from "../src/pointers/answer-set.ts";
 import { BUILDS, KEEPS_MARK, buildsResult } from "../src/readonly-exec/result-marks.ts";
 
 const asks = (e) => e instanceof Denied || e instanceof NotInDialect;
@@ -52,11 +53,13 @@ test("neither table names a call the whitelist does not have", () => {
 });
 
 test("a call in no table, or on no kind, does not mark its result", () => {
-    assert.equal(buildsResult("array", "someLaterMethod", [], []), false);
-    assert.equal(buildsResult("array", "constructor", [], []), false);
-    assert.equal(buildsResult("someLaterKind", "map", [], []), false);
-    assert.equal(buildsResult(null, "map", [], []), false);
-    assert.equal(buildsResult("array", "map", [], []), true);
+    assert.strictEqual(buildsResult("array", "someLaterMethod", [], []), false);
+    // Names every object inherits: neither is a line of the table.
+    assert.strictEqual(buildsResult("array", "constructor", [], []), false);
+    assert.strictEqual(buildsResult("array", "toString", [], []), false);
+    assert.strictEqual(buildsResult("someLaterKind", "map", [], []), false);
+    assert.strictEqual(buildsResult(null, "map", [], []), false);
+    assert.strictEqual(buildsResult("array", "map", [], []), true);
 });
 
 // --- a page's object stays the page's, by whatever call it came back ---
@@ -94,6 +97,16 @@ for (const form of HANDS_BACK) test(`a write to the page's object asks: ${form}`
     // The form itself is not what is refused: it reads.
     const { d, held } = page();
     assert.equal((await evalReadonly(`const l = document.l; const r = ${form}; return r.n`, d, ml(held))).value, "page");
+});
+
+test("what toString hands back is not the script's to write, though every object inherits the name", async () => {
+    for (const write of ['r.n = "W"', "r.list.push(2)", "Object.assign(r, { n: 'W' })"]) {
+        const { d, held } = page();
+        d.nums = Object.assign([1], { toString: () => held });
+        assert.equal((await evalReadonly("return document.nums.toString().n", d)).value, "page");
+        await assert.rejects(evalReadonly(`const r = document.nums.toString(); ${write}; return 1`, d), asks, write);
+        assert.deepEqual(held, { n: "page", list: [1] });
+    }
 });
 
 test("a list of the page's handed back by a call is not one to push to or sort", async () => {
@@ -136,6 +149,14 @@ for (const [name, [js, want]] of Object.entries(OWN)) test(`still written with n
     const { d, held } = page();
     assert.deepEqual((await evalReadonly(js, d, ml(held))).value, want);
     assert.equal(d.l.length, 1);
+});
+
+test("still written with no question: ml.answer.dump's list", async () => {
+    const set = new AnswerSet();
+    set.add({ kind: "text", text: "Total: 42" });
+    const js = "const a = ml.answer.dump(); a.push(1); return a.length";
+    assert.equal((await evalReadonly(js, page().d, ml({}), makeAnswerFacade(set, () => "x"))).value, 2);
+    assert.equal(set.length, 1, "the list is a copy: the answer itself is as it was");
 });
 
 test("a nested value the script did not build asks, by a property and by a method alike", async () => {
@@ -204,6 +225,14 @@ test("matchAll over a page's y regex without g is the script's own error, and le
     const re = /a/y; re.lastIndex = 2;
     assert.equal(await survey("return [...'baa'.matchAll(document.re)]", { re }), "threw");
     assert.equal(re.lastIndex, 2);
+});
+
+test("toString on a page's regex is free with any flags, and leaves its lastIndex as it was", async () => {
+    for (const flags of ["g", "y", "gy"]) {
+        const re = new RegExp("a", flags); re.lastIndex = 2;
+        assert.equal(await survey("return document.re.toString()", { re }), "ran", flags);
+        assert.equal(re.lastIndex, 2, flags);
+    }
 });
 
 test("a page's regex with neither flag is free, and is not changed", async () => {
