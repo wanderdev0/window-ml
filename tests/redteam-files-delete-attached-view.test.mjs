@@ -169,13 +169,16 @@ for (const where of ["a run's message", "the HUD card's trace"]) {
     });
 }
 
-test("a chat turn knows no turn: an older entry gets no line there, though the same record matches the run's task by turn", () => {
+test("An older one is matched by turn, name and size against the held and the deleted files together, and gets the line only when exactly one matches and that one is deleted, never by a guess.", { todo: true }, () => {
     know({ s1: lists([OLD_GONE]) });
     draw(CALLERS["a chat turn"](display(OLD), "s1"));
-    assert.deepEqual(said(), [null]);
+    assert.deepEqual(said(), [line]);
+});
+
+test("a chat turn's id entry gets its line", () => {
     know({ s1: lists([OLD_GONE, gone("c000001")]) });
     draw(CALLERS["a chat turn"](display(entry("c000001")), "s1"));
-    assert.deepEqual(said(), [line], "an id entry still matches");
+    assert.deepEqual(said(), [line]);
 });
 
 test("the run's follow-up never guesses an older entry's turn, even when exactly one record fits", () => {

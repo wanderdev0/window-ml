@@ -422,7 +422,7 @@ test("RED TEAM (files manage R6): every path outside this session's agent/ tree 
         assert.deepEqual(await run({ ...REN, from: p }), { ok: false, error: { code: "invalid", message: S.path } }, `rename from ${label(p)}`);
         assert.deepEqual(await run({ ...REN, to: p }), { ok: false, error: { code: "invalid", message: S.path } }, `rename to ${label(p)}`);
     }
-    // The old shape of this row: one attached file is now a delete, and is still not a rename source or destination.
+    // One attached file is a valid delete and is still not a rename source or destination.
     assert.deepEqual(await run({ ...REN, from: "attached/h/a.txt" }), { ok: false, error: { code: "invalid", message: S.path } });
     assert.deepEqual(await run({ ...REN, to: "attached/h/a.txt" }), { ok: false, error: { code: "invalid", message: S.path } });
     assert.equal(calls.length, 0);

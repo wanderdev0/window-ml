@@ -4,8 +4,7 @@
 // servers: files.preview, files.thumbnail and files.read; the transcript chip/slot line and the exports are in
 // redteam-files-delete-attached-view.test.mjs), D11-D16, D18-D21, D23 and R1-R7 in the coordinator's list, the
 // attachments field of files.list (reader, server, worker rebuild, privacy strip) and FileShelf.fault; warmShownNames
-// repair is in redteam-files-warm-names.test.mjs. Every surface is wired at 382cf347; each row was written red-first against the build before it and passes on
-// the branch.
+// repair is in redteam-files-warm-names.test.mjs. Every surface is wired at 382cf347 and every row passes on the branch.
 
 import test from "node:test";
 import assert from "node:assert/strict";
