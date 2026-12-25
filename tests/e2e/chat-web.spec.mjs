@@ -1737,7 +1737,7 @@ test("the usage chart's hover overlay lies on its plot at a desktop's width", as
     await page.getByRole("menuitem", { name: "Summary" }).click();
     const dialog = page.getByRole("dialog").last();
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("tab", { name: "Resources" }).click();
+    await dialog.getByRole("tab", { name: "Usage" }).click();
     const plot = dialog.locator(".sum-chart .sum-plot");
     await expect(plot).toBeVisible();
     // Wait for the ResizeObserver to widen the figure past the 320 default.

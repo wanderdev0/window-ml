@@ -740,9 +740,11 @@ test("approval card: a note that opens it has equal room above and below its tex
                 range.selectNodeContents(note.querySelector("span"));
                 const lines = [...range.getClientRects()], icon = note.querySelector("svg").getBoundingClientRect();
                 const n = note.getBoundingClientRect(), rule = parseFloat(getComputedStyle(note).borderBottomWidth);
+                // The text's box is its lines' (the span), not the glyphs': the engine rounds where a glyph sits in a line by font.
+                const text = note.querySelector("span").getBoundingClientRect();
                 return {
-                    above: lines[0].top - el.getBoundingClientRect().top,
-                    below: n.bottom - rule - lines.at(-1).bottom,
+                    above: text.top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).borderTopWidth),
+                    below: n.bottom - rule - text.bottom,
                     icon: (icon.top + icon.height / 2) - (lines[0].top + lines[0].height / 2),
                     wrapped: lines.at(-1).top > lines[0].bottom - 1,
                 };
