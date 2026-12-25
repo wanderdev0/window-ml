@@ -86,7 +86,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -455,16 +455,20 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // matplotlib figures the cell left open, drawn as that value).
         const renderHint = at.get("_json_render");
         const render = renderHint === "latex" || renderHint === "img" || renderHint === "figure" ? renderHint : undefined;
+        // The ml.Point and ml.Box values the cell returned, for the tool that mints them; it checks them again (ml-points.ts).
+        // Sent on both paths: beside a value that is not JSON none is minted, and the tool says so.
+        const jsonPoints = at.get("_json_points");
+        let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
-            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...keptResult });
+            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
         // Fallback for a non-JSON-serializable return (rare — models return images via
         // to_base64): convert via toJs, then destroy the proxy so it can't leak.
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.

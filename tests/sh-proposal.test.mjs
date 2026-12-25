@@ -1380,6 +1380,15 @@ test("a rule added between the card and the answer: the count on the card is sta
     assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(the run already held the rule "Mine", so "No tool1" was not kept\)/);
 });
 
+test("one source proposed with two effects is two rules, and holding one says nothing of the other", async () => {
+    const P = await import("../src/sw/sw-policies.ts");
+    await P.policiesReady;
+    const run = newRun(), of = (effect) => ({ consumer: "sh", effect, source: '(c) => c.argv[0] === "tool"', label: effect }), rules = [of("deny"), of("ask")];
+    assert.deepEqual(P.newToRun(run, rules).map((d) => d.held), [false, false]);
+    P.addRunPolicy(run, { ...of("deny"), origin: "proposed" });
+    assert.deepEqual(P.newToRun(run, rules).map((d) => [d.rule.effect, d.held]), [["deny", true], ["ask", false]]);
+});
+
 test("a proposed deny refuses calls the manifest does not describe, with no card", WK_T, async () => {
     const w = wkGit();
     const r = await w.run([wkPropose("deny", '(c) => c.argv[0] === "git"', "No git"), wkExec(...NOT_DESCRIBED.map((a) => wkSh(...a)))]);

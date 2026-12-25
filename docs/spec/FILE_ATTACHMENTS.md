@@ -565,8 +565,14 @@ The files a session holds, in one place, in the CALM view.
   The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
   same header again reverses it, and `aria-sort` says which; a folder row opens on a double click or Enter (a tap on
   touch; selecting is [`FILE_MANAGE.md`](FILE_MANAGE.md)'s), and a way up leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
-  extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
-  bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
+  extension, with the name under it. A name takes up to two lines, broken at a space, `_`, `-` or `.` where that fits
+  and inside a word only where nothing else does. One too long for two shows its start with an ellipsis on the first
+  line and its ending on the second, so the extension stays on screen, and the tip has the whole name. The ending is
+  the end of the stored name in stored order, so the true extension is what a person reads last, whatever direction
+  characters the name holds. A control character's marker is never broken across lines, and a cut leaves the first one
+  on screen, whole. Later markers of a cut name can be hidden, and a touch screen, which has no tip, does not show
+  them. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's bytes, which the panel does
+  not have; the list and the grid read only the fields the listing already carries.
 - **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
   (pressing the bar's empty space, or its edit control) that completes the folders of the folder being typed in by
   case-insensitive prefix, listing them lazily through a listing of its own, so typing does not expand the tree. Up
@@ -1876,6 +1882,10 @@ size; a stopped read adds one line, "Showing the first <read> of <size>", from t
 on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
 the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
 overlay drops the text and says which.
+
+The name in the bar wraps and is shown whole, with every control character's marker in one piece; one that would fill
+the screen scrolls in the bar. On a phone, when the overlay can step to the previous and next file, the name has its
+own row under the controls. A longer name moves no control.
 
 - "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
   than guessed. It returns when the signal carries the entry's size.

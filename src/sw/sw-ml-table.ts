@@ -13,7 +13,7 @@ import type { AskSite } from "../contract";
 import type { SiteOfCall } from "../ask-site";
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { derefByRun, isWorkerRun, runOffersTool, sessionTokens } from "./sw-runs";
-import { valueHolders } from "./sw-values";
+import { readStoredText, valueHolders } from "./sw-values";
 import { raiseAsk, unapprovedWords } from "./sw-asks";
 import { clientTurnStopped } from "./sw-call-dispatch";
 import { tableCtxOf, workerTableRead } from "./worker-tools";
@@ -41,6 +41,9 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
                 deref: derefByRun.get(run),
                 file: (ref) => sessionTokens(run).files.resolve(ref),
                 holds: async (key) => (await valueHolders(key))?.includes(run) ?? false,
+                stored: (key) => readStoredText(key, run),
+                lang: client.lang ?? "python",
+                approved: client.realm === "full",
                 sheet: (id, url) => sheetAsk(client, run, id, url, site && { ...site, call: "ml.table" }, task),
                 stopped: () => clientTurnStopped(client),
                 offersFilesRule: runOffersTool(run, "propose_files_rule"),
