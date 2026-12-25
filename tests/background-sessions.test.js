@@ -963,7 +963,8 @@ test("a title asked with content that is not text (an array of parts) is not sen
 //    forModelMessages (src/sw/worker-tools.ts). Rows: "a worker run's utility call ..." in tests/worker-media.test.mjs
 //    (sent with the marker; unreadable registry sends nothing), through runChat, which every worker-side call ends in.
 // 6. settings.tsx's "test utility model" ping and popup.ts's "Reply with exactly: OK": constant text, no registered value.
-// 7. ocr / vision readers (ocrRequest, workerVisionChat): the reader model, not the utility profile.
+// 7. ocr / vision readers: the reader model, not the utility profile. A worker run's (workerVisionChat) ends in meteredChat
+//    -> forModelMessages too. Rows: "a worker run's vision call ..." in tests/worker-media.test.mjs.
 
 test("an extension frame's utility FETCH_LLM (the HUD summary) sends no registered value to the backend", T, async () => {
     const { bg, bodies } = utilityWorld();

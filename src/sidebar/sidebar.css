@@ -877,7 +877,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Model combobox (ModelPicker): a text input + a caret that drops the full server model list (filtered by
    what's typed). Replaces the native <datalist>, which hid non-matching entries + closed on re-render. */
 .model-pick { position: relative; }
-.model-pick input { padding-right: 28px; }
+.model-pick input { width: 100%; padding-right: 28px; }
 .model-pick-caret { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 26px;
     display: flex; align-items: center; justify-content: center; font-size: .72em;
     background: transparent; border: none; border-radius: 0 5px 5px 0; color: var(--fg-faint); cursor: pointer; }
@@ -941,6 +941,28 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-sub { margin: 8px 4px 10px 12px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border); }
 .set-sub-title { color: var(--fg-dim); font-size: .9em; font-weight: 600; margin: 0 4px 2px; }
 .set-check input { width: auto; }
+/* THE ON/OFF SWITCH (switch.tsx): a native checkbox drawn as a 32x18 track with a 14px knob. Nothing but CSS on
+   `input.switch`, so a page without Preact can wear it too. */
+input[type="checkbox"].switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: 32px; height: 18px; margin: 0; padding: 0; border: none; border-radius: 999px; background: var(--fg-faint); cursor: pointer; transition: background .2s; }
+input[type="checkbox"].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+input[type="checkbox"].switch:checked { background: var(--accent); }
+input[type="checkbox"].switch:checked::before { transform: translateX(14px); }
+input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: 2px; }
+input[type="checkbox"].switch:disabled { opacity: .45; cursor: default; }
+/* A row that is dimmed as a whole (`.set-check.off`) already dims its switch: dimming it twice would lose it. */
+.set-check.off input[type="checkbox"].switch:disabled { opacity: .9; }
+@media (prefers-reduced-motion: reduce) { input[type="checkbox"].switch, input[type="checkbox"].switch::before { transition: none; } }
+/* Forced colours drop backgrounds and shadows: the track is outlined, and on is a filled track with a contrasting knob. */
+@media (forced-colors: active) {
+    input[type="checkbox"].switch { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
+    input[type="checkbox"].switch::before { top: 1px; left: 1px; background: CanvasText; box-shadow: none; }
+    input[type="checkbox"].switch:checked { background: Highlight; border-color: Highlight; }
+    input[type="checkbox"].switch:checked::before { background: HighlightText; }
+    input[type="checkbox"].switch:disabled { opacity: 1; border-color: GrayText; }
+    input[type="checkbox"].switch:disabled::before { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled { background: GrayText; }
+    input[type="checkbox"].switch:checked:disabled::before { background: Canvas; }
+}
 .stepper { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .stepper button {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 4px;
@@ -2004,6 +2026,8 @@ th .help { text-decoration-color: color-mix(in srgb, var(--fg-faint) 50%, transp
 .tip-dot.warn { background: var(--warn); }
 /* `.hollow`: a ring in the status colour instead of a disc: it did not happen (a denied call), which is not the same as it failing. */
 .dot.err.hollow, .tip-dot.err.hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--err); animation: none; }
+/* A still ring in the busy colour: queued, not yet run (a task waiting for another). */
+.dot.pending.hollow, .tip-dot.pending.hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--busy); animation: none; }
 .dot-when { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--tip-line);
     color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .dot-when b { color: var(--fg); font-weight: 600; }
@@ -2688,8 +2712,8 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .md blockquote p { margin: 0 0 4px; } .md blockquote p:last-child { margin-bottom: 0; }
 .md a { color: var(--fg); }
 /* THE link underline, shared by prose and tool output (`a.out-link`): dotted, solid on hover. */
-.md a, a.out-link { text-decoration: underline dotted; text-underline-offset: 3px; }
-.md a:hover, a.out-link:hover { text-decoration-style: solid; }
+.md a, a.out-link, button.task-head-go { text-decoration: underline dotted; text-underline-offset: 3px; }
+.md a:hover, a.out-link:hover, button.task-head-go:hover { text-decoration-style: solid; }
 /* A markdown link is a `.tt` trigger for its `data-tip`, and must stay an inline run of text, not the tooltip
    primitive's inline-flex box — a link that wraps across two lines would otherwise become a block. */
 .md a.md-link.tt { display: inline; }
@@ -4987,7 +5011,8 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 .chat-dialog .btn:hover { background: var(--panel-2); }
 .chat-dialog .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The confirming button is the filled one, not a red one: the dialog is the warning, and a red button in a calm
-   page shouts a second time about something the sentence above it has already said. */
+   page shouts a second time about something the sentence above it has already said. The task list's Stop is the exception (`destructive`, chat.css):
+   it ends work that cannot be brought back. */
 .chat-dialog .btn.primary { background: var(--fg); border-color: var(--fg); color: var(--bg); font-weight: 600; }
 .chat-dialog .btn.primary:hover { filter: brightness(.92); }
 .chat-dialog .btn:disabled { opacity: .6; cursor: default; }
@@ -5254,38 +5279,62 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-empty`: the one line a summary-page tab with nothing drawn says: what it would hold, and why it is empty. */
 .sum-empty { color: var(--fg-faint); margin: 10px 0; }
 /* A BACKGROUND TASK, one per row (task-list.tsx): on the chat page's tasks page and the summary's tasks tab, both surfaces.
-   The dot, the tool and what it runs lead; where it stands, when, for how long and whose follow; the marks and Stop end it.
-   The summary is the model's line: one line, cut here, whole in its tip. */
-.task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-/* A background task as one row of the list: dot, tool, summary, status, times, owner, marks, Stop. */
-.task-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border); min-width: 0; }
+   What it runs leads; its kind and where it stands follow on a quiet line. The id, run, step and start time are in the
+   row's tip and its detail. */
+/* A background task as one row of the list: dot, what it runs over its quiet line, Stop, the chevron. The detail wraps
+   onto a full line under them. */
+.task-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .task-row:last-child { border-bottom: none; }
-/* The tool a background task runs (ml.sh, python_exec, exec, fetch), its lifetime in the tip. */
-.task-tool { flex: 0 0 auto; font-family: var(--mono); font-size: .9em; color: var(--fg-dim); }
-/* A background task's one-line summary, model-written, cut to one line with the whole in its tip. */
-.task-sum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A background task's status word, start time, elapsed time and owning run. */
-.task-status, .task-when, .task-elapsed, .task-owner { flex: 0 0 auto; color: var(--fg-dim); font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The row's status dot, level with its first line. */
+.task-row > span.tt { flex: 0 0 auto; align-self: flex-start; height: 1.5em; }
+/* A background task's two lines of text. */
+.task-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
+/* What a background task runs, model-written, cut to one line; whole in its tip and while the row is open. */
+.task-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A task row with its detail open shows the whole of what it runs: a phone has no hover for the tip. */
+.task-open .task-sum { white-space: normal; overflow-wrap: anywhere; }
+/* A background task's second line: its kind, where it stands, and whether it survives the browser closing. */
+.task-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-dim); font-size: .9em; font-variant-numeric: tabular-nums; }
+/* The words of that line, cut to one line. */
+.task-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-open .task-words { white-space: normal; }
 .task-row.st-failed .task-status { color: var(--err); }
 .task-row.st-orphaned .task-status { color: var(--warn); }
-/* A background task's marks: it survives the browser closing, or its result is not read yet. */
+/* A background task's marks: it survives the browser closing, or (in its detail) its result is not read yet. */
 .task-mark { flex: 0 0 auto; display: inline-flex; align-items: center; color: var(--fg-dim); font-size: .85em; }
 .task-mark svg { width: 14px; height: 14px; }
-/* Stop on a running background task. */
-.task-stop { flex: 0 0 auto; }
-/* A background task's row with its detail open: the row wraps so the detail takes the full line below it. */
-.task-row.task-open { flex-wrap: wrap; }
-/* The disclosure button at a task row's start: a chevron that turns down while the detail is open. */
-.task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; background: none; border: 0; padding: 2px; color: var(--fg-dim); cursor: pointer; }
+/* A row's tooltip: what it runs, then one line each for the id and owner, the start and the lifetime. */
+.task-tip, .task-tip > span { display: block; }
+.task-tip-sum { margin-bottom: 4px; overflow-wrap: anywhere; }
+/* A task row's two round buttons, Stop and the disclosure chevron: the glyph alone at rest (`--fg-dim`, over 3:1 on both
+   themes' page), a round ground on hover, on keyboard focus, and on the chevron while its row is open. */
+.task-stop, .task-disc { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; }
+.task-stop svg { width: 14px; height: 14px; }
+/* The tasks list, on the tasks page and the summary's tab. */
+.task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+/* The disclosure button at a task row's end: a chevron that turns down while the detail is open. */
+/* Its round ground overhangs the gap before it and the row's end, so it takes 18px of the line from the text. */
+.task-disc { margin: 0 -5px 0 -11px; }
 .task-disc svg { transition: transform 120ms ease; }
 .task-disc.open svg { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .task-disc svg { transition: none; } }
+/* A finger, not a cursor: both buttons of a task row are 40px, the chevron's overhanging so the text keeps its width. */
+@media (pointer: coarse) { .task-stop, .task-disc { width: 40px; height: 40px; } .task-disc { margin: 0 -10px; } }
+/* Stop turns red under the pointer or the keyboard. The hover rules are for a pointer that can rest: after a tap a touch
+   screen would hold them. */
+.task-row .task-disc.open, .task-row .task-disc:focus-visible { background: var(--panel-2); color: var(--fg); }
+.task-row .task-stop:focus-visible { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+@media (hover: hover) {
+    .task-row .task-disc:hover { background: var(--panel-2); color: var(--fg); }
+    .task-row .task-stop:hover { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+}
 /* A task's detail under its row: labelled fields, the unread mark, then the output box. */
-.task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px 21px; display: flex; flex-direction: column; gap: 6px; }
-/* The detail's labelled fields (Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
+.task-detail { flex: 1 0 100%; min-width: 0; padding: 4px 0 6px calc(.67em + 12px); display: flex; flex-direction: column; gap: 6px; }
+/* The detail's labelled fields (Task, Started, Elapsed, Run, Lifetime, If stopped, Exit code): label then value, in two columns. */
 .task-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: .9em; }
 .task-fields dt { color: var(--fg-dim); }
 .task-fields dd { margin: 0; overflow-wrap: anywhere; }
+.task-fields .time { font-size: inherit; color: inherit; }
 /* The "Output" heading of a task's detail. */
 .task-detail-h { margin: 2px 0 0; font-size: .85em; font-weight: 600; color: var(--fg-dim); }
 /* A task's output as typed: preformatted monospace in a scrollable box with a height cap. */

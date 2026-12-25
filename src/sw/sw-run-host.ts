@@ -11,7 +11,9 @@ import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
-import { endPythonTurn, markPythonBridged, pythonRunBridged } from "./sw-python";
+import { endPythonTurn, markPythonBridged, pythonNamespace, pythonRunBridged } from "./sw-python";
+import { pyKernelBusy, pyQueueFull } from "./sw-python-task";
+import { MARKED_AGAIN } from "../python/py-mark";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
 import { fakeValue } from "../secret-fake";
 import { dynamicToolCall } from "./sw-ml-dynamic";
@@ -1562,6 +1564,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const code = String((args as { code?: unknown }).code ?? "");
             pyOutside.delete(code);
             await handOverSettled(tabId);
+            // A cell that can neither run nor wait is refused before a person is asked about it.
+            const full = pyQueueFull(runId);
+            if (full) return { result: `Error: ${full}` };
             const declined = (why: string, note?: CellNote): null => { pyOutside.set(code, why); noteCell(seq, note); return null; };
             if (!p.autoApprovePython) return declined("auto-approval of Python is off");
             if (!byWorker() || !runsInWorker(p, "python_exec")) return declined("this run's Python runs on the page, where nothing is tried inside the dialect", { why: { kind: "routing" } });
@@ -1570,7 +1575,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // A sandbox that cannot judge membership (the stock core) refuses every cell, so none of the call's inputs is read.
             const unready = await pythonDialectReady(runId);
             if (unready) return declined(unready);
-            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, turn: abortCtl.signal, inside: true });
+            // It would wait behind the run's detached cell. A sandbox that ran, or is running, a cell outside the dialect runs
+            // none inside, so the person is asked now, in this turn, and not told after the wait that it was not run.
+            if (pyKernelBusy(runId) && (await pythonNamespace(runId)).marked) return declined(MARKED_AGAIN, { why: { kind: "marked" }, workerKnown: true, markedWorker: true });
+            // Stamped as a dispatched call is, so a cell that detaches is judged by when it was handed on.
+            const trySeq = seq === undefined ? undefined : seqBase + seq;
+            if (!noteDispatch(runId, trySeq, abortCtl.signal)) return { result: `Error: ${TURN_STOPPED}.` };
+            grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: null, ...(trySeq !== undefined ? { trySeq } : {}), turn: abortCtl.signal, inside: true });
             let env: Partial<import("../contract").PageToolEnvelope> | null;
             let refused: string | undefined;
             let facts: CellNote | undefined;
@@ -2056,7 +2067,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The JavaScript bridges only for a cell a PERSON approved with the card's line showing (bridge-names.ts).
                         const bridges = outsideCode !== null && call?.person === true && namesJsBridge(outsideCode);
                         if (bridges) await markPythonBridged(runId);
-                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
+                        grantRunPython(runId, { sheets: [...approvedSheets, ...externalSheetIds(args)], approveSheet: (id) => approvedSheets.add(id), code: outsideCode, turn: abortCtl.signal, ...(call?.person || call?.external ? { approved: true } : {}), ...(call ? { step: { seq: seqBase + call.seq, local: { seq: call.seq, step: call.step } } } : {}), ...(bridges ? { bridges: true } : {}) });
                     }
                     // What this call puts on the TAB for its own sub-ops (tabGrantsForCall, grant-extract.ts): an exec's literal
                     // fetch URLs, a server tool's exact call, and a page-built run's python_exec's outside-the-dialect code and sheets.

@@ -270,8 +270,59 @@ What follows from those six, as a reading and not as Shane's words:
 - The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
   frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
 - Two older passages meet this section. The `collapse` stub above carries a `Reason:` the model wrote, which is free
-  text inside a tool frame; and the checkpoint's "and nothing else" below predates the fold, which leaves links and no
+  text inside a tool frame; and the checkpoint's "and nothing else" above predates the fold, which leaves links and no
   content beside what a checkpoint names. Both are open below.
+
+## Images, and text drawn as an image
+
+Added 2026-12-25, from Shane the same day: "There's an even weirder compaction target in transcripts and that is
+images". And: "I assume the model should be able to do that", shrink one, "with a pointer back to the original in the
+original transcript. Or drop it with a pointer back to the OG transcript". Unbuilt and unmeasured.
+
+An image is a typed cell like any other, most often the `out` of a tool frame (a screenshot, a `look`). The rules above
+already say what may happen to it: re-rendered in a way its type allows, or dropped, never replaced with free text, and
+always with a link to the original in the log. "The original" of an image is the stored picture:
+SESSION_HISTORY_STORE.md, 3a, lets the store re-encode an image, so the log holds the picture and not necessarily its
+first bytes. For an image the type's renderings are:
+
+| Rendering | What the model chooses | Where the pixels come from |
+| --- | --- | --- |
+| Smaller | a target size | the log's original, resampled by the harness |
+| Cropped | a box | the log's original |
+| Dropped | nothing | nowhere: the stub and its link stay |
+
+In each row the model gives parameters and nothing else. The content is a deterministic function of the log, so a
+shrunk image is the second of the four things in the reading above, and getting the full one back is the restore rule:
+a copy from the log. A caption the model writes ("the screenshot showed the login form") is not a rendering of the
+image. It is the model's own words, so it is a frame of the model's type beside the link, as a summary of a person's
+message is.
+
+Why it may pay, as a reading and not a finding of ours:
+
+- Where a model's image cost grows with the pixel count, a smaller rendering is a direct cut. Not every model
+  charges that way: one with a fixed cost per image (Gemma 3 takes 256 tokens for any image) saves nothing from a
+  shrink, only from a drop. What we EXPECT to survive is not uniform: a page's layout and "what was on screen" far
+  down, small text lost early. That is a guess until it is measured, per model and per kind of image.
+- Shane recalled work on "compressing images down to being very small somehow working well in VLMs in some cases".
+  That is DeepSeek-OCR (2025, "contexts optical compression"), as Shane confirmed: text drawn as an image is read
+  back at about a tenth of the tokens with a few percent lost, and worse as the ratio grows. We have not reproduced
+  it.
+- Read the other way, that makes a rendering for TEXT cells: an old tool output redrawn as a small image. It is still a
+  deterministic rendering by type, and it forgets by degrees, where a drop forgets at once. It pays only on a model
+  whose image tokens cost less than the text they carry, and a model has to be able to read it back.
+
+Which rendering a cell gets is the decision Shane put in the loop for everything else here: whether having it in the
+context "right now" is useful to the model.
+
+## Cheap to try here
+
+Shane, 2026-12-25: "once you just have an arbitrary scripting environment like this you may as well test some of these
+things". Nothing in the sections above needs a new system to try. The log and the typed objects behind pointers exist
+already. A rendering of each type for a model does not: TYPED_OUTPUT.md has the print boundary doing it for one type.
+For a trial that is enough, since a rendering can be a short script over the objects, and a trial is a row in the bench
+matrix: the same recorded runs, one rendering changed, scored on the task, the tokens and how often the dropped thing
+is looked up again. The image sizes are the cheapest first trial, since nothing in them is written by a model. No
+trial is planned or run yet.
 
 ## Open questions
 
@@ -297,3 +348,9 @@ What follows from those six, as a reading and not as Shane's words:
 - Is a summary made only from the log's originals, never from another summary, so that it does not degrade by
   generations? Does a checkpoint count as a summary for that rule?
 - With folds, is "and nothing else" in the checkpoint section still the rule, read as "no other content"?
+- A person's own image: may it be shrunk or cropped like a tool's? The rendering is lossy, but nobody writes in the
+  person's place, and the original stays one link away.
+- Text drawn as a small image: on which models do image tokens cost less than the text they carry, and how much is read
+  back at each ratio?
+- Which size keeps what, per model and per kind of image (a page screenshot, a chart, a photo)? A measurement, so a
+  notebook, before any default is chosen.

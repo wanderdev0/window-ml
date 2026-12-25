@@ -580,3 +580,29 @@ test("a worker run's utility call is not sent at all when the registry cannot be
     await assert.rejects(bg.context.__mlWorkerVisionForTest.runChat("run-u", { messages: [{ role: "user", content: `x ${UTIL_SECRET.value}` }], extend: "utility" }), (e) => !e.message.includes(UTIL_SECRET.value));
     assert.deepEqual(bodies, [], "nothing reached the backend");
 });
+
+// --- a worker run's vision call: the words beside the images carry no registered value, the images go as they are ---
+
+const PAGE_PNG = "data:image/png;base64,UkVBTFNFQ1JFVA==";
+
+test("a worker run's vision call sends its words with the marker in place of a registered value, and its images untouched", T, async () => {
+    const { bg, bodies } = utilityRunWorld({ ml_secret_registry: [UTIL_SECRET] });
+    const prompt = `Describe this page of "${UTIL_SECRET.value}.pdf"`;
+    assert.equal(await bg.context.__mlWorkerVisionForTest.workerVisionChat("run-u", prompt, { images: [PAGE_PNG], model: "vl", maxTokens: 64, numCtx: null }), "ok");
+    const body = bodies.find((b) => b.includes("Describe this page"));
+    assert.ok(body.includes(`[REDACTED:${UTIL_SECRET.name}].pdf`), body);
+    assert.ok(body.includes("UkVBTFNFQ1JFVA=="), "the image is the one asked about");
+    assert.ok(!bodies.some((b) => b.includes(UTIL_SECRET.value)), "no request carried the value");
+});
+
+test("a worker run's vision call is not sent at all when the registry cannot be read", T, async () => {
+    const { bg, bodies } = utilityRunWorld({ ml_secret_registry: () => {} });
+    await assert.rejects(bg.context.__mlWorkerVisionForTest.workerVisionChat("run-u", `x ${UTIL_SECRET.value}`, { images: [PAGE_PNG], model: "vl", maxTokens: 64, numCtx: null }), (e) => !e.message.includes(UTIL_SECRET.value));
+    assert.deepEqual(bodies, [], "nothing reached the backend");
+});
+
+test("a worker run's vision call with nothing registered sends its words as written", T, async () => {
+    const { bg, bodies } = utilityRunWorld({ ml_secret_registry: [] });
+    await bg.context.__mlWorkerVisionForTest.workerVisionChat("run-u", 'Describe this page of "report.pdf"', { images: [PAGE_PNG], model: "vl", maxTokens: 64, numCtx: null });
+    assert.ok(bodies.some((b) => JSON.parse(b).includes?.('of "report.pdf"') ?? b.includes('of \\"report.pdf\\"')), bodies[0]);
+});

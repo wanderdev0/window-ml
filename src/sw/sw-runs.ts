@@ -34,6 +34,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
+import { shownNameNow, warmShownNames } from "./sw-scrub";
 import { browserSession, sessionToken, sessionTokenNow } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
@@ -848,6 +849,9 @@ export const sessionTokens = (runId: string): TokenStore => {
     if (existing) { tokensByRun.delete(runId); tokensByRun.set(runId, existing); return existing; }   // keep it fresh
     const fresh = new TokenStore();
     for (const f of workerFiles(runId)) fresh.files.note(f);
+    // A file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
+    fresh.files.nameShown = shownNameNow;
+    void warmShownNames();
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;
