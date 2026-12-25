@@ -171,7 +171,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 4;
+export const SCRIPT_VERSION = 5;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -1247,48 +1247,6 @@ function spawnSupervisor({ cwd, env, dir }) {
     };
 }
 
-/**
- * Whether this job would have to wait for the laptop queue: measured on startNext's own quantities, running job count
- * against maxRuns and free memory above the reserve less promised bookings against its booked price. Only reads the
- * queue (reaping and starting on the way, as any read does). Never throws for an odd reading: unknown stays laptop.
- */
-export function boxWouldWait({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, dir = slotDir(), deps = {} } = {}) {
-    try {
-        const { state } = withQueue(dir, () => undefined, deps);
-        const running = state.jobs.filter((j) => j.state === "running");
-        const clone = (deps.tree ?? treeState)(cwd)?.clone ?? cwd;
-        const shape = shapeOf(cmd, clone);
-        const cls = classOf(shapeOf(cmd, clone, Infinity));
-        if (kind === "batch") {
-            if (batchTimeRefusal(maxTimeMs) || batchRefusal(state, workers, dir, deps, shape, cls)) return false;
-        }
-        const run = runShape(cmd, { cwd, kind });
-        const m = (deps.memory ?? readMemory)();
-        const baseCap = capFor(kind, m.cores ?? os.cpus().length);
-        const workerCap = run.files == null && run.jobs == null ? null
-            : Math.max(1, Math.min(baseCap, run.files ?? Infinity, run.jobs ?? Infinity));
-        const job = {
-            kind, shape, ...(cls ? { class: cls } : {}), ...(workerCap != null ? { workerCap } : {}),
-            ...(kind === "batch" ? { want: workers } : {}),
-        };
-        const k = sizingFor(job, m, dir, deps);
-        const above = m.available - (m.coming ?? 0) - RESERVE_FRAC * m.total;
-        const promised = promisedBy(running, deps.resident ?? residentOf());
-        const usedWorkers = running.reduce((a, j) => a + (j.jobs ?? 0), 0);
-        const floor = kind === "batch" ? workers : floorOf(kind, k.cap);
-        const maxRuns = deps.maxRuns ?? (Number(process.env.TEST_SLOT_MAX_RUNS) || MAX_RUNS);
-        const maxWorkers = maxWorkersFor(m.cores ?? os.cpus().length);
-        const batches = running.filter((j) => j.kind === "batch").length;
-        const a = admit({
-            kind, running: running.length, workers: usedWorkers, room: above - promised,
-            price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: kind === "batch" ? workers : 0, batches,
-        });
-        return !a.jobs;
-    } catch {
-        return false;
-    }
-}
-
 /** Environment names and prefixes that change what a test run IS, so a box job named only by job+sha would not match
  *  it: those runs stay on the laptop. Empty values count as unset. */
 const AUTO_ROUTE_ENV_NAMES = new Set(["LIVE", "NODE_OPTIONS"]);
@@ -1313,14 +1271,15 @@ export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", en
 }
 
 /**
- * Send an eligible named job to the box when the fixed switch is set and the job would wait for the laptop queue.
- * Returns the box result (`{ jobs: null, ticket: box <job> <sha>, supervised: true, code, box: true, summary,
- * rawLogPath }`) or null so the caller takes the laptop queue once; a non-refusal box failure prints the fixed
- * fallback line first. Never sends command text to the box: only the job name and the checked-out commit sha.
- * Refuses before reading or writing the queue when this copy is below the queue's script-version floor, and does
- * nothing when environment variables that alter the tests are set.
+ * Send an eligible named job to the box first when the fixed switch is set and the box reports a free slot in its
+ * queue, also when the laptop could start it now. Returns the box result (`{ jobs: null, ticket: box <job> <sha>,
+ * supervised: true, code, box: true, summary, rawLogPath }`) or null so the caller takes the laptop queue once; a
+ * full box or a run already waiting takes the laptop silently, and the box not answering inside the request timeout
+ * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
+ * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
+ * and does nothing when environment variables that alter the tests are set.
  */
-export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
+export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
     if (!boxJob) return null;
     if (autoRouteEnvRefusal(env).length) return null;
@@ -1330,12 +1289,11 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", work
     const dir = slotDir(env);
     const floor = readFloor(dir, log);
     if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
-    const wait = deps.boxWait ? deps.boxWait() : boxWouldWait({ cmd, cwd, kind, workers, maxTimeMs, dir, deps });
-    if (!wait) return null;
     const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
         job: boxJob, sha, cwd, configDir, logDir: boxLogDir(env), signal,
         ...(deps.boxAttemptOptions ?? {}),
+        requireFreeSlot: true,
     });
     if (boxed.cancelled) throw signal?.reason ?? new Error("test-slot: box job cancelled");
     if (boxed.ok) {
@@ -1343,6 +1301,7 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", work
         if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath };
     }
+    if (boxed.busy) return null;
     if (!boxed.refused) log(boxFailureLine(boxed.reason));
     return null;
 }
@@ -1351,11 +1310,12 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", work
  * Wait in THIS process for the slot, then hold it until the supervised command exits: what test.mjs, Playwright's
  * config and `run` call. Resolves `{ jobs, ticket, supervised: true, code }` after the command ends, or
  * `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`, inside a job, where
- * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit command that would
- * wait is sent to the box when the fixed auto_route switch is set and no test-selecting environment variable is set:
- * a box result prints its summary and raw log path and resolves with `box: true` and the label `box <job> <sha>`;
- * a box failure prints the fixed fallback line and then takes the laptop queue once; a signal while the box run is
- * awaited stops the client's own box run and resolves supervised with the signal's exit code. The command runs in a
+ * `TEST_SLOT_JOBS` is the job's workers). Before spawning a supervisor, an eligible full unit command is sent to the box
+ * first when the fixed auto_route switch is set, no test-selecting environment variable is set, and the box `tests`
+ * queue reports a free slot; a full box takes the laptop at once without enqueueing: a box result prints its summary
+ * and raw log path and resolves with `box: true` and the label `box <job> <sha>`; a box failure prints the fixed
+ * fallback line and then takes the laptop queue once; a signal while the box run is awaited stops the client's own box
+ * run and resolves supervised with the signal's exit code. The command runs in a
  * detached supervisor whose group is
  * recorded as the ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
  * `signal` gives up the wait while queued (a test's deadline): the ticket is cancelled and the abort reason thrown.
@@ -1384,7 +1344,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         }
         let boxed;
         try {
-            boxed = await routeToBox({ cmd, cwd, kind, workers, maxTimeMs, log, out, env, signal: boxSignal, deps });
+            boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
         } catch (e) {
             if (caughtSignal) {
                 log("test-slot: box job cancelled");
