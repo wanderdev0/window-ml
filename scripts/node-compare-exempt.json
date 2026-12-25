@@ -4,6 +4,7 @@
   {"file": "tests/links-redteam.test.js", "text": "assert.equal(w.shadow.querySelector('a[href^=\"window-ml\"]'), null);", "why": "red-team file: its owner moves it"},
   {"file": "tests/links-redteam.test.js", "text": "assert.equal(w.shadow.querySelector('[data-addr=\"setting/apiKey\"]'), null, \"still no button once the steps are open\");", "why": "red-team file: its owner moves it"},
   {"file": "tests/links-redteam.test.js", "text": "assert.equal(w.shadow.querySelector(\".set-body\"), null, \"Settings did not open: the click parses the address again\");", "why": "red-team file: its owner moves it"},
+  {"file": "tests/redteam-api-writes-card.test.mjs", "text": "assert.equal(q.closest(\".rulec-also\"), null, `label ${i}: a label is not in the also box`);", "why": "red-team file: its owner moves it"},
   {"file": "tests/redteam-file-links.test.mjs", "text": "assert.equal(root.querySelector(\".md-file\"), null, \"an agent's step prose\");", "why": "red-team file: its owner moves it"},
   {"file": "tests/redteam-file-links.test.mjs", "text": "assert.equal(root.querySelector(\".md-file\"), null, \"step prose\");", "why": "red-team file: its owner moves it"},
   {"file": "tests/redteam-file-links.test.mjs", "text": "assert.equal(root.querySelector(\".md-file\"), null, \"tool arguments and output\");", "why": "red-team file: its owner moves it"},
