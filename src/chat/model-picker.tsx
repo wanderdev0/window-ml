@@ -81,7 +81,11 @@ export function PinStar({ id }: { id: string }) {
 }
 
 /** The pill and its list. `models` is the runtime's list with embedding models already left out. */
-export function ModelPicker({ models, value, onChange, head }: { models: readonly ModelChoice[]; value: string; onChange: (id: string) => void;
+export function ModelPicker({ models, value, onChange, head, custom, defaultLabel = "The runtime's default" }: { models: readonly ModelChoice[]; value: string; onChange: (id: string) => void;
+    /** what is typed in the filter may be picked as it stands, for a model the list does not hold */
+    custom?: boolean;
+    /** the Default row's words when the list does not say which model that is */
+    defaultLabel?: string;
     /** drawn as a HEADING in a top bar (`chat-head-model`) rather than as a pill in a row — what a session's own
      *  header does with the model, so a start page's bar and a chat's bar are the same bar. */
     head?: boolean }) {
@@ -90,12 +94,14 @@ export function ModelPicker({ models, value, onChange, head }: { models: readonl
     const where = new Map(models.map((m) => [m.id, m.where]));
     const shownFor = (q: string) => others.filter((id) => !q || id.toLowerCase().includes(q.toLowerCase()));
     const defaultShown = (q: string) => !q || "default".includes(q.toLowerCase()) || !!dflt?.id.toLowerCase().includes(q.toLowerCase());
+    const typedFor = (q: string) => (custom && q && !models.some((m) => m.id === q) ? [q] : []);
     const p = usePickerPop<string>({
-        picksFor: (q) => [...(defaultShown(q) ? [""] : []), ...shownFor(q)],
+        picksFor: (q) => [...(defaultShown(q) ? [""] : []), ...shownFor(q), ...typedFor(q)],
         value, onPick: onChange, width: [280, 420],
     });
     const q = p.q.trim();
     const list = shownFor(q);
+    const typed = typedFor(q)[0];
     // The pill names the model alone: "Default · " cost a third of the row and wrapped it. The list says which is
     // the default, and so does the pill's accessible name.
     const label = value || (dflt ? dflt.id : "Default");
@@ -112,7 +118,7 @@ export function ModelPicker({ models, value, onChange, head }: { models: readonl
                     {defaultShown(q) ? (
                         <>
                             <button type="button" role="option" aria-selected={value === ""} {...p.row("")} {...(dflt ? cutTip(dflt.id, true) : {})}>
-                                <span class="tp-title">{dflt ? dflt.id : "The runtime's default"}</span>
+                                <span class="tp-title">{dflt ? dflt.id : defaultLabel}</span>
                                 <span class="tp-host tp-default">default</span>
                                 <WhereMark where={dflt?.where} />
                                 {value === "" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
@@ -131,7 +137,8 @@ export function ModelPicker({ models, value, onChange, head }: { models: readonl
                                 <PinStar id={id} />
                             </div>
                         ))}
-                        {!list.length && !defaultShown(q) ? <div class="tp-note">No model matches “{truncate(q, 30)}”.</div> : null}
+                        {typed ? <button type="button" role="option" aria-selected={false} data-custom {...p.row(typed)}><span class="tp-title">Use “{typed}”</span></button>
+                            : !list.length && !defaultShown(q) ? <div class="tp-note">No model matches “{truncate(q, 30)}”.</div> : null}
                     </div>
                 </div>
             ) : null}

@@ -3,8 +3,8 @@
 // injected main-world script can't be ES modules), and we copy the static assets
 // + manifest alongside. `node build.mjs` for a one-shot; `--watch` to rebuild.
 //
-// The core (injected/content/background/popup) has no runtime deps and compiles
-// to plain JS; the sidebar/ entry may pull in bundled deps (e.g. a highlighter).
+// The core (injected/content/background) has no runtime deps and compiles
+// to plain JS; the sidebar/ and popup entries may pull in bundled deps (e.g. a highlighter).
 import * as esbuild from "esbuild";
 import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, renameSync, readFileSync } from "node:fs";
 import { generatePreview } from "./tools/preview-annotate.mjs";
@@ -17,6 +17,7 @@ import { writeCoreEnv } from "./scripts/gen-core-env.mjs";
 import { writePkgShipped } from "./scripts/gen-pkg-shipped.mjs";
 import { writePkgCore } from "./scripts/gen-pkg-core.mjs";
 import { buildWeb } from "./scripts/build-web.mjs";
+import { writeSidebarCss } from "./scripts/sidebar-css.mjs";
 
 // output name (dist/<name>.js)  ->  source entry
 const ENTRIES = {
@@ -83,7 +84,7 @@ const ASSETS = [
     ["manifest.json", "manifest.json"],
     ["src/popup.html", "popup.html"],
     ["src/sidebar/sidebar.html", "sidebar.html"],
-    ["src/sidebar/sidebar.css", "sidebar.css"],
+    ["src/sidebar/switch.css", "switch.css"],
     ["src/sidebar/devtools.html", "devtools.html"],
     ["src/sidebar/panel.html", "panel.html"],
     ["src/sidebar/sidepanel.html", "sidepanel.html"],
@@ -169,15 +170,15 @@ DEFINES.__CRASH_ERROR_HINT__ ??= JSON.stringify("off");
 if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERROR_HINT__))
     throw new Error(`__CRASH_ERROR_HINT__ must be "off" or "on", got ${DEFINES.__CRASH_ERROR_HINT__}`);
 
-// Core (injected/content/background/popup/sidebar-shell) is left UNminified so
+// Core (injected/content/background/sidebar-shell) is left UNminified so
 // injected.js stays readable when inspected in devtools. The sidebar app is a
 // compiled Preact bundle (not meant to be read) and pulls in highlight.js, so
 // it's minified — and so is the CodeMirror chunk beside it, which is third-party
 // code nobody reads and triples in size unminified.
 // The chat page is the same kind of thing as the sidebar app — a compiled Preact bundle that renders the shared
 // session views — so it is minified beside it rather than left readable with the worker's own code.
-const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, ...coreEntries } = ENTRIES;
-const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame };
+const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup, ...coreEntries } = ENTRIES;
+const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup };
 const base = {
     outdir: BUILD_DIR,
     bundle: true,
@@ -192,6 +193,7 @@ const base = {
 
 function copyAssets() {
     for (const [src, dst] of ASSETS) cpSync(src, `${BUILD_DIR}/${dst}`);
+    writeSidebarCss(`${BUILD_DIR}/sidebar.css`);
 }
 
 // KaTeX web fonts → dist/fonts/. katex.min.css (bundled into sidebar-app as text, injected as a

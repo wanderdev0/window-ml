@@ -2149,7 +2149,7 @@ test.describe("@security attacks 3-7: requestAccess from a site that may ask", (
             await popup.goto(`chrome-extension://${ext.extensionId}/popup.html`);
             // The popup lists models with their capabilities as it opens, which POSTs /api/show from OUR page. Wait
             // for that listing to answer, so the POSTs counted below are only the ones the attack could have made.
-            await expect.poll(() => popup.evaluate(() => document.getElementById("status")?.className), { timeout: 10000 }).not.toBe("busy");
+            await expect.poll(() => popup.evaluate(() => !!document.getElementById("openConfig") && !document.querySelector('[data-status][data-kind="busy"]')), { timeout: 10000 }).toBe(true);
             const ours = postHits(fake).length;
             await popup.evaluate((o) => chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload: { edit: { op: "deny", origin: o } } }), origin);
             await expect.poll(() => visibleIn(ext, first), { timeout: 10000 }).toBe(false);

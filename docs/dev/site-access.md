@@ -998,8 +998,9 @@ a cancel or its tab closing. At worker start it clears every open tab, since an 
 The sites asking for access (PR 4) are drawn on the DEFAULT badge (no `tabId`), since they wait on no tab: a tab with
 start asks draws the sum of both, every other tab is reset to the default. A refused start (`notStarted`) is not counted.
 
-The popup's "This site" block offers the agent level's buttons (`AGENT_BUTTONS`, popup.ts), each a `SITE_ACCESS` edit
-`{ op: "agents", origin, level }`; none while the site approves its own actions, which is set in DevTools Settings only.
+The popup's "This site" card offers the agent level as a choice of off, ask and always (`AgentsLine`,
+`src/popup/site-card.tsx`), each a `SITE_ACCESS` edit `{ op: "agents", origin, level }`; a denied level offers Stop
+denying, and there is no choice while the site approves its own actions, which is set in DevTools Settings only.
 Its "Waiting for you" block lists this tab's start asks from `START_ASKS`, an extension-only message
 (`isExtensionSender`) that answers a tab's asks and, given `show`, sends `ML_SHOW_START_ASK` to that tab's top frame only
 when the ask is on that tab. The shell unfolds the run's card (`__mlShowRun`) without focusing it: a start card never
@@ -1033,7 +1034,7 @@ waits as a request to use window.ml. A page a running agent
 opened (Q17) is refused and recorded on the driving run (`recordNotStarted`), never shown as a request. Every change runs
 one at a time (`serially`), and a change to the lists from anywhere settles the requests it answers (`settleByLists`).
 
-The person answers in the popup's "Waiting for you" block (`requestRow`; self-approval only through the confirmation,
+The person answers in the popup's "Waiting for you" block (`src/popup/waiting.tsx`; self-approval only through the confirmation,
 whose Allow is disabled for a second) or in DevTools Settings, both through `ACCESS_REQUESTS`, an extension-only message
 that lists the waiting requests (each with `allowed`) or applies `{ origin, decision }` (checked by `isRequestDecision`) as the list edits
 `answerRequest` returns. An allowed site asking for agents is offered "Let it start agents" (the level becomes Ask each time) and Deny
