@@ -574,8 +574,9 @@ fixed sentences that carry no text of the rule:
 
 The probes are synthetic calls; nothing runs. They are built from the tree's own constants, not from the calls the run
 made, so how many a rule gets does not depend on the run: every flag, option and subcommand of each program's manifest,
-one probe each, plus other programs, paths, working folders, placements and puts, at most 2,048. Each is judged by the
-tree's evaluator and by the policy realm on the predicate. A probe the realm cannot read counts as no opinion. `awk` and
+one probe each, plus other programs, paths, working folders, placements, puts and the same calls with fewer arguments, at
+most 2,048. Each is judged by the tree's evaluator and by the policy realm on the predicate, and the two must agree, also
+on which probes the rule cannot be judged on. The card of a deny or an ask says which calls those are. `awk` and
 `sed` have no shipped manifest, so they get no flag probes and the card says no manifest describes them. The calls the
 run made are then asked the derivation's half of the same question.
 
@@ -621,16 +622,55 @@ fixed line. It holds back nothing else: a proposed `deny` or `ask` covers undesc
 answers whatever it matches, and a program with no manifest keeps its allow, whose card says that nobody annotated its
 effects.
 
-The card leads with what the rule does and its DERIVED breadth, one line per dimension, always the same lines in the same
-order; then how many of the run's judged calls it matches (a count, never a call), what else it covers, the model's name
-for the rule, the sentence, and the predicate as code. The model's `when` text is not on the card; the
-step's raw view shows it, under a line saying it is what the model sent and not the rule put to the person. Everything that came
-from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule
-admits and never understates it. Where every value the rule admits as the first word a program or subcommand reads is one
-of its own subcommands, the lines leave out that level's own options and its other subcommands, which no admitted call can
-use: this never drops an effect of an admitted call. A rule that pins options before its subcommand may list flags no
-admitted call can carry; it never lists fewer. For an `allow` that errs toward caution; for a `deny` or an `ask` it means the rule may
-stop fewer calls than the lines read, and the sentence and the predicate are exact.
+The card leads with what the rule does; an `allow` adds that a call its program's manifest does not describe still asks
+(where the program has a manifest), and that a stricter rule still wins. Then its DERIVED breadth, one row per dimension,
+always the same rows in the same order; what else it covers; how many of the run's judged calls it matches (a count, never
+a call); the model's name for the rule; and the sentence. A switch named "code", in sight without a click wherever the
+card is drawn, turns the card to its code side: what the rule does, the lines under it and what else it covers stay, and
+the predicate stands in the place of the rest, as it will be stored and run. Where the model wrote the rule in other
+characters, two buttons over the code choose between "What runs", which is always first, and "As the model wrote it",
+which draws the model's own text in the same block. That text is coloured as code, comments included, and is text only: no
+link and no tool, and a hidden or direction character is drawn as a mark. A card always opens on its first side, and
+Accept does not ask for the code side to be seen. Five rules hold for how it is drawn:
+
+- A warning may be stated once. A row stands for a warning only where its own WORDS say it: colour alone never carries
+  one, the row is on the side the card opens on, visible without a click or on a card of the deck that must be shown
+  before Accept works, and a folder named by its path does not say that it is outside the workspace, so that warning
+  keeps its line.
+- Several rules are a DECK, one card at a time with a previous and a next control, where every rule has a card of fields.
+  A list above the deck, always in sight, has one line per rule: its number, its effect and what it does, and "carries a
+  warning" in words where its card has one, and whether that card was seen. A line opens its card. Accept, Enter included, does nothing until each rule's
+  card has been the shown one once, a rule the session already holds included; a line beside it says so and counts those
+  not seen ("See every policy to accept. 1 of 3 not seen yet."). Deny works at once. The drawing keeps what was seen, not
+  the worker: it is a guard against a missed card, not a check on the client. A place that cannot keep it, and a proposal
+  with a rule that has no card of fields, draws every rule at once, one under the other.
+- Nothing a person needs to decide is only behind a closed disclosure, the code switch or a card of the deck that was
+  never shown. The sentence is closed only when the rows say every
+  condition of the rule: a plain "all of these", each with a row that reads exactly so. Any other rule's sentence is open.
+- An option is named with its whole command, unless the rule admits one command only. A program with no manifest has a line
+  of its own.
+- The worker sends the card as fields and as prose, and every line of the fields is in the prose, which is what the exports
+  and a client that does not know the fields show. The order above is the drawn card's. The prose has the count before what
+  else the rule covers, and leaves out the predicate, which is sent beside it, and the model's own text, which is in the
+  call's arguments.
+
+The question under it is "Accept this policy?", for every kind of proposed rule; a call that proposes several asks
+"Accept these <n> policies?" and one Accept takes them together. Its answers are Deny and Accept. A rule the session
+already holds says on its own card that nothing is added for it, and the question then counts the new ones only ("Accept
+the new policy?", "Accept the <n> new policies?"). Where every rule is already held it asks "Nothing new to accept.
+Continue?", with Deny and Continue, and neither answer adds or removes a rule. The card says how long an accepted rule
+lasts: it stays with the session, a resume included, until the person removes it or the session is archived or deleted.
+
+The model's `when` text is on the card's code side only, under the stored rule and its own heading; the step's raw view
+shows it too, under a line saying it is what the model sent and not the rule put to the person. Nothing the worker
+builds for the card holds that text: the card names the rule's place in the call where the two differ, and the drawing
+reads the text from the call's own arguments, as the raw view does. Everything that came
+from the rule is drawn as plain text, and no warning is dropped for length. The breadth may overstate what the rule admits and never understates it. Where every value the rule admits as
+the first word a program or subcommand reads is one of its own subcommands, the lines leave out that level's own options
+and its other subcommands, which no admitted call can use: this never drops an effect of an admitted call. A rule that
+pins options before its subcommand may list flags no admitted call can carry; it never lists fewer. For an `allow` that
+errs toward caution; for a `deny` or an `ask` it means the rule may stop fewer calls than the lines read, and the sentence
+and the predicate are exact.
 
 **How a measured breadth is probed** (lane 2's red team, 2026-10-15, and the ruling on it). The worker runs the proposal
 over this run's own calls and over PROBE URLs on hosts the run never used, and the card leads with both counts. The red
@@ -811,8 +851,9 @@ The model proposes that as a policy, the person reads the card and approves it o
 no further card inside the rule and a refusal at its edge. Three rulings make it possible on top of "Navigate is a
 fetch":
 
-- **A proposal may carry several rules.** `propose_policy` takes a LIST of `{effect, when, label}`; one card shows each
-  rule as its own row with its own breadth note, one answer adds them all (each its own stored policy, origin `proposed`,
+- **A proposal may carry several rules.** `propose_policy` takes a LIST of `{effect, when, label}`; one approval shows each
+  rule with its own breadth, as a deck of cards or one under the other (the drawing rules above), and one answer adds
+  them all (each its own stored policy, origin `proposed`,
   sharing a proposal id so the page can show them together). The example is three rows: `allow` `fetch` on
   `c.url.startsWith("https://example.com/")`, `allow` `act` on `c.action === "click" &&
   c.url.startsWith("https://example.com/user/")`, `deny` `fetch` on `c.url.startsWith("https://example.com/admin/")`.

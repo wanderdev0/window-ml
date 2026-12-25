@@ -125,6 +125,30 @@ export interface LocateSubstep {
     rawImage?: string;
 }
 
+/** A proposed rule's approval card as fields, built by the worker from the rule's own tree: every string is plain text, drawn as is. */
+export interface RuleCard {
+    /** what the rule does to a call: "allow", "ask" or "deny" */
+    effect: string;
+    /** the first line: what the rule does */
+    title: string;
+    /** the lines under the title: how far it reaches */
+    under: string[];
+    /** what the rule admits, by dimension. `code`: the value is the rule's own constant; `wide`: it leaves an allow open, drawn as a warning */
+    rows: { label: string; value: string; code?: boolean; wide?: boolean }[];
+    /** what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry */
+    also?: { title: string; effects: { label: string; flags: string[] }[]; lines: { code?: string; text: string }[] };
+    /** how many of the run's own calls it matches */
+    matches: string;
+    /** the model's name for the rule, and the words that say it is the model's */
+    label: { title: string; text: string };
+    /** the rule in words, derived from its tree */
+    sentence: string;
+    /** whether the sentence is drawn open: false only when the rows already say every fact in it */
+    sentenceOpen: boolean;
+    /** the place, from 0, of this rule in the call's own arguments, sent only where the model's text there is not character for character the rule that is stored and run */
+    written?: number;
+}
+
 /** A serializable description of how to render a tool step in the debug sidebar.
  *  Data, never code — it crosses the window bus and the sidebar owns the actual
  *  UI (safe: only known `type`s render; unknown/absent → the default In:/Out:
@@ -143,9 +167,12 @@ export type RenderDescriptor = (
     // `rules`: a proposal of several policy rules, one entry per rule, so a renderer may draw each as its own section
     // (effect, code, measured note). `text` and `note` still carry the whole proposal as one block — the raw view,
     // the export and a renderer that ignores `rules` read those, and they name each rule by its own `// Rule i of n: <effect>` line.
+    // `adds`: how many of those rules one Accept adds, which leaves out one the run already holds; on a one-rule card it is sent only as 0.
     // `rawNote`: a line the panel draws above the raw view, for a descriptor whose `text` is not what the model sent (a
     // rule written from it, which is what the person approves), so the raw view is not read as that text.
-    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string }[]; rawNote?: string }
+    // `card`: the same facts as `note`, as fields, for a proposed rule drawn as a table; `note` is still sent whole, for a
+    // renderer without it and for the exports. A one-rule proposal carries it here, several rules on their own entries.
+    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string; card?: RuleCard }[]; adds?: number; rawNote?: string; card?: RuleCard }
     // `null` is a real cell: a numeric column's blanks become null (pandas NaN) when a table is cast, and
     // RenderTable has always drawn them as empty — this type was simply narrower than both.
     // `rowCount` is the SOURCE's row count when `rows` is only a PREFIX of it (a fetched CSV caps what it

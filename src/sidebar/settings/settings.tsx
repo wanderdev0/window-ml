@@ -44,6 +44,9 @@ import { SettingLbl } from "./settings-label";
 import { PROPOSED_SH_REACH, SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
 import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source";
+import { made, saysMade } from "../made";
+import { mayDecide, whyNotDecide } from "../send-decision";
+import { type Made } from "../../input-made";
 import { RowHead, WarnCard } from "./settings-row";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
@@ -51,10 +54,16 @@ import { RowHead, WarnCard } from "./settings-row";
 // Update one config field: mirror it into the signal (live UI), optionally
 // persist to chrome.storage.sync (which the popup also reads → they sync).
 // String LISTS are config values too (the server-tool curation) — the signature took scalars only, so a
-// list field could not be written at all without a cast at every call site.
-function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): void {
+// list field could not be written at all without a cast at every call site. Settles once the value is stored, or refused.
+async function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): Promise<void> {
     config.value = { ...config.value, [key]: value };
-    if (persist) chrome.storage.sync.set({ [key]: value });
+    if (key === "theme") applyTheme();
+    // Shown at once, stored once the worker says the change may be the person's; else the control goes back.
+    if (!persist) return;
+    if (await mayDecide()) { await chrome.storage.sync.set({ [key]: value }); return; }
+    // To what is stored, not to what was shown: that may be an earlier change still waiting for its own answer.
+    const stored = await new Promise<Partial<MlConfig>>((done) => chrome.storage.sync.get({ [key]: DEFAULT_CONFIG[key] }, (o) => done(o as Partial<MlConfig>)));
+    if (config.value[key] === value) config.value = { ...config.value, ...stored };
     if (key === "theme") applyTheme();
 }
 
@@ -93,7 +102,7 @@ function TabGroupsPermission() {
     const P = { permissions: ["tabGroups"] as chrome.runtime.ManifestPermission[] };
     useEffect(() => { chrome.permissions?.contains(P).then(setGranted, () => setGranted(false)); }, []);
     if (granted === null || !chrome.permissions) return null;
-    const flip = () => (granted ? chrome.permissions.remove(P) : chrome.permissions.request(P)).then((ok) => setGranted(granted ? !ok : ok), () => {});
+    const flip = () => mayDecide().then((may) => (!may ? undefined : (granted ? chrome.permissions.remove(P) : chrome.permissions.request(P)).then((ok) => setGranted(granted ? !ok : ok)))).catch(() => {});
     return (
         <div class="set-field"><span>Tab group names</span>
             <div>
@@ -261,7 +270,7 @@ const PY_PROBE = "import sys\n_out = {'python': sys.version.split()[0]}\n" +
     "return _out";
 function probePython(): void {
     pyEnv.value = { state: "probing" };
-    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true } }, (resp: any) => {
+    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: PY_PROBE, hardened: true }, ...saysMade() }, (resp: any) => {
         if (chrome.runtime.lastError) { pyEnv.value = { state: "err", text: chrome.runtime.lastError.message }; return; }
         if (resp?.error) { pyEnv.value = { state: "err", text: resp.error }; return; }
         const r = resp?.data;
@@ -367,9 +376,9 @@ function groundingTestImage(): { dataUrl: string; fx: number; fy: number } | nul
 let loadedBefore: Set<string> | null = null;
 // Free a model the TEST loaded (not one already resident) so a smoke-test stays
 // VRAM-neutral — the point of keeping the grounding model opt-in.
-function unloadIfFresh(model: string): void {
+function unloadIfFresh(model: string, by: Made | null): void {
     if (!loadedBefore || loadedBefore.has(model)) return;
-    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model } }, () => { /* best-effort */ });
+    chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: { model }, ...saysMade(by) }, () => { /* best-effort */ });
 }
 
 // Test one model. Text models get a trivial ping; OCR transcribes a code image
@@ -377,7 +386,7 @@ function unloadIfFresh(model: string): void {
 // (normalized coords, quadrant-checked); the utility model runs through its own
 // extend:"utility" profile. Records the model + a timestamp so a row invalidates
 // on change and shows the outcome on hover.
-function testOne(key: keyof MlConfig): void {
+function testOne(key: keyof MlConfig, by: Made | null): void {
     const name = roleModel(key);
     if (!name) return;
     setTest(key, { status: "loading", model: name });
@@ -387,7 +396,7 @@ function testOne(key: keyof MlConfig): void {
         // The exception is an embedding model the user has explicitly asked to keep loaded — unloading it
         // here would undo the setting the test was verifying.
         const pinned = key === "embeddingModel" && config.value.embeddingKeepAlive;
-        if (!pinned) unloadIfFresh(name);
+        if (!pinned) unloadIfFresh(name, by);
     };
 
     // Vision-required roles (OCR, grounding): first check the model actually reports
@@ -398,7 +407,7 @@ function testOne(key: keyof MlConfig): void {
     // model is genuinely an embedding model, and WHICH geometry its vectors are in — the last being the fact
     // that matters, since vectors from two models cannot be compared and the failure is silent.
     if (role?.embed) {
-        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name } }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "EMBED", payload: { inputs: ["test"], model: name }, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || resp?.error;
             if (err) return done({ status: "err", error: err });
             const vec = resp?.data?.vectors?.[0];
@@ -427,7 +436,7 @@ function testOne(key: keyof MlConfig): void {
                     ? { messages: [ping], extend: "utility" }
                     : { messages: [ping], model: name };
 
-        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "FETCH_LLM", payload, ...saysMade(by) }, (resp: any) => {
             const err = chrome.runtime.lastError?.message || (resp && resp.error);
             if (err) return done({ status: "err", error: String(err), image: shot });
             if (img) {
@@ -454,11 +463,12 @@ function testOne(key: keyof MlConfig): void {
 // Snapshot the resident models first (so unloadIfFresh only frees what THIS run
 // loads), then test each. A failed/absent OLLAMA_PS → unknown → no auto-unload.
 const testModels = () => {
+    const by = made();   // the tests are sent from the reply below
     chrome.runtime.sendMessage({ type: "OLLAMA_PS", payload: {} }, (resp: any) => {
         loadedBefore = (resp && !resp.error && Array.isArray(resp.data))
             ? new Set(resp.data.map((m: LoadedModel) => m.model))
             : null;
-        for (const { key } of MODEL_ROLES) testOne(key);
+        for (const { key } of MODEL_ROLES) testOne(key, by);
     });
 };
 
@@ -735,8 +745,9 @@ function SheetsGrant() {
         try { chrome.permissions.contains({ origins: SHEETS_ORIGINS }, (g) => setGranted(!!g)); }
         catch { setGranted(false); }
     }, []);
-    const enable = () => {
+    const enable = async () => {
         setErr("");
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: SHEETS_ORIGINS }, (g) => {
                 setGranted(!!g);
@@ -772,7 +783,7 @@ function IncognitoGrant() {
     }, []);
     const openSettings = () => {
         setErr("");
-        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE" }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
+        try { chrome.runtime.sendMessage({ type: "OPEN_EXTENSIONS_PAGE", ...saysMade() }, (r: any) => { if (r?.error) setErr("Couldn't open the extensions page — open it from the browser menu (Extensions → Manage) and enable Incognito for window.ml."); }); }
         catch { setErr("Couldn't open the extensions page — open it from the browser menu."); }
     };
     if (allowed === null) return null;   // API unavailable → hide the row
@@ -812,7 +823,7 @@ interface SiteAccessView { lists: SiteLists; upgradeNotice: boolean; upgradeDrop
 function askSiteAccess(payload: { edit?: SiteEdit; dismissUpgradeNotice?: boolean }): Promise<SiteAccessView | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
+            chrome.runtime.sendMessage({ type: "SITE_ACCESS", payload, ...saysMade() }, (res: { data?: { lists?: SiteLists; upgradeNotice?: boolean; upgradeDropped?: string[] } } | undefined) => {
                 void chrome.runtime.lastError;
                 const lists = res?.data?.lists;
                 resolve(lists ? { lists: { ...lists, agents: lists.agents ?? {}, selfApprove: lists.selfApprove ?? [] }, upgradeNotice: res?.data?.upgradeNotice === true, upgradeDropped: Array.isArray(res?.data?.upgradeDropped) ? res.data.upgradeDropped : [] } : null);
@@ -980,9 +991,10 @@ function HostAccess() {
     // hostname resolves to a pattern → Add is enabled and grants it. The list gets spammed fast (an agent
     // fetching around a topic adds dozens), so live-filtering the same box beats a second search field.
     const pat = hostPatternFrom(query);
-    const add = () => {
+    const add = async () => {
         if (!pat) return;
         setErr("");
+        const no = await whyNotDecide(); if (no) { setErr(no); return; }
         try {
             chrome.permissions.request({ origins: [pat] }, (granted: boolean) => {
                 if (granted) { setQuery(""); refresh(); }
@@ -990,7 +1002,7 @@ function HostAccess() {
             });
         } catch (e: any) { setErr(`Couldn't request access: ${e?.message || e}.`); }
     };
-    const revoke = (origin: string) => { try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
+    const revoke = async (origin: string) => { const no = await whyNotDecide(); if (no) { setErr(no); return; } try { chrome.permissions.remove({ origins: [origin] }, () => refresh()); } catch { /* ignore */ } };
     const all = origins.includes("<all_urls>");
     const hosts = origins.filter(o => o !== "<all_urls>");
     const q = query.trim().toLowerCase();
@@ -1175,7 +1187,7 @@ const POLICY_STORAGE_KEYS = ["ml_policies_global", "ml_policies_run", "ml_polici
 function askPolicies(payload: Record<string, unknown>): Promise<{ view?: PolicyView; error?: string; exposes?: string[] } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "POLICIES", payload }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "POLICIES", payload, ...saysMade() }, (res: { data?: PolicyView & { exposes?: string[] }; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.error) resolve({ error: res.error, ...(Array.isArray(res.data?.exposes) ? { exposes: res.data.exposes } : {}) });
                 else if (res?.data) resolve({ view: { global: res.data.global ?? [], runs: res.data.runs ?? [], builtin: res.data.builtin, broken: res.data.broken ?? {}, notDerived: res.data.notDerived ?? [] } });

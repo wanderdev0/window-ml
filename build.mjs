@@ -46,6 +46,8 @@ const ENTRIES = {
     // PDFs read page by page and drawn (pdf.js, the legacy build, in-thread with its worker half bundled in: no nested worker),
     // a dedicated worker the same offscreen document starts. Its wasm decoders, cmaps and fonts go to dist/pdfjs/ (copyPdfjs).
     "pdf-worker": "src/pdf/pdf-worker.ts",
+    // An .xlsx file read for the preview, a dedicated worker the same document starts and kills at its deadline.
+    "xlsx-worker": "src/session/xlsx-worker.ts",
     // The JS sandbox (QuickJS-ng, WASM), a dedicated worker for an approved script in a run with no page
     // (docs/spec/JS_SANDBOX.md). Its quickjs-ng.wasm is copied next to it (copyQuickjs). Nothing starts it yet.
     "js-worker": "src/js-sandbox/js-worker.ts",

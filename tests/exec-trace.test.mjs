@@ -114,4 +114,6 @@ test("a survey's error says its line, and the piece only beside a line", () => {
     assert.deepEqual(surveyWhere({ mlLine: 3 }), { at: 3, where: " (line 3)" });
     assert.deepEqual(surveyWhere(new Error("x")), { at: null, where: "" });
     assert.deepEqual(surveyWhere("a string"), { at: null, where: "" });
+    assert.deepEqual(surveyWhere({ mlLine: 1, mlExcerpt: "x" }, " Hint."), { at: 1, where: " (line 1) Hint.\nat: x" }, "a hint stands before the excerpt");
+    assert.deepEqual(surveyWhere(new Error("x"), " Hint."), { at: null, where: " Hint." }, "a hint needs no line");
 });
