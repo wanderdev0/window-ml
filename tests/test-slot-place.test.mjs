@@ -145,6 +145,9 @@ test("placeWaiting: judged on every look, both ways, and only the laptop is offe
     fs.writeFileSync(path.join(dir, "box-runs.jsonl"), `${JSON.stringify({ durationMs: 700_000 })}\n`);
     assert.equal(on(runs, full).est.box, 700_000 + 20_000 + 700_000 + 7_500);
     assert.equal(on(runs, full).chosen, "box");
+    const two = [running("a", { full: true }), running("b", { full: true }), running("c")];
+    assert.equal(on([...two, queued("other")], null).est.laptop, 1_500_000 + 1_500_000, "a full suite ahead takes the slot that frees first");
+    assert.equal(on([...two, queued("other", { hold: { until: iso(NOW + 1) } })], null).est.laptop, 180_000 + 1_500_000, "one held for the box takes none");
     const held = queued("full", { hold: { until: iso(NOW + MIN) } });
     assert.equal(on([], { ...full, queued: 2 }, held).chosen, "laptop", "the box never frees and the laptop does: the hold goes");
     assert.deepEqual(on(runs, null, held), { chosen: "laptop", est: { laptop: 1_680_000 } });
@@ -197,15 +200,22 @@ const BUSY = { ok: false, fallback: false, busy: true }, FULL_BOX = { free: fals
 const mine = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.filter((j) => j.full);
 /** Poll until `ok()` holds; rejects after ten seconds with what it waited for. */
 const until = async (what, ok) => { for (let i = 0; i < 500; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`never: ${what}`); };
-const start = (dir, deps, signal) => acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log: () => {}, out: () => {}, signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
+/** Start the waiting run; it is given up when the test ends, so a row that fails ends too and does not poll on. */
+const start = (t, dir, deps) => {
+    const ac = new AbortController();
+    t.after(() => ac.abort(new Error("the test is over")));
+    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log: () => {}, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
+    got.catch(() => { /* a failed row never awaits it */ });
+    return { got, ac };
+};
 
-test("a run waiting here goes to the box when a slot frees there: held first, its ticket ended before the box is asked", { timeout: 30_000 }, async () => {
-    const dir = fullLaptop(), ac = new AbortController(), asked = [];
+test("a run waiting here goes to the box when a slot frees there: held first, its ticket ended before the box is asked", { timeout: 30_000 }, async (t) => {
+    const dir = fullLaptop(), asked = [];
     let box = FULL_BOX;
-    const got = start(dir, { boxSuiteMinMs: 0, readBox: async () => box, attemptBoxJob: async () => {
+    const { got, ac } = start(t, dir, { boxSuiteMinMs: 0, readBox: async () => box, attemptBoxJob: async () => {
         asked.push(mine(dir).map((j) => j.state));
         return asked.length === 1 ? BUSY : { ok: true, exit: 0, summary: "s", label: "box unit x", rawLogPath: null };
-    } }, ac.signal);
+    } });
     await until("held", () => mine(dir)[0]?.hold);
     assert.equal(asked.length, 1, "a full box is read, not asked");
     box = { free: true, running: 1, queued: 0, slots: 2 };
@@ -217,10 +227,10 @@ test("a run waiting here goes to the box when a slot frees there: held first, it
     assert.deepEqual([line.chosen, Object.keys(line).sort()], ["box", ["at", "chosen", "est", "ticket", "tookMs"]]);
 });
 
-test("a box that refuses the run at the last moment gives it back its old place", { timeout: 30_000 }, async () => {
-    const dir = fullLaptop(), ac = new AbortController();
+test("a box that refuses the run at the last moment gives it back its old place", { timeout: 30_000 }, async (t) => {
+    const dir = fullLaptop();
     let asks = 0;
-    const got = start(dir, { readBox: async () => ({ free: asks < 2, running: 1, queued: 0, slots: 2 }), attemptBoxJob: async () => { asks++; return BUSY; } }, ac.signal);
+    const { got, ac } = start(t, dir, { readBox: async () => ({ free: asks < 2, running: 1, queued: 0, slots: 2 }), attemptBoxJob: async () => { asks++; return BUSY; } });
     await until("tried and back", () => asks === 2 && mine(dir).some((j) => j.state === "queued"));
     const [first, second] = mine(dir);
     const [was, now] = first.state === "boxed" ? [first, second] : [second, first];
@@ -230,13 +240,31 @@ test("a box that refuses the run at the last moment gives it back its old place"
     await assert.rejects(got, /enough/);
 });
 
-test("a silent box and a switch turned off each release the hold at the next look", { timeout: 30_000 }, async () => {
-    for (const how of ["silent", "off"]) {
-        const dir = fullLaptop(), ac = new AbortController();
+test("a run that comes back from the box stands before the jobs submitted after it, and behind the earlier ones", () => {
+    const dir = fullLaptop(), t0 = Date.now() - MIN;
+    const add = (name, since = null) => submit({ cmd: ["node", "--test", name], cwd: ROOT, kind: "unit", mode: "attached", env: {}, dir, since, tree: { clone: "/c", head: "h", dirty: name } });
+    add("earlier", iso(t0));
+    add("later");
+    add("back", iso(t0 + 1));
+    const order = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.filter((j) => j.state === "queued").map((j) => j.cmd[2]);
+    assert.deepEqual(order, ["earlier", "back", "later"]);
+});
+
+test("a run that goes on waiting for the box renews its hold", { timeout: 30_000 }, async (t) => {
+    const dir = fullLaptop();
+    start(t, dir, { readBox: async () => FULL_BOX, attemptBoxJob: async () => BUSY });
+    await until("held", () => mine(dir)[0]?.hold);
+    const first = mine(dir)[0].hold.until;
+    await until("renewed", () => mine(dir)[0].hold?.until > first);
+});
+
+test("a silent box, a failed read and a switch turned off each release the hold at the next look", { timeout: 30_000 }, async (t) => {
+    for (const how of ["silent", "failed", "off"]) {
+        const dir = fullLaptop();
         let box = FULL_BOX, on = true;
-        const got = start(dir, { readBox: async () => box, autoRouteEnabled: () => on, attemptBoxJob: async () => BUSY }, ac.signal);
+        const { got, ac } = start(t, dir, { readBox: async () => { if (box === "failed") throw new Error("no answer"); return box; }, autoRouteEnabled: () => on, attemptBoxJob: async () => BUSY });
         await until("held", () => mine(dir)[0]?.hold);
-        if (how === "silent") box = null; else on = false;
+        if (how === "silent") box = null; else if (how === "failed") box = "failed"; else on = false;
         await until(`released: ${how}`, () => !mine(dir)[0].hold);
         ac.abort(new Error("enough"));
         await assert.rejects(got, /enough/);

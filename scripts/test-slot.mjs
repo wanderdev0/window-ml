@@ -1704,7 +1704,7 @@ function holdTicket(ticket, until, dir) {
     withQueue(dir, (state) => {
         const j = state.jobs.find((x) => x.ticket === ticket && x.state === "queued");
         if (!j) return;
-        if (until == null) { delete j.hold; delete j.why; } else j.hold = { until: new Date(until).toISOString() };
+        if (until == null) delete j.hold; else j.hold = { until: new Date(until).toISOString() };
     });
 }
 /** Take a ticket out of the queue because its run goes to the box, only while it is still queued: whether it was. The
