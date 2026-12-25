@@ -408,19 +408,23 @@ export function CardApp() {
     // then snapped down — the "elastic jump". Height-then-state removes the overshoot.
     useEffect(() => { toHost({ __mlSidebarCard: state }); }, [state]);
     // When the approval is over, however it ended, the shell may hand the focus back to the page. Not to a person who is
-    // at the card: a key or the pointer in it since the approval appeared says that one is.
-    const askKeyNow = run?.person && gateKey ? `${gateKey}:${pendingAsk?.id ?? ""}` : "";
+    // at the card: a key or the pointer in it since the approval appeared says that one is. Going from one approval to
+    // another that waits too ends neither: the card says nothing, and the person is still at it.
+    const shown = run?.person && pendingStep && gateKey ? { hash: run.hash, seq: pendingStep.seq, ask: pendingAsk?.id } : null;
+    const shownKey = shown ? `${gateKey}:${shown.ask ?? ""}` : "";
+    const atCard = useRef({ was: null as typeof shown, used: false });
     useEffect(() => {
-        if (!askKeyNow) return;
+        const at = atCard.current, was = at.was;
+        at.was = shown;
+        const step = was && cardRuns().find(r => r.hash === was.hash)?.steps?.find(st => st.seq === was.seq);
+        const waits = !!was && !!step && isPendingGate(was.hash, step) && (step.awaitingApproval ? undefined : pendingAskOf(was.hash, step)?.id) === was.ask;
+        if (was && !(shown && waits)) { toHost({ __mlSidebarCardDone: { used: at.used } }); at.used = false; }
+        if (!shown) return;
         const signs = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
-        let used = false;
-        const seen = () => { used = true; };
+        const seen = () => { at.used = true; };
         for (const t of signs) window.addEventListener(t, seen, { capture: true, passive: true });
-        return () => {
-            for (const t of signs) window.removeEventListener(t, seen, { capture: true });
-            toHost({ __mlSidebarCardDone: { used } });
-        };
-    }, [askKeyNow]);
+        return () => { for (const t of signs) window.removeEventListener(t, seen, { capture: true }); };
+    }, [shownKey]);
     // Keyboard: Enter presses the focused button, or approves with none focused; Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
     // page-side global hotkey routed in would reopen the forgery hole, so we deliberately don't do that).
     // We ask the shell to focus the card frame when an approval appears, so the keys work without a click.
@@ -456,7 +460,8 @@ export function CardApp() {
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
         // `cardFocusFree`: the shell put an ask off while the agent typed, and it may be made again.
-    }, [pending, pendingStep?.seq, pendingAsk?.id, saying, cardFocusFree.value]);
+        // The run's hash too: two runs can wait at the same step number, and a key answers the one that is shown.
+    }, [run?.hash, pending, pendingStep?.seq, pendingAsk?.id, saying, cardFocusFree.value]);
 
     if (composing) return <ComposerCard />;   // the blob reshapes into the task input (container morphs shell-side)
     // Backend GONE: a run that's still "starting"/"working" against a dead box would otherwise hang on the
