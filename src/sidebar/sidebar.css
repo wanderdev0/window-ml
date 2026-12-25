@@ -5364,7 +5364,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* One option as a chip; a long one breaks inside it. */
 .rulec-flag { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; max-width: 100%; }
 /* The box closed: its line is the box's title, wraps, and keeps the chevron on its first line. */
-.rulec-also .disc-head { align-items: flex-start; padding: 0; text-align: left; font: inherit; }
+.rulec-also .disc-head { align-items: flex-start; padding: 0; text-align: left; font: inherit; color: inherit; }
 .rulec-also .disc-head .tri { flex: none; line-height: inherit; height: 1lh; align-items: center; }
 .rulec-also .disc-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rulec-folded { display: flex; flex-direction: column; gap: 5px; padding-top: 5px; }

@@ -1,6 +1,10 @@
 // sh-rule-card.test.mjs — a proposed "sh" rule's card as fields: it says what the prose note says, and folds nothing a person needs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const { ts } = createRequire(import.meta.url)("@ts-morph/common");
 
 const SHP = await import("../src/sw/sh-proposal.ts");
 const CARD = await import("../src/sw/sh-card.ts");
@@ -129,20 +133,34 @@ test("only an allow marks a wide value, and only an allow says how far it reache
 
 // --- the closed line of the "also" box ---
 
+/** Every warning the measure can raise, one per kind (and per place), read from its type, so a new kind is asked for in the rows below. */
+const WARNINGS = (() => {
+    const file = ts.createSourceFile("b.ts", readFileSync(new URL("../src/shell/sh-breadth.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+    const type = file.statements.find((s) => ts.isTypeAliasDeclaration(s) && s.name.text === "BreadthWarning").type;
+    const texts = (t) => (ts.isUnionTypeNode(t) ? t.types : [t]).filter(ts.isLiteralTypeNode).map((x) => x.literal.text);
+    return type.types.flatMap((m) => {
+        const of = Object.fromEntries(m.members.map((x) => [x.name.text, texts(x.type)]));
+        return of.kind.flatMap((kind) => (of.where ?? [undefined]).map((where) => ({ kind, flag: "flag" in of, ...(where ? { where } : {}) })));
+    });
+})();
+
 /** What a closed line must say of a box: each kind with its count, and each line that is not left outside. */
 const saysAll = (also) => [...also.effects.map((e) => `${e.label[0].toLowerCase()}${e.label.slice(1)} (${e.flags.length})`), ...also.lines.filter((l) => !l.outside).map((l) => l.text)];
 
 test("the box of what else a rule covers has a closed line that names every kind in it with its count", () => {
     const { r } = both('c.argv[0] === "git"', "deny");
-    // Every warning the measure can raise, put on one rule: the kinds come from the card's own words, so a new one is asked for here.
-    const flags = Object.keys(T.flag).flatMap((kind, i) => Array.from({ length: i + 1 }, (_, n) => ({ kind, program: "git", under: [], flag: `--${kind}-${n}` })));
-    const rest = [{ kind: "unannotated", program: "frob" }, { kind: "outside-root", where: "path" }, { kind: "outside-root", where: "cwd" }, { kind: "secret-path" }];
+    const optionKinds = WARNINGS.filter((w) => w.flag).map((w) => w.kind), lineKinds = WARNINGS.filter((w) => !w.flag);
+    assert.ok(optionKinds.length >= 4 && lineKinds.length >= 4, "control: the type was read");
+    const flags = optionKinds.flatMap((kind, i) => Array.from({ length: i + 1 }, (_, n) => ({ kind, program: "git", under: [], flag: `--${kind}-${n}` })));
+    const rest = lineKinds.map(({ flag: _, ...w }) => ({ ...w, ...(w.kind === "unannotated" ? { program: "frob" } : {}) }));
     const sh = { ...r, breadth: { ...r.breadth, warnings: [...flags, ...rest], paths: { some: false }, cwd: { ...r.breadth.cwd, outsideRoot: false } } };
     const at = (effect) => CARD.shRuleCard({ consumer: "sh", effect, source: r.source, label: "x", sh }, RECORD).also;
     for (const effect of ["ask", "deny"]) {
         const also = at(effect);
-        assert.equal(also.effects.length, Object.keys(T.flag).length, "each kind of option is in the box");
-        assert.deepEqual(also.effects.map((e) => e.flags.length), [1, 2, 3, 4], "the counts differ, so a swapped one shows");
+        assert.equal(also.effects.length, optionKinds.length, "each kind of option is in the box");
+        assert.equal(new Set(also.lines.map((l) => l.text)).size, lineKinds.length, "each other kind has words of its own");
+        assert.ok(also.lines.every((l) => typeof l.text === "string" && l.text && !/undefined/.test(l.text)));
+        assert.deepEqual(also.effects.map((e) => e.flags.length), optionKinds.map((_, i) => i + 1), "the counts differ, so a swapped one shows");
         assert.equal(also.closed, `This also covers: ${saysAll(also).join(", ")}`, effect);
         for (const l of also.lines) if (l.text !== T.unannotated) assert.ok(also.closed.includes(l.text), l.text);
         assert.deepEqual(also.lines.filter((l) => l.outside), [{ code: "frob", text: T.unannotated, outside: true }], "a program no manifest describes stays outside");
@@ -152,7 +170,16 @@ test("the box of what else a rule covers has a closed line that names every kind
     assert.equal(allow.closed, `This also allows: ${saysAll(allow).join(", ")}`);
     assert.deepEqual(allow.effects, at("deny").effects);
     assert.deepEqual(allow.lines, at("deny").lines.map((l) => ({ ...l, outside: true })), "an allow keeps every line outside, in full");
-    assert.equal(allow.lines.length, 4);
+    assert.equal(allow.lines.length, lineKinds.length);
+});
+
+test("a dimension that could not be read is a row of the card, in sight on every card, and never an item of the box", () => {
+    for (const effect of ["allow", "ask", "deny"]) {
+        const { p } = both('c.argv[0] === "git"', effect);
+        const card = CARD.shRuleCard({ ...p, sh: { ...p.sh, breadth: { ...p.sh.breadth, placement: ["elsewhere"] } } }, RECORD);
+        assert.equal(row(card, T.runs).value, T.notKnown, effect);
+        assert.ok(!JSON.stringify(card.also).includes(T.notKnown), effect);
+    }
 });
 
 test("a box with no option in it has no closed line, and a rule with nothing to add has no box", () => {
