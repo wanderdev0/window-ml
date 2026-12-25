@@ -2,6 +2,7 @@
 // choices' arrow keys, the self-approval confirmation's focus and Escape, what a redraw keeps, the VRAM bar and one
 // model's unload, the typed model and the tooltips. The popup is loaded as in popup.test.mjs.
 
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { byId as el, chosen, click, loadedModel, loadedModel2, loadPopup, pickModel, presets, radio, siteShows, statusLine as status, tipOf } from "./helpers-popup-fixture.mjs";
@@ -36,18 +37,61 @@ test("popup: a segmented choice is a radio group the arrows move along, focus wi
     assert.equal(p.syncStore.theme, "light");
 });
 
-test("popup: the arrows work the site's access choice and the four corners too", async () => {
-    let decision = "unknown";
-    const p = await loadPopup({ preset: presets.connected(), answers: { SITE_ACCESS: siteAnswers("unknown", (pl) => { if (pl.edit) decision = pl.edit.scope ?? "unknown"; return decision; }) } });
-    radio(p, "access", "unknown").focus();
-    await press(p, "ArrowLeft");
-    assert.deepEqual(siteEdits(p), [], "Off stays Off: the arrows never wrap round to Always");
-    await press(p, "ArrowRight");
-    assert.deepEqual(siteEdits(p).map((e) => e.edit), [{ op: "allow", origin: ORIGIN, scope: "session" }]);
+test("popup: the arrows work the four corners too", async () => {
+    const p = await loadPopup({ preset: presets.connected() });
     radio(p, "cardCorner", "bottom-right").focus();
     await press(p, "ArrowLeft");
     assert.equal(p.syncStore.cardCorner, "bottom-left");
 });
+
+// --- segmented choices that grant: a key that moves never chooses ---
+
+/** The popup over a site whose access and agent level follow the edits sent. */
+const grantingSite = async (access, agents) => {
+    const now = { use: access, agents };
+    const answer = (pl) => {
+        if (pl.edit?.op === "allow") now.use = pl.edit.scope;
+        if (pl.edit?.op === "revoke") now.use = "unknown";
+        if (pl.edit?.op === "agents") now.agents = pl.edit.level;
+        return { data: { lists: { always: [], session: [], denied: [], agents: {}, selfApprove: [] }, origin: pl.origin, decision: now.use, levels: { ...now, selfApprove: false } } };
+    };
+    return loadPopup({ preset: presets.connected(), answers: { SITE_ACCESS: answer } });
+};
+/** The options of a choice Tab can reach. */
+const tabStops = (p, name, values) => values.filter((v) => radio(p, name, v).tabIndex === 0);
+
+for (const [name, values, start, last, wanted] of [
+    ["access", ["unknown", "session", "always"], "unknown", "always", { Enter: { op: "allow", origin: ORIGIN, scope: "session" }, " ": { op: "allow", origin: ORIGIN, scope: "always" } }],
+    ["agents", ["off", "ask", "always"], "off", "always", { Enter: { op: "agents", origin: ORIGIN, level: "ask" }, " ": { op: "agents", origin: ORIGIN, level: "always" } }],
+]) {
+    const open = () => grantingSite(name === "access" ? start : "always", name === "agents" ? start : "off");
+
+    test(`popup: on ${name}, the arrows, Home and End move focus and grant nothing`, async () => {
+        const p = await open();
+        radio(p, name, start).focus();
+        for (const [key, focused] of [["ArrowRight", values[1]], ["ArrowDown", last], ["ArrowRight", last], ["ArrowLeft", values[1]], ["Home", start], ["ArrowUp", start], ["End", last]]) {
+            await press(p, key);
+            assert.equal(p.doc.activeElement.dataset.v, focused, `${key}: focus`);
+            assert.deepEqual(tabStops(p, name, values), [focused], `${key}: the tab stop follows the focus`);
+        }
+        assert.deepEqual(siteEdits(p), []);
+        assert.equal(chosen(p, name), start);
+        el(p, "openChat").focus();
+        await p.flush(2);
+        assert.deepEqual(tabStops(p, name, values), [start], "focus left: the chosen option is the tab stop again");
+    });
+
+    for (const [key, at, says] of [["Enter", values[1], "Enter"], [" ", last, "Space"]]) {
+        test(`popup: on ${name}, ${says} on the focused option sends exactly one edit`, async () => {
+            const p = await open();
+            radio(p, name, start).focus();
+            await press(p, at === last ? "End" : "ArrowRight");
+            await press(p, key);
+            assert.deepEqual(siteEdits(p).map((e) => e.edit), [wanted[key]]);
+            assert.equal(chosen(p, name), at);
+        });
+    }
+}
 
 // --- the self-approval confirmation ---
 
@@ -61,6 +105,9 @@ test("popup: the confirmation opens with Deny focused and Allow disabled, and Es
     assert.equal(dialog.hidden, false);
     sameNode(p.doc.activeElement, el(p, "selfApproveDeny"));
     assert.equal(el(p, "selfApproveAllow").disabled, true);
+    await new Promise((r) => setTimeout(r, 700));
+    await p.flush(1);
+    assert.equal(el(p, "selfApproveAllow").disabled, true, "still held most of a second later");
     // A click on the text moves focus to the box, which has to be focusable for Escape to reach the popup at all.
     const box = dialog.querySelector(".md-box");
     assert.equal(box.getAttribute("tabindex"), "-1");
@@ -108,6 +155,36 @@ test("popup: denying an allowed site takes Off, then Deny, and each edit reads t
     assert.deepEqual(siteEdits(p).map((e) => e.edit.op), ["revoke", "deny"]);
     assert.equal(siteShows(p).pill, "Denied");
     assert.equal(reads(), before + 2);
+});
+
+// --- waiting: an answer the worker refuses ---
+
+/** Two sites asking, and a popup whose answer fails as `failure` says, the list read after it as `reread` says. */
+const failedAnswer = async (failure, reread) => {
+    const ask = (origin) => ({ origin, domain: origin.slice(8), kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false });
+    const two = [ask("https://a.example"), ask("https://b.example")];
+    let failed = false;
+    const p = await loadPopup({ answers: { ACCESS_REQUESTS: (pl) => {
+        if (pl.decision) { failed = true; return failure; }
+        return failed ? reread(two) : { data: { requests: two } };
+    } } });
+    await click(p, p.doc.querySelector(".req-buttons button"), 5);
+    return { p, listed: [...p.doc.querySelectorAll(".req-row code")].map((c) => c.textContent) };
+};
+
+test("popup: an answer the worker refuses leaves the request listed, as the list is read again", async () => {
+    for (const failure of [{ error: "nope" }, { lastError: "the worker went away" }]) {
+        const { listed } = await failedAnswer(failure, (two) => ({ data: { requests: [...two, { ...two[0], origin: "https://c.example" }] } }));
+        assert.deepEqual(listed, ["https://a.example", "https://b.example", "https://c.example"], JSON.stringify(failure));
+    }
+});
+
+test("popup: an answer that fails, with the list unreadable after it, puts the list back as it was", async () => {
+    for (const failure of [{ error: "nope" }, { lastError: "the worker went away" }]) {
+        const { p, listed } = await failedAnswer(failure, () => failure);
+        assert.deepEqual(listed, ["https://a.example", "https://b.example"], JSON.stringify(failure));
+        assert.equal(el(p, "waiting").hidden, false);
+    }
 });
 
 // --- VRAM: the capacity bar, the spill, one model's unload ---
@@ -170,4 +247,12 @@ test("popup: every control that had a tooltip still has one, in the panel's", as
         [button("Deny"), "Refuse it, and stop it asking. Undo in DevTools Settings → Permissions."],
     ]) assert.equal(await tipOf(p, find), tip);
     sameNode(p.doc.querySelector("[title]"), null, "no browser tooltips");
+});
+
+// --- the bundle ---
+
+test("popup: its bundle carries no maths renderer, highlighter or beautifier", () => {
+    const bundle = readFileSync(new URL("../dist/popup.js", import.meta.url), "utf8");
+    assert.ok(bundle.length < 250_000, `dist/popup.js is ${bundle.length} characters`);
+    assert.equal(bundle.includes("KaTeX parse error"), false);
 });

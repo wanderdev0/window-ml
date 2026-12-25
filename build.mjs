@@ -7,6 +7,7 @@
 // to plain JS; the sidebar/ and popup entries may pull in bundled deps (e.g. a highlighter).
 import * as esbuild from "esbuild";
 import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, renameSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { generatePreview } from "./tools/preview-annotate.mjs";
 import { generatePreview as generateLegendPreview } from "./tools/preview-legend.mjs";
 import { writeApiDocs } from "./scripts/gen-api-docs.mjs";
@@ -178,7 +179,13 @@ if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERRO
 // The chat page is the same kind of thing as the sidebar app — a compiled Preact bundle that renders the shared
 // session views — so it is minified beside it rather than left readable with the worker's own code.
 const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup, ...coreEntries } = ENTRIES;
-const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup };
+const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame };
+// The popup draws no maths and no code, but the panel's tooltip renders its words through `sidebar/format.ts`, which
+// imports the renderers for both (~400 KB of the popup's ~520). Its bundle gets `popup/no-renderers.ts` in their place.
+const noRenderers = {
+    name: "no-renderers",
+    setup(b) { b.onResolve({ filter: /^(katex$|js-beautify\/|highlight\.js\/)/ }, () => ({ path: resolve("src/popup/no-renderers.ts") })); },
+};
 const base = {
     outdir: BUILD_DIR,
     bundle: true,
@@ -290,6 +297,8 @@ if (watch) {
     const copyPlugin = { name: "copy-assets", setup(b) { b.onEnd(() => copyAssets()); } };
     const coreCtx = await esbuild.context({ ...base, entryPoints: coreEntries, plugins: [copyPlugin] });
     const sidebarCtx = await esbuild.context({ ...base, entryPoints: uiEntries, minify: true, plugins: [copyPlugin] });
+    const popupCtx = await esbuild.context({ ...base, entryPoints: { popup }, minify: true, plugins: [noRenderers, copyPlugin] });
+    await popupCtx.watch();
     await coreCtx.watch();
     await sidebarCtx.watch();
     copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
@@ -298,6 +307,7 @@ if (watch) {
     try {
     await esbuild.build({ ...base, entryPoints: coreEntries });
     await esbuild.build({ ...base, entryPoints: uiEntries, minify: true });
+    await esbuild.build({ ...base, entryPoints: { popup }, minify: true, plugins: [noRenderers] });
     // NOTE: the pure modules (locate, readonly-exec, python-runtime, agent-loop, auto-approve,
     // run-delegation, agent-host) used to be bundled here as standalone CJS for the node unit
     // tests. They aren't anymore — those tests `require("../<name>.ts")` directly under the

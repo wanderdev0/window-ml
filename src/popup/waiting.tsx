@@ -46,10 +46,16 @@ export async function loadWaiting(): Promise<void> {
     asks.value = a.asks; requests.value = r; panels.value = p.data?.tabs ?? [];
 }
 
-/** Answer a request: it leaves the list at once, then the list and the site are read again (an answer may change the site's levels). */
+/** Answer a request: it leaves the list at once, then the list and the site are read again (an answer may change the
+ *  site's levels). An answer that failed is read back from the worker, and if that fails too the request is put back. */
 async function decide(r: WaitingRequest, decision: RequestDecision): Promise<void> {
-    requests.value = requests.value.filter((x) => x.origin !== r.origin || x.kind !== r.kind);
-    requests.value = await accessRequests({ origin: r.origin, decision });
+    const before = requests.value;
+    const same = (x: WaitingRequest): boolean => x.origin === r.origin && x.kind === r.kind;
+    requests.value = before.filter((x) => !same(x));
+    const answered = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", { origin: r.origin, decision });
+    const after = answered.data?.requests ?? (await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", {})).data?.requests;
+    const now = requests.value;
+    requests.value = after ?? before.filter((x) => same(x) || now.includes(x));
     await reloadSite();
 }
 

@@ -93,7 +93,7 @@ function AccessLine({ s }: { s: Site }) {
     return (
         <div class="st-line">
             <span class="st-label">Access</span>
-            <Seg name="access" label="Access" options={options} value={s.decision as Access} onChange={choose} />
+            <Seg grants name="access" label="Access" options={options} value={s.decision as Access} onChange={choose} />
             <span class="st-note" data-note="access"><AccessNote s={s} /></span>
         </div>
     );
@@ -109,7 +109,7 @@ function AgentsLine({ levels }: { levels: SiteLevels }) {
     else if (levels.agents === "denied") inner = <span class="st-fixed">Denied: it can't ask. <LinkButton id="siteAgentsUndeny" onClick={() => set("off")}>Stop denying</LinkButton></span>;
     else inner = (
         <>
-            <Seg name="agents" label="Agents" options={[{ value: "off", label: "Off" }, { value: "ask", label: "Ask" }, { value: "always", label: "Always" }]} value={levels.agents as Agents} onChange={set} />
+            <Seg grants name="agents" label="Agents" options={[{ value: "off", label: "Off" }, { value: "ask", label: "Ask" }, { value: "always", label: "Always" }]} value={levels.agents as Agents} onChange={set} />
             <span class="st-note" data-note="agents">{AGENT_NOTE[levels.agents as Agents]}</span>
         </>
     );
