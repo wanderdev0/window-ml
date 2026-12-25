@@ -1143,16 +1143,16 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
         await page.getByRole("tab", { name: "This page" }).click();
     };
     await openGroupAllSettings();
-    const row = page.getByRole("radiogroup", { name: "Group all tool calls" });
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");   // ON by default in the reading view
+    const row = page.getByRole("switch", { name: "Group all tool calls" });
+    await expect(row).toBeChecked();   // ON by default in the reading view
 
     // TURNED OFF, the ordinary rule produces no MIXED group at all — it cannot, by construction — which is what
     // the toggle is for and what makes the assertions after it mean something.
-    await row.getByRole("radio", { name: "Off" }).click();
+    await row.uncheck();
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(page.locator(".astreak-calls")).toHaveCount(0);
     await openGroupAllSettings();
-    await row.getByRole("radio", { name: "On" }).click();
+    await row.check();
     await page.getByRole("button", { name: "Close settings" }).click();
 
     // The mixed run is one row now, counted in CALLS and naming every tool, because it can no longer name one.
@@ -1180,7 +1180,7 @@ test("group all tool calls: a mixed run becomes one row, a pending gate does not
     // (The round trip through storage is `tests/chat-view-prefs.test.mjs`; a reload here would lose the steps
     // this test emitted, since the fake host's history lives in the page.)
     await openGroupAllSettings();
-    await expect(row.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+    await expect(row).toBeChecked();
     expect(errors).toEqual([]);
     await page.close();
 });

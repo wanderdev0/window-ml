@@ -327,7 +327,7 @@ function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
 const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
     : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
 
-/** A code card's note as a block of plain text, since it can hold text from outside: its line breaks stay, and each
+/** A card's note or reason as a block of plain text, since it can hold text from outside: its line breaks stay, and each
  *  line's hidden characters are marked as on the other cards. */
 function cardNoteBlock(note: string | undefined, d: Sink): void {
     if (!note) return;
@@ -558,7 +558,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("Now", settingValueLines(ri.from).map(esc).join("\n"));
             d.block("New", settingValueLines(ri.to).map(esc).join("\n"));
             const notes = [ri.reason ? `Always asks: ${ri.reason}.` : "", ri.why ? `The agent says: "${esc(ri.why)}"` : "", ri.synced ? "Applies to every browser signed in to this profile." : ""].filter(Boolean);
-            if (notes.length) d.note(notes.join(" "), true);
+            cardNoteBlock(notes.join(" "), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "files-rule") {
             // propose_files_rule's card as the person saw it: the rule, the reason, and a show's paths, escaped as on the card.
@@ -566,7 +566,7 @@ function writeAgent(s: Session, d: Sink): void {
             const esc = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
             d.inline(ri.title, esc(ri.rule), { code: true });
             const lines = [esc(ri.reason), ...ri.before, ...(ri.paths ?? []).map(esc), ...ri.after];
-            d.note(lines.join("\n"), true);
+            cardNoteBlock(lines.join("\n"), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.ask) {
             // fetch `ask` mode: a clean In — the URL, the FULL question, and who answered it + the tokens spent

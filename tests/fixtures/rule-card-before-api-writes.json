@@ -1,0 +1,88 @@
+{
+  "renderIn": {
+    "type": "code",
+    "text": "(c) => c.argv[0] === \"hubber\"",
+    "lang": "javascript",
+    "format": true,
+    "note": "Proposed by the model for this session: run an ml.sh call without asking when this rule matches it.\nA stricter rule that matches the call still wins.\nProgram: hubber\nSubcommand: any subcommand\nArguments: 0 or more\nPaths: also outside your workspace folders, also secret files\nWorking folder: anywhere\nRepositories whose config can run a program: matched, also when the config could not be read\nRuns: in the sandbox on this computer, on this computer without the sandbox or in a container\nNo ml.sh calls in this run yet.\nThis also allows:\n`hubber --merge`: writes a file\n`hubber --merge`: reaches the network\n`hubber --save`: writes a file\n`hubber --both`: writes a file\n`hubber --both`: reaches the network\n`hubber --fetch`: reaches the network\na path outside your workspace folders\na working folder outside your workspace folders\na secret file\nThe model calls this rule: Use hubber\nargv[0] is \"hubber\"",
+    "rawNote": "What the model sent. This is not the rule put to you for approval.",
+    "card": {
+      "effect": "allow",
+      "title": "Run matching ml.sh calls without asking, in this session",
+      "under": [
+        "A stricter rule that matches the call still wins."
+      ],
+      "rows": [
+        {
+          "label": "Program",
+          "value": "hubber",
+          "code": true
+        },
+        {
+          "label": "Subcommand",
+          "value": "any subcommand"
+        },
+        {
+          "label": "Arguments",
+          "value": "0 or more"
+        },
+        {
+          "label": "Paths",
+          "value": "also outside your workspace folders, also secret files",
+          "wide": true
+        },
+        {
+          "label": "Working folder",
+          "value": "anywhere",
+          "wide": true
+        },
+        {
+          "label": "Repositories whose config can run a program",
+          "value": "matched, also when the config could not be read",
+          "wide": true
+        },
+        {
+          "label": "Runs",
+          "value": "in the sandbox on this computer, on this computer without the sandbox or in a container",
+          "wide": true
+        }
+      ],
+      "also": {
+        "title": "This also allows",
+        "effects": [
+          {
+            "label": "Writes a file",
+            "flags": [
+              "--merge",
+              "--save",
+              "--both"
+            ]
+          },
+          {
+            "label": "Reaches the network",
+            "flags": [
+              "--merge",
+              "--both",
+              "--fetch"
+            ]
+          }
+        ],
+        "lines": [],
+        "closed": "This also allows: writes a file (3), reaches the network (3)"
+      },
+      "matches": "No ml.sh calls in this run yet.",
+      "label": {
+        "title": "The model calls this rule",
+        "text": "Use hubber"
+      },
+      "sentence": "argv[0] is \"hubber\"",
+      "sentenceOpen": false
+    }
+  },
+  "policy": {
+    "consumer": "sh",
+    "effect": "allow",
+    "source": "(c) => c.argv[0] === \"hubber\"",
+    "label": "Use hubber"
+  }
+}

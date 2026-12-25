@@ -486,8 +486,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     if (msg?.type === "PY_INSTALL_TEST") { pyInstallTests.push(msg); return onPyInstallTest ? onPyInstallTest(msg) : { ok: true }; }
                     if (msg?.type === "PY_INSTALL_STOP") { pyInstallTests.push(msg); return { ok: true, stopped: false }; }
                     if (msg?.type === "PY_END_TURN") { pyEnds.push(msg); return { ok: true }; }
-                    // Whether a run's namespace is still held (offscreen.ts `PY_HAS_RUN`): `pyHeld(run)` answers (true, or `{ count }` for a held namespace of that many names); none by default.
-                    if (msg?.type === "PY_HAS_RUN") { const h = pyHeld?.(msg.run); return { held: !!h, ...(h && typeof h === "object" && "count" in h ? { count: h.count } : {}) }; }
+                    // Whether a run's namespace is still held (offscreen.ts `PY_HAS_RUN`): `pyHeld(run)` answers (true, or `{ count }` for a held namespace of that many names, with `marked` once a cell outside the dialect ran there); none by default.
+                    if (msg?.type === "PY_HAS_RUN") { const h = pyHeld?.(msg.run); return { held: !!h, ...(h && typeof h === "object" && "count" in h ? { count: h.count } : {}), ...(h && h.marked === true ? { marked: true } : {}) }; }
                     if (msg?.type === "PY_DROP_LIBRARIES") { pyDrops.push(msg); return { ok: true, restarted: 1 }; }
                     if (msg?.type === "PY_PREWARM") { pyRuns.push(msg); return onPyRun ? onPyRun(msg) : { ok: true, prewarm: "started" }; }
                     // The session archive's worker, behind the offscreen document: `onArchiveOp(msg)` answers for it.
@@ -1115,7 +1115,7 @@ function closeSidebarWorlds() {
 // document (sidebar.html): renders into #root, no shadow root. In the real
 // extension the content-script shell relays __mlDebug in from the parent window;
 // in jsdom window.parent === window, so dispatch posts with source: win.
-async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaModels = null, fetchLlm = () => ({ data: "OK" }), sessionTitle = () => ({ data: null }), vram = [], info = null, holdInfo = null, invocation = null, psError = null, caps = null, pythonExec = null, listModels = null, embed = null, serverTools = null, housekeeping = [], indexedDB = null, priceCalls = null, siteLists = null, siteAccess = null, accessRequests = null, sessionStore = null, holdSessionRead = null } = {}) {
+async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaModels = null, fetchLlm = () => ({ data: "OK" }), sessionTitle = () => ({ data: null }), vram = [], info = null, holdInfo = null, invocation = null, psError = null, caps = null, pythonExec = null, listModels = null, embed = null, serverTools = null, housekeeping = [], indexedDB = null, priceCalls = null, siteLists = null, siteAccess = null, accessRequests = null, sessionStore = null, holdSessionRead = null, holdSync = null } = {}) {
     const unloadCalls = [];
     const pyCalls = [];   // PYTHON_EXEC payloads the app sent (the bench)
     const hkCalls = [];   // DUMP_HOUSEKEEPING payloads (the Settings → Housekeeping log)
@@ -1211,7 +1211,8 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
             },
         },
         storage: {
-            sync: { get: (defaults, cb) => cb({ ...defaults, ...syncStore }), set: syncSet },
+            // `holdSync` is a promise every sync read waits on, so a test can draw a view before the config has loaded.
+            sync: { get: (defaults, cb) => { const read = { ...defaults, ...syncStore }; if (holdSync) holdSync.then(() => cb(read)); else cb(read); }, set: syncSet },
             local: {
                 get: (defaults, cb) => cb({ ...defaults, ...localStore }),
                 set: (obj) => Object.assign(localStore, obj)

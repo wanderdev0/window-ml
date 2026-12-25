@@ -3,6 +3,7 @@
 // come out as PNG sidecars in the zip, referenced from run.md — the same treatment as look/step images.
 import { test } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme) — stub it (both loader paths) BEFORE the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
@@ -601,6 +602,23 @@ for (const effect of ["ask", "deny", "allow"]) {
     });
 }
 
+const { API_WRITES, API_WRITES_RULE } = await import("./fixtures/api-writes-manifest.mjs");
+const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+
+test("an option that writes to an API is named so in every export, and a card stored before the phrase keeps the words it was shown with", () => {
+    const { tree } = liftPolicy(API_WRITES_RULE, "sh"), p = { consumer: "sh", effect: "allow", source: API_WRITES_RULE, label: "Use hubber", sh: { tree, source: API_WRITES_RULE, breadth: deriveBreadth(tree, API_WRITES) } };
+    const now = CARD.proposalRender([p], (q) => CARD.shCardNote(q, NO_CALLS), (q) => CARD.shRuleCard(q, NO_CALLS));
+    const before = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8")).renderIn;
+    for (const [renderIn, said, absent] of [[now, "`hubber --merge`: changes data online", "`hubber --merge`: writes a file"], [before, "`hubber --merge`: writes a file", "changes data online"]]) {
+        const out = exported(renderIn);
+        for (const [fmt, text] of [["markdown", out.md], ["pdf/html", out.html.body.textContent], ["json", JSON.stringify(out.json)]]) {
+            assert.ok(text.includes(said), `${fmt}: ${said}`);
+            assert.ok(!text.includes(absent), `${fmt}: ${absent}`);
+        }
+    }
+});
+
 const one = (consumer, effect, when) => {
     const r = PP.checkProposal({ consumer, effect, when, label: "A label" });
     assert.ok(r.proposal, r.error);
@@ -664,4 +682,44 @@ test("a code card with no note exports its code and nothing else under In", () =
         assert.doesNotMatch(out.md, /Note:/);
         assert.deepEqual([...out.html.querySelectorAll("p.lbl")].map((p) => p.textContent), ["In:", "Out:"]);
     }
+});
+
+// --- a setting card's and a files rule's reason: plain text in both exports ---
+
+// A link, an image, a heading, an HTML tag and two fences, each on a line of its own.
+const MARKED_UP = "[a](https://x.example/)\n![i](x.png)\n# heading\n<b>tag</b>\n```\n\n~~~\nend";
+const SYNCED = "Applies to every browser signed in to this profile.";
+const settingCard = (o) => ({ type: "setting", key: "theme", name: "Theme", class: "guarded", from: "auto", to: "dark", synced: true, ...o });
+const filesCard = (o) => ({ type: "files-rule", effect: "show", title: "Show files to the model?", rule: "show *.env", before: [], after: [], always: false, ...o });
+const REASONS = {
+    "a setting card's reason": (v) => settingCard({ reason: v }),
+    "a setting card's why": (v) => settingCard({ why: v }),
+    "a files rule's reason": (v) => filesCard({ reason: `The model says: "${v}"` }),
+};
+
+for (const [name, make] of Object.entries(REASONS)) {
+    test(`the Markdown export writes ${name} as plain text, and the print document as text`, () => {
+        const out = exported(make(MARKED_UP)), plain = exported(make("plain"));
+        assert.match(plain.md, /Change setting|Show files to the model\?/, "control: the card is exported");
+        assert.deepEqual(elements(out.rendered), elements(plain.rendered), "markdown: no element is made from the text");
+        assert.deepEqual(elements(out.html), elements(plain.html), "pdf/html: no element is made from the text");
+        for (const [fmt, blocks] of out.sinks) {
+            const holding = blocks.filter((b) => ["[a](https://x.example/)", "![i](x.png)", "# heading", "<b>tag</b>", "```", "~~~", "end"].every((part) => b.includes(part)));
+            assert.equal(holding.length, 1, `${fmt}: the whole text is in one plain-text block`);
+        }
+    });
+}
+
+test("a setting card's sentences are all in its plain-text block, in order", () => {
+    const out = exported(settingCard({ reason: "it can reach other sites", why: "the person asked for dark", synced: true }));
+    const words = `Always asks: it can reach other sites. The agent says: "the person asked for dark" ${SYNCED}`;
+    assert.ok(out.md.includes('The agent says: "the person asked for dark"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
+});
+
+test("a files rule's reason, sentences and paths are all in its plain-text block, in order", () => {
+    const out = exported(filesCard({ reason: 'The model says: "the port is set there"', before: ["Files it matches now:"], paths: [".env", "web/.env"], after: ["and 2 more", "Everything else in these files, the model can read."] }));
+    const words = 'The model says: "the port is set there"\nFiles it matches now:\n.env\nweb/.env\nand 2 more\nEverything else in these files, the model can read.';
+    assert.ok(out.md.includes('The model says: "the port is set there"'), "control: the card's words are exported");
+    for (const [fmt, blocks] of out.sinks) assert.equal(blocks.filter((b) => b === words).length, 1, `${fmt}: ${JSON.stringify(blocks)}`);
 });

@@ -620,6 +620,82 @@ test("settings: Permissions draws the sections PANEL_SECTIONS lists for it, in o
     assert.deepEqual(drawn, [...PANEL_SECTIONS.permissions]);
 });
 
+// --- the ml.sh lists: a box drawn before the config has loaded, and a save only for an edit -----------------
+
+const SHELL_LISTS = [["shellRoots", ".shell-roots", "/home/me/src/site"], ["shellPath", ".shell-path", "/opt/tools/bin"], ["shellRevealsAllow", ".shell-reveals", "ps"]];
+
+/** The tab with the ml.sh section drawn while the config read is still out, with `key` stored: its box, every write, and `arrive()`. */
+async function shellBox(key, sel, stored) {
+    let release;
+    const w = await loadSidebarWorld({ sync: { [key]: [stored] }, holdSync: new Promise((r) => { release = r; }) });
+    const writes = [];
+    w.changeListeners.push((ch) => { if (key in ch) writes.push([...ch[key].newValue]); });
+    await openSettings(w, "Advanced");
+    const box = () => w.shadow.querySelector(sel);
+    assert.equal(box().value, "", "drawn before the config arrived");
+    return {
+        box, writes, stored: () => [...w.syncStore[key]],
+        arrive: async () => { release(); await w.tick(); },
+        type: async (v) => { box().value = v; box().dispatchEvent(new w.window.Event("input", { bubbles: true })); await w.tick(); },
+        visit: async (edit) => { box().dispatchEvent(new w.window.FocusEvent("focus")); if (edit) await edit(); box().dispatchEvent(new w.window.FocusEvent("blur")); await w.tick(); },
+    };
+}
+
+for (const [key, sel, stored] of SHELL_LISTS) {
+    test(`settings, ${key}: a box drawn before the config arrives shows the stored list once it does`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.arrive();
+        assert.equal(b.box().value, stored);
+    });
+
+    test(`settings, ${key}: focus and blur with no edit writes nothing, before the config arrives and after`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit();
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]]);
+        await b.arrive();
+        await b.visit();
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]]);
+    });
+
+    test(`settings, ${key}: an edit made before the config arrives is kept when it does, and saves on blur`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => {
+            await b.type("typed");
+            await b.arrive();
+            assert.equal(b.box().value, "typed");
+            assert.deepEqual(b.writes, [], "nothing is saved before the blur");
+        });
+        assert.deepEqual([b.writes, b.stored(), b.box().value], [[["typed"]], ["typed"], "typed"]);
+    });
+
+    test(`settings, ${key}: text typed before the config arrives and taken back after it writes nothing`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => {
+            await b.type("x");
+            await b.arrive();
+            await b.type("");
+            assert.equal(b.box().value, stored, "the box shows the stored list again");
+        });
+        assert.deepEqual([b.writes, b.stored(), b.box().value], [[], [stored], stored]);
+    });
+
+    test(`settings, ${key}: an edit then blur saves once, an emptied box included; text typed and taken back does not`, async () => {
+        const b = await shellBox(key, sel, stored);
+        await b.visit(async () => { await b.type("x"); await b.type(""); });
+        assert.deepEqual([b.writes, b.stored()], [[], [stored]], "typed and taken back before the config arrived");
+        await b.arrive();
+        await b.visit(() => b.type(`${stored}\n  second \n\n`));
+        assert.deepEqual([b.writes, b.box().value], [[[stored, "second"]], `${stored}\nsecond`]);
+        await b.visit();
+        assert.equal(b.writes.length, 1, "a later visit with no edit writes nothing");
+        await b.visit(async () => {
+            await b.type("");
+            assert.equal(b.box().value, "", "the emptied box stays empty until it is left");
+        });
+        assert.deepEqual([b.writes.at(-1), b.stored()], [[], []]);
+    });
+}
+
 // --- what the backend exposes: the server-tool browser and the wire format -------------------------------
 
 // Reuses the SAME ToolDefsView an agent run's "agent options" block uses for its local toolset, so a remote
