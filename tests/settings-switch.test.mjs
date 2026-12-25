@@ -29,6 +29,24 @@ const LOCAL_ROWS = {
     "Show generation speed (tokens/sec)": "ml_debug_stats_tps",
 };
 
+/** What a draw of the config rows is given, and so what each one must show: some on and some off. */
+const DRAWN = {
+    siteRequests: true, cdp: false, utilityForceCpu: true, autoTitles: false, embeddingKeepAlive: false, embeddingForceCpu: true,
+    groundingEnabled: true, listPageSessions: true, persistUiRuns: false, electricityOffPeakWeekends: false, sessionArchive: true,
+    agentHudInDevtools: true, exportToolDefs: true, autoApproveReadonly: false, functionSurface: true, autoApprovePython: true,
+    taskNotifyOnly: true, autoApproveSelfSource: false, agentSeesFocus: false, scrubPersonInput: false, selfIntrospection: false,
+    pierceClosedShadow: false, shellEnabled: true, shellSandbox: false,
+};
+
+/** The same for the display preferences: the store signal each row is drawn from, and what it is given. */
+const DRAWN_LOCAL = {
+    ml_code_theme_ui: ["codeThemeUi", true],
+    ml_debug_outts: ["showOutTimes", false],
+    ml_debug_codelines: ["codeLineNumbers", true],
+    ml_debug_stats_tokens: ["showStatsTokens", false],
+    ml_debug_stats_tps: ["showStatsTps", true],
+};
+
 let h, render, SettingsPage, settingsTab, Settings, store, viewMode, doc, win;
 const writes = [];
 /** The worker's site lists, empty: the row for letting sites ask draws only once they are answered. */
@@ -77,24 +95,54 @@ const show = async (tab) => {
     return root;
 };
 
+const words = (input) => input.closest("label").querySelector("span");
+
+/** Every switch drawn, with the config key of its row or else the storage key of its display preference. */
+const switchRows = (root) => [...root.querySelectorAll('input[role="switch"]')].map((input) => {
+    const key = input.closest("[data-setting]:not([data-section])")?.getAttribute("data-setting");
+    return { input, key, local: key ? undefined : LOCAL_ROWS[words(input).textContent] };
+});
+
+/** Draw the extension's settings from a config and the display preferences' signals. A utility model unless the config
+ *  says otherwise, so the two rows gated on one are enabled; an uploaded-theme choice, so its row is drawn. */
+const drawExtension = async (config, local = DRAWN_LOCAL) => {
+    const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
+    store.config.value = { ...DEFAULT_CONFIG, utilityModel: "small", ...config };
+    for (const key of Object.keys(config)) if (config[key] === undefined) delete store.config.value[key];
+    store.codeTheme.value = "vscode";
+    for (const [signal, value] of Object.values(local)) store[signal].value = value;
+    return show("extension");
+};
+
+/** What each switch shows, by its config key or storage key. */
+const shown = (root) => Object.fromEntries(switchRows(root).map((r) => [r.key ?? r.local, r.input.checked]));
+
+// --- the chat page's settings: each switch shows its row's value ---
+
+test("each switch shows the other value when its config or preference is the other way round", async () => {
+    const config = Object.fromEntries(Object.entries(DRAWN).map(([k, v]) => [k, !v]));
+    const local = Object.fromEntries(Object.entries(DRAWN_LOCAL).map(([k, [signal, v]]) => [k, [signal, !v]]));
+    const root = await drawExtension(config, local);
+    assert.deepEqual(shown(root), { ...config, ...Object.fromEntries(Object.entries(local).map(([k, [, v]]) => [k, v])) });
+});
+
+test("a config without the value: letting sites ask shows off; scrubbing what you send and the shell sandbox show on", async () => {
+    const root = await drawExtension({ siteRequests: undefined, scrubPersonInput: undefined, shellSandbox: undefined });
+    const now = shown(root);
+    assert.deepEqual([now.siteRequests, now.scrubPersonInput, now.shellSandbox], [false, true, true]);
+});
+
 // --- the chat page's settings: a switch for each on/off setting, writing its own key ---
 
 test("every switch on the chat page's settings writes exactly the key of its row, and drawing them writes nothing", async () => {
-    const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
-    // A utility model, so the two rows gated on one can be clicked; an uploaded-theme choice, so its row is drawn.
-    store.config.value = { ...DEFAULT_CONFIG, utilityModel: "small" };
-    store.codeTheme.value = "vscode";
     writes.length = 0;
-    const root = await show("extension");
+    const root = await drawExtension(DRAWN);
     assert.deepEqual(writes, [], "drawing the page writes nothing");
 
-    const words = (input) => input.closest("label").querySelector("span");
-    const rows = [...root.querySelectorAll('input[role="switch"]')].map((input) => {
-        const key = input.closest("[data-setting]:not([data-section])")?.getAttribute("data-setting");
-        return { input, key, local: key ? undefined : LOCAL_ROWS[words(input).textContent] };
-    });
+    const rows = switchRows(root);
     assert.deepEqual(rows.filter((r) => r.key).map((r) => r.key).sort(), [...CONFIG_ROWS].sort(), "a switch for each moved config row");
     assert.deepEqual(rows.filter((r) => !r.key).map((r) => r.local).sort(), Object.values(LOCAL_ROWS).sort(), "and for each display preference");
+    assert.deepEqual(shown(root), { ...DRAWN, ml_code_theme_ui: true, ml_debug_outts: false, ml_debug_codelines: true, ml_debug_stats_tokens: false, ml_debug_stats_tps: true }, "each shows its row's value");
 
     for (const { input, key, local } of rows) {
         const name = key ?? local;
@@ -106,6 +154,21 @@ test("every switch on the chat page's settings writes exactly the key of its row
             await tick();
             assert.equal(input.checked, !was, `${name}: a click on ${how} flips it`);
             assert.deepEqual(writes, [[key ? "sync" : "local", { [name]: !was }]], `${name}: a click on ${how} writes its key and nothing else`);
+        }
+    }
+});
+
+test("with no utility model, only the two rows gated on one are disabled, and a click on either writes nothing", async () => {
+    const root = await drawExtension({ ...DRAWN, utilityModel: "" });
+    const disabled = switchRows(root).filter((r) => r.key && r.input.disabled);
+    assert.deepEqual(disabled.map((r) => r.key).sort(), ["autoTitles", "utilityForceCpu"]);
+    for (const { input, key } of disabled) {
+        for (const [how, el] of [["the switch", input], ["its words", words(input)]]) {
+            writes.length = 0;
+            el.click();
+            await tick();
+            assert.equal(input.checked, DRAWN[key], `${key}: a click on ${how} leaves it`);
+            assert.deepEqual(writes, [], `${key}: a click on ${how} writes nothing`);
         }
     }
 });
