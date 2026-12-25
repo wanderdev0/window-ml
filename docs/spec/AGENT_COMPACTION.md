@@ -188,6 +188,91 @@ For steps 2 and 3:
   pasted rows? Can an off-the-shelf instruction-tuned model manage its own context usefully, or does this need
   post-training, as the pointer row in the README expects?
 
+## Direction: a typed context stack over a log nobody edits
+
+Added 2026-12-25. Shane's words that day, kept as said. This is a research topic of its own and not a design: "I think
+this self-compaction topic is a whole RL topic that requires its own thought in the end." Nothing is built, scheduled or
+measured.
+
+- **The object.** "The higher-level idea is that the context is a typed array mostly being edited as a typed stack
+  because most tasks are stack-like with obvious checkpoints. Models can modify that typed object. At the same time this
+  stack based context array links back to the historical log that cannot be modified".
+- **Who operates it.** "Plan is to let the model be able to modify its own compaction mechanism. A default fallback one
+  could still exist because there's no reason to suspect any models right now would be able to operate that mechanism
+  reasonably". The default is [`COMPACTION.md`](COMPACTION.md).
+- **It is not a summariser.** "It's not a summariser in this case because the goal here is that the model leverages the
+  fact that the cells have typed objects that can just be rerendered differently deterministically."
+  [`TYPED_OUTPUT.md`](TYPED_OUTPUT.md) is where an entry's type and its renderings are described.
+- **Where the edits fall.** "My intuition really is that you will have these long sessions that mostly end up appended
+  at the end of the stack-list that you can cleanly compact once a subtask is done. I think that is how work is
+  structured." A session that coordinates others may not have that shape ("you and the coordinator are different types
+  of sessions than literally every other session here"); that is a case to measure, not an exception to design for yet.
+- **The log stays exact.** Asked about learned or differentiable memory in its place: "I can buy your split but I can't
+  buy replacing the deterministic typed log with fuzzy approximations". Whatever a model does to the stack, the log it
+  links to is the session's record (SESSION_HISTORY_STORE.md, "3a. The log and the register").
+- **Nothing in the context is enforcement.** Asked whether a model's compaction must keep approvals, grants, refusals
+  and system text: "Does it even matter? We're not relying on prompting to keep the model in check in practice. The
+  model needs to figure out if having that information in its context *right now* is useful to it - i.e. this would be
+  part of the RL loop". So what a compaction keeps or drops changes what the model knows, never what it may do: a call
+  is judged from the harness's own records (policies, grants, the origin gate), whatever the context says. No class of
+  entry has to be kept for safety. A place that did lean on context text to hold a model back would be a defect in that
+  place.
+
+One reading of this, written by an agent session the same day and UNMEASURED:
+
+- A compaction is a function from the log to the context under a token budget. The model changes the function. The
+  harness checks the result (within budget, well-formed) and runs the default otherwise. The log being whole, a bad
+  result is undone by running another.
+- Popping a frame is a function return: a typed result and a link into the log.
+- An edit at position i costs the prefix cache of everything after it, so editing at the top of the stack is the cheap
+  order and every other edit has a price that can be stated.
+- Two different edits can be compared from the same point of the same log.
+- An early signal: how often the model looks up something it dropped.
+- Open: a fact learned inside one frame that matters everywhere needs a place outside the stack.
+
+How this meets the sketch above: `collapse` and the checkpoint are two operations on that object. "Tool results only"
+in the Shape section is what pointers reach today, not a safety line; which entries a model may edit is open below.
+
+## What the types allow
+
+Added 2026-12-25, from Shane the same day, after the section above: "because it is not a free text array but a typed
+array you get some operations that are disallowed". A frame's type fixes the edits it admits, so whether an edited
+context is valid is a check the harness runs, with no judgement in it. Unbuilt and unmeasured, like the rest.
+
+- **A tool frame stays a tool frame.** "Either you have a tool call frame or you don't." Its `in` may be collapsed to a
+  link into the log, never edited. Its `out` may be re-rendered "in an allowed way based on the object's type", or
+  dropped, "but not replace with free text".
+- **Whatever is removed leaves a link.** "Anything that is removed, presumably, should point back at the historical log
+  that still has the original copy."
+- **A frame is never wiped.** "A completely wiped out tool frame (in removed, out removed) wouldn't be valid." What is
+  left is the frame's stub and its link, which is also how the model knows there is something to look up.
+- **Nobody writes in a person's place.** "For people's messages, the model is not allowed to write text in place of the
+  person." What it may do: put its own summary there as a frame of ANOTHER type, under a block the harness writes and
+  the model cannot, which links to the original and says, in Shane's sketch, "unconfirmed summary, check this to
+  confirm this before acting on this summary". That block is provenance for the model to use. It is not a control, as
+  nothing in the context is.
+
+- **Dropping frames leaves a pointer too.** Later the same day: "You can even not allow it to completely delete
+  frames. If it drops frames you could make sure you get a pointer to the full log for the full actions". So a run of
+  frames is never deleted outright. It folds into one frame that links to its whole range of the log. A finished
+  subtask folding that way is the stack's pop, and it is the one case where a frame goes without a stub of its own: the
+  fold's link covers it.
+- **What was dropped can come back.** "It could probably be allowed to take actions out of the historical log (which
+  are readonly) and insert them back into its context if it wants them back". The log is read, never written: what
+  returns is a copy, as a frame of the type it had. Whether it returns to its old place or to the top of the stack is a
+  cache question, open below.
+
+What follows from those six, as a reading and not as Shane's words:
+
+- Every piece of text in the context is one of four things: a copy of the log, a deterministic rendering of a logged
+  typed object, text the harness writes (a stub, a link, the block over a summary), or the model's own words in a frame
+  whose type says so. Who wrote a thing is carried by the frame's type, never by prose around it.
+- The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
+  frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
+- Two older passages meet this section. The `collapse` stub above carries a `Reason:` the model wrote, which is free
+  text inside a tool frame; and the checkpoint's "and nothing else" below predates the fold, which leaves links and no
+  content beside what a checkpoint names. Both are open below.
+
 ## Open questions
 
 - Rewrite in place, or append a notice and drop text only when the prefix is rebuilt anyway?
@@ -199,3 +284,16 @@ For steps 2 and 3:
 - How does a collapsed step look in the sidebar, and in `run.md`, so the reader sees both what the model saw and what
   was there?
 - Does a collapse belong to the session (surviving resume) or to the turn?
+- For the typed stack: what are the entry types and the frame boundaries, and who marks a checkpoint (the model, a tool
+  returning, the person's message)?
+- May the model edit its own reasoning and the system text, which have no pointer today? A person's message is settled
+  in "What the types allow": never edited, summarised only as a frame of another type. Safety does not decide the rest
+  (see the direction section); usefulness and the cache do.
+- What does the harness check of a model-made context before it is sent, beyond the budget?
+- What is the reward for the RL reading: task success under a token budget, lookups of dropped entries, cache cost?
+- A frame brought back from the log: to its old position (the prefix cache after it is lost) or to the top of the stack
+  (cheap, but out of order)?
+- A collapse's `Reason:` is the model's own words. Does it stay on the stub, move to a model-typed frame beside it, or go?
+- Is a summary made only from the log's originals, never from another summary, so that it does not degrade by
+  generations? Does a checkpoint count as a summary for that rule?
+- With folds, is "and nothing else" in the checkpoint section still the rule, read as "no other content"?
