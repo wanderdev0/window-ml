@@ -167,6 +167,27 @@ export interface RunAgentHostDeps {
 /** The origin of `url` for a "reused a grant" note, or the URL itself when it has none. */
 const originOf = (url: string): string => { try { return new URL(url).origin; } catch { return url; } };
 
+/**
+ * The messages a turn starts from, as its first request sends them: the earlier history and this turn's message, or, for a
+ * fresh run, the system prompt and the first turn. The worker stores the same list as the turn starts (sw-run-host.ts), so
+ * a run evicted before its first reply resumes from what the model was sent.
+ * @param cfg the turn: its task, images, page context and system prompt, and the history it continues, if any
+ * @returns a new list
+ */
+export function turnMessages(cfg: Pick<RunAgentConfig, "task" | "systemPrompt" | "pageContext" | "images" | "resumeMessages">): NeutralMessage[] {
+    // This turn's user message, with its images. Emitted only when there's text OR an image (a.run() with no arg and no
+    // image runs over what say() already queued).
+    const resume = !!cfg.resumeMessages?.length;
+    const text = resume ? cfg.task || "" : firstUserTurn(cfg.task || "", cfg.pageContext);
+    const userTurn = (text || cfg.images?.length)
+        ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
+    const system: NeutralMessage = { role: "system", content: cfg.systemPrompt };
+    // Continue the handle's prior history. Ensure a system prompt heads it (an idle say() before the first run() has none).
+    return resume && cfg.resumeMessages
+        ? [...(cfg.resumeMessages[0]?.role === "system" ? [] : [system]), ...cfg.resumeMessages, ...userTurn]
+        : [system, ...userTurn];
+}
+
 /** Run one agent task in the background, delegating tool execution to the page. This is the design-A
  *  counterpart of the page-side ml.agent loop; both share runAgentLoop's gate-before-execute invariant. */
 // Returns AgentResult WITHOUT `hash` (see runAgentLoop): the page-side ml.agent caller owns the
@@ -179,21 +200,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
     // starts with system + task.
     let built: NeutralMessage[] = [];
     const buildMessages = (task: string): NeutralMessage[] => {
-        // This turn's user message — carries native-vision composer images when present. Emitted only when
-        // there's text OR an image (a.run() with no arg + no image runs over what say() already queued).
-        const resume = !!cfg.resumeMessages?.length;
-        const text = resume ? task || "" : firstUserTurn(task || "", cfg.pageContext);
-        const userTurn = (text || cfg.images?.length)
-            ? [{ role: "user", content: text, ...(cfg.images?.length ? { images: cfg.images } : {}) } as NeutralMessage] : [];
-        built = resume && cfg.resumeMessages
-            // Continue the handle's prior history. Ensure a system prompt heads it (an idle say() before the
-            // first run() has none).
-            ? [
-                ...(cfg.resumeMessages[0]?.role === "system" ? [] : [{ role: "system", content: cfg.systemPrompt } as NeutralMessage]),
-                ...cfg.resumeMessages,
-                ...userTurn,
-            ]
-            : [{ role: "system", content: cfg.systemPrompt }, ...userTurn];
+        built = turnMessages({ ...cfg, task });
         return built;
     };
     const pushAssistant = (messages: NeutralMessage[], msg: { content?: string | null; tool_calls?: ToolCall[]; reasoning?: unknown }): void => {

@@ -5,7 +5,7 @@
 
 import { SURVEY_HINTS } from "../tools/survey-hints";
 import { notePageBuilt } from "./page-route";
-import { runBackgroundAgent, resumableHistory, type TurnFailure } from "../agent/agent-host";
+import { runBackgroundAgent, resumableHistory, turnMessages, type TurnFailure } from "../agent/agent-host";
 import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
@@ -621,6 +621,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let resumeMessages: NeutralMessage[] | undefined;
     let priorSub: import("../contract").SubcallUsage | undefined;   // a resumed session's accumulated sub-call spend
     let resumeOriginalTask: string | undefined;   // the run's ORIGINAL task (rp.task is the follow-up; empty on an auto-resume)
+    let unsentFrom: string | undefined;           // a resume that runs a site's unsent turn again: the site, whose words the task is
     let cutRepair: CutRepair | undefined;           // a resume's repair of a history cut mid-step (cut-call.ts)
     let cutAt: InFlightCall | undefined;            // the call the snapshot named in flight, as the session's events number it
     let capRaised = false;                        // this resume changed the step budget → say so, since no start event will
@@ -636,7 +637,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // The first turn's images were that turn's (a page's, for a run a site started), and a resumed turn that carried
         // them again would show the model the same pictures as this turn's, unlabelled. This turn's own are the
         // worker's argument, routed for the run's vision (`routeTurnImages`), never a field a page's RESUME_RUN sets.
-        p = { ...stored.p, task: rp.task, images: turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
+        // A snapshot with no history is a turn that never reached a request (or one an older build stored before its first
+        // reply): a resume that brings no message of its own runs that turn again, from its task and its images.
+        const unsent = !stored.messages.length && !rp.task && !turnImages?.length;
+        if (unsent && !site) unsentFrom = runOriginOf(rp.runId);
+        p = { ...stored.p, task: unsent ? stored.p.task : rp.task, images: unsent ? stored.p.images : turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
         capRaised = budget != null && budget !== stored.p.maxSteps;
         resumeOriginalTask = stored.p.task;
         // A run cut mid-step (an eviction, a restart) resumes with its history repaired: the call it was on gets the resume's
@@ -680,7 +685,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     // theirs (`site.person`).
     // A turn of images alone is the page's too: its marker is what tells the model whose pictures they are.
     const framedTask = site && site.person && site.pagePrefix ? `${pageTurnText(site.origin, site.pagePrefix)}\n\n${p.task.slice(site.pagePrefix.length + 2)}`
-        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "") : p.task;
+        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "")
+        : unsentFrom ? pageTurnText(unsentFrom, p.task || "") : p.task;
     // The line saying registered secrets were taken out of the task, which the model reads and the bubble does not show.
     const modelTask = inputNote ? `${framedTask}${inputNote}` : framedTask;
     // A history stored before the input scrub (ruling 39) holds the person's turns raw: they are scrubbed on the way to the
@@ -1473,6 +1479,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // eviction (its worker forgot the hold, and the page may have moved). A run's first turn is on the person's page.
         void judgeTurnStart(tabId, runId, { first: !resumeMessages, force: resurrected || !!arrivalHold(runId) });
         const systemPrompt = promptWithPageTools(p);
+        // The snapshot again, now with this turn's message as the model is sent it, so a worker evicted before the first
+        // reply resumes from it. The page's re-adopt brings an empty task: a message not stored here would be lost.
+        checkpointRun({ p: storedP(), tabId, messages: turnMessages({ task: turnTask, systemPrompt, pageContext: p.pageContext, images: p.images, resumeMessages }), sub: snapSub(), ...keptOnRebuild(runId) });
         const startEvent = {
             kind: "agent", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0, ...(p.forkOf && !resurrected && !resumeMessages ? { forkOf: p.forkOf } : {}) },
             // A fresh run's task as the model got it, the page context in front (`firstUserTurn`); the bubble shows the task.
