@@ -12,115 +12,14 @@ import { JSDOM } from "jsdom";
 import vm from "node:vm";
 import "./stub-css.mjs";
 import { RUN_DETACHED, RUN_MOVED } from "../src/sw/page-route.ts";
+import {
+    T, STARTING, CHANGED_TABS, NOT_MOVED, TEXT, RESULT, PDF, PDF_DOC, UNREADABLE, PIXEL, ticks, micro, until, held, range, hudOn, pageOn, sessionOf,
+    world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge, pageBuilt, pageTurn, holdModel, queuedOnLiveTurn, queuedUnderSend,
+    queuedTab, notes, dropped, movedNotes, STEP, reader, holdMove, answered,
+} from "./send-during-move-world.mjs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
 const { IDBFactory } = require("fake-indexeddb");
-
-const T = { timeout: 120000 };
-const SITE_URL = "https://site.example/page";
-const OTHER_URL = "https://other.example/doc";
-const HUD_URL = "chrome-extension://test/sidebar.html";
-const CHAT = { url: "chrome-extension://test/sidebar/chat.html" };
-/** move-run.ts RUNNING: what a move of a run whose turn is starting is told. */
-const STARTING = "That session is starting: wait for its turn to begin or end, then move it.";
-/** What the chat page's send is told when its run changed tabs under it. */
-const CHANGED_TABS = "This session changed tabs while your message was being sent, so the message was not sent. Send it again.";
-/** The note on the tab a run stays on when a held-back move is dropped. */
-const NOT_MOVED = "This session was not moved: messages were still being sent to it. Move it again.";
-const TEXT = "racing text";
-const RESULT = "THE-CELL-RESULT";
-const PDF = { name: "report.pdf", type: "application/pdf", data: Buffer.from("%PDF-1.7 annual").toString("base64") };
-const PDF_DOC = { pageCount: 1, pages: [{ n: 1, text: "Annual report", kind: "text", measure: {} }] };
-const UNREADABLE = { ok: false, code: "encrypted", refusal: "This PDF is encrypted." };
-const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
-const ticks = async (n) => { for (let i = 0; i < n; i++) await tick(); };
-const micro = async (k) => { for (let i = 0; i < k; i++) await null; };
-/** Waits until `done()` holds, for at most `cap` macrotasks. */
-async function until(done, cap = 3000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
-/** A promise and the call that settles it: what a test holds an answer on. */
-const held = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
-const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-
-const hudOn = (tabId) => ({ tab: { id: tabId, url: { 8: OTHER_URL, 10: "https://third.example/page" }[tabId] ?? SITE_URL }, url: HUD_URL, frameId: 1 });
-const pageOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 });
-const sessionOf = (hash) => ({ runtime: "local", hash });
-
-// --- the worker under test ---
-
-/**
- * One worker with tab 7 (the run's) and tab 8 open, its chat page's port, and what a row reads of it. `hooks.onPdf(msg)`
- * answers the PDF reader, `hooks.onPageTool(msg)` a delegated tool call, `hooks.onToPage(msg, tab)` the relay to a
- * page-built run's page; `script` holds the tool calls the model makes, one a request, else it answers "done".
- */
-function world(over = {}) {
-    const script = [], hooks = {};
-    const tabs = over.openTabs ?? [
-        { id: 7, windowId: 3, active: false, url: SITE_URL, title: "Site" },
-        { id: 8, windowId: 3, active: true, url: OTHER_URL, title: "Other" },
-        { id: 10, windowId: 3, active: false, url: "https://third.example/page", title: "Third" },
-    ];
-    const bg = loadBackground({
-        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", taskNotifyOnly: true, ...over.config },
-        indexedDB: over.idb ?? new IDBFactory(), openTabs: tabs, alarms: true, openCreated: true,
-        onTabsGet: (id, answer) => hooks.onTabsGet?.(id, answer),
-        ...(over.local ? { local: over.local } : {}), ...(over.session ? { session: over.session } : {}),
-        onPdfRead: (msg) => (hooks.onPdf ? hooks.onPdf(msg) : { ok: true, doc: PDF_DOC }),
-        onFetch: async (call) => {
-            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
-            if (!call.url.includes("/chat/completions")) return jsonResponse({});
-            const step = call.body?.tools?.length ? script.shift() : null;
-            if (call.body?.tools?.length) await hooks.onModel?.();
-            const toolCall = step && { id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } };
-            return jsonResponse({ choices: [{ message: step ? { content: null, tool_calls: [toolCall] } : { content: "done" } }] });
-        },
-        onTabMessage: async (t, msg) => {
-            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_SESSION_TO_PAGE") return hooks.onToPage?.(msg, t);
-            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
-            if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
-            return hooks.onPageTool ? hooks.onPageTool(msg) : { result: "ran" };
-        },
-    });
-    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
-    bg.commit?.(8, { documentId: "doc-8", url: OTHER_URL });
-    const port = bg.connect("ml-sessions", CHAT);
-    port.send({ type: "sessions" });
-    let id = 100;
-    const command = async (c) => {
-        const n = ++id;
-        port.send({ type: "cmd", id: n, command: c });
-        const answer = () => port.messages.find((m) => m.type === "result" && m.id === n);
-        assert.ok(await until(answer), `the command is answered: ${c.type}`);
-        return answer().result;
-    };
-    const row = (hash) => {
-        let r = null;
-        for (const m of port.messages) {
-            if (m.type !== "index") continue;
-            if (m.update.type === "snapshot") r = m.update.sessions.find((x) => x.id.hash === hash) ?? r;
-            else if (m.update.type === "upsert" && m.update.session.id.hash === hash) r = structuredClone(m.update.session);
-        }
-        return r;
-    };
-    /** The model's turns: requests that offer tools (a title or a vision read offers none). */
-    const turns = () => bg.calls.filter((c) => c.url.includes("/chat/completions") && c.body?.tools?.length).map((c) => c.body);
-    const state = () => bg.context.__mlRunStateForTest();
-    const idle = (hash) => () => !state().controllers.includes(hash) && !state().starting.includes(hash);
-    /** The run's events as the worker sent them to a tab, with the tab each went to. */
-    const events = (hash) => bg.tabMessages.filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.session?.hash === hash).map(([tab, m]) => ({ tab, event: m.event }));
-    return { bg, tabs, port, script, hooks, command, row, turns, state, idle, events };
-}
-
-/** The first turn of a worker-built run on tab 7, settled. */
-async function settled(over) {
-    const w = world(over);
-    const { hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 }, { keep: true });
-    assert.ok(await until(() => w.turns().length === 1 && w.idle(hash)() && w.row(hash)?.status === "done"), "the first turn settles");
-    return { w, hash };
-}
 
 /** A settled run whose tab 7 then closed, so it is held with no tab, with one detached call's result waiting. */
 async function noTab(over) {
@@ -143,64 +42,6 @@ async function evicted() {
     await new Promise((r) => setTimeout(r, 200));
     assert.ok(!next.state().bgRuns.includes(hash), "the run is not held");
     return { w: next, hash };
-}
-
-// --- the three senders, and the move ---
-
-const move = (w, hash, tab = 8) => w.bg.send({ type: "MOVE_RUN", payload: { runId: hash } }, hudOn(tab));
-/** A send's answer as one of sent, refused (with a sentence) or neither. */
-const fromCommand = (r) => (r.ok ? { sent: true, said: r.data.mode } : { sent: false, said: r.error.message });
-const chatSend = async (w, hash, text = TEXT, more = {}) => fromCommand(await w.command({ type: "session.send", session: sessionOf(hash), text, ...more }));
-const hudSend = async (w, hash, text = TEXT, more = {}) => {
-    const r = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "send", text, surface: "hud", ...more } }, hudOn(7));
-    if (r.data === "turn" || r.data === "steer") return { sent: true, said: r.data };
-    return r.refused ? { sent: false, said: r.refused } : { sent: false, neither: true, said: JSON.stringify(r) };
-};
-
-// --- the invariant ---
-
-const userCount = (body, text) => (body?.messages ?? []).filter((m) => m.role === "user" && JSON.stringify(m.content).includes(text)).length;
-const NOT_SENT = /Your message was not sent: /;
-/** The `agent-say` events that carry `text`, and whether the not-sent line follows the first of them. */
-function shownAs(w, hash, text) {
-    const all = w.events(hash);
-    const at = all.findIndex((e) => e.event.kind === "agent-say" && String(e.event.text).includes(text));
-    const lined = at >= 0 && all.slice(at + 1).some((e) => e.event.kind === "agent-note" && NOT_SENT.test(e.event.text));
-    return { says: all.filter((e) => e.event.kind === "agent-say" && String(e.event.text).includes(text)), lined };
-}
-
-/**
- * What broke the rule in one race, as sentences; empty when it held. Runs the next turn from the chat page to read the
- * history it is sent.
- * @param w the worker
- * @param hash the run
- * @param o the send's answer, the turns made before the race, and the move's answer when it raced
- */
-async function judge(w, hash, { send, before, moved, text = TEXT }) {
-    const bad = [];
-    await until(w.idle(hash));
-    await ticks(150);
-    const during = w.turns().slice(before).filter((b) => userCount(b, text));
-    const shown = shownAs(w, hash, text);
-    if (send.neither) bad.push(`answered neither sent nor refused: ${send.said}`);
-    else if (send.sent) {
-        if (during.length !== 1) bad.push(`answered sent ("${send.said}"), and ${during.length} model requests carry it`);
-    } else {
-        if (!send.said) bad.push("refused with no reason");
-        if (during.length) bad.push(`refused ("${send.said}"), and ${during.length} model requests carry it`);
-        if (shown.says.length && !shown.lined) bad.push(`refused ("${send.said}"), and an agent-say shows it with no not-sent line`);
-    }
-    if (moved?.data === true && send.sent && shown.says.some((e) => e.tab === 7)) bad.push("moved at once, and the message was also delivered on the tab it left");
-    const at = w.turns().length;
-    const next = await chatSend(w, hash, "follow up");
-    if (!next.sent) bad.push(`the next message is refused: ${next.said}`);
-    else {
-        await until(() => w.turns().length > at && w.idle(hash)());
-        const last = w.turns()[at];
-        const have = userCount(last, text);
-        if (have !== (send.sent ? 1 : 0)) bad.push(`answered ${send.sent ? "sent" : "refused"}, and the next turn's history has it ${have} times`);
-    }
-    return bad;
 }
 
 /** Runs `one(n)` for every step and fails once, naming every step that broke the rule. */
@@ -274,27 +115,6 @@ test("a move asked for just after a message is sent is refused as starting, or m
 
 // --- the page's own send on a run it built ---
 
-const findByText = { name: "findByText", description: "find", parameters: { type: "object", properties: { text: { type: "string" } } }, requiresApproval: false, capabilities: [] };
-const rebuild = { toolNames: ["findByText"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true };
-const pagePayload = (runId, more) => ({ runId, task: TEXT, systemPrompt: "S", tools: [findByText], model: "m", think: null, maxSteps: 3,
-    autoApprovePython: false, autoApproveReadonly: false, surface: "off", ...more });
-/** A run page 7 built, its first turn settled. */
-async function pageBuilt() {
-    const w = world();
-    const hash = "pagebuilt1";
-    const r = await w.bg.send({ type: "START_RUN", payload: pagePayload(hash, { task: "first", rebuild }) }, pageOn(7));
-    assert.ok(!r.error, JSON.stringify(r));
-    assert.ok(await until(() => w.turns().length === 1 && w.idle(hash)() && w.state().bgRuns.includes(hash)), "the first turn settles");
-    return { w, hash };
-}
-const HISTORY = [{ role: "system", content: "S" }, { role: "user", content: "first" }, { role: "assistant", content: "done" }];
-/** The page's own next turn: a handle's `run` (START_RUN with its history) or a resume (RESUME_RUN). */
-const pageTurn = async (w, hash, type) => {
-    const payload = type === "START_RUN" ? pagePayload(hash, { rebuild, resumeMessages: structuredClone(HISTORY) }) : { runId: hash, task: TEXT };
-    const r = await w.bg.send({ type, payload }, pageOn(7));
-    return r.error ? { sent: false, said: r.error } : r.data?.cancelled ? { sent: false, said: r.data.summary } : { sent: true, said: "turn" };
-};
-
 for (const type of ["START_RUN", "RESUME_RUN"]) {
     test(`a turn a page sends (${type}) on a run it built, around a move of that run, is delivered once or refused`, T, async () => {
         const failures = [];
@@ -334,45 +154,6 @@ test("a message the chat page sends to a page-built run just after it is moved i
 
 // --- a queued move and a message still being read ---
 
-/** Holds the model's next answer: `asked()` once it is being asked, `release()` lets it answer. */
-function holdModel(w) {
-    const gate = held();
-    let asked = false;
-    w.hooks.onModel = async () => { if (asked) return; asked = true; await gate.promise; };
-    return { asked: () => asked, release: gate.release };
-}
-/**
- * A settled run with a second turn waiting on its last model answer, and a move to tab 8 queued for it: there is no step
- * boundary left, so the move is made after the turn.
- */
-async function queuedOnLiveTurn(over) {
-    const { w, hash } = await settled(over);
-    const model = holdModel(w);
-    assert.ok((await chatSend(w, hash, "go on")).sent);
-    assert.ok(await until(model.asked), "the turn is asking the model");
-    const moved = await move(w, hash);
-    assert.ok(moved.data?.queued, `queued: ${JSON.stringify(moved)}`);
-    return { w, hash, release: model.release };
-}
-
-/**
- * A move to tab 8 queued on a live turn, then a message in the PDF reader while that turn ends: the move is held back.
- * @param send the sender
- * @param over the world's options
- */
-async function queuedUnderSend(send, over) {
-    const q = await queuedOnLiveTurn(over);
-    const { w, hash } = q;
-    const r = reader(w);
-    const sending = send(w, hash, TEXT, { files: [PDF] });
-    assert.ok(await until(() => r.asked() > 0), "the send is in the PDF reader");
-    q.release();
-    assert.ok(await until(() => w.idle(hash)()), "the live turn ends");
-    await ticks(100);
-    assert.deepEqual({ queued: await queuedTab(w, hash), tab: w.row(hash).page?.tabId }, { queued: 8, tab: 7 }, "the move waits for the message");
-    return { w, hash, r, sending };
-}
-
 for (const [who, send] of [["the chat page", chatSend], ["the in-page composer", hudSend]]) {
     test(`a queued move held back while ${who}'s message is being read is made by the turn that message starts`, T, async () => {
         const { w, hash, r, sending } = await queuedUnderSend(send);
@@ -405,6 +186,52 @@ for (const [who, send, sentence] of [["the chat page", chatSend, CHANGED_TABS], 
         assert.deepEqual({ md: md.includes(TEXT), json: JSON.stringify(json.messages).includes(TEXT) }, { md: false, json: false });
     });
 }
+
+// --- the chat page's answer to a turn refused because the run changed tabs ---
+
+test("a send refused because the run changed tabs answers conflict, and the same command sent again is delivered", T, async () => {
+    let command;
+    const send = (w, hash, text, more) => {
+        command = () => w.command({ type: "session.send", session: sessionOf(hash), text, ...more, idempotencyKey: "one-send" });
+        return command();
+    };
+    const { w, hash, r, sending } = await queuedUnderSend(send, { config: { taskNotifyOnly: false } });
+    const before = w.turns().length;
+    w.bg.context.__mlDetachTaskForTest(hash, "python_exec").finish({ text: RESULT });
+    assert.ok(await until(() => w.turns().length > before && w.idle(hash)() && w.row(hash)?.page?.tabId === 8), "the task's turn made the move and ended");
+    r.answer();
+    const refused = await sending;
+    assert.deepEqual({ ok: refused.ok, code: refused.error?.code }, { ok: false, code: "conflict" }, refused.error?.message);
+    const at = w.turns().length;
+    const asked = r.asked();
+    const again = command();
+    assert.ok(await until(() => r.asked() > asked), "the command runs again, not answered from the first one");
+    r.answer();
+    const answer = await answered(w, hash, again);
+    const seen = { ok: answer.ok, mode: answer.data?.mode, requests: w.turns().slice(at).filter((b) => userCount(b, TEXT)).length };
+    assert.deepEqual(seen, { ok: true, mode: "turn", requests: 1 });
+});
+
+test("a Continue refused because the run left its tab answers conflict with its own sentence", T, async () => {
+    const w = world();
+    w.script.push(STEP);
+    const { hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 1 }, { keep: true });
+    assert.ok(await until(() => w.idle(hash)() && w.row(hash)?.status === "capped"), "the run stops at its step limit");
+    const gate = held();
+    let adopting = false;
+    w.hooks.onAdopt = async () => { adopting = true; await gate.promise; };
+    const before = w.turns().length;
+    const going = w.command({ type: "session.continue", session: sessionOf(hash) });
+    assert.ok(await until(() => adopting), "the Continue is waiting on the page");
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 7), 1);
+    w.bg.closeTab(7);
+    await ticks(100);
+    gate.release();
+    const answer = await going;
+    await ticks(150);
+    const seen = { ok: answer.ok, code: answer.error?.code, said: answer.error?.message, requests: w.turns().length - before };
+    assert.deepEqual(seen, { ok: false, code: "conflict", said: "This session changed tabs before it could go on. Press Continue again.", requests: 0 });
+});
 
 // --- a send that fails leaves the run movable ---
 
@@ -518,15 +345,7 @@ test("a message sent while a queued move waited is in both exports once, as sent
 
 // --- a move held back while a message is on its way ---
 
-/** The tab a queued move of the run names, as the state inspector reads it; undefined when none is queued. */
-const queuedTab = async (w, hash) => (await w.bg.send({ type: "DUMP_RUN_STATE", payload: { run: hash } }, hudOn(7))).data.entries.find((e) => e.id === "run.queuedMove")?.value ?? undefined;
-const notes = (w, hash) => w.events(hash).filter((e) => e.event.kind === "agent-note").map((e) => ({ tab: e.tab, text: e.event.text }));
-const dropped = async (w, hash) => (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.kind === "move-dropped")
-    .map((e) => ({ subsystem: e.subsystem, kind: e.kind, reason: e.reason }));
 const DROPPED_HELD = { subsystem: "tab", kind: "move-dropped", reason: "held" };
-const movedNotes = (body) => (body?.messages ?? []).filter((m) => m.role === "system" && /moved this run/.test(String(m.content))).length;
-/** A tool call that only makes a step boundary. */
-const STEP = { name: "nothing_by_this_name", args: {} };
 
 /** The worker's clock, stopped and moved by hand: its `Date`, its timers of a second or more, and its alarms. */
 function clock(w) {
@@ -559,24 +378,6 @@ function clock(w) {
     };
 }
 
-/** The PDF reader held: `asked()` how many reads wait, `answer(reply)` releases the oldest. */
-function reader(w) {
-    const waiting = [];
-    let asked = 0;
-    w.hooks.onPdf = () => { asked++; const h = held(); waiting.push(h); return h.promise; };
-    return { asked: () => asked, answer: (reply = { ok: true, doc: PDF_DOC }) => waiting.shift().release(reply) };
-}
-/** Holds the first read of tab `tab` made while the run has no turn: the read of a queued move being made. */
-function holdMove(w, hash, tab) {
-    const gate = held();
-    let holding = false, armed = true;
-    w.hooks.onTabsGet = async (id) => {
-        if (!armed || id !== tab || w.state().controllers.includes(hash)) return;
-        armed = false; holding = true;
-        await gate.promise;
-    };
-    return { holding: () => holding, release: gate.release };
-}
 /** Sends the person's message with a PDF from the chat page and waits until it is in the reader. */
 async function sendInReader(w, hash, r, text = TEXT) {
     const n = r.asked();
@@ -599,18 +400,13 @@ async function moveHeldBack({ withClock = false } = {}) {
     assert.equal(w.row(hash).page?.tabId, 7, "and is not made yet");
     const n = r.asked();
     const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    // Some rows never let the reader answer: that send's command then times out after the row has ended.
+    sending.catch(() => {});
     assert.ok(await until(() => r.asked() > n), "the send is in the PDF reader");
     const since = notes(w, hash).length;
     making.release();
     await ticks(100);
     return { w, hash, time, r, sending, since };
-}
-/** The send's answer, and the turn it started (if any) ended. */
-async function answered(w, hash, sending) {
-    const answer = await sending;
-    await until(w.idle(hash));
-    await ticks(200);
-    return answer;
 }
 
 test("a move held back by a message is made at the first step boundary of the turn that message starts", T, async () => {
@@ -744,6 +540,7 @@ test("sends one after another do not extend the 60 s a held-back move waits", T,
         await last;
         last = next;
     }
+    last.catch(() => {});   // never answered
     // Refusal notes are the sends' own; only the move's note is counted from here.
     const after = notes(w, hash).length;
     assert.deepEqual(notes(w, hash).slice(since).filter((n) => n.text === NOT_MOVED), []);
@@ -772,7 +569,7 @@ async function noTabDroppedAt60() {
     model.release();
     assert.ok(await until(() => w.idle(hash)() && making.holding()));
     assert.equal(w.row(hash).page?.tabId ?? null, null, "the move is not made yet");
-    void sendInReader(w, hash, r);
+    sendInReader(w, hash, r).catch(() => {});   // never answered
     await until(() => r.asked() > 0);
     making.release();
     await ticks(100);
