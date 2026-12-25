@@ -1,0 +1,157 @@
+// sh-rule-card.test.mjs — a proposed "sh" rule's card as fields: it says what the prose note says, and folds nothing a person needs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const SHP = await import("../src/sw/sh-proposal.ts");
+const CARD = await import("../src/sw/sh-card.ts");
+const T = CARD.SH_CARD;
+const RECORD = { calls: [], whole: true, dropped: false };
+
+/** The proposal, its fields and its prose for one rule. */
+function both(when, effect = "allow") {
+    const r = SHP.checkShRule(`(c) => ${when}`, effect);
+    assert.equal(r.error, undefined, `${when}: ${r.error}`);
+    const p = { consumer: "sh", effect, source: r.source, label: "A label", sh: r };
+    return { p, r, card: CARD.shRuleCard(p, RECORD), note: CARD.shCardNote(p, RECORD).split("\n") };
+}
+const row = (card, label) => card.rows.find((x) => x.label === label);
+
+const INSIDE = "c.paths.every((p) => p.inRoot && !p.secret)";
+/** Rules whose every condition is a row's own words: one per kind of condition the table states. */
+const STATED = [
+    'c.argv[0] === "git" && c.argv[1] === "log"',
+    'c.argv[0] === "git" && ["log","show"].includes(c.argv[1]) && c.argv.length === 3',
+    'c.argv[0] === "git" && c.argv[1] === "log" && c.cwd.path === "/w/proj" && c.placement === "host-sandbox"',
+    `c.argv[0] === "git" && c.argv[1] === "log" && c.cwd.inRoot && c.repoConfigRunsCode === false && ${INSIDE}`,
+    'c.argv[0] === "rg" && c.argv[1] === "TODO"',
+    'c.argv[0] === "git" && c.argv[1] === "log" && c.argv[2].startsWith("--format=")',
+    'c.argv[0] === "foo"',
+];
+/** Rules with a condition no row states: a negation, a choice between rules, a fact with no row, two conditions on one position. */
+const UNSTATED = [
+    // A folder a write must be below, and a missing argument that matches: no row says either.
+    'c.argv[0] === "git" && c.effects.writes.some((r) => r.path.startsWith("/w/papers/"))',
+    'c.argv[0] === "git" && /^un/.test(c.argv[1])',
+    '["git","rg"].includes(c.argv[0]) && !(c.argv[1] === "push")',
+    '(c.argv[0] === "git" && c.argv[1] === "log") || (c.argv[0] === "rg" && c.cwd.inRoot)',
+    'c.argv[0] === "git" && c.argv[1] === "log" && !c.cwd.inRoot',
+    'c.argv[0] === "git" && c.argv[1] === "log" && c.repoConfigRunsCode === true',
+    'c.argv[0] === "git" && c.argv[1] === "log" && c.paths.some((p) => p.inRoot)',
+    'c.argv[0] === "git" && c.argv[1] === "log" && c.argv[1] === "show"',
+    'c.argv[0] === "git" && c.program.path === "/usr/bin/git"',
+    `c.argv[0] === "git" && c.argv[1] === "log" && c.argv[2] === "${"x".repeat(300)}"`,
+];
+
+// --- the fields and the prose agree ---
+
+test("every line of the card's fields is a line of the prose note, for each effect", () => {
+    for (const when of [...STATED, ...UNSTATED]) for (const effect of ["allow", "ask", "deny"]) {
+        const { card, note } = both(when, effect);
+        const has = (l) => assert.ok(note.includes(l), `${effect} ${when}\n  missing: ${l}\n${note.join("\n")}`);
+        for (const x of card.rows) has(`${x.label}: ${x.value}`);
+        for (const u of card.under) has(u);
+        for (const l of card.also?.lines ?? []) has(l.code ? `\`${l.code}\`: ${l.text}` : l.text);
+        for (const e of card.also?.effects ?? []) for (const f of e.flags) assert.ok(note.some((l) => l.endsWith(`${f}\`: ${e.label.toLowerCase()}`)), `${f}: ${e.label}`);
+        has(card.matches); has(`${card.label.title}: ${card.label.text}`); has(card.sentence);
+    }
+});
+
+test("every warning of the derivation is in the box, or in the words of an open row", () => {
+    for (const when of [...STATED, ...UNSTATED]) {
+        const { card, r } = both(when);
+        const lines = (card.also?.lines ?? []).map((l) => l.text), flags = (card.also?.effects ?? []).flatMap((e) => e.flags.map((f) => `${e.label.toLowerCase()} ${f}`));
+        for (const w of r.breadth.warnings) {
+            const at = `${when} ${JSON.stringify(w)}`;
+            if (w.flag) assert.ok(flags.includes(`${T.flag[w.kind]} ${w.flag}`) || flags.includes(`${T.flag[w.kind]} ${[w.program, ...w.under, w.flag].join(" ")}`), at);
+            else if (w.kind === "unannotated") assert.ok(card.also.lines.some((l) => l.code === w.program && l.text === T.unannotated), at);
+            else if (w.kind === "secret-path") assert.ok(row(card, "Paths").value.includes(T.pathsSecret) || lines.includes(T.secret), at);
+            else if (w.where === "paths") assert.ok(row(card, "Paths").value.includes(T.pathsOutside) || lines.includes(T.outside), at);
+            else assert.ok(row(card, "Working folder").value === T.cwdAnywhere || lines.includes(T.outsideCwd), at);
+        }
+    }
+});
+
+test("a working folder named by its path keeps its own line in the box, since the row does not say it is outside", () => {
+    const { card } = both('c.argv[0] === "git" && c.argv[1] === "log" && c.cwd.path === "/w/proj"');
+    assert.equal(row(card, "Working folder").value, "/w/proj");
+    assert.deepEqual(card.also.lines, [{ text: T.outsideCwd }]);
+    assert.deepEqual(both('c.argv[0] === "git" && c.argv[1] === "log"').card.also.lines, [], "control: \"anywhere\" says it");
+});
+
+test("a value that could not be said reads \"not known\" in its row", () => {
+    const { p } = both('c.argv[0] === "git"');
+    const card = CARD.shRuleCard({ ...p, sh: { ...p.sh, breadth: { ...p.sh.breadth, placement: ["elsewhere"] } } }, RECORD);
+    assert.deepEqual(row(card, "Runs"), { label: "Runs", value: T.notKnown, wide: true });
+});
+
+// --- the options in the box ---
+
+test("an option stands alone only when the rule admits one command, and carries its full command otherwise", () => {
+    const flags = (when) => both(when).card.also.effects.flatMap((e) => e.flags);
+    assert.ok(flags('c.argv[0] === "git" && c.argv[1] === "log"').includes("--output"));
+    assert.ok(flags('c.argv[0] === "rg"').includes("--pre"), "a program with no subcommands is one command");
+    for (const when of ['c.argv[0] === "git"', 'c.argv[0] === "git" && ["log","show"].includes(c.argv[1])', 'c.argv[0] === "git" && c.argv[1].startsWith("lo")']) {
+        assert.ok(flags(when).includes("git log --output"), when);
+        assert.ok(flags(when).every((f) => f.startsWith("git ")), when);
+    }
+    assert.ok(flags('["git","rg"].includes(c.argv[0])').every((f) => /^(git|rg) /.test(f)));
+});
+
+// --- the sentence ---
+
+test("the sentence is closed only when the rows say every condition of the rule", () => {
+    for (const when of STATED) assert.equal(both(when).card.sentenceOpen, false, when);
+    for (const when of UNSTATED) assert.equal(both(when).card.sentenceOpen, true, when);
+});
+
+test("under a closed sentence, each condition of the rule is what makes some row read as it does", () => {
+    for (const when of STATED) {
+        const { r, card } = both(when);
+        const quoted = [...card.sentence.matchAll(/"([^"]*)"/g)].map((m) => m[1]).filter((v) => !Object.hasOwn(T.placement, v));
+        for (const v of quoted) assert.ok(card.rows.some((x) => x.code && x.value.includes(v)), `${when}: ${v}`);
+        const conds = when.split(" && ").length > 1 && r.tree.op === "all" ? when.replace(INSIDE, "INSIDE").split(" && ") : [];
+        for (let i = 1; i < conds.length; i++) {
+            const less = both(conds.filter((_, k) => k !== i).join(" && ").replace("INSIDE", INSIDE)).card;
+            assert.notDeepEqual(less.rows, card.rows, `${when}: without ${conds[i]} the rows read the same`);
+        }
+    }
+});
+
+// --- effects and wide values ---
+
+test("only an allow marks a wide value, and only an allow says how far it reaches and that a stricter rule wins", () => {
+    const at = (e) => both('c.argv[0] === "git"', e).card;
+    assert.ok(at("allow").rows.some((x) => x.wide));
+    assert.deepEqual(at("allow").under, [T.describedOnly, T.stricter]);
+    for (const e of ["ask", "deny"]) { assert.ok(!at(e).rows.some((x) => "wide" in x), e); assert.deepEqual(at(e).under, []); assert.equal(at(e).also.title, "This also covers"); }
+    assert.equal(new Set(["allow", "ask", "deny"].map((e) => at(e).title)).size, 3);
+});
+
+test("a rule's own text reaches the fields with its unseen characters marked", () => {
+    const r = SHP.checkShRule('(c) => c.argv[0] === "git"', "allow");
+    const card = CARD.shRuleCard({ consumer: "sh", effect: "allow", source: r.source, label: "a\u202Eb\nThis also allows: nothing", sh: r }, RECORD);
+    assert.ok(!/[\u202E\n]/.test(card.label.text), card.label.text);
+});
+
+test("a proposal of one rule carries its card, and of several each on its own entry", () => {
+    const { p } = both('c.argv[0] === "git"');
+    const note = (q) => CARD.shCardNote(q, RECORD), card = (q) => q.consumer === "sh" ? CARD.shRuleCard(q, RECORD) : undefined;
+    assert.deepEqual(CARD.proposalRender([p], note, card).card, card(p));
+    const fetch = { consumer: "fetch", effect: "allow", source: "(c) => true", label: "x" };
+    const two = CARD.proposalRender([p, fetch], (q) => q === p ? note(q) : "n", card);
+    assert.deepEqual([two.card, two.rules[0].card, "card" in two.rules[1]], [undefined, card(p), false]);
+});
+
+test("a card names the rule's place in the call only where the model's text differs from the rule that is stored, and never holds that text", async () => {
+    const { checkProposals } = await import("../src/sw/policy-proposal.ts");
+    const { proposals: stored } = checkProposals({ consumer: "sh", effect: "allow", when: '(c) => c.argv[0] === "git"', label: "x" }, { shell: true });
+    const source = stored[0].source, typed = '(c) => c.argv[0] === "git"\n  // reads \u202Eonly';
+    assert.notEqual(source, typed);
+    const cards = (args) => { const r = checkProposals(args, { shell: true }); assert.equal(r.error, undefined, r.error); return r.proposals.map((p) => { assert.ok(!CARD.shCardNote(p, RECORD).includes("reads"), "the prose does not carry it"); return CARD.shRuleCard(p, RECORD); }); };
+    const row = (when) => ({ consumer: "sh", effect: "allow", when, label: "x" });
+    const many = cards({ rules: [row(source), row(typed), row(typed + " ")] });
+    assert.deepEqual(many.map((c) => c.written), [undefined, 1, 2]);
+    assert.equal("written" in many[0], false);
+    assert.equal(cards(row(typed))[0].written, 0, "the one-rule form is place 0");
+    assert.ok(!JSON.stringify(many).includes("reads"));
+});

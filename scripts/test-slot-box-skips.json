@@ -1,0 +1,15 @@
+{
+  "comment": "Unconfirmed until the first approved box unit run: the expected 8-title skip set (bsd sed box-only plus the 7 shared skips). If a box run reports a different set, correct this file by PR; never at runtime.",
+  "boxOnly": [
+    "the bsd scanner ends a regular expression where bsd sed does"
+  ],
+  "shared": [
+    "P2-bound on the stock core: the sys.monitoring events the bound needs exist, so a spinner is stopped by the bound",
+    "SKIPPED: mobile/node_modules/expo-secure-store is not installed (run npm ci in mobile/); the shipped XML was NOT checked",
+    "live: /api/models returns a model list",
+    "live: /ollama/api/ps passthrough is reachable",
+    "live: /ollama/api/show reports capabilities",
+    "live: chat completion round trip",
+    "live: structured output honors a json schema"
+  ]
+}

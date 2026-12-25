@@ -2,19 +2,24 @@
 
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { CommandResult, FileListEntry, FilePreview, SessionKey } from "../session/session-host";
+import type { CommandResult, FileListEntry, FilePreview, SessionKey, SheetPreview } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
 import { IconBack, IconClose, IconForward, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { extOf, renderFile } from "../sidebar/transcript/file-renderers";
 import type { ChatStore } from "./chat-store";
 import { OverlayShell } from "./overlay-shell";
+import { SheetGrid, SheetNames, sheetNotice } from "./sheet-table";
 
 /** Why an open overlay no longer shows its file: the next listing of its folder dropped the file or hid it from the model. */
 export type PreviewGone = "gone" | "hidden";
 
 /** The file the overlay is open for, or null. Only WHICH file: the bytes it read live in the overlay's own state and go with it. */
-export interface OpenPreview { key: SessionKey; path: string; name: string; gone?: PreviewGone }
+export interface OpenPreview {
+    key: SessionKey; path: string; name: string; gone?: PreviewGone;
+    /** the workbook sheet the person chose; absent, the runtime's default, as it is again for every file opened */
+    sheet?: number;
+}
 
 /** The file the overlay shows, or null (closed). Never holds the file's text, and is never written to a store of any kind. */
 export const filePreviewOpen = signal<OpenPreview | null>(null);   // state: ui (which file the overlay is open for; the bytes are the component's own)
@@ -73,8 +78,9 @@ export function noteListing(key: SessionKey, path: string, entry: FileListEntry 
     if (gone && cur.gone !== gone) filePreviewOpen.value = { ...cur, gone };
 }
 
-/** What the overlay holds of the file: only while it is open and only in the component. */
-type Body = { s: "loading" } | { s: "refused"; message: string; id: string } | { s: "read"; data: FilePreview; id: string };
+/** What the overlay holds of the file: only while it is open and only in the component. `asked` is the sheet the answer
+ *  is for; `sheets` is a workbook's list, kept while another of its sheets loads. */
+type Body = { id: string; sheets?: SheetPreview["sheets"] } & ({ s: "loading" } | { s: "refused"; message: string; asked?: number } | { s: "read"; data: FilePreview; asked?: number });
 
 /** The raw half of the rendered/raw pill: angle brackets round a slash, in the stroke of the page's other 24-box icons. */
 const IconCode = () => (
@@ -84,7 +90,7 @@ const IconCode = () => (
 );
 
 /** Where Left and Right already mean something: the arrows are left alone there. */
-const OWN_ARROWS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="radiogroup"]';
+const OWN_ARROWS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="radiogroup"], .chat-sheet-names';
 
 /** Whether `el`, inside the overlay's body, is in something that scrolls sideways: Left and Right are its to scroll with. */
 function scrollsSideways(el: Element | null): boolean {
@@ -108,6 +114,7 @@ function NumberedLines({ text }: { text: string }) {
 
 /** The body of a read that succeeded: a rendered view when the registry draws one (with the rendered/raw switch in the bar), else the lines. */
 function readBody(data: FilePreview, path: string, raw: boolean): { node: preact.ComponentChildren; rendered: boolean } {
+    if (data.table) return { node: <SheetGrid table={data.table} />, rendered: false };
     if (data.text === undefined) return { node: <p class="chat-preview-note">{`Not a text file, ${formatBytes(data.size)}`}</p>, rendered: false };
     const ext = extOf(path);
     const drawn = renderFile(ext, { form: "whole text", text: data.text, ext, cut: data.stopped });
@@ -119,6 +126,8 @@ function readBody(data: FilePreview, path: string, raw: boolean): { node: preact
  * The file overlay: the open file's name at the left of the bar; previous, position and next (when its folder holds more than one
  * previewable file), then a rendered/raw switch (when a renderer draws the file) and Close at the right; and the body, which is one of loading, the runtime's refusal as plain text, the text (rendered or numbered lines), or
  * "Not a text file" with its size. A read that stopped at the runtime's bound says so in one line under the bar.
+ * A workbook draws one sheet's cell values as a grid, under a row of its sheet names when it has more than one, and the
+ * line under the bar always says what is not drawn.
  *
  * What it read lives in this component's state alone: closing it, opening another file, or a listing that no longer offers the
  * file drops it, and an answer for a file no longer open is discarded. Nothing is written to storage, a cache or a log.
@@ -128,22 +137,24 @@ function readBody(data: FilePreview, path: string, raw: boolean): { node: preact
  */
 export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const open = filePreviewOpen.value;
-    const [body, setBody] = useState<Body>({ s: "loading" });   // state: ui (the answer for the open file; dropped on close, on another file and on a listing that drops the file)
+    const [body, setBody] = useState<Body>({ s: "loading", id: "" });   // state: ui (the answer for the open file; dropped on close, on another file and on a listing that drops the file)
     const [raw, setRaw] = useState(false);   // state: ui (rendered or raw; rendered first)
     const gen = useRef(0);   // state: plumbing (which open an answer belongs to: a late one for a closed or replaced file is dropped)
     const id = open ? `${open.key}\u0000${open.path}` : "";
     const gone = open?.gone ?? null;
+    const asked = open?.sheet;
     useEffect(() => {
         const mine = ++gen.current;
-        setBody({ s: "loading" });   // the previous file's answer is dropped here, before the next one is asked for
+        // the previous answer is dropped here, before the next one is asked for; a workbook keeps only its sheet names
+        setBody((prev) => ({ s: "loading", id, sheets: prev.id === id && !gone ? prev.sheets : undefined }));
         setRaw(false);
         if (!open || gone) return;
-        void store.filePreview(open.key, open.path).then((r: CommandResult<"files.preview">) => {
+        void store.filePreview(open.key, open.path, asked).then((r: CommandResult<"files.preview">) => {
             if (gen.current !== mine) return;
-            setBody(r.ok ? { s: "read", data: r.data, id } : { s: "refused", message: r.error.message, id });
+            setBody((prev) => r.ok ? { s: "read", data: r.data, id, asked, sheets: r.data.table?.sheets } : { s: "refused", message: r.error.message, id, asked, sheets: prev.sheets });
         });
         return () => { gen.current++; };
-    }, [id, gone]);
+    }, [id, asked, gone]);
     // Two phases: a row of the panel behind keeps focus and takes arrows itself, so those are taken on the way down; every
     // other key on the way up, after whatever handles it first.
     useEffect(() => {
@@ -169,11 +180,18 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const around = openSteps();
     if (!open) return null;
     const stepTo = (to: PreviewStep | undefined) => { if (to) openFilePreview(open.key, to.path, to.name); };
-    // an answer is drawn only for the file it was asked for: the render that opens another file must not show the last one's text
-    const shown = open.gone ? null : body.s !== "loading" && body.id !== id ? ({ s: "loading" } as Body) : body;
+    // an answer is drawn only for the file and sheet it was asked for: the render that opens another must not show the last one's
+    const shown = open.gone ? null : body.id !== id || (body.s !== "loading" && body.asked !== open.sheet) ? ({ s: "loading", id } as Body) : body;
     const data = shown?.s === "read" ? shown.data : null;
     const view = data ? readBody(data, open.path, raw) : null;
-    const cut = data?.stopped ? `Showing the first ${formatBytes(data.read)} of ${formatBytes(data.size)}` : null;
+    const sheets = !open.gone && body.id === id ? body.sheets : undefined;
+    const cut = data?.table ? sheetNotice(data.table)
+        : sheets && shown?.s === "loading" ? sheetNotice()
+        : data?.stopped ? `Showing the first ${formatBytes(data.read)} of ${formatBytes(data.size)}` : null;
+    const content = open.gone ? <p class="chat-preview-note" role="status">{GONE_SENTENCE[open.gone]}</p>
+        : !shown || shown.s === "loading" ? <p class="chat-preview-note" role="status">Loading…</p>
+        : shown.s === "refused" ? <p class="chat-preview-note" role="alert">{shown.message}</p>
+        : view!.node;
     return (
         <OverlayShell label={`File ${open.name}`} name={open.name} onClose={closeFilePreview} notice={cut}
             steps={around ? (
@@ -195,10 +213,13 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
                 ) : null}
                 <button class="hbtn" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={closeFilePreview}><IconClose /></button>
             </>}>
-            {open.gone ? <p class="chat-preview-note" role="status">{GONE_SENTENCE[open.gone]}</p>
-                : !shown || shown.s === "loading" ? <p class="chat-preview-note" role="status">Loading…</p>
-                : shown.s === "refused" ? <p class="chat-preview-note" role="alert">{shown.message}</p>
-                : view!.node}
+            {sheets ? (
+                // one element across a sheet change, so the row of names keeps its scroll and its focus
+                <div class="chat-sheet">
+                    {sheets.length > 1 ? <SheetNames sheets={sheets} current={open.sheet ?? data?.table?.sheet ?? 0} onPick={(sheet) => { filePreviewOpen.value = { ...open, sheet }; }} /> : null}
+                    {content}
+                </div>
+            ) : content}
         </OverlayShell>
     );
 }
