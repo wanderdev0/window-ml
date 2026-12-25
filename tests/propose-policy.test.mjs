@@ -150,7 +150,7 @@ test("measureBreadth counts the run's calls a proposal matches, and the probe fl
 test("breadthNote leads with what the policy does, says when it reaches past the run's sites, and says it is measured", () => {
     const p = PP.checkProposal({ ...NARROW, when: "(c) => true" }).proposal;
     const note = PP.breadthNote(p, PP.measureBreadth(p, []));
-    assert.match(note, /^Proposed by the model for this run: fetch without asking/);
+    assert.match(note, /^Proposed by the model for this session: fetch without asking/);
     assert.match(note, /no fetch_url call to measure/);
     assert.match(note, /ALSO matches sites this run never used/);
     assert.match(note, /Measured, not proven/);
@@ -217,7 +217,7 @@ test("an ASK is the one answer a model may propose with the least at stake: it i
         { name: "fetch_url", args: { url: OTHER } },
     ]);
     assert.deepEqual(cards.map((c) => c.tool), ["propose_policy", "fetch_url", "fetch_url"], "each fetch went to the person");
-    assert.match(cards[0].renderIn.note, /^Proposed by the model for this run: ask the person before a fetch when/);
+    assert.match(cards[0].renderIn.note, /^Proposed by the model for this session: ask the person before a fetch when/);
     assert.match(results[0], /^Added for this run: "Check with me about other\.example"\. Matching fetch_url calls now always ask the person\./);
     assert.equal(fetched.length, 2);
     const pols = await runPolicies(bg);

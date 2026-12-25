@@ -39,6 +39,7 @@ import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
 import { surveyWhere } from "../tools/exec-trace";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
 
 /** The delegated vision-sub-call tokens `fn` spent, as a DELTA around the page-side meter (bus.ts). The
@@ -330,7 +331,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             // Same split as the page path, through the same predicate: the dialect refusing escalates, the
             // script throwing is reported. `readonly: true` is what says "this was answered without a gate".
             if (readonlyRefused(e)) return { result: "", readonly: false };
-            const { at, where } = surveyWhere(e);
+            const { at, where } = surveyWhere(e, fetchFieldHint(errText(e), (args as { js: string }).js));
             const msg = `Error: ${errText(e)}${where}`;
             const { in: renderIn } = descriptorFor(tool, { result: msg }, args);
             return { result: msg, renderIn, renderOut: { type: "exec-out" as const, error: `${errText(e)}${where}`, ...(at ? { errorLine: at } : {}) }, readonly: true };

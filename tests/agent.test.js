@@ -890,6 +890,10 @@ test("exec evaluates expressions, serializes objects, and catches errors", async
     assert.match(nodelist, /NodeList\/HTMLCollection, not an Array/);
     // A non-DOM "not a function" must NOT get the NodeList hint (false-positive guard).
     assert.doesNotMatch(await execText(ml, { js: "(42).map(x => x)" }), /NodeList/);
+    // A field of an ml.fetch result called as a method, as with the page's own fetch.
+    const called = await execText(ml, { js: "const r = { text: 'body' }; if (r.none) ml.fetch('https://a.example/x'); r.text()" });
+    assert.match(called, /r\.text is not a function.* If this is an ml\.fetch result, text is already the value, not a method: read it without the parentheses\./);
+    assert.doesNotMatch(await execText(ml, { js: "const r = { text: 'body' }; r.text()" }), /ml\.fetch result/);
     // A runaway result is capped so it can't flood context — with a "[first N of M chars]"
     // count (the model knows it's a prefix). 600 'x' → 500 kept + 100 dropped.
     const big = await execText(ml, { js: "'x'.repeat(600)" });
@@ -2399,6 +2403,21 @@ test("autoApproveReadonly: a read-only exec survey runs with NO approval prompt"
     const step = events.find(e => e.kind === "agent-step" && e.tool === "exec" && !e.pending);
     assert.match(step.result, /\[20,30\]/, "the interpreter actually ran it");
     assert.equal(step.approval, "readonly", "step tagged as auto-approved");
+});
+
+test("autoApproveReadonly: a survey that calls a field of an ml.fetch result as a method is told to read it", async () => {
+    const world = loadPageWorld({
+        config: { model: "", ocrModel: "", autoApproveReadonly: true },
+        onRuntimeMessage: scriptedModel([toolCall("exec", { js: "const r = { text: 'body' }; if (r.none) ml.fetch('https://a.example/x'); return r.text()" }, "c1"), reply("done")]),
+    });
+    const events = [];
+    world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    await world.ml.agent("x", { tools: [world.ml.domTools.find(t => t.name === "exec")], vision: false, approve: () => true });
+    const step = events.find(e => e.kind === "agent-step" && e.tool === "exec" && !e.pending);
+    assert.equal(step.approval, "readonly", "positive control: the survey answered it");
+    assert.match(step.result, /text is not a function on this value \(line 1\) If this is an ml\.fetch result, text is already the value/);
 });
 
 // PARITY WITH AN APPROVED exec: the rendered Out of an auto-approved survey is the same `exec-out` cell — console

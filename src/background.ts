@@ -2,6 +2,7 @@
 // extracts replies, and makes the privileged (host-permissioned) fetches. All
 // server JSON is genuinely opaque, so it's typed `any`; our own data uses the
 // shared contract types.
+import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
@@ -49,6 +50,7 @@ import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJ
 import { handleRunLogDump } from "./sw/sw-run-log";
 import { handleRunStateDump } from "./sw/sw-run-state";
 import { releaseSessionValues, startValueSweeps, valueHolders, readStoredColumns } from "./sw/sw-values";   // where a table larger than its preview lives (docs/spec/POINTER_VALUES.md)   // what the system decided on its own (docs/dev/housekeeping.md)
+import { TABLE_NOT_HELD } from "./pointers/value-store";
 import { costCalls } from "./sw/sw-prices";
 import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored table faked (ruling 133)
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
@@ -309,6 +311,7 @@ if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
 }
 if (typeof chrome !== "undefined" && chrome.tabs?.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
+        dropTabInput(tabId);
         // The release's deadline FIRST (sw-release.ts): it finds the runs held on this tab by their tabId, which the detach
         // sets to NO_TAB, so after it no held run gets a release deadline. It reads them before its first await.
         void onTabClosed(tabId);
@@ -328,6 +331,7 @@ if (typeof chrome !== "undefined" && chrome.tabs?.onReplaced) {
         retabRuns(removedTabId, addedTabId);
         moveTabKey([fetchConsent, credFetchGrants, debugBuffer] as Array<Map<number, unknown>>, removedTabId, addedTabId);
         void movePageBuiltTab(removedTabId, addedTabId);
+        dropTabInput(removedTabId);
         sessionPageGone(removedTabId, { closed: true });
     });
 }
@@ -363,6 +367,11 @@ function dropPrintDoc(key: string): void {
 
 chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
     housekeeping.beat();   // a message is the worker being alive: the heartbeat an eviction is inferred from (throttled)
+    if (message?.type === "INPUT_BACK") { inputMarkBack(message, sender); return; }
+    // Before any handler: while the worker sends keys or clicks to a tab, a decision our own UI there made by them is not
+    // the person's (trusted-window.ts). `refused` is what the shell reads to keep the action from the page's route too.
+    const notTheirs = inputMadeDecision(message ?? {}, sender);
+    if (notTheirs) { sendResponse({ error: notTheirs, refused: notTheirs }); return; }
     // An ungated type (page-relay.ts PAGE_UNGATED_TYPES) skips the gate, never the scrub: its handler judges the sender.
     const ungated = PAGE_UNGATED_TYPES.has(message?.type);
     if ((!PAGE_STARTED_TYPES.has(message?.type) && !ungated) || isExtensionSender(sender) || sender.tab == null) return route(message, sender, sendResponse);
@@ -841,7 +850,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // call in flight is aborted too. A page can't forge this (no chrome.runtime path), and even a
         // forged cancel only aborts that page's own run — harmless.
         cancelBackgroundRun((message.payload as CancelRunPayload)?.runId);
-        return;   // fire-and-forget
+        sendResponse({ ok: true });   // the shell tells the page only once the worker has taken the Stop
+        return;
     }
     if (message.type === "CANCEL_ALL_RUNS") {
         // The popup's "Stop all agent runs" panic button — the guaranteed kill switch for a runaway that has
@@ -872,7 +882,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            sendResponse(await cdpClick(tabId, p.x, p.y, null));
+            const r = await cdpClick(tabId, p.x, p.y, null);
+            sendResponse("ok" in r ? { ok: true } : r);
         })();
         return true;   // async
     }
@@ -1190,19 +1201,19 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             // in the message is then decorative, and deliberately not trusted for anything.
             const viaPage = tabId != null && !!holders?.includes(pageValueSession(tabId));
             if (!viaPage && (!derefByRun.has(runId) || tabId == null || !activeRuns.get(tabId)?.has(runId))) {
-                sendResponse({ error: `No run on this page holds a stored table to read ("${runId}").` });
+                sendResponse({ error: TABLE_NOT_HELD });
                 return;
             }
-            if (!viaPage && holders && !holders.includes(runId)) { sendResponse({ error: "That stored table is not held by this run." }); return; }
+            if (!viaPage && !holders?.includes(runId)) { sendResponse({ error: TABLE_NOT_HELD }); return; }
             // A run this worker hosts reads columns only for a key sent with its in-flight approved call: the page
             // shares that call's world, and a key it saw earlier in the run must not be enough (named-reads.ts).
             if (!viaPage && !(execReads.get(runId) ?? []).some((r) => r.meta?.table && r.meta.value === key)) {
-                sendResponse({ error: "That stored table was not named by the running script." }); return;
+                sendResponse({ error: TABLE_NOT_HELD }); return;
             }
             try {
                 // Faked as code reads it (ruling 133), with the run's session's fakes, or the tab's for a page-hosted run.
                 const forms = await sessionFakeForms(viaPage ? `page:${tabId}` : runId).catch(() => null);
-                const r = await readStoredColumns(key, names, { ...(typeof message.delimiter === "string" ? { delimiter: message.delimiter } : {}), ...(message.headerless ? { headerless: true } : {}) }, forms, plan);
+                const r = await readStoredColumns(key, names, { ...(typeof message.delimiter === "string" ? { delimiter: message.delimiter } : {}), ...(message.headerless ? { headerless: true } : {}) }, forms, plan, isExtensionSender(sender) ? undefined : TABLE_NOT_HELD);
                 sendResponse(r);
             } catch (e) { sendResponse({ error: (e as Error)?.message || String(e) }); }
         })();
@@ -1226,7 +1237,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "PY_DONE") { void pythonDone(message, sender); return false; }
     if (message.type === "PY_REAPED") { pythonReaped(message, sender, noteRunLine); return false; }
     if (message.type === "PY_NS_DROPPED") { pythonNamespaceDropped(message, sender); return false; }
-    if (message.type === "FILES_ATTACHED") { sendResponse(filesAttached(message, sender)); return false; }
+    if (message.type === "FILES_ATTACHED") { void Promise.resolve(filesAttached(message, sender)).then(sendResponse); return true; }
     if (message.type === "FILES_SECRET_FORMS") { void filesSecretForms(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_SPLICED") { void filesSpliced(message, sender); return false; }
     if (message.type === "FILES_QUOTA") { void filesQuota(sender).then(sendResponse); return true; }
@@ -1461,6 +1472,10 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             .then(config => sendResponse({ data: config.model }))
             .catch(err => sendResponse({ error: err.message }));
         return true;
+
+    } else if (message.type === "MAY_DECIDE") {
+        // Our UI, before a write it makes itself: the door above has refused it when the worker's own input may have made it.
+        sendResponse({ data: true });
 
     } else if (message.type === "GET_INVOCATION") {
         // How to open the HUD on THIS install (sw-invocation.ts). Non-secret, so no sender gating.

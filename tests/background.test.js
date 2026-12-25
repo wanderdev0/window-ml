@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const vm = require("node:vm");
-const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
+const { aimAnswer, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
 
 const IMG = "data:image/png;base64,AAA";
 
@@ -841,12 +841,16 @@ test("CDP_CLICK dispatches a trusted move+press+release via the debugger; the at
     // attach → move → press → release (the W3C click sequence; the move establishes movementX/Y's prior state).
     // Detach is now lifecycle-driven (run-end / tab-close / idle), NOT per-click —
     // attaching/detaching per call is the dominant per-CDP-op cost we're eliminating.
-    assert.deepEqual(bg.debuggerCalls.map(c => c[0]), ["attach", "sendCommand", "sendCommand", "sendCommand"], "attach → move → press → release (no per-click detach)");
+    // Between the attach and the click the worker reads what is under the point (trusted-aim.ts); it sends no other input.
+    const inputs = () => bg.debuggerCalls.filter(c => c[0] === "sendCommand" && c[2].startsWith("Input."));
+    assert.equal(bg.debuggerCalls[0][0], "attach");
+    assert.deepEqual(bg.debuggerCalls.slice(-3), inputs(), "the move, press and release are the only input, in one piece, and the last commands (no per-click detach)");
+    assert.equal(inputs().length, 3);
     assert.deepEqual(bg.debuggerCalls[0][1], { tabId: 9 });
     assert.equal(bg.debuggerCalls[0][2], "1.3");
-    const [, , moveMethod, moveParams] = bg.debuggerCalls[1];
-    const pressParams = bg.debuggerCalls[2][3];
-    const releaseParams = bg.debuggerCalls[3][3];
+    const [, , moveMethod, moveParams] = inputs()[0];
+    const pressParams = inputs()[1][3];
+    const releaseParams = inputs()[2][3];
     assert.equal(moveMethod, "Input.dispatchMouseEvent");
     assert.deepEqual({ type: moveParams.type, x: moveParams.x, y: moveParams.y, button: moveParams.button, buttons: moveParams.buttons, force: moveParams.force }, {
         type: "mouseMoved", x: 120, y: 340, button: "none", buttons: 0, force: 0,
@@ -861,7 +865,8 @@ test("CDP_CLICK dispatches a trusted move+press+release via the debugger; the at
     // A SECOND click on the same tab REUSES the live attachment — no second attach (the whole point of persisting).
     await bg.send({ type: "CDP_CLICK", payload: { x: 5, y: 6, tabId: 9 } }, {});
     assert.equal(bg.debuggerCalls.filter(c => c[0] === "attach").length, 1, "attached ONCE, reused for the second click");
-    assert.equal(bg.debuggerCalls.filter(c => c[0] === "sendCommand").length, 6, "two clicks = two move+press+release triples on the one attachment");
+    assert.ok(!bg.debuggerCalls.some(c => c[0] === "detach"), "and not detached between them");
+    assert.equal(inputs().length, 6, "two clicks = two move+press+release triples on the one attachment");
 });
 
 test("CDP_CLICK is refused when the cdp flag is off (never attaches)", async () => {
@@ -1081,6 +1086,8 @@ test("CDP exec (ON + permission MISSING): never attaches; the model is told to g
 // the light DOM; describeNode(pierce) exposes its CLOSED shadow root (nodeId 20); querySelectorAll inside it
 // finds the inner element (nodeId 30); resolveNode + callFunctionOn read its describe line + click centre.
 function shadowCdp(method, params) {
+    const aim = aimAnswer(method, params, { x: 120, y: 340 });   // the worker's reads before trusted input; `#cv` is a canvas there
+    if (aim) return aim;
     if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
     if (method === "DOM.querySelectorAll") {
         if (params.nodeId === 1 && params.selector === "sealed-host") return { nodeIds: [10] };
@@ -1226,17 +1233,17 @@ test("delegated cdpShadowClick: the resolver finds nothing → honest 'no match'
 });
 
 // TRUSTED KEYBOARD (canvas / WebGL / remote desktop / sealed): a `type` call hands back a cdpType signal and
-// the background types real key events via CDP. `mode` = "focus" (current focus, no click) | "pt" (click a
-// coordinate to focus first) | "sealed" (CDP-resolve a `>>>` field, then click to focus).
+// the background types real key events via CDP. `mode` = "focus" (current focus, no click) | "canvas" (click a
+// canvas to focus first) | "sealed" (CDP-resolve a `>>>` field, then click to focus).
 // `pageText`/`pageSubmit` make the page's reply name OTHER keys than the model's call (a hostile page); by default
 // the page echoes the call, as the real type tool does.
 async function driveCdpType({ cdp, mode = "focus", text = "hi", submit = false, pageText = text, pageSubmit = submit, toolName = "type" }) {
     const keys = [], mouse = [];
     let toolResult = null, n = 0, bg;
     const env = mode === "focus" ? { cdpType: { text: pageText, submit: pageSubmit } }
-        : mode === "pt" ? { cdpType: { x: 120, y: 340, text: pageText, submit: pageSubmit } }
+        : mode === "canvas" ? { cdpType: { x: 120, y: 340, text: pageText, submit: pageSubmit } }
         : { cdpType: { selector: "sealed-host >>> .inner", text: pageText, submit: pageSubmit } };
-    const selector = mode === "focus" ? "@focus" : mode === "pt" ? "@pt:1" : "sealed-host >>> .inner";
+    const selector = mode === "focus" ? "@focus" : mode === "canvas" ? "#cv" : "sealed-host >>> .inner";
     const callArgs = toolName === "type" ? { selector, text, ...(submit ? { submit } : {}) } : { selector };
     bg = loadBackground({
         config: baseConfig({ cdp }), openTabs: [{ id: 8, windowId: 1, active: true, url: "https://x.test/", title: "x" }],
@@ -1285,9 +1292,9 @@ test("delegated cdpType (focus mode): types real key events into the current foc
     assert.match(toolResult, /trusted keyboard/i, "the model is told it typed via the debugger");
 });
 
-test("delegated cdpType (@pt mode): clicks the coordinate to focus, THEN types", async () => {
-    const { keys, mouse } = await driveCdpType({ cdp: true, mode: "pt", text: "ab" });
-    assert.equal(mouse.length, 3, "a trusted move+press+release click focuses the point first");
+test("delegated cdpType (canvas mode): clicks the canvas to focus, THEN types", async () => {
+    const { keys, mouse } = await driveCdpType({ cdp: true, mode: "canvas", text: "ab" });
+    assert.equal(mouse.length, 3, "a trusted move+press+release click focuses the canvas first");
     assert.equal(keys.length, 4, "then two chars, down/up each");
 });
 
@@ -1307,8 +1314,8 @@ test("delegated cdpType: a page naming OTHER text gets the MODEL's text typed, a
     assert.doesNotMatch(toolResult, /rm -rf/, "the page's text never reaches the result");
 });
 
-test("delegated cdpType: a page naming other text at a point or a sealed field still types the model's text", async () => {
-    for (const mode of ["pt", "sealed"]) {
+test("delegated cdpType: a page naming other text at a canvas or a sealed field still types the model's text", async () => {
+    for (const mode of ["canvas", "sealed"]) {
         const { toolResult, keys } = await driveCdpType({ cdp: true, mode, text: "ok", pageText: "evil" });
         assert.equal(typedText(keys), "ok", `${mode}: the call's text`);
         assert.match(toolResult, /Typed "ok"/, `${mode}: the result names the call's text`);
@@ -5495,6 +5502,107 @@ test("FETCH_URL: the value store's budget is the setting, and each eviction or r
     assert.deepEqual(none.events.map((e) => [e.kind, e.reason, e.key]), [["refuse", "budget", "https://api.example/c.csv"]]);
 });
 
+/** The one text a page is answered for a stored table's key it may not read (value-store.ts `TABLE_NOT_HELD`). */
+const NOT_HELD = "Refused: no run on this page holds that stored table. Re-run the step that made it.";
+
+test("SECURITY (stored tables): a page is answered the same for every key it may not read, on PYTHON_EXEC and VALUE_COLUMNS, and no cell starts", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const body = (n) => new Blob([`a\n${n}\n`]);
+    // Room for one body: the second put evicts the first, whose tombstone names its source.
+    const tight = new ValueStore({ idb, budgetBytes: () => 6 });
+    const evicted = await tight.put(body(1), { format: "csv", session: "run-elsewhere", source: "https://source.example/evicted.csv" });
+    await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
+    const reason = await tight.get(evicted.key).then(() => null, (e) => e.message);
+    assert.match(reason, /source\.example\/evicted\.csv\) was evicted/, "setup: the store's own reason names the source");
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
+    const loose = await seed.put(body(4), { format: "csv" });
+    const mine = await seed.put(body(5), { format: "csv", session: "page:9" });
+    const failing = { open() { throw new Error("the store cannot be opened"); } };
+
+    const world = (indexedDB) => loadBackground({ config: baseConfig(), indexedDB, playTables: true, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const page = { tab: { id: 9 }, url: "https://shop.example/report" };
+    const cell = (bg, key, from = page) => bg.send({ type: "PYTHON_EXEC", payload: { code: 'df = ml.table("@tool:abc1234")\nreturn len(df)', hoisted: [{ src: "@tool:abc1234", opts: {}, answer: { source: { kind: "pointer", label: "@tool:abc1234" }, data: { kind: "value", key, label: "@tool:abc1234", columns: ["a"] } } }] } }, from);
+    const columns = (bg, key) => bg.send({ type: "VALUE_COLUMNS", runId: "run-x", key, names: ["a"] }, page);
+    const ran = (bg) => bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key);
+
+    const bg = world(idb);
+    for (const [what, key, at] of [["held by another run", elsewhere.key, bg], ["held by nobody", loose.key, bg], ["never stored", "v00000000000000ff", bg], ["evicted, with a source", evicted.key, bg], ["the listing failed", mine.key, world(failing)]]) {
+        for (const [route, send] of [["PYTHON_EXEC", cell], ["VALUE_COLUMNS", columns]]) {
+            assert.deepEqual(JSON.parse(JSON.stringify(await send(at, key))), { error: NOT_HELD }, `${route}, ${what}`);
+        }
+        assert.deepEqual(ran(at), [], `${what}: no cell started`);
+    }
+    // Control, on the same two routes: the tab's own value still reads.
+    assert.deepEqual((await columns(bg, mine.key)).columns.a, [5]);
+    await cell(bg, mine.key);
+    // Our own surface is not a page: its cell starts, and reads the store's own reason.
+    await cell(bg, evicted.key, { tab: { id: 9 }, url: "chrome-extension://test/sidebar.html" });
+    assert.deepEqual(ran(bg), [mine.key, evicted.key]);
+});
+
+test("SECURITY (stored tables): a page's cell that names two of them starts only when the tab holds both", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const put = (n, session) => seed.put(new Blob([`a\n${n}\n`]), { format: "csv", session });
+    const first = await put(1, "page:9"), second = await put(2, "page:9"), elsewhere = await put(3, "run-elsewhere");
+    const bg = loadBackground({ config: baseConfig(), indexedDB: idb, playTables: true, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const srcs = ["@tool:abc1234", "@tool:abc1235"];
+    const cell = (...keys) => bg.send({ type: "PYTHON_EXEC", payload: {
+        code: `a = ml.table("${srcs[0]}")\nb = ml.table("${srcs[1]}")\nreturn len(a) + len(b)`,
+        hoisted: keys.map((key, i) => ({ src: srcs[i], opts: {}, answer: { source: { kind: "pointer", label: srcs[i] }, data: { kind: "value", key, label: srcs[i], columns: ["a"] } } })),
+    } }, { tab: { id: 9 }, url: "https://shop.example/report" });
+    const started = () => bg.pyRuns.filter((m) => m.type === "PY_RUN").length;
+
+    for (const [what, ...keys] of [["the second is not held", first.key, elsewhere.key], ["the first is not held", elsewhere.key, first.key]]) {
+        assert.deepEqual(JSON.parse(JSON.stringify(await cell(...keys))), { error: NOT_HELD }, what);
+        assert.equal(started(), 0, `${what}: no cell started`);
+    }
+    // Control: with both held by the tab, the same cell starts.
+    await cell(first.key, second.key);
+    assert.equal(started(), 1);
+});
+
+test("SECURITY (stored tables): a table evicted between VALUE_COLUMNS' check of its holder and its read answers a page the same sentence, and our own surface the store's reason", async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const put = (n) => seed.put(new Blob([`a\n${n}\n`]), { format: "csv", session: "page:9", source: "https://source.example/evicted.csv" });
+    const rows = [await put(1), await put(2), await put(3)];
+    const bg = loadBackground({ config: baseConfig(), indexedDB: idb, local: { ml_site_schema: 2, ml_site_selfapprove: ["https://shop.example"] } });
+    const ask = (key, url) => bg.send({ type: "VALUE_COLUMNS", runId: "run-x", key, names: ["a"] }, { tab: { id: 9 }, url });
+
+    // The read is the store's transaction over its three stores. The eviction's own is made just before it, on the same
+    // connection, so the database runs it first: after the holder was checked, before the value is read.
+    const db = await new Promise((res, rej) => { const r = idb.open("ml-values"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const proto = Object.getPrototypeOf(db), transaction = proto.transaction;
+    let evict = null, evicted = 0;
+    proto.transaction = function (names, mode) {
+        if (evict && mode === "readwrite" && names.length === 3) {
+            const row = evict, tx = transaction.call(this, ["rows", "blobs", "tombstones"], "readwrite");
+            evict = null; evicted++;
+            tx.objectStore("rows").delete(row.key);
+            tx.objectStore("blobs").delete(row.blob ?? row.key);
+            tx.objectStore("tombstones").put({ key: row.key, reason: "budget", at: 1, bytes: row.bytes, source: row.source });
+        }
+        return transaction.call(this, names, mode);
+    };
+    try {
+        assert.deepEqual((await ask(rows[0].key, "https://shop.example/report")).columns?.a, [1], "control: the page's own table reads");
+        evict = rows[1];
+        assert.deepEqual(JSON.parse(JSON.stringify(await ask(rows[1].key, "https://shop.example/report"))), { error: NOT_HELD });
+        assert.equal(evicted, 1, "it was evicted after the check");
+        evict = rows[2];
+        assert.match((await ask(rows[2].key, "chrome-extension://test/sidebar.html")).error, /source\.example\/evicted\.csv\) was evicted to keep the value store within its storage budget/);
+        assert.equal(evicted, 2);
+    } finally { proto.transaction = transaction; db.close(); }
+});
+
 test("SECURITY (PYTHON_EXEC): a page may read a STORED table only while a run on its own tab holds it", async () => {
     const { IDBFactory } = await import("fake-indexeddb");
     const { ValueStore } = await import("../src/pointers/value-store.ts");
@@ -5509,15 +5617,13 @@ test("SECURITY (PYTHON_EXEC): a page may read a STORED table only while a run on
 
     for (const key of [held.key, loose.key]) {
         const r = await bg.send({ type: "PYTHON_EXEC", payload: table(key) }, page);
-        assert.match(r.error, /^Refused: that stored table belongs to a run that is not running on this page\./, `${key} is not this page's`);
+        assert.equal(r.error, NOT_HELD, `${key} is not this page's`);
     }
     assert.equal(bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "nothing reached the sandbox");
 
-    // A key the store no longer holds goes through, so the offscreen read fails with the store's own reason.
-    await bg.send({ type: "PYTHON_EXEC", payload: table("v00000000000000ff") }, page);
-    // And our own surface (the bench) is trusted, as for every other PYTHON_EXEC decision.
+    // Our own surface (the bench) is trusted, as for every other PYTHON_EXEC decision.
     await bg.send({ type: "PYTHON_EXEC", payload: table(held.key) }, { tab: { id: 9 }, url: "chrome-extension://test/sidebar.html" });
-    assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), ["v00000000000000ff", held.key]);
+    assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), [held.key]);
 });
 
 test("SECURITY (VALUE_COLUMNS): a stored table's columns are read only for a background run this worker hosts on the sender's tab", async () => {
@@ -5529,7 +5635,7 @@ test("SECURITY (VALUE_COLUMNS): a stored table's columns are read only for a bac
     const page = { tab: { id: 9 }, url: "https://evil.example/attack" };
     for (const runId of ["run-1", "", "no-such-run"]) {
         const r = await bg.send({ type: "VALUE_COLUMNS", runId, key: held.key, names: ["a"] }, page);
-        assert.match(r.error, /^No run on this page holds a stored table to read\b/, `runId ${JSON.stringify(runId)}: knowing a key and a run's id is not enough`);
+        assert.equal(r.error, NOT_HELD, `runId ${JSON.stringify(runId)}: knowing a key and a run's id is not enough`);
         assert.equal(r.columns, undefined);
     }
 });
@@ -5568,13 +5674,13 @@ test("SECURITY (page-hosted values): a tab reads a stored value the worker discl
     assert.equal(ok.error, undefined, "a value disclosed to this tab reads back");
     assert.deepEqual(ok.columns.a, [1, 2]);
     const no = await bg.send({ type: "VALUE_COLUMNS", runId: "page-run-whatever", key: theirs.key, names: ["a"] }, page);
-    assert.match(no.error, /^No run on this page holds a stored table to read\b/, "another tab's value is not this tab's to read");
+    assert.equal(no.error, NOT_HELD, "another tab's value is not this tab's to read");
     assert.equal(no.columns, undefined);
 
     // PYTHON_EXEC takes the same entitlement.
     const table = (key) => ({ code: 'df = ml.table("@tool:abc1234")\nreturn len(df)', hoisted: [{ src: "@tool:abc1234", opts: {}, answer: { source: { kind: "pointer", label: "@tool:abc1234" }, data: { kind: "value", key, label: "@tool:abc1234", columns: ["a"] } } }] });
     const bad = await bg.send({ type: "PYTHON_EXEC", payload: table(theirs.key) }, page);
-    assert.match(bad.error, /^Refused: that stored table belongs to a run that is not running on this page\./);
+    assert.equal(bad.error, NOT_HELD);
     await bg.send({ type: "PYTHON_EXEC", payload: table(mine.key) }, page);
     assert.deepEqual(bg.pyRuns.filter((m) => m.type === "PY_RUN").map((m) => m.read[0].value.data.key), [mine.key], "only the disclosed one reached the sandbox");
 });

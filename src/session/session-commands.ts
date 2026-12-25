@@ -29,7 +29,7 @@ import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
 import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
-import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
+import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
@@ -190,7 +190,7 @@ export interface CommandDeps {
     /** the start of one file of a session's `/files/`, at most `max` bytes (already clamped to `FILE_PREVIEW_MAX`), read
      *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
      *  failure with its fixed sentence */
-    previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
+    previewFile?(hash: string, path: string, max: number, sheet?: number): Promise<FilesPreviewAnswer>;
     /** delete one file or folder under a session's `agent/` in one transaction, for the person (files-manage.ts) */
     deleteFile?(hash: string, path: string): Promise<ManageAnswer<FilesDeleted>>;
     /** rename or move one file or folder under a session's `agent/`, never onto an existing one, for the person */
@@ -1077,6 +1077,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
             const s = session(c);
             if (s.error) return s.error;
+            if (!isPreviewSheet(c.sheet)) return fail("invalid", PREVIEW_SENTENCE.sheet);
             if (c.mount !== undefined) {
                 // A root's file, by the token a person's roots listing gave (files-mounts.ts); `files` is the shelf by
                 // name only, which this command reads without `mount`.
@@ -1084,6 +1085,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
                 if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
                 if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+                // a workbook in a folder on disk is not read as one, so no file there has a sheet to name
+                if (c.sheet !== undefined) return fail("invalid", PREVIEW_SENTENCE.sheet);
                 let m;
                 try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
                 catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
@@ -1096,7 +1099,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
             // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
             let r: FilesPreviewAnswer;
-            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX), ...(c.sheet === undefined ? [] as const : [c.sheet] as const)); }
             catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
             if (!r || typeof r !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
             if ("ok" in r) return ok(r.ok);

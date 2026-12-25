@@ -42,6 +42,9 @@ export interface TableAnswerDeps {
     stored(key: string): Promise<{ format: string; buffer: ArrayBuffer }>;
     file(path: string): Promise<ArrayBuffer>;
     forms(): Promise<readonly FakedForm[]>;
+    /** A page started the cell: what it is answered when the stored value cannot be read, in place of the store's own
+     *  reason, which names the value's source. Absent for our own surfaces and a run the worker built. */
+    unread?: string;
 }
 
 type Answer = { seq?: number; value?: { source?: unknown; data?: Record<string, unknown> } & Record<string, unknown>; error?: unknown } & Record<string, unknown>;
@@ -65,8 +68,10 @@ export async function tableAnswerBytes(answer: unknown, deps: TableAnswerDeps): 
         // A stored table reaches the cell faked (ruling 133): read here, from the store, which keeps what the server sent.
         let forms: readonly FakedForm[];
         try { forms = await deps.forms(); } catch { return fail("Failed", "ml.table: the registered secrets could not be read, so this read is withheld."); }
+        let stored: { format: string; buffer: ArrayBuffer };
+        try { stored = await deps.stored(String(data.key)); }
+        catch (e) { return fail("Failed", deps.unread ?? `ml.table could not read the stored table: ${(e as Error)?.message ?? e}`); }
         try {
-            const stored = await deps.stored(String(data.key));
             const { format, buffer } = await fakeStoredTable(stored.format, stored.buffer, forms);
             const { key: _key, ...rest } = data;
             return { answer: { ...a, value: { ...a.value, data: { ...rest, format } } }, buffer };
