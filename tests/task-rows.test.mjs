@@ -4,6 +4,7 @@
 "use strict";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 
 const T = await import("../src/chat/task-rows.ts");
 const { demoTaskRows, SUMMARY_AT_CAP } = await import("../src/chat/task-fixture.ts");
@@ -302,15 +303,15 @@ test("tasks pill: draws the words and the dot while running, no dot while only w
     assert.equal(opened, 1);
     el = mount(h(L.TasksPill, { running: 0, waiting: 2, onOpen() {} }));
     assert.equal(el.querySelector(".tp-pill-text").textContent, "2 results waiting");
-    assert.equal(el.querySelector(".dot"), null);
+    sameNode(el.querySelector(".dot"), null);
     el = mount(h(L.TasksPill, { running: 0, waiting: 0, onOpen() {} }));
-    assert.equal(el.querySelector("button"), null);
+    sameNode(el.querySelector("button"), null);
 });
 
 test("task detail: no onToggle means no disclosure and no detail, even when open is passed", () => {
     const el = mount(h("ul", null, h(L.TaskRowView, { row: row(), now: NOW, open: true, output: { kind: "text", text: "x" } })));
-    assert.equal(el.querySelector(".task-disc"), null);
-    assert.equal(detail(el), null);
+    sameNode(el.querySelector(".task-disc"), null);
+    sameNode(detail(el), null);
 });
 
 test("task detail: the toggle says show/hide in the tip and aria-expanded, and calls onToggle", () => {
@@ -320,7 +321,7 @@ test("task detail: the toggle says show/hide in the tip and aria-expanded, and c
     assert.equal(b.getAttribute("aria-expanded"), "false");
     assert.equal(b.getAttribute("aria-label"), "Show this task's output");
     assert.equal(b.querySelector(".tt-pop, [role=tooltip]")?.textContent ?? "Show this task's output", "Show this task's output");
-    assert.equal(detail(el), null, "closed: no detail");
+    sameNode(detail(el), null, "closed: no detail");
     b.click();
     assert.equal(n, 1);
     el = rowView({});
@@ -352,7 +353,7 @@ test("task detail: Exit code only when ended with a code (0 included); Result no
     const dd = [...detail(rowView({ status: "failed", end: { ms: NOW, code: 2 } })).querySelectorAll("dt")].find((d) => d.textContent === "Exit code");
     assert.equal(dd.nextElementSibling.textContent, "2");
     assert.ok(!labels(rowView({ status: "running" })).includes("Exit code"));
-    assert.equal(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
+    sameNode(detail(rowView({ waiting: false })).querySelector(".task-waiting"), null);
     assert.equal(detail(rowView({ status: "done", end: { ms: NOW, code: 0 }, waiting: true })).querySelector(".task-waiting").textContent, "Result not read yet");
 });
 
@@ -376,11 +377,11 @@ test("task detail: output, an absent sentence and the owner's words are text nod
         const el = rowView({}, { output });
         const box = outBox(el);
         assert.equal(box.textContent, hostile);
-        assert.equal(box.querySelector("b, a, img"), null);
-        assert.equal(detail(el).querySelector("b, a, img"), null);
+        sameNode(box.querySelector("b, a, img"), null);
+        sameNode(detail(el).querySelector("b, a, img"), null);
     }
     const el = rowView({ owner: { session: KEYS.waiting, run: "<i>r</i>", step: null, gone: false, title: "<b>t</b>" } });
-    assert.equal(detail(el).querySelector("i, b"), null);
+    sameNode(detail(el).querySelector("i, b"), null);
     assert.ok(detail(el).textContent.includes("<i>r</i>"));
 });
 
@@ -393,7 +394,7 @@ test("task row: what it runs, then kind and state; the id, run and step are not 
     assert.ok(!el.querySelector("li").textContent.includes("run r1"));
     assert.deepEqual([...el.querySelectorAll("button")].map((b) => b.classList.contains("task-stop") ? "stop" : "disc"), ["stop", "disc"], "Stop before the chevron, for the keyboard too");
     assert.equal(el.querySelector(".task-stop").getAttribute("aria-label"), "Stop ml.sh");
-    assert.equal(el.querySelector("[title]"), null);
+    sameNode(el.querySelector("[title]"), null);
 });
 
 test("task row: the tip holds what the row leaves out, outside text as text", async () => {
@@ -404,7 +405,7 @@ test("task row: the tip holds what the row leaves out, outside text as text", as
     const tip = document.createElement("div");
     render(cursorTip.value.node, tip);
     assert.equal(tip.querySelector(".task-tip-sum").textContent, hostile);
-    assert.equal(tip.querySelector("a, b"), null);
+    sameNode(tip.querySelector("a, b"), null);
     assert.match(tip.textContent, /Task t1 · Shell · run r1, step 2/);
     assert.match(tip.textContent, /Started /);
     render(null, tip);
@@ -450,7 +451,7 @@ test("task detail poll: asks at once and every second while open, visible and ru
         await tick(1000); assert.equal(t.fx.tailCalls.length, 2);
         await tick(1000); assert.equal(t.fx.tailCalls.length, 3);
         await t.click(t.toggles()[0]);
-        assert.equal(t.el.querySelector(".task-detail"), null, "a second click closes it");
+        sameNode(t.el.querySelector(".task-detail"), null, "a second click closes it");
         await tick(5000); assert.equal(t.fx.tailCalls.length, 3, "closed: no more asks");
     } finally { t.end(); }
 });
@@ -568,9 +569,9 @@ test("tasks pill (session): drawn only with background counts and only with a ta
     const withTasks = { ...baseServices, tasks: async () => ({ rows: [], at: 0 }) };
     const draw = (s, svc) => { SV.installServices(svc); return mount(h(SS.SessionTasksPill, { s })); };
     try {
-        assert.equal(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
-        assert.equal(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
+        sameNode(draw(summaryOf(key), withTasks).querySelector("button"), null, "no background: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 0, waiting: 0, noTab: true } }), withTasks).querySelector("button"), null, "background with neither count: no pill");
+        sameNode(draw(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }).querySelector("button"), null, "no tasks member: no pill");
         assert.equal(showsPill(summaryOf(key, { background: { running: 2, waiting: 0 } }), { ...baseServices, tasks: null }), false);
         const el = draw(summaryOf(key, { background: { running: 2, waiting: 1 } }), withTasks);
         assert.equal(el.querySelector(".tp-pill-text").textContent, "2 tasks", "this session's own running count");
@@ -614,7 +615,7 @@ test("queued row drawn: no elapsed time and no pulsing dot, Stop offered with it
     let stopped = 0;
     const el = mount(h("ul", null, h(L.TaskRowView, { row: row(queued()), now: NOW, onStop: () => stopped++ })));
     assert.equal(el.querySelector(".task-status").textContent, "queued behind t3");
-    assert.equal(el.querySelector(".task-elapsed"), null);
+    sameNode(el.querySelector(".task-elapsed"), null);
     assert.equal(el.querySelector(".dot").className, "dot pending hollow");
     const b = el.querySelector("button.task-stop");
     assert.equal(b.getAttribute("aria-description"), "Nothing of it has run, so nothing is lost.");
@@ -626,7 +627,7 @@ test("a row's id is drawn as text in its detail", () => {
     const el = rowView(queued({ id: "<b>t4</b>" }));
     const dt = [...detail(el).querySelectorAll("dt")].find((d) => d.textContent === "Task");
     assert.equal(dt.nextElementSibling.textContent, "<b>t4</b> · python_exec");
-    assert.equal(el.querySelector("b"), null);
+    sameNode(el.querySelector("b"), null);
 });
 
 test("queued row detail: says Queued and Behind, no Elapsed or Note, and no output box of a running call", () => {
@@ -680,7 +681,7 @@ test("single Stop answered owed opens the confirm, and confirming sends a plain 
         assert.equal(t.fx.calls.length, 2);
         assert.ok(!("ifQueued" in t.fx.calls[1]));
         assert.equal(t.fx.rows[0].status, "cancelled");
-        assert.equal(dialog(), null);
+        sameNode(dialog(), null);
     } finally { t.end(); }
 });
 
@@ -726,10 +727,10 @@ test("closing the follow-up leaves the started tasks running", async () => {
         assert.equal(dialog().querySelector("h2").textContent, "Stop 2 running tasks?");
         assert.equal(dialog().querySelector("p").textContent, "2 of them may reset Python: their runs' Python names are lost.");
         await t.click(button(dialog(), "Cancel"));
-        assert.equal(dialog(), null);
+        sameNode(dialog(), null);
         assert.deepEqual(t.fx.rows.map((r) => r.status), ["running", "running"]);
         assert.equal(t.fx.calls.length, 2);
-        assert.equal(t.el.querySelector(".task-report"), null);
+        sameNode(t.el.querySelector(".task-report"), null);
     } finally { t.end(); }
 });
 
@@ -758,7 +759,7 @@ test("the page names what a queued row waits for, from the whole feed, a filtere
     const t = await openPage([R("t3", { kind: "python", summary: "train <b>the</b> model" }), R("t4", queued())]);
     try {
         assert.equal(statusOf(t.el, "t4"), "Waiting for “train <b>the</b> model”");
-        assert.equal(t.el.querySelector(".task-status b"), null);
+        sameNode(t.el.querySelector(".task-status b"), null);
         assert.deepEqual(chipText(t.el), ["All on", "Running 1", "Waiting 1"]);
         await t.click(button(t.el, "Waiting 1"));
         assert.equal(t.el.querySelectorAll("li.task-row").length, 1);

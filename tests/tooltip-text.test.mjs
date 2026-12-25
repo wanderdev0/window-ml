@@ -9,6 +9,7 @@
 
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -221,7 +222,7 @@ test("a plain tip draws a link, emphasis and an image as their text; a string ti
     const hostile = "[x](https://evil.example) **b** ![i](https://evil.example/p.png) <a href='https://evil.example'>y</a>";
     const plain = await hover(ui.cursorTipPlain(hostile));
     assert.equal(plain.textContent, hostile, "shown as it is");
-    assert.equal(plain.querySelector("a, strong, img, button, .md-link, .md-addr"), null, "no element drawn from the text");
+    sameNode(plain.querySelector("a, strong, img, button, .md-link, .md-addr"), null, "no element drawn from the text");
     const ours = await hover(ui.cursorTipOn("**b**"));
     assert.ok(ours.querySelector("strong"), "our own words keep their markdown");
     await act(() => { ui.cursorTip.value = null; render(null, document.getElementById("root")); });

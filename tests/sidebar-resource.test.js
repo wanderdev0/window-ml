@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { chatStart, chatResult, openSettings, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule } = require("./sidebar-helpers");
 
@@ -429,7 +430,7 @@ test("history: an evicted model keeps its colour, and says it is gone", async ()
     assert.equal(fold.querySelector(".disc-head").getAttribute("aria-expanded"), "true", "…and it opens");
     assert.match(ghost.textContent, /gemma4:31b/);
     assert.match(ghost.textContent, /evicted/);
-    assert.equal(ghost.querySelector(".vram-x"), null, "…with nothing to evict");
+    sameNodeLoose(ghost.querySelector(".vram-x"), null, "…with nothing to evict");
 
     // And hovering it still answers, because there is no row left to explain the colour.
     const band = w.shadow.querySelector(".rc-track .rc-band");
@@ -535,7 +536,7 @@ test("resource rows: a control whose leave never comes does not keep the rows' t
     x.dispatchEvent(new w.window.MouseEvent("pointerenter", {}));
     x.dispatchEvent(new w.window.MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 40 }));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".vram-rowtip"), null, "over the ✕, the row's tip stands aside");
+    sameNodeLoose(w.shadow.querySelector(".vram-rowtip"), null, "over the ✕, the row's tip stands aside");
     // …and the ✕ and its row are gone without a leave (what an evict does). The pointer is now on B.
     b.dispatchEvent(new w.window.MouseEvent("pointerenter", {}));
     b.querySelector(".vram-name").dispatchEvent(new w.window.MouseEvent("pointermove", { bubbles: true, clientX: 40, clientY: 60 }));
@@ -946,7 +947,7 @@ test("the chart's own settings live in the chart, and the window picker shows a 
         await w.tick();
         const body = w.shadow.querySelector(".set-body");
         assert.ok(body, `the ${tab.textContent.trim()} tab rendered`);
-        assert.equal(body.querySelector('[aria-label="Chart window"]'), null, `no window picker under ${tab.textContent.trim()}`);
+        sameNodeLoose(body.querySelector('[aria-label="Chart window"]'), null, `no window picker under ${tab.textContent.trim()}`);
         assert.doesNotMatch(body.textContent, /Chart window/, `nor a label for one under ${tab.textContent.trim()}`);
     }
 });
@@ -972,7 +973,7 @@ test("the zoom chip offers a way back from a resized window, not only from a pin
     // reason the preference is a separate quantity.
     chip().click();
     await w.flush();
-    assert.equal(chip(), null, "back at the default, there is nothing to go back FROM");
+    sameNodeLoose(chip(), null, "back at the default, there is nothing to go back FROM");
     const { resWindowS } = await import("../src/sidebar/store.ts");
     assert.equal(resWindowS.value, 300);
 });
@@ -988,7 +989,7 @@ test("the zoom chip stays away when the window IS the default", async () => {
     w.shadow.querySelector('[aria-label="VRAM monitor"]').click();
     await w.flush();
     await w.flush();
-    assert.equal(w.shadow.querySelector(".vram-zoom.resized"), null);
+    sameNodeLoose(w.shadow.querySelector(".vram-zoom.resized"), null);
 });
 
 // A saved PRESET is re-derived, not replayed: storing its tracks pins the preset as it was the day it was
