@@ -48,7 +48,7 @@ export const JS_NO_HOST = JS_BOUND_TEXT.crashed;
  */
 export async function runJsCell(c: JsCellCall, deps: JsRunDeps = realDeps): Promise<JsCellResult> {
     const limitMs = Math.min(clampDetachedMs(c.detachedMaxMs), JS_CELL_MS);
-    const wire = deps.open({ from: { kind: "offscreen" }, run: c.run, realm: "full", ...(c.tabUrl ? { tabUrl: c.tabUrl } : {}), ...(c.step ? { step: c.step } : {}), deadline: { at: Date.now() + limitMs, limitMs } });
+    const wire = deps.open({ from: { kind: "offscreen" }, lang: "js", run: c.run, realm: "full", ...(c.tabUrl ? { tabUrl: c.tabUrl } : {}), ...(c.step ? { step: c.step } : {}), deadline: { at: Date.now() + limitMs, limitMs } });
     const message = { type: "JS_RUN", run: c.run, script: c.script, wire: { client: wire.handle } };
     const attempt = () => deps.ensure().then(() => deps.send(message));
     try {
