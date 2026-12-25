@@ -3423,6 +3423,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .row-name .ctl-mark { white-space: nowrap; }
 /* A stored entry's grey facts start where its name does. */
 .pol-row > .set-hint, .pol-row > details > summary.set-hint { margin-left: 0; margin-right: 0; }
+/* The line saying what a stored policy does not enforce: a limit to read before trusting it, so brighter than the grey facts. */
+.pol-row > .pol-unenforced { color: var(--fg-dim); }
 /* An unreadable secret's two buttons stack on a narrow panel, so its name keeps room. */
 .secrets-bad { container-type: inline-size; }
 @container (max-width: 340px) { .secrets-bad .row-actions { flex-direction: column; } .secrets-bad .row-actions .test-btn { align-self: stretch; } }

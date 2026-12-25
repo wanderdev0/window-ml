@@ -359,9 +359,11 @@ own file. Independent of the lease bench. PEEK DESIGN ACCEPTED 2026-11-08 (the a
 profile is unchanged: the same proxy, write roots, exec profile and one grant per pinned manifest. What changes is the
 sentence "It ALWAYS asks: no policy allow applies". An allow policy may now answer a credentialed call when:
 
-- the call is described;
-- every `api` target it carries is non-null;
-- the allow's evaluation read the `credential` fact.
+1. the call is described;
+2. every `api` target it carries is non-null;
+3. a call that writes to the network also carries an `api` write (coordinator, 2026-12-24), since a call with no `api`
+   term names no target to scope;
+4. the allow's evaluation read the `credential` fact.
 
 The gate is origin-blind. The free tier still never covers a credentialed call, and a deny or an ask policy still
 decides. The rule, the three rulings and the upgrade are in [`POLICIES.md`](POLICIES.md), "A call that sends the
