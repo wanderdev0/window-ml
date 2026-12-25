@@ -5239,6 +5239,14 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. A box that
    scrolls has no minimum height in a flex column, so `flex-shrink: 0` keeps a long page from squashing it. */
 .sum-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
+/* The strip fades at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
+   tabs says nothing about the ones past it. A MASK, so it needs no colour of the card behind it, takes no click and
+   no height. */
+.sum-tabs.more-left, .sum-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+.sum-tabs.more-left { --fade-l: 40px; }
+.sum-tabs.more-right { --fade-r: 40px; }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
 .sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }

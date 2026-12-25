@@ -11,6 +11,7 @@ import type { RuntimeInfo, SessionKey, SessionKind, SessionStatus, SessionSummar
 import { sessionKey } from "../session/session-host";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
+import { useFadeEdges } from "./fade-edges";
 import { HoverCard } from "../sidebar/hover-card";
 import { fmtAge } from "../sidebar/timestamps";
 import { truncate } from "../sidebar/format";
@@ -184,6 +185,7 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
     const setTab = onTab ?? setOwnTab;
     // A narrow card scrolls the strip sideways: keep the open tab in sight, without scrolling the page under it.
     const strip = useRef<HTMLDivElement>(null);
+    useFadeEdges(strip);
     useEffect(() => {
         const el = strip.current, on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
         if (!el || !on) return;

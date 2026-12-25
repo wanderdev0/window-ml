@@ -720,6 +720,34 @@ test("summary dialog: the content is as far from the right edge as from the left
     expect([...scrolled].sort(), "both a tab that scrolls and one that does not were measured").toEqual([false, true]);
 });
 
+test("summary dialog: the tab strip fades at each edge it can still scroll toward, and nowhere else", async () => {
+    for (const viewport of [{ width: 390, height: 844 }, DESKTOP]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}/summary`, viewport);
+        const strip = page.locator(".chat-dialog .sum-tabs");
+        await strip.waitFor();
+        const read = () => strip.evaluate((el) => ({
+            left: el.classList.contains("more-left"), right: el.classList.contains("more-right"),
+            masked: getComputedStyle(el).maskImage !== "none", spare: el.scrollWidth - el.clientWidth, height: el.offsetHeight,
+        }));
+        const wide = viewport === DESKTOP;
+        await expect.poll(read).toMatchObject({ left: false, right: !wide, masked: !wide });
+        const start = await read();
+        if (wide) expect(start.spare, "everything fits").toBeLessThanOrEqual(0);
+        else {
+            expect(start.spare, "there is something to scroll to, and a middle").toBeGreaterThan(20);
+            for (const [at, want] of [[0.5, { left: true, right: true }], [1, { left: true, right: false }], [0, { left: false, right: true }]]) {
+                await strip.evaluate((el, f) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) * f; }, at);
+                await expect.poll(read, `scrolled to ${at}`).toMatchObject({ ...want, masked: true, height: start.height });
+            }
+            // The fade takes no click: the tab under it opens.
+            await page.getByRole("tab", { name: "Files" }).click();
+            await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 test("approval card: a note that opens it has equal room above and below its text, its icon on the first line", async () => {
     const WHY = "Outside the read-only Python dialect: import 'time' (line 1)";
     const LONG = `${WHY}, and a second clause long enough that the sentence wraps onto another line at any width this page is drawn at, narrow or wide`;
