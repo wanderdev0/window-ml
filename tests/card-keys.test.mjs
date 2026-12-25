@@ -8,7 +8,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { T, until, ui, STEP, GRANTS, gated, nested, approval } from "./trusted-window-ui-harness.mjs";
+import { T, until, STEP, GRANTS, gated, nested, approval } from "./trusted-window-ui-harness.mjs";
+import { sameNode } from "./same-node.mjs";
 
 const { closeSidebarWorlds } = createRequire(import.meta.url)("./helpers");
 after(closeSidebarWorlds);
@@ -33,7 +34,7 @@ const KINDS = {
 
 /** Press a key at an element (or at the page with nothing focused) and say whether the card took it. */
 async function pressAt(u, el, key, init = {}) {
-    if (el !== u.doc.body) { el.focus(); assert.equal(el.getRootNode().activeElement, el, "the control has the focus"); }
+    if (el !== u.doc.body) { el.focus(); sameNode(el.getRootNode().activeElement, el, "the control has the focus"); }
     const ev = new u.win.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...init });
     el.dispatchEvent(ev);
     await u.w.flush();
