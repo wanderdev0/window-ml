@@ -124,23 +124,20 @@ test("the composer's Stop on a cell attached to an ml.sh command: the process is
     } finally { await run.end(); job.remove(); }
 });
 
+// It counts into the document, which both worlds see.
+const COUNTING_EXEC = { tool: "exec", args: { js: 'for (let i = 0; i < 300; i++) { document.documentElement.dataset.ticks = String(i); await new Promise((r) => setTimeout(r, 200)); }', world: "isolated", expect_ms: 150_000 } };
+/** The count {@link COUNTING_EXEC} has reached in the run's page, -1 before it starts. */
+const ticksOf = (ext) => ext.context.pages().find((p) => p.url().startsWith("http")).evaluate(() => Number(document.documentElement.dataset.ticks ?? -1));
+
 test("the composer's Stop on an attached isolated-world exec: cancelled, never a task", async () => {
     test.setTimeout(90_000);
-    // It counts into the document, which both worlds see, so whether the script itself goes on is on record.
-    const js = 'for (let i = 0; i < 300; i++) { document.documentElement.dataset.ticks = String(i); await new Promise((r) => setTimeout(r, 200)); }';
-    const run = await tabRun([{ tool: "exec", args: { js, world: "isolated", expect_ms: 150_000 } }, { content: "never reached" }, { content: "Noted." }]);
+    const run = await tabRun([COUNTING_EXEC, { content: "never reached" }, { content: "Noted." }]);
     const { fake, ext, tasksPage, errors } = run;
     try {
-        const page = ext.context.pages().find((p) => p.url().startsWith("http"));
-        const ticks = () => page.evaluate(() => Number(document.documentElement.dataset.ticks ?? -1));
-        await expect.poll(ticks, { timeout: 30_000, message: "the script is running" }).toBeGreaterThanOrEqual(3);
+        await expect.poll(() => ticksOf(ext), { timeout: 30_000, message: "the script is running" }).toBeGreaterThanOrEqual(3);
         const view = await sessionPage(run);
         await view.stop();
         await expect(view.chat.locator(".chat-main"), "the turn reads as cancelled").toContainText(/cancelled/i);
-        const at = await ticks();
-        await sleep(WATCH_MS);
-        // Recorded, not asserted: the docs disagree on whether the script itself is ended by the Stop.
-        console.log(`[exec] ticks at Stop ${at}, ${WATCH_MS} ms later ${await ticks()}`);
         expect(await taskRows(tasksPage), "no task was made of it").toEqual([]);
         expect(fake.calls().length, "the model was asked nothing after Stop").toBe(1);
         await view.say("what happened?");
@@ -148,6 +145,25 @@ test("the composer's Stop on an attached isolated-world exec: cancelled, never a
         expect(toolText(fake.calls()[1]), "the step says it was cancelled").toContain(CANCELLED_CALL);
         await expectNothingRunning(tasksPage);
         expect(errors).toEqual([]);
+    } finally { await run.end(); }
+});
+
+test("the composer's Stop ends the script of an attached isolated-world exec", async () => {
+    test.setTimeout(90_000);
+    const run = await tabRun([COUNTING_EXEC, { content: "never reached" }]);
+    const { ext } = run;
+    try {
+        await expect.poll(() => ticksOf(ext), { timeout: 30_000, message: "the script is running" }).toBeGreaterThanOrEqual(3);
+        const view = await sessionPage(run);
+        await view.stop();
+        await expect(view.chat.locator(".chat-main"), "the turn reads as cancelled").toContainText(/cancelled/i);
+        await sleep(WATCH_MS);   // the time an end is given to land
+        const at = await ticksOf(ext);
+        await sleep(WATCH_MS);
+        const later = await ticksOf(ext);
+        // Marked only here, so a failure of anything above still fails the row.
+        test.fail(true, "not built: a Stop ends an attached exec's script");
+        expect(later, "the count stands still after the Stop").toBe(at);
     } finally { await run.end(); }
 });
 
