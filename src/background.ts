@@ -1236,7 +1236,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "PY_DONE") { void pythonDone(message, sender); return false; }
     if (message.type === "PY_REAPED") { pythonReaped(message, sender, noteRunLine); return false; }
     if (message.type === "PY_NS_DROPPED") { pythonNamespaceDropped(message, sender); return false; }
-    if (message.type === "FILES_ATTACHED") { sendResponse(filesAttached(message, sender)); return false; }
+    if (message.type === "FILES_ATTACHED") { void Promise.resolve(filesAttached(message, sender)).then(sendResponse); return true; }
     if (message.type === "FILES_SECRET_FORMS") { void filesSecretForms(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_SPLICED") { void filesSpliced(message, sender); return false; }
     if (message.type === "FILES_QUOTA") { void filesQuota(sender).then(sendResponse); return true; }

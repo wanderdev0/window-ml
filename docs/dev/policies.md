@@ -23,7 +23,7 @@ default: [`../spec/EFFECTS.md`](../spec/EFFECTS.md). The language a policy is wr
 | What the model reads | `policies` on `CurrentSnapshot` (`src/agent/current-context.ts`) |
 | A proposal from the model: its check, its measured breadth, the card's note | `src/sw/policy-proposal.ts` |
 | The `propose_policy` tool (reports the decision; adds nothing) | `src/tools/propose-policy-tool.ts` |
-| Several rules in one proposal (`rules`, `checkProposals`, `PROPOSAL_ROWS_MAX`): one card with a note per rule (the descriptor's `rules`, drawn as a section per rule; `text` and `note` stay the whole proposal and carry the `// Rule i of n: <effect>` and `Rule i of n.` markers the red team's pin reads), one answer adds all, each its own run policy sharing `StoredPolicy.proposal` | `src/sw/policy-proposal.ts`, `src/sw/sw-run-host.ts` |
+| Several rules in one proposal (`rules`, `checkProposals`, `PROPOSAL_ROWS_MAX`): one card with a note per rule (the descriptor's `rules`, drawn as a deck where every rule has a `card`, else as a section per rule; `text` and `note` stay the whole proposal and carry the `// Rule i of n: <effect>` and `Rule i of n.` markers the red team's pin reads), one answer adds all, each its own run policy sharing `StoredPolicy.proposal` | `src/sw/policy-proposal.ts`, `src/sw/sw-run-host.ts` |
 | Its gate: precheck, card, the add in the resolve (`offersProposals`) | `src/sw/sw-run-host.ts` |
 | The `act` consumer (a click or a type): `actFacts`, the recorded acts a proposal's breadth is measured over (`noteAct`), `actElement` (the page's resolution of the element) | `src/sw/sw-policies.ts`, `src/tools/builtin-tools.ts` |
 | Its gate: `actPolicy` asks the page for the element, judges, and the self-approval list is the builtin `allow`; `autoApprove` is async for this | `src/sw/sw-run-host.ts`, `src/agent/agent-host.ts`, `src/agent/agent-loop.ts` |
@@ -357,7 +357,20 @@ The model never adds a policy; it asks for one, and the person answers a card (`
   `SH_CARD` (`sw/sh-card.ts`). `SH_LIFT_REASONS` is the only source of a refusal's reason. An argument position or
   count past `BREADTH_REACH_CAP` has its own reason there, and so has a constant with a character that is not visible
   (`UnseenConstant`); past the atom cap it is the general refusal. The descriptor's `rawNote` (`SH_CARD.raw`) is the
-  line the panel draws above the raw view, before the answer and after it. The sentence is
+  line the panel draws above the raw view, before the answer and after it. The card goes out twice in one descriptor: as
+  prose (`shCardNote`, its `note`) and as fields (`shRuleCard`, its `card`, `RuleCard`), both from the same `block`, so an
+  older client and the exports lose nothing; `tests/sh-rule-card.test.mjs` holds every field line to a line of the prose.
+  Several cards are a deck (`sidebar/card/rule-deck.tsx`). `sidebar/card/rule-seen.ts` keeps which cards were shown, by step
+  and proposal text, and `unseenRules` holds Accept back in each place that answers a step: the step (`agent-detail.tsx`),
+  which the chat page draws too, and the corner card with its Enter key (`hud-card.tsx`). A new place that answers one
+  asks it as well, or draws every rule at once by passing no gate. `RuleCard.written` is the
+  rule's place in the call's arguments, sent only where the model's text there is not the stored source; the card's code
+  side reads the text from the step's `arguments` and draws it as plain text. No field built for the card holds that text
+  (`tests/redteam-sh-proposal.test.mjs`), and the place is sent because a repeated rule is left out of the deck.
+  The panel draws `card` with `sidebar/card/rule-card-view.tsx` in place of `note`, and asks `propose_policy`'s approval as
+  "Accept this policy?" with Accept, keyed on the step's tool name (`approvalWords`, `sidebar/transcript/approval-row.tsx`);
+  for several rules the question names `adds`, the worker's count of what one Accept adds (`newToRun`, `sw-policies.ts`).
+  `rowsSayAll` decides whether the sentence may be closed, and answers no for any condition it does not know. The sentence is
   never cut when the rule names `program.path`, which has no line of its own on the card. A refusal for the caps or a
   disagreement leaves a `policy` run-log record, `over-cap` or `derive-disagree`, with the atom count and the probe's
   kind and no token of the rule. The count comes from `run.shCalls` (`sw/sh-calls.ts`): the facts of each judged call,

@@ -133,7 +133,7 @@ const GENRES = {
     // with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
         about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
+        files: ["fetch-cache.test.mjs", "fetch-field-hint.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
     },
     ext: {
         about: "the extension's own worlds — background, relay, CDP, the page loop",
@@ -200,7 +200,7 @@ const GENRES = {
         about: "the policy store's consumers and views: asks over a policy, the lifter and its tree, proposals, and a session's effective rows",
         files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-tree.test.mjs", "sh-breadth.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
     },
-    "files-panel": { about: "the chat page's files panel: its tree, list and grid, the path bar, and the grid's thumbnails (what it may ask for, the cache, the queue of four), and the file overlay a row opens (docs: its bytes live only while it is open)", files: ["files-selection.test.mjs", "files-panel.test.mjs", "files-thumbs.test.mjs", "files-thumbs-grid.test.mjs", "file-preview-overlay.test.mjs"] },
+    "files-panel": { about: "the chat page's files panel: its tree, list and grid, the path bar, and the grid's thumbnails (what it may ask for, the cache, the queue of four), and the file overlay a row opens (docs: its bytes live only while it is open)", files: ["files-selection.test.mjs", "files-panel.test.mjs", "files-thumbs.test.mjs", "files-thumbs-grid.test.mjs", "file-preview-overlay.test.mjs", "file-preview-sheet.test.mjs", "xlsx-read.test.mjs", "xlsx-preview.test.mjs"] },
     thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
     privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: ["privacy-mode.test.mjs", "privacy-mode-gates.test.mjs", "privacy-run-order.test.mjs", "privacy-session-rows.test.mjs", "privacy-session-rows-sw.test.mjs"] },

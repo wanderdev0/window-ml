@@ -36,8 +36,8 @@ const menuButtonOf = (row: Element) => row.closest(ROW_WRAP)?.querySelector(".fp
 /** The row a `⋮` belongs to: only the list nests the button inside its row. */
 const rowOfButton = (button: Element) => { const w = button.closest<HTMLElement>(ROW_WRAP); return w?.matches("[data-sel]") ? w : w?.querySelector<HTMLElement>("[data-sel]") ?? null; };
 
-/** What the selected rows offer beside hiding: each present only when every one of them offers it (rename: one row). */
-export interface SelectionActs { rename?: () => void; move?: () => void; remove?: () => void }
+/** What the selected rows offer beside hiding: each present only when every one of them offers it (rename and download: one row). */
+export interface SelectionActs { rename?: () => void; move?: () => void; remove?: () => void; download?: () => void }
 
 /** What the panel needs of the selection: the selected keys, how to clear them, the body's handlers, and the menu of several rows. */
 export interface FilesSelection {

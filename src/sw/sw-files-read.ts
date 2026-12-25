@@ -25,7 +25,7 @@ const SENTENCES: ReadonlySet<unknown> = new Set(Object.values(READ_SENTENCE));
 export async function readSessionFile(hash: string, path: string, offset: number, length: number, version: string | undefined, deps: ReadRelayDeps = defaultDeps): Promise<FileReadAnswer> {
     const r = await deps.send({ type: "FILES_READ", session: hash, path, offset, length, ...(version === undefined ? {} : { version }) }) as { ok?: Partial<FileRange>; fail?: unknown; message?: unknown } | null | undefined;
     const o = r?.ok;
-    if (o && Number.isSafeInteger(o.size) && o.size! >= 0 && typeof o.version === "string" && typeof o.base64 === "string") return { ok: { size: o.size!, version: o.version, base64: o.base64 } };
+    if (o && Number.isSafeInteger(o.size) && o.size! >= 0 && typeof o.version === "string" && typeof o.base64 === "string") return { ok: { size: o.size!, version: o.version, base64: o.base64, ...(o.masked === true ? { masked: true } : {}) } };
     if (!r || r.ok || !FAILS.has(r.fail) || !SENTENCES.has(r.message)) return { fail: "unavailable", message: READ_SENTENCE.unavailable };
     return { fail: r.fail as ReadFail, message: r.message as string };
 }
