@@ -327,6 +327,7 @@ test("adding a secret, every outside text hostile: the open dialog, its error an
     const count = (seen) => ["text", "aria-label", "tip"].map((k) => seen.filter(([where]) => where === k).length);
     const plain = (await secretAddStates("plain")).states;
     for (const [state, floor] of Object.entries(SECRET_ADD_FLOOR)) floor.forEach((n, i) => assert.ok(count(plain[state])[i] >= n, `${state}: the walk read ${count(plain[state])} text nodes, spoken labels and tips; at least ${floor} expected`));
+    for (const state of ["the open dialog", "the dialog's error"]) for (const label of ["Name", "Value"]) assert.ok(plain[state].some(([where, s]) => where === "text" && s.trim() === label), `${state}: "${label}" is read as text`);
     const { field, states } = await secretAddStates(HOSTILE);
     // An input keeps the exact text (a text input drops line breaks itself), and its value is not drawn text.
     assert.equal(field, HOSTILE.replace(/[\r\n]/g, ""));

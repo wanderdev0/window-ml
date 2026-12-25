@@ -145,6 +145,20 @@ test("an invalid name or a short value is refused on the page with its reason, n
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
+test("a name holding a control, a direction or an invisible character is refused in the dialog, and nothing is sent", async () => {
+    const host = await show();
+    await openDialog(host);
+    for (const bad of ["TO\u202eKEN", "TO\u200bKEN", "TO\u0007KEN", "TOKEN\u202e"]) {
+        type(dlg().querySelector(".secrets-name"), bad);
+        type(dlg().querySelector(".secrets-value"), VALUE);
+        await tick();
+        addBtn().click();
+        await tick();
+        assert.equal(sent.length, 1, `${JSON.stringify(bad)}: only the initial read was sent`);
+        assert.match(dlg().querySelector(".secrets-err").textContent, /A-Z, 0-9 and _/);
+    }
+});
+
 test("a value holding half of a character is refused on the page with its reason, nothing sent, value kept hidden", async () => {
     const host = await show();
     const before = sent.length;
