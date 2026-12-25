@@ -4,12 +4,13 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { table, tableSurvey } from "../src/ml/ml-table.ts";
-import { _hoistTable } from "../src/ml/ml-python.ts";
+import { _hoistTable, hoistTables } from "../src/ml/ml-python.ts";
+import { DerefText } from "../src/tools/deref-read.ts";
 import { mlFetchCache } from "../src/ml/ml-fetch-cache.ts";
 import { workerTableRead } from "../src/sw/worker-tools.ts";
 import { fetchKey } from "../src/fetch-canon.ts";
 import { tableAnswerBytes } from "../src/python/table-answer.ts";
-import { evalReadonly, NotInDialect, Denied } from "../src/readonly-exec.ts";
+import { evalReadonly, NotInDialect, Denied, ResourceStop } from "../src/readonly-exec.ts";
 
 const TEXT = '[{"id":1,"name":"a"},{"id":2,"ok":true}]';
 const COLUMNS = ["id", "name", "ok"], ROWS = [[1, "a", null], [2, null, true]];
@@ -54,6 +55,37 @@ test("a page-started cell reads the same table, and its refusal ends at the reas
     await assert.rejects(_hoistTable.call({}, cached(LONG).url), (e) => /too large to keep exactly here\.$/.test(e.message));
 });
 
+test("a body that was cut is refused as not read whole in every host, ahead of the options", async () => {
+    const whole = (url) => `ml.table("${url}"): it was not read whole, so nothing from it was used: the JSON was cut at the size a fetch reads.`;
+    const r = cached("[{", { truncated: true });
+    await assert.rejects(table.call({}, r.url, { raw: true }), { message: whole(r.url) });
+    const [hoisted] = await hoistTables({ _hoistTable }, `df = ml.table("${r.url}")`);
+    assert.equal(hoisted.error, whole(r.url));
+    await assert.rejects(workerTableRead(ctx(r), r.url, {}, deps()), { message: whole(r.url) });
+});
+
+test("a page-started cell's raw on a JSON body is refused, not ignored", async () => {
+    const r = cached(TEXT);
+    const [hoisted] = await hoistTables({ _hoistTable }, `df = ml.table("${r.url}", raw=True)`);
+    assert.equal(hoisted.error, `ml.table("${r.url}"): it is JSON, which names its own fields and types, so raw, delimiter and header do not apply. Drop them.`);
+    assert.equal(hoisted.answer, undefined);
+});
+
+// --- a pointer, in the page's JavaScript ---
+
+/** The page's `ml` over one JSON pointer, answering what `ml.dereference` answers. */
+const holding = (text) => ({ dereference: async () => new DerefText(text, { id: "abc1234", tool: "exec", kind: "json", step: 1 }, async () => { throw new Error("no pipe"); }) });
+
+test("page: a pointer to a JSON list of records reads as its table", async () => {
+    const t = await table.call(holding(TEXT), "@tool:abc1234");
+    assert.deepEqual([t.columns, t.rows], [COLUMNS, ROWS]);
+});
+
+test("page: options on a JSON pointer are refused", async () => {
+    await assert.rejects(table.call(holding(TEXT), "@tool:abc1234", { delimiter: "," }),
+        { message: 'ml.table("@tool:abc1234"): it is JSON, which names its own fields and types, so raw, delimiter and header do not apply. Drop them.' });
+});
+
 // --- a run's cell: a URL and a pointer ---
 
 const ctx = (r) => ({ tabId: 1, tabUrl: () => "https://a.example/p", cache: new Map(r ? [[fetchKey(r.url), r]] : []) });
@@ -80,6 +112,8 @@ test("worker: a Python cell is given code that names the source; the JavaScript 
     assert.match(await said("@tool:abc1234", { deref: pointer(LONG) }), /json\.loads\(\(await ml\.dereference\("@tool:abc1234"\)\)\["text"\]\)/);
     const noted = `${LONG}\n\n(ml.sh waited 12 s for the person to approve.)`;
     assert.doesNotMatch(await said("@tool:abc1234", { deref: pointer(noted) }), /json\.loads|import json/, "the note is in what the cell reads, so the code would fail");
+    const read = await workerTableRead(ctx(), "@tool:abc1234", {}, deps({ deref: pointer(`${TEXT}\n\n(ml.sh waited 12 s for the person to approve.)`) }));
+    assert.deepEqual([read.data.columns, read.data.rows], [COLUMNS, ROWS], "a note to the model is not part of the value");
     const large = `[{"id":9007199254740993,"pad":"${"x".repeat(90000)}"}${`,{"pad":"${"x".repeat(90000)}"}`.repeat(12)}]`;
     assert.match(await said("@tool:abc1234", { deref: pointer("[{", { value: "k" }), stored: async () => large }), /every digit|whole number/);
     assert.doesNotMatch(await said("@tool:abc1234", { deref: pointer("[{", { value: "k" }), stored: async () => large }), /json\.loads/, "past the wire's cap the cell is handed a pointer, not the text");
@@ -135,6 +169,11 @@ test("file: open is suggested only where the cell has it, and never for a file n
     assert.match((await file(TEXT, { raw: true })).error.message, /do not apply/);
 });
 
+test("file: raw or header on a JSON file is refused, whichever way header is set", async () => {
+    for (const data of [{ raw: true }, { header: false }, { header: true }])
+        assert.equal((await file(TEXT, data)).error.message, `ml.table("${PATH}"): it is JSON, which names its own fields and types, so raw, delimiter and header do not apply. Drop them.`);
+});
+
 // --- a list in hand, and the read-only dialect ---
 
 const dom = new JSDOM("<p>x</p>");
@@ -155,6 +194,19 @@ test("a list in hand is a table of its own; a refusal's code runs on it", async 
     const nested = [{ owner: { login: "a" } }], ml = { table: (v) => table.call({}, v) };
     const e = await ml.table(nested).catch((x) => x);
     assert.deepEqual((await runJs(code(e.message), { ml, rows: nested })).rows, [["a"]]);
+});
+
+test("a list in hand takes no options", async () => {
+    await assert.rejects(table.call({}, JSON.parse(TEXT), { raw: true }),
+        { message: "ml.table: it is JSON, which names its own fields and types, so raw, delimiter and header do not apply. Drop them." });
+});
+
+test("dialect: the check of a list's records spends the step budget, so a long list of empty ones halts", async () => {
+    // 1,024 records with no fields: building the list takes about 100 steps, and nothing but the check charges one a record.
+    const js = "const r = {}; let a = [r]; for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) a = a.concat(a); return ml.table(a);";
+    const ml = { table: (s, o) => table.call(ml, s, o) };
+    ml._tableSurvey = (s) => tableSurvey.call(ml, s);
+    await assert.rejects(evalReadonly(js, dom.window.document, ml, undefined, { stepBudget: 600 }), (e) => e instanceof ResourceStop);
 });
 
 test("dialect: records the script built are read with no ask", async () => {

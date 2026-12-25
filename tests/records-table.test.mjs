@@ -100,6 +100,12 @@ test("each limit of a table refuses the whole list", () => {
     assert.throws(() => recordsTable(Array.from({ length: 2000 }, () => ({ a: 1 })), () => (clock += 20_000)), (e) => /too long/.test(e.why));
 });
 
+test("a field a record does not have counts toward the bytes a table may take", () => {
+    // 2,000 names, one record each: 30 MB of text that fits, and 3,998,000 blank cells of 5 bytes each that do not.
+    const list = Array.from({ length: PAGE_TABLE_CAPS.columns }, (_, i) => ({ [`c${i}`]: "\u0001".repeat(2500) }));
+    assert.throws(() => recordsTable(list), (e) => e instanceof TableNotWhole && /takes more than 48,000,000 bytes/.test(e.why));
+});
+
 // --- the code a refusal suggests, run ---
 
 const HOSTILE = ['a"]);x=1;//', "it's", "back\\slash", "${x}", "__proto__", "é😀"];

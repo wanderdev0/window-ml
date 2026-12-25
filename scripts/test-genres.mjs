@@ -85,7 +85,7 @@ const GENRES = {
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
     table: {
         about: "tables: the parsers and the one table type, summaries, ml.table's literal scan and its answer's bytes",
-        files: ["table-data.test.mjs", "records-table.test.mjs", "records-sources.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
+        files: ["table-data.test.mjs", "records-table.test.mjs", "records-sources.test.mjs", "records-paths.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
     },
     // The function surface (docs/spec/FUNCTION_SURFACE.md): the switch that offers the survey tools as exec functions,
     // the result hints worded from a run's offer (survey-hints.ts) at every site that words one, and the tools a page
