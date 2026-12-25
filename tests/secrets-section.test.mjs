@@ -195,6 +195,36 @@ test("some unreadable: the warning, a row for each name with its two buttons, th
     assert.ok(host.querySelector(".secrets-add"));
 });
 
+test("each reason a secret cannot be read has its own sentence, and Enter again is there only where a value can be saved", async (t) => {
+    const lost = (why) => ({ names: [], count: 1, encrypted: true, unreadable: { names: ["STRIPE_KEY"], unnamed: 0, whole: false, why: [why] } });
+    for (const [why, says, buttons] of [
+        ["key-missing", "The encryption key is missing from this browser, so these values cannot be recovered. Enter each one again, or remove it.", ["Enter again", "Remove"]],
+        ["damaged", "These values are damaged and cannot be recovered. Enter each one again, or remove it.", ["Enter again", "Remove"]],
+        ["key-not-given", "The browser did not provide the encryption key. Restart the browser and check here again before you remove anything: the values may still be readable.", ["Remove"]],
+    ]) {
+        const host = await showView(t, lost(why));
+        assert.deepEqual([...host.querySelectorAll(".secrets-why")].map((e) => e.textContent), [says]);
+        assert.deepEqual([...host.querySelectorAll(".secrets-bad button")].map((b) => b.textContent), buttons, why);
+    }
+    const newer = await showView(t, { ...wholeList(), unreadable: { ...wholeList().unreadable, why: ["newer"] } });
+    assert.equal(newer.querySelector(".secrets-whole .warn-body").textContent, "A newer version of the extension may have written these. Update the extension to keep them, or remove them all and enter them again.");
+    assert.equal(newer.querySelector(".secrets-why"), null);
+});
+
+test("the others of an older list are said to be not encrypted yet, only while one is stored in the clear", async (t) => {
+    const NOT_YET = "Your other secrets are not encrypted yet. They will be once you enter again or remove each one that cannot be read.";
+    assert.equal((await showView(t, { ...mixed(), plain: true })).querySelector(".secrets-why").textContent, NOT_YET);
+    assert.equal((await showView(t, mixed())).querySelector(".secrets-why"), null);
+});
+
+test("the note says encrypted, and what that does not protect from, only when the stored list is", async (t) => {
+    const note = async (view) => (await showView(t, view)).querySelector(".set-note").textContent;
+    const plain = "The values are stored on this computer only, never synced or backed up.";
+    assert.ok((await note({ names: ["A"], count: 1 })).endsWith(plain));
+    assert.ok((await note({ names: [], count: 0 })).endsWith(plain));
+    assert.ok((await note({ names: ["A"], count: 1, encrypted: true })).endsWith("The values are stored on this computer only, encrypted, never synced or backed up. A program that can read this browser's profile folder can still decrypt them."));
+});
+
 test("one nameless entry and nothing else: the singular, and no claim that nothing is registered", async (t) => {
     const host = await showView(t, { names: [], count: 1, unreadable: { names: [], unnamed: 1, whole: false } });
     assert.equal(host.querySelector(".secrets-unnamed .pol-label").textContent, "1 more has no readable name.");

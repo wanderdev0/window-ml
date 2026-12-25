@@ -30,6 +30,11 @@ export class VaultError extends Error {
     constructor(message: string) { super(message); this.name = "VaultError"; }
 }
 
+/** A stored key of a form this version does not know: a newer version may have made it. */
+export class VaultKeyUnknown extends VaultError {
+    constructor() { super("the stored key is not one this version knows"); this.name = "VaultKeyUnknown"; }
+}
+
 defineState({
     id: "secrets.vault-key", scope: "browser", realm: "worker", audience: "never", lostOn: [],
     describe: "The key the stored secrets are encrypted under: one per browser profile, which script can use and never read, never synced, backed up or shown. Without it the stored secrets cannot be read and have to be entered again.",
@@ -74,12 +79,13 @@ function isVaultKey(k: unknown): k is VaultKey {
  * The key of a purpose, when there is one.
  * @param purpose what the key is for
  * @returns the key, or null when none is stored
- * @throws when the store cannot be read, which is not the same as holding no key
+ * @throws {VaultKeyUnknown} for a stored key of an unknown form, and otherwise when the store cannot be read, which is
+ *  not the same as holding no key
  */
 export async function loadVaultKey(purpose: VaultPurpose): Promise<VaultKey | null> {
     const got: unknown = await onKeys("readonly", (keys) => keys.get(purpose));
     if (got === undefined) return null;
-    if (!isVaultKey(got)) throw new VaultError("the stored key is not one this version knows");
+    if (!isVaultKey(got)) throw new VaultKeyUnknown();
     return got;
 }
 
@@ -98,6 +104,14 @@ export async function makeVaultKey(purpose: VaultPurpose): Promise<VaultKey> {
     const stored = await loadVaultKey(purpose);
     if (!stored) throw new VaultError("the key could not be stored");
     return stored;
+}
+
+/**
+ * Deletes the key of a purpose. For a caller that has checked that no record under it is stored.
+ * @param purpose what the key is for
+ */
+export async function dropVaultKey(purpose: VaultPurpose): Promise<void> {
+    await onKeys("readwrite", (keys) => keys.delete(purpose));
 }
 
 /**
@@ -124,7 +138,7 @@ const unb64 = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (
  * @returns the record to store
  */
 export async function sealSecret(k: VaultKey, purpose: VaultPurpose, name: string, value: string): Promise<SealedSecret> {
-    // As UTF-16 code units, not UTF-8: a value may hold half of a surrogate pair, which UTF-8 cannot carry.
+    // As UTF-16 code units, not UTF-8: whatever string is given comes back exactly.
     const used = HEAD + 2 * value.length;
     const plain = new Uint8Array(Math.ceil(used / BLOCK) * BLOCK);
     const view = new DataView(plain.buffer);

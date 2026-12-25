@@ -124,7 +124,7 @@ test("no page, content script or HUD frame reads or changes the list; an extensi
     await flush(5);
     assert.deepEqual(plain(w.bg.localStore[KEY]), BAD);
     const seen = plain(await w.bg.send({ type: "SECRET_REGISTRY", payload: {} }, EXT_SENDER));
-    assert.deepEqual(seen, { data: { names: ["ACME_TOKEN"], count: 2, unreadable: { names: ["OTHER"], unnamed: 0, whole: false } } }, "control: the same message from an extension page");
+    assert.deepEqual(seen, { data: { names: ["ACME_TOKEN"], count: 2, plain: true, unreadable: { names: ["OTHER"], unnamed: 0, whole: false } } }, "control: the same message from an extension page");
 });
 
 test("the list's changes have one way in: the router's extension-only message, which no session command, hub or relay module names", () => {

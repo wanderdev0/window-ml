@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { IDBFactory } from "fake-indexeddb";
 
 const KEY = "ml_secret_registry";
 const NAME = "ACME_TOKEN", VALUE = "Zq9SecretValue7731", MARK = `[REDACTED:${NAME}]`;
@@ -23,12 +24,18 @@ globalThis.chrome = {
     },
     runtime: { id: "x", getURL: (p) => `chrome-extension://x/${p}` },
 };
+globalThis.indexedDB = new IDBFactory();   // the key the stored values are encrypted under
 const R = await import("../src/sw/sw-secret-registry.ts");
+const O = await import("../src/sw/registry-store.ts");
 const P = await import("../src/secret-registry.ts");
 const S = await import("../src/sw/sw-scrub.ts");
 const { upgradeSettings } = await import("../src/backup/backup-settings.ts");
 const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
 
+/** What a stored thing with no encrypted entry holds: its entries, or what cannot be read. */
+const read = (v) => { const o = O.openPlain(v), unreadable = O.unreadOf(o); return unreadable ? { unreadable } : { entries: O.readableEntries(o) }; };
+/** What is stored, opened: each entry with its value, or as it is stored where it cannot be read. */
+const opened = async () => (await O.openRegistry(store.data[KEY])).slots.map((x) => x.entry ?? x.raw);
 /** The bytes of what is stored. */
 const stored = () => JSON.stringify(store.data[KEY]);
 /** Start as a cold worker over `v` (undefined: the key is absent). */
@@ -82,15 +89,15 @@ const BAD = {
 
 test("what was ever written reads the same: 0, 1 and 64 entries, 512 characters, non-ASCII, order kept", () => {
     const many = Array.from({ length: 64 }, (_, i) => ({ name: `N_${i}`, value: `value-number-${i}` }));
-    for (const list of [[], GOOD, many, [{ name: "LONG", value: "x".repeat(512) }], [{ name: "UNI", value: "pässwörd-秘密-🔑🔑" }]]) assert.deepEqual(P.readStoredRegistry(list), { entries: list });
-    assert.deepEqual(P.readStoredRegistry(undefined), { entries: [] }, "an absent key is an empty list");
+    for (const list of [[], GOOD, many, [{ name: "LONG", value: "x".repeat(512) }], [{ name: "UNI", value: "pässwörd-秘密-🔑🔑" }]]) assert.deepEqual(read(list), { entries: list });
+    assert.deepEqual(read(undefined), { entries: [] }, "an absent key is an empty list");
 });
 
 test("every other form is unreadable, whole list or one entry, and names only what looks like a registered name", () => {
-    for (const [what, v] of Object.entries(BAD)) assert.ok("unreadable" in P.readStoredRegistry(v), what);
-    const r = P.readStoredRegistry([...GOOD, { name: "OTHER" }, { name: `x ${VALUE}` }, 7, { name: "OTHER", value: 1 }]);
+    for (const [what, v] of Object.entries(BAD)) assert.ok("unreadable" in read(v), what);
+    const r = read([...GOOD, { name: "OTHER" }, { name: `x ${VALUE}` }, 7, { name: "OTHER", value: 1 }]);
     assert.deepEqual(r, { unreadable: { names: ["OTHER"], unnamed: 2, whole: false } });
-    assert.deepEqual(P.readStoredRegistry({ [VALUE]: VALUE }), { unreadable: { names: [], unnamed: 0, whole: true } });
+    assert.deepEqual(read({ [VALUE]: VALUE }), { unreadable: { names: [], unnamed: 0, whole: true } });
 });
 
 // --- the crossings ---
@@ -215,9 +222,9 @@ test("two adds sent together both land, and an add with a remove", async () => {
     g.open();
     const last = (await Promise.all(both))[1];
     assert.deepEqual(last.data.names, [NAME, "B", "C"]);
-    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "B", "C"]);
+    assert.deepEqual((await opened()).map((e) => e.name), [NAME, "B", "C"]);
     await Promise.all([R.secretRegistryOp({ op: "add", name: "D", value: "fourth-secret" }), R.secretRegistryOp({ op: "remove", name: "B" })]);
-    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "C", "D"]);
+    assert.deepEqual((await opened()).map((e) => e.name), [NAME, "C", "D"]);
     assert.equal((await S.forModel("x fourth-secret x")).text, "x [REDACTED:D] x", "an added value is scrubbed with no change event");
 });
 
@@ -234,8 +241,8 @@ test("the list answer over a store that cannot be read: names and counts, no val
     const odd = `not a name ${VALUE}`;
     cold([...GOOD, { name: "OTHER", value: { data: "inner-stored-text" } }, { name: odd, value: 1 }, 7]);
     const r = await R.secretRegistryOp({});
-    assert.deepEqual(r, { data: { names: [NAME], count: 4, unreadable: { names: ["OTHER"], unnamed: 2, whole: false } } });
-    cold({ v: 2, entries: GOOD });
+    assert.deepEqual(r, { data: { names: [NAME], count: 4, plain: true, unreadable: { names: ["OTHER"], unnamed: 2, whole: false } } });
+    cold({ v: 3, entries: GOOD });
     assert.deepEqual(await R.secretRegistryOp({ op: "list" }), { data: { names: [], count: 0, unreadable: { names: [], unnamed: 0, whole: true } } });
 });
 
@@ -244,15 +251,18 @@ test("repair, one entry at a time: the rest stay as stored, and the scrub opens 
     cold([...GOOD, { name: "OTHER" }, later, 7, { name: "odd name" }]);
     const closed = async (what) => assert.ok(!(await S.forModel(TEXT)).text.includes("before "), what);
     await R.secretRegistryOp({ op: "add", name: "OTHER", value: "typed-again-1" });
-    assert.deepEqual(store.data[KEY], [...GOOD, later, 7, { name: "odd name" }, { name: "OTHER", value: "typed-again-1" }]);
+    const again = { name: "OTHER", value: "typed-again-1" };
+    assert.deepEqual(await opened(), [...GOOD, again, later, 7, { name: "odd name" }], "in its place");
+    assert.deepEqual(store.data[KEY][0], GOOD[0], "the rest as stored");
+    assert.ok(!stored().includes(again.value), "the new value is not stored in the clear");
     await closed("two unnamed and one named are left");
-    await R.secretRegistryOp({ op: "add", name: "NEW", value: "a-new-secret" });
-    await closed("an add of another name repairs nothing");
+    assert.match((await R.secretRegistryOp({ op: "add", name: "NEW", value: "a-new-secret" })).error, /First enter again or remove LATER, and remove each entry that has no name/);
+    await closed("an add of another name is refused");
     await R.secretRegistryOp({ op: "drop-unreadable" });
-    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "LATER", "OTHER", "NEW"], "a named one is not dropped with the unnamed");
+    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "OTHER", "LATER"], "a named one is not dropped with the unnamed");
     await closed("the named one is left");
     const r = await R.secretRegistryOp({ op: "remove", name: "LATER" });
-    assert.deepEqual(r.data, { names: [NAME, "OTHER", "NEW"], count: 3 });
+    assert.deepEqual(r.data, { names: [NAME, "OTHER"], count: 2, encrypted: true });
     assert.equal((await S.forModel(`${TEXT} typed-again-1`)).text, `before ${MARK} after [REDACTED:OTHER]`);
 });
 
@@ -267,7 +277,7 @@ test("a remove takes its one entry and leaves every other as stored, the unreada
 });
 
 test("a list that is not one: an add and a remove are refused and change nothing; only drop-unreadable empties it", async () => {
-    cold({ v: 2, entries: GOOD });
+    cold({ v: 3, entries: GOOD });
     const before = stored();
     assert.match((await R.secretRegistryOp({ op: "add", name: "B", value: "second-secret" })).error, /cannot be read/);
     assert.deepEqual(await R.secretRegistryOp({ op: "remove", name: NAME }), { error: "no such secret" });
@@ -372,7 +382,7 @@ test("upgrade: a store an earlier version wrote with such a value stays closed, 
     assert.ok(!(await S.forModel(TEXT)).text.includes("before "), "a checked crossing stays closed");
     for (const v of [VALUE, LATER.value]) assert.ok(R.registrySubsNow().some((s) => s.find === v), "every other value is matched for a caller that does not ask");
     const { data } = await R.secretRegistryOp({ op: "list" });
-    assert.deepEqual(data, { names: [NAME, LATER.name], count: 3, unreadable: { names: ["HALF"], unnamed: 0, whole: false } });
+    assert.deepEqual(data, { names: [NAME, LATER.name], count: 3, plain: true, unreadable: { names: ["HALF"], unnamed: 0, whole: false } });
     assert.deepEqual(store.data[KEY], OLD_STORE, "reading and listing rewrote nothing");
     await R.secretRegistryOp({ op: "remove", name: "HALF" });
     assert.equal(R.registryNeedsRepair(), false);
