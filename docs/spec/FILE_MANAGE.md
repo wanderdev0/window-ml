@@ -346,7 +346,10 @@ person. Three things read it:
 1. A journal entry, `{ session, record, keys }`, is written to `chrome.storage.local` and awaited. This write is the
    delete: a failed one answers failure with nothing changed, and after it the file is deleted for every reader.
 2. The copies in the worker's memory (the live file list and every held payload) follow it before the command answers
-   success.
+   success. This step runs in the same task in which the journal write resolves, with no `await` between them, so no reader
+   sees the file listed once the write has landed. A read answered while the write is pending still gets the file: nothing
+   is deleted yet, and the write may fail. Such a read may finish with the bytes it opened; if it opens them after step 4
+   it gets the store's own answer, that the value held a file the person deleted.
 3. The stored copies are written: the run's snapshot and the saved session's payload.
 4. The bytes are released, this session's rows only, so a blob another session or another file holds stays. The entry goes
    once steps 3 and 4 are done.
@@ -493,7 +496,7 @@ As properties only; a red-team session writes them as tests, failing first, befo
 13. After an attachment is deleted, no read of it returns a byte, cited or not: not by pointer, name or path, for the
     model, code, the panel, a slot, an export or the run log. Text of it already in the conversation stays there. That
     text is what a message, a preview or a tool result already held; an export carries it as part of the conversation,
-    never as the file.
+    never as the file. A read that opened the bytes before the delete may finish with them.
 14. A move by drop runs only for a drag that began on a row of the same panel: a dropped link, text, desktop file,
     transcript element or another session's row sends no command.
 
