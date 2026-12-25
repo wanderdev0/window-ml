@@ -12,7 +12,7 @@
 // and we re-send the handshake on it, so a page-load race (our handshake landing before
 // injected's async <script> is listening — which stranded the devtools panel on Ctrl+R)
 // can't leave it un-live.
-import { madeByEvent } from "../input-made";
+import { eventAt, madeByEvent } from "../input-made";
 import { SB_ROOT, SB_HOST, SB_TAB, SB_FRAME, SB_LIGHTBOX, SB_LIGHTBOX_X, SB_HIGHLIGHT, SB_CARD, SB_STYLE, anonymousTag } from "../ids";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles, textFiles } from "../attached-files";
@@ -591,7 +591,7 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
         const mark = document.createElement("span"); mark.className = "tick"; mark.textContent = tick ? "✓" : "";
         const txt = document.createElement("span"); txt.textContent = label;
         b.append(mark, txt);
-        b.addEventListener("click", (e) => { const by = madeByEvent(e); onClick(by && { by, at: Math.round(performance.timeOrigin + e.timeStamp) }); hideCornerMenu(); });
+        b.addEventListener("click", (e) => { const by = madeByEvent(e); onClick(by && { by, at: eventAt(e) }); hideCornerMenu(); });
         return b;
     };
     // Quiet toggle: flip the working-pill visibility (agentHud) from wherever you right-clicked — off from

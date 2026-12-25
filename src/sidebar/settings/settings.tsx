@@ -53,17 +53,17 @@ import { RowHead, WarnCard } from "./settings-row";
 // Update one config field: mirror it into the signal (live UI), optionally
 // persist to chrome.storage.sync (which the popup also reads → they sync).
 // String LISTS are config values too (the server-tool curation) — the signature took scalars only, so a
-// list field could not be written at all without a cast at every call site.
-function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): void {
-    const was = config.value[key];
+// list field could not be written at all without a cast at every call site. Settles once the value is stored, or refused.
+async function setField(key: keyof MlConfig, value: string | number | boolean | string[], persist = true): Promise<void> {
     config.value = { ...config.value, [key]: value };
     if (key === "theme") applyTheme();
     // Shown at once, stored once the worker says the change may be the person's; else the control goes back.
-    if (persist) void mayDecide().then((ok) => {
-        if (ok) { void chrome.storage.sync.set({ [key]: value }); return; }
-        if (config.value[key] === value) config.value = { ...config.value, [key]: was };
-        if (key === "theme") applyTheme();
-    });
+    if (!persist) return;
+    if (await mayDecide()) { await chrome.storage.sync.set({ [key]: value }); return; }
+    // To what is stored, not to what was shown: that may be an earlier change still waiting for its own answer.
+    const stored = await new Promise<Partial<MlConfig>>((done) => chrome.storage.sync.get({ [key]: DEFAULT_CONFIG[key] }, (o) => done(o as Partial<MlConfig>)));
+    if (config.value[key] === value) config.value = { ...config.value, ...stored };
+    if (key === "theme") applyTheme();
 }
 
 // A collapsible settings section whose open/closed state PERSISTS (localStorage), so reopening Settings

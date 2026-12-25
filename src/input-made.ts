@@ -10,6 +10,13 @@ export type InputKind = "key" | "pointer";
 export interface Made { by: InputKind; at: number }
 
 /**
+ * When an event happened (ms since the epoch), by the clock the worker reads: counted back from now, since
+ * `performance.timeOrigin` is that clock at load and falls behind it when the computer sleeps or its time is set.
+ * @param e the event
+ */
+export const eventAt = (e: { timeStamp: number }): number => Math.round(Date.now() - (performance.now() - e.timeStamp));
+
+/**
  * The kind of the event a decision answers. A click a key made (Enter or Space on a button) is a key's: the browser gives
  * it no press count.
  * @param e the event, as the DOM hands it over

@@ -4,7 +4,7 @@
 // message of ours that decides something says what made it. That is read WHILE the event is handled: a handler that awaits
 // something first takes `made()` before the await and passes it on, since by then another event may have come.
 
-import { madeByEvent, type Made } from "../input-made";
+import { eventAt, madeByEvent, type Made } from "../input-made";
 
 /** The last key or press this window saw. A `submit`, `change`, `input` or `blur` event names no input of its own; it comes of this one. */
 let last: Made | null = null;   // state: plumbing — the event being handled
@@ -13,9 +13,7 @@ const FOLLOWS = new Set(["submit", "change", "input", "blur", "focusout"]);
 /** An event as {@link Made}, or null when no person's input made it. */
 function of(e: Event): Made | null {
     const by = madeByEvent(e as Event & { detail?: unknown });
-    // By the clock the worker reads, counted back from now: `performance.timeOrigin` is the clock at load, and falls behind
-    // it when the computer sleeps or its time is set.
-    return by ? { by, at: Math.round(Date.now() - (performance.now() - e.timeStamp)) } : null;
+    return by ? { by, at: eventAt(e) } : null;
 }
 
 if (typeof window !== "undefined")
