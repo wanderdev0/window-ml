@@ -8,7 +8,7 @@ import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { buildsResult, isSet, isMap, isStringObject, isRegExpObject, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -573,11 +573,11 @@ export class Evaluator {
             }
         }
     }
-    // Containers the SCRIPT created (plain object/array literals, `new`, and the fresh arrays/objects our
-    // allowlisted methods return — .map/.filter/.slice/Object.entries/JSON.parse/spread/…). ONLY these may be
-    // mutated (assignment + push/sort/…). An array/object reached by READING a property off a page value is
-    // NOT here, so page state can't be written. Page arrays are never RETURNED by an allowlisted method (those
-    // all build new ones), so marking method results owned can't launder a live page container.
+    // Containers the SCRIPT created: plain object/array literals, `new`, and what an admitted method BUILT (BUILDS in
+    // policy.ts: .map/.filter/.slice/Object.entries/JSON.parse/…). ONLY these may be mutated (assignment +
+    // push/sort/…). A value reached by reading a property, or handed back by a method that returns something that
+    // already existed (KEEPS_MARK: .at/.find/.reduce/Map.get/…), is not marked by that: it is here only if the script
+    // built it earlier.
     private owned = new WeakSet<object>();
     private own<T>(v: T): T {
         if (v === null || typeof v !== "object" || isFrozenTablePart(v)) return v;   // a read-only table is never the script's
@@ -1065,7 +1065,7 @@ export class Evaluator {
                     // A policy is a function of the call alone: the clock is not one of its facts.
                     if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
                     if (!ctor) throw new Denied(`new ${node.ctor}() is not allowed — only pure builtins (Set, Map, Array, Date, RegExp, …)`, { name: node.ctor });
-                    // A script-CREATED instance is owned, so its own mutators (Set.add / Map.set/…) pass the
+                    // A script-CREATED instance is owned (not an argument handed back: `new Object(o)` is `o`), so its own mutators (Set.add / Map.set/…) pass the
                     // MUTATING_METHODS gate. Mark it directly, not via own(): a Set/Map's prototype isn't
                     // Object.prototype, so own()'s isWritableTarget check would skip it. (Assignment `o[k]=v`
                     // stays restricted to plain objects/arrays — the Assign case re-checks isWritableTarget.)
@@ -1079,7 +1079,7 @@ export class Evaluator {
                     if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
                     for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a); else this.expands(a);
                     const inst = new ctor(...args);
-                    if (inst !== null && typeof inst === "object") this.owned.add(inst as object);
+                    if (inst !== null && typeof inst === "object" && buildsResult("new", node.ctor, args, inst)) this.owned.add(inst as object);
                     return this.sized(inst);
                 }
                 case "Assign": {
@@ -1344,7 +1344,9 @@ export class Evaluator {
                     throw new Denied(`${key} can only write into an object or array you built — never a DOM node, a page object, or a builtin`, { name: key });
                 this.notIterating(target, "write into");
             }
-            this.convertingArgsAreData(kindOf(obj, this.isTokenList), key, args);
+            const kind = kindOf(obj, this.isTokenList);
+            this.convertingArgsAreData(kind, key, args);
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
             const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
             if (row !== null && (onMl || onSh)) { const member = onSh ? `sh.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
@@ -1380,18 +1382,18 @@ export class Evaluator {
             // value — pass it straight through WITHOUT yielding, so they work inside a `.map`/`.filter` callback
             // (the sync driver can't honour a yield). Yielding those unconditionally was why `cs.map(s =>
             // ml.queryAll(s).length)` fell out of dialect.
-            // `this.own`: a FRESH plain array/object our allowlisted methods return (.map/.filter/.slice/
-            // Object.entries/JSON.parse/…) becomes mutable, so `arr.filter(…).push(x)` and the accumulator
-            // idioms work. Page arrays are never RETURNED by an allowlisted method (they all build new ones),
-            // so this can't launder a live page container — the mutator gate above still refuses page arrays.
+            // The result is the script's own only when this method BUILT it (`buildsResult`, policy.ts), so
+            // `arr.filter(…).push(x)` and the accumulator idioms work. Any other result keeps the mark it had: an
+            // element `.at(0)` hands back is writable when the script built it, and is the page's when it did not.
+            const done = <T>(v: T): T => { const sized = this.sized(v); return buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
-            if (onMl || isStoredTable(obj)) return this.own(this.sized((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out));
+            if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);
             // Accommodate a common model mistake: querySelectorAll / getElementsBy* return a NodeList /
             // HTMLCollection, which have no .map/.filter, so `querySelectorAll('x').map(…)` throws (the
             // model forgets to spread). In this read-only dialect it's safe to just hand back a real
             // Array, so the survey runs instead of falling through to the manual gate.
-            return this.own(this.sized(isDomCollection(out, this.isTokenList) ? this.domArray(out as ArrayLike<unknown>) : out));
+            return done(isDomCollection(out, this.isTokenList) ? this.domArray(out as ArrayLike<unknown>) : out);
         }
         // Ident(args) — only whitelisted coercion/parse builtins.
         // Judged by VALUE: the root's own function, by identity. A script that rebinds the name (`const Number = …`) has an ordinary

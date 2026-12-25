@@ -294,11 +294,20 @@ The curated facades are exempt, and must be: on `ml`, a missing name is a delibe
 `window.ml` has `setModel` and `chat` — so absence there escalates rather than being reported as a typo.
 
 **Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new`
-instances, and the fresh arrays and objects allowlisted methods return (`.map`, `.filter`, `Object.entries`,
-`JSON.parse`). Only those can be written: `o[k] = v` needs an owned plain object or array, and the mutators
-(`push`, `sort`, `add`, `set`, `delete`, …) need an owned receiver. A container reached by reading a page value is
-never owned, so page state cannot be written. Marking method results as owned cannot launder a page container,
-because no allowlisted method returns one; they all build new ones. `Object.assign` is the one allowed static that
+instances, and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be
+written: `o[k] = v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …)
+need an owned receiver. **A result is marked the script's own only when the call is listed as one that builds a new
+container** (`BUILDS` in `policy.ts`); every other call hands back something that already existed, or a primitive
+(`KEEPS_MARK`, with the reason per name), and its result keeps the mark it had. So `rows.at(0).seen = 1` runs unasked
+when `rows[0]` is the script's own literal and asks when it is not. Only the outer container is marked: an object inside
+`JSON.parse`'s result asks, by `[0]` and by `.at(0)` alike. A listed builder whose result can be
+chosen by a callback, of the script or of the page, is not a builder for that call: `JSON.parse` with a reviver returns
+whatever the reviver did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when `o` is an object. A
+test walks every
+admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
+name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
+that replaced a listed method on its own object (`list.slice = () => other`) chooses what the call returns, and that
+object is marked. `Object.assign` is the one allowed static that
 WRITES an argument, so its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being
 iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and
 an auto-approved survey could assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and
