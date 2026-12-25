@@ -653,6 +653,72 @@ export const reconcileTabPins = async (): Promise<void> => {
     } catch { /* no session storage, or no tabs: nothing to reconcile */ }
 };
 
+/** The runs being placed on a tab, by tab: filed there already, its page not yet known to be the one asked for. Until it
+ *  is, a document that loads in the tab is told nothing of them (CONTENT_READY, SHELL_LISTENING in the router). */
+const arriving = new Map<number, Map<string, number>>();   // state: plumbing — held for the length of one placement
+/**
+ * Mark a run as being placed on a tab, until the returned function is called.
+ * @param tabId the tab
+ * @param runId the run
+ * @returns what ends the mark; call it in the step that files the run for good, or takes it off the tab
+ */
+export function markArriving(tabId: number, runId: string): () => void {
+    const runs = arriving.get(tabId) ?? new Map<string, number>();
+    runs.set(runId, (runs.get(runId) ?? 0) + 1); arriving.set(tabId, runs);
+    let done = false;
+    return () => {
+        if (done) return;
+        done = true;
+        const n = (runs.get(runId) ?? 1) - 1;
+        if (n) runs.set(runId, n); else runs.delete(runId);
+        if (!runs.size) arriving.delete(tabId);
+    };
+}
+/** Whether a run is still being placed on a tab ({@link markArriving}). */
+export const isArriving = (tabId: number, runId: string): boolean => !!arriving.get(tabId)?.has(runId);
+
+/** One placement of a run on a tab by a resume, while it is being made ({@link beginPlacement}). */
+interface Placement { tabId: number; over?: true }
+/** A run as this worker holds it. */
+type HeldRun = typeof bgRuns extends Map<string, infer V> ? V : never;
+/** What a run's snapshot goes back to when no placement took it: the one held before, or nothing. */
+interface Unheld { tabId: number; before?: HeldRun }
+/** The placements being made, by run, and the snapshots filed by one that failed while another was still being made. */
+const placements = new Map<string, { all: Set<Placement>; unheld: Map<HeldRun, Unheld> }>();   // state: plumbing — held for the length of one placement
+/**
+ * Begin placing a run on a tab: it ends every placement of that run still being made on another tab, whichever page
+ * answers first, so the run is where the person asked for it last.
+ * @param runId the run
+ * @param tabId the tab
+ * @returns `over`: whether a later one ended this one; `shared`: whether another one on this same tab is still being
+ *   made; `others`: the same on any tab; `unheld`: this one failed with `snap` filed on its tab, which stays for the
+ *   others and goes back to `before` when the last of them ends and none took it; `took`: the page took the run;
+ *   `end`: call it when this one is done, made or not
+ */
+export function beginPlacement(runId: string, tabId: number): { over: () => boolean; shared: () => boolean; others: () => boolean; unheld: (snap: HeldRun, before?: HeldRun) => void; took: () => void; end: () => void } {
+    const group = placements.get(runId) ?? { all: new Set<Placement>(), unheld: new Map<HeldRun, Unheld>() };
+    const { all, unheld } = group, mine: Placement = { tabId };
+    for (const p of all) if (p.tabId !== tabId) p.over = true;
+    all.add(mine); placements.set(runId, group);
+    return {
+        over: () => !!mine.over,
+        shared: () => [...all].some((p) => p !== mine && !p.over && p.tabId === tabId),
+        others: () => [...all].some((p) => p !== mine && !p.over),
+        unheld: (snap, before) => { unheld.set(snap, { tabId, before }); },
+        took: () => unheld.clear(),
+        end: () => {
+            if (!all.delete(mine) || all.size) return;
+            placements.delete(runId);
+            // A turn that started meanwhile has the run now.
+            if (runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId)) return;
+            for (let snap = bgRuns.get(runId), u = snap && unheld.get(snap); snap && u && snap.tabId === u.tabId; snap = u.before, u = snap && unheld.get(snap)) {
+                if (u.before) bgRuns.set(runId, u.before); else bgRuns.delete(runId);
+                untrackRun(u.tabId, runId);
+            }
+        },
+    };
+}
+
 /** Register a run against its tab so the navigation sensor watches it, and decide what that tab's replay buffer
  *  keeps: a fresh run wipes it, a RESUME of the same run must not (a resume never re-emits the `agent` start). */
 export const trackRun = (tabId: number, runId: string, rebuild?: import("../contract").RebuildConfig): void => {
