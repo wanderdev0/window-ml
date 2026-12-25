@@ -233,6 +233,36 @@ One reading of this, written by an agent session the same day and UNMEASURED:
 How this meets the sketch above: `collapse` and the checkpoint are two operations on that object. "Tool results only"
 in the Shape section is what pointers reach today, not a safety line; which entries a model may edit is open below.
 
+## What the types allow
+
+Added 2026-12-25, from Shane the same day, after the section above: "because it is not a free text array but a typed
+array you get some operations that are disallowed". A frame's type fixes the edits it admits, so whether an edited
+context is valid is a check the harness runs, with no judgement in it. Unbuilt and unmeasured, like the rest.
+
+- **A tool frame stays a tool frame.** "Either you have a tool call frame or you don't." Its `in` may be collapsed to a
+  link into the log, never edited. Its `out` may be re-rendered "in an allowed way based on the object's type", or
+  dropped, "but not replace with free text".
+- **Whatever is removed leaves a link.** "Anything that is removed, presumably, should point back at the historical log
+  that still has the original copy."
+- **A frame is never wiped.** "A completely wiped out tool frame (in removed, out removed) wouldn't be valid." What is
+  left is the frame's stub and its link, which is also how the model knows there is something to look up.
+- **Nobody writes in a person's place.** "For people's messages, the model is not allowed to write text in place of the
+  person." What it may do: put its own summary there as a frame of ANOTHER type, under a block the harness writes and
+  the model cannot, which links to the original and says, in Shane's sketch, "unconfirmed summary, check this to
+  confirm this before acting on this summary". That block is provenance for the model to use. It is not a control, as
+  nothing in the context is.
+
+What follows from those four, as a reading and not as his words:
+
+- Every piece of text in the context is one of three things: a copy of the log, a deterministic rendering of a logged
+  typed object, or the model's own words in a frame whose type says so. Who wrote a thing is carried by the frame's
+  type, never by prose around it.
+- The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
+  frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
+- A summary is made from the originals in the log, never from another summary, so it does not degrade by generations.
+- A finished subtask may fold its frames into one frame that links to their range of the log. That is the stack's pop,
+  and the one case where a frame goes without a stub of its own: the fold's link covers it.
+
 ## Open questions
 
 - Rewrite in place, or append a notice and drop text only when the prefix is rebuilt anyway?
