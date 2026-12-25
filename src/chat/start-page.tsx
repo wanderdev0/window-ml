@@ -28,6 +28,7 @@ import type { ChatExtras } from "./extras";
 import { mayCommand } from "./grants";
 import { ModelPicker } from "./model-picker";
 import { KindSwitch } from "./kind-switch";
+import { InfoButton } from "../sidebar/info-button";
 import { DevicePicker } from "./device-picker";
 import { blankStartState } from "./blank-start";
 import { BlankStartDialog } from "./blank-start-dialog";
@@ -235,6 +236,7 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
             <div class="chat-start-tray-row">
                 {runtimes.length > 1 ? <DevicePicker runtimes={runtimes} value={rt.id} onChange={setRuntimeId} /> : null}
                 {pick.inline}
+                {pick.noTabInfo ? <InfoButton label="What a run with no tab can do" text={pick.noTabInfo} /> : null}
             </div>
             {/* A new tab's URL and the permission it may need belong with the page picker. Said here rather than only
                 on send: the choice is already made by the time anyone types, and a send button that simply will not go

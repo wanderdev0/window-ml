@@ -472,3 +472,24 @@ for (const [what, stored] of [["without a time", { tabId: 15, url: "https://shop
         } finally { installViewPrefs({ get: () => undefined, set: () => {} }); }
     });
 }
+
+// --- "No tab": what the info button beside the picker says ---
+
+for (const [detachedResume, end] of [[true, "to a tab or approve a page it asks to open."], [false, "to a tab."]]) {
+    test(`'No tab' picked ${detachedResume ? "on a runtime with" : "on a runtime without"} detachedResume: the info button says what such a run can do`, async () => {
+        const { noTabTip } = await import("../src/chat/tab-picker.tsx");
+        const { lastTargets } = await import("../src/chat/view-mode.tsx");
+        lastTargets.value = {};   // the other row remembered "No tab"
+        assert.ok(noTabTip(detachedResume).endsWith(`until you bring the session ${end}`), noTabTip(detachedResume));
+        const host = await mount("agent", { detached: true, detachedResume });
+        const info = () => tray(host).querySelector('button[aria-label="What a run with no tab can do"]');
+        assert.ok(info() === null, "a tab is picked");
+        tray(host).querySelector('button[aria-label^="Where it runs"]').click();
+        await flush();
+        const row = [...doc.querySelectorAll('[role="listbox"][aria-label="Where it runs"] [role="option"]')].find((o) => o.querySelector(".tp-title").textContent === "No tab");
+        assert.equal(row.getAttribute("aria-description"), noTabTip(detachedResume));
+        row.click();
+        await flush();
+        assert.equal(info().getAttribute("aria-description"), noTabTip(detachedResume));
+    });
+}

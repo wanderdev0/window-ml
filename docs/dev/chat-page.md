@@ -519,7 +519,11 @@ the box when some runtime offers both. The box's bottom row holds `+` at the lef
 start this kind, and for an agent the page (`useTargetPick`'s `inline` form: an open tab by title, a new tab with an
 optional URL, or no tab), with the permission a new tab may need. A chat with one runtime draws no tray. The layout is
 the same at phone width, where the top bar holds the way back alone. Enter starts; what starts is saved (the start
-commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. The model
+commands save unless told `ephemeral`), so it is in the list the moment the runtime answers. With "No tab" picked, an info button beside
+the page picker (`InfoButton`, the resume dialog's) says what such a run can do (`noTabTip`, tab-picker.tsx): on
+hover, and on a press for a keyboard or a finger. Whether the text says the run can ask to open a page is read from
+`capabilities.detachedResume`, a stand-in: that capability (#2197) contains navigate from no tab (#2181), so a runtime
+with one has both; if navigate from no tab ever becomes switchable on its own, the clause gets its own capability. The model
 picker is the chosen runtime's `models.list`, asked once per runtime: its default first and by name ("Default ·
 qwen3:32b"), which sends no `model` so the runtime's own choice stands, and a model whose kinds include `embedding`
 left out (absent kinds mean unknown, never "cannot chat"). Both pickers are one control, `usePickerPop`

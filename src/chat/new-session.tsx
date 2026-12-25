@@ -20,12 +20,12 @@ import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
 import type { ChatExtras } from "./extras";
 import { mayStart } from "./grants";
-import { TabPicker } from "./tab-picker";
+import { noTabTip, TabPicker } from "./tab-picker";
+import { InfoButton } from "../sidebar/info-button";
 import { NO_TAB_ROW_DETACH, noTabTipDetach } from "./page-pick";
 import { blankStartState } from "./blank-start";
 import { BlankStartDialog } from "./blank-start-dialog";
-import { IconInfo, IconWarn } from "../sidebar/icons";
-import { cursorTipPlain } from "../sidebar/ui-kit";
+import { IconWarn } from "../sidebar/icons";
 import { lastTargets, rememberTarget, type RememberedTarget } from "./view-mode";
 
 /** What a new session can be. */
@@ -68,6 +68,8 @@ export interface TargetPick {
     /** the line under the picker, never beside it: the page a NEW tab opens at, where one is being picked, or what
      *  detaching a run from its tab leaves it (`fromTab`) */
     urlField: preact.JSX.Element | null;
+    /** what "No tab" means, where it is the pick for a START: the words for an info button beside the picker */
+    noTabInfo: string | null;
     /** is a NEW tab what is currently chosen? (the one target whose page has to be opened, and so permitted) */
     blank: boolean;
     /** the page a new tab would open, where one was NAMED here. Empty means "whatever the runtime's setting says",
@@ -204,6 +206,7 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
     return {
         target: () => (none ? (fromTab ? { kind: "detached", fromTab: true } : { kind: "detached" }) : where === "tab" && tabId != null ? { kind: "tab", tabId } : { kind: "blank", ...(url.trim() ? { url: url.trim() } : {}) }),
         ready: none || where === "blank" || where === "none" || (tabId != null && !closed),
+        noTabInfo: enabled && none && !fromTab ? noTabTip(rt?.capabilities?.detachedResume === true) : null,
         blank: where === "blank" || (where === "none" && !none),
         url: url.trim(),
         useUrl: (u) => { setWhere("blank"); setUrl(u); },
@@ -233,7 +236,7 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
         ) : null,
         inline: enabled ? (
             <>
-                <TabPicker tabs={tabs} groups={groups} value={none ? "none" : where === "tab" && tabId != null ? tabId : "blank"} noTab={offersNoTab} {...(fromTab ? { noTabRow: NO_TAB_ROW_DETACH } : {})}
+                <TabPicker tabs={tabs} groups={groups} value={none ? "none" : where === "tab" && tabId != null ? tabId : "blank"} noTab={offersNoTab} canNavigate={rt?.capabilities?.detachedResume === true} {...(fromTab ? { noTabRow: NO_TAB_ROW_DETACH } : {})}
                     onOpen={() => load(false)}
                     loading={wantsTabs && tabs === null}
                     runtime={rt?.id}
@@ -322,8 +325,7 @@ export function ResumeSession({ store, rt, session, onResumed, onCancel, extras,
                 under the picker. The dialog's description is the same text, so a screen reader still hears it. */}
             <div class="chat-dialog-title">
                 <h2 id="chat-res-h">{attach ? "Pick a tab" : "Resume this run"}</h2>
-                <button type="button" class="appr-info" aria-label="What carries over" aria-expanded={why} aria-controls="chat-res-p"
-                    {...cursorTipPlain(carries)} onClick={() => setWhy(!why)}><IconInfo /></button>
+                <InfoButton label="What carries over" text={carries} expanded={why} controls="chat-res-p" onPress={() => setWhy(!why)} />
             </div>
             {/* `inline`, not `fields`: the same pickers the start page uses, with the page's own icon on a tab and the
                 group rail down its list. The `fields` pair is a native `<select>` each, which reads as a different

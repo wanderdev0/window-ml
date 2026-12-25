@@ -485,7 +485,7 @@ test("No tab is offered where the runtime starts runs with no page, says what su
     await page.getByRole("option", { name: /^No tab/ }).hover();
     const tip = page.locator(".cursor-tip");
     await expect(tip).toContainText("cannot read or act on a page");
-    await expect(tip).toContainText("asks you on every call");
+    await expect(tip).toContainText("follow the same rules as on a tab");
     await page.getByRole("option", { name: /^No tab/ }).click();
     await expect(where).toHaveAccessibleName("Where it runs: no tab");
     await expect(page.locator('[data-field="no-tab"]')).toHaveCount(0);
@@ -7663,3 +7663,74 @@ for (const [name, vp] of [["390px", PHONE], ["1100px", { width: 1100, height: 80
         await page.close();
     });
 }
+
+// --- "No tab": what such a run can do, behind the info button beside the picker ---
+
+/** Pick "No tab" on the start page. */
+async function pickNoTab(page) {
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("option", { name: /^No tab/ }).click();
+}
+const NO_TAB_INFO = "What a run with no tab can do";
+
+test("the No tab info button opens by keyboard alone, closes on Escape, and is drawn for no other pick", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    await expect(info).toHaveCount(0);
+    await pickNoTab(page);
+    // The pick closed the list and left focus on the picker: the info button is the next stop.
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeFocused();
+    await page.mouse.move(1, 1);
+    await page.keyboard.press("Tab");
+    await expect(info).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    for (const key of ["Enter", "Space"]) {
+        await page.keyboard.press(key);
+        await expect(tip).toContainText("until you bring the session to a tab or approve a page it asks to open.");
+        await page.keyboard.press("Escape");
+        await expect(tip).toHaveCount(0);
+        await expect(info).toBeFocused();
+    }
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+    await expect(info).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the No tab info button opens by a tap at 390px, a second tap or a tap elsewhere closes it, and it moves nothing @mobile", async () => {
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.locator(".chat-start").first().tap();
+    await page.getByRole("button", { name: /^Where it runs/ }).tap();
+    const tops = () => page.evaluate(() => [".chat-start-kind", ".chat-start-box"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    await expect(page.getByRole("option", { name: /^No tab/ })).toBeVisible();
+    const before = await tops();
+    await page.getByRole("option", { name: /^No tab/ }).tap();
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(info).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    await info.tap();
+    await expect(tip).toContainText("The run starts with no page.");
+    const t = await tip.boundingBox();
+    expect(t.x).toBeGreaterThanOrEqual(0);
+    expect(t.x + t.width).toBeLessThanOrEqual(PHONE.width);
+    expect(t.y + t.height).toBeLessThanOrEqual(PHONE.height);
+    await info.tap();
+    await expect(tip).toHaveCount(0);
+    await info.tap();
+    await expect(tip).toBeVisible();
+    await page.touchscreen.tap(20, PHONE.height - 40);
+    await expect(tip).toHaveCount(0);
+    // The button takes no room that moves what is above it, and the tray's row stays one line.
+    expect(await tops()).toEqual(before);
+    const centres = await page.locator(".chat-start-tray-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; }));
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(4);
+    const [b, tray] = [await info.boundingBox(), await page.locator(".chat-start-tray").boundingBox()];
+    expect(b.width).toBeGreaterThanOrEqual(40);
+    expect(b.x + b.width).toBeLessThanOrEqual(tray.x + tray.width);
+    expect(errors).toEqual([]);
+    await page.close();
+});

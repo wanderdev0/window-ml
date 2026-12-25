@@ -18,8 +18,17 @@ import { faviconSrc, tabHost, tabMatches, tabTree, type TabGroupView, type TabTr
 /** What is picked: a tab by id, a new tab, or no tab at all (a run with no page, TABLESS_RUN.md). */
 export type TabChoice = number | "blank" | "none";
 
-/** What the "No tab" row's tip says a run with no page can and cannot do, as the runtime answers its tools today. */
-export const NO_TAB_TIP = "The run starts with no page. It can run Python, fetch URLs, read this session's files from Python at /files, look at attached files, and start tasks. ml.sh works only from a Python cell, and asks you on every call. It cannot read or act on a page (exec, click, type, look at a tab, ml.fs) until you bring the session to a tab.";
+/**
+ * What "No tab" means: what a run with no page can and cannot do, as the runtime answers its tools. Said in the row's
+ * tip and, once it is the pick, behind the info button beside the picker.
+ *
+ * `canNavigate` (can the run ask to open a page?) is read from the runtime's `capabilities.detachedResume`, a STAND-IN:
+ * that capability (#2197) contains navigate from no tab (#2181), so a runtime with one has both. If navigate from no
+ * tab ever becomes switchable on its own, this clause gets its own capability.
+ * @param canNavigate whether the run can open a page with the person's OK
+ */
+export const noTabTip = (canNavigate: boolean): string => "The run starts with no page. It can run Python and scripts that need no page (some ask you first), fetch URLs, read this session's files from Python at /files, look at attached files, and start tasks. Shell commands (ml.sh) follow the same rules as on a tab. It cannot read or act on a page (click, type, look at a tab) until you bring the session to a tab"
+    + (canNavigate ? " or approve a page it asks to open." : ".");
 
 /** The list as drawn: window headings, loose tabs, and each group with its tabs gathered under it. */
 type Segment =
@@ -58,7 +67,7 @@ function TabIcon({ tab }: { tab: TabView }) {
  * `groupsHint` is said under the list when some group is only known to be together (no names or colours).
  * Keyboard: arrows move, Enter picks, Escape closes; typing goes to the filter.
  */
-export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noTabRow }: {
+export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noTabRow, canNavigate = false }: {
     tabs: readonly TabView[] | null;
     groups?: readonly TabGroupView[];
     value: TabChoice;
@@ -82,6 +91,8 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
     /** the "No tab" row's whole line, as one full-width row with no hint beside it: the page chip's detach-from-tab form, where the
      *  row says what the next turn does ({@link NO_TAB_ROW_DETACH}). Absent, the row reads "No tab" with its hint. */
     noTabRow?: string;
+    /** the runtime's runs with no tab can ask to open a page ({@link noTabTip}) */
+    canNavigate?: boolean;
 }) {
     const [asking, setAsking] = useState<"" | "groups" | "sites">("");
     // A group starts folded as the browser's strip has it, then as it was last left here; typing opens every group,
@@ -149,7 +160,7 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
                         {value === "blank" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
                     </button>
                     {noTab ? (
-                        <button type="button" role="option" aria-selected={value === "none"} {...p.row("none")} {...cursorTipPlain(NO_TAB_TIP)}>
+                        <button type="button" role="option" aria-selected={value === "none"} {...p.row("none")} {...cursorTipPlain(noTabTip(canNavigate))} aria-description={noTabTip(canNavigate)}>
                             <span class="tp-fav tp-new" aria-hidden="true"><IconTab /></span>
                             <span class="tp-title">{noTabRow ?? "No tab"}</span>
                             {noTabRow ? null : <span class="tp-host">Python, fetch, files</span>}
