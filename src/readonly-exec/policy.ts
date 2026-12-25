@@ -388,6 +388,12 @@ const regexpGlobal = Object.getOwnPropertyDescriptor(RegExp.prototype, "global")
  *  RegExp's internal slot, and answers `undefined` only for this realm's `RegExp.prototype`, which is no regexp. */
 export const isRegExpObject = (o: object): boolean => { try { return typeof regexpGlobal?.call(o) === "boolean"; } catch { return false; } };
 
+const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")?.get;
+
+/** Does a search with this RegExp write its `lastIndex`? With the `g` or `y` flag it does. Read by the intrinsic accessors,
+ *  so a flag the object claims for itself changes nothing. */
+export const regexKeepsPlace = (re: RegExp): boolean => regexpGlobal?.call(re) === true || regexpSticky?.call(re) === true;
+
 const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
