@@ -187,8 +187,9 @@ not a ratchet: the tree was clean when it was added.
 
 When `assert.equal(a, b)` fails, Node writes out both values to build its message. A plain jsdom element prints about 120
 characters. An element with a property that leads to the window writes out the window too: 717,204 characters and a peak
-of 1.3 GB, measured on a page of two paragraphs. A test cannot easily tell the two apart, so the rule covers every
-element. A comparison with `null` is included: it fails exactly when the element is there.
+of 1.3 GB, measured on a page of two paragraphs. CodeMirror's content and line elements have such a property
+(`cmTile.view.observer.win`). A test cannot easily tell the two apart, so the rule covers every element. A comparison
+with `null` is included: it fails exactly when the element is there.
 
 Compare elements with the helpers in `tests/same-node.mjs`. A failure names each side in one line (`<p#a.one> is not
 null`) and the error holds neither element.
