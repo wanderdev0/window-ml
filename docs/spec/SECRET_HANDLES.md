@@ -266,6 +266,8 @@ on real captured output in its PR.
       ends as a failed one, its finished steps kept, so Retry asks the same step again and runs no tool twice. The person
       reads what to repair; a page's run answers "The request was not sent." The run log records `secrets`/`step-held`.
       An unreadable registry whose list has not changed holds nothing: that history is masked under every value known.
+      A registry that has not been read at all (the store's read failed and no list is known) holds the request, for a
+      history begun in that state too: no value is known to mask it under.
     - *Limits.* A value registered after a person or a page sent it stays in that turn, with whatever was folded into it
       (a page selection, a file's text): the turn's own scrub ran at its send. What was sent before the registration is
       not taken back. A history stored by a build without the mark keeps its task results and notices as they are. A
