@@ -199,7 +199,8 @@ test("without hover the rows stay drawn, and nothing is drawn over anything", as
     const { page, errors, close } = await open({ viewport: PHONE, touch: true });
     expect(await drawn(page.locator(".msg.user .mrow .time").first())).toBeGreaterThan(0.4);
     expect(await drawn(page.locator(".msg.asst .mrow .time").first())).toBeGreaterThan(0.4);
-    for (const r of await rows(page)) if (r.timeRight != null && r.kind !== "capped") expect(Math.abs(r.ownerRight - r.timeRight), r.kind).toBeLessThanOrEqual(1);
+    // A remark is left out: at this width its collapse chevron takes the end of the line beneath it.
+    for (const r of await rows(page)) if (r.timeRight != null && (r.kind === "bubble" || r.kind === "reply")) expect(Math.abs(r.ownerRight - r.timeRight), r.kind).toBeLessThanOrEqual(1);
     const overlaps = await page.evaluate(() => [...document.querySelectorAll(".chat-transcript .msg.user > .mrow")].flatMap((r) => {
         const next = r.parentElement.nextElementSibling ?? r.parentElement.parentElement.nextElementSibling;
         return next && next.getBoundingClientRect().top < r.getBoundingClientRect().bottom - 0.5 ? [next.className] : [];
