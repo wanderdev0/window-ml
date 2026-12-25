@@ -114,6 +114,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha } from "./test-slot-box.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
@@ -222,6 +223,13 @@ const LOST_FOOTPRINTS = 200;
 const FOOTPRINTS_USED = 40;
 /** A run shorter than this is not measured: it never filled its workers. */
 const MEASURE_MIN_MS = 10_000;
+/** Stop V8 compiling in the background, for a command-line script that ends with `process.exit`. Node before 26.15.1 can
+ *  hang there for good: it waits for a V8 worker thread, and a worker short of heap waits for the main thread to collect
+ *  garbage (nodejs/node issue 64274). `NODE_OPTIONS` refuses these flags, so the script sets them itself, first thing. */
+export function stopBackgroundCompile() {
+    v8.setFlagsFromString("--no-concurrent-sparkplug");
+    v8.setFlagsFromString("--no-concurrent-recompilation");
+}
 /** The environment a detached job is given: these names, and those matching `ENV_PREFIXES`, never a secret's. */
 const ENV_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR", "FORCE_COLOR", "NO_COLOR", "NODE_OPTIONS", "DISPLAY"];
 const ENV_PREFIXES = ["E2E_", "BENCH_", "PW_", "PLAYWRIGHT_", "USE_ENV", "DEBUG"];
@@ -1899,6 +1907,7 @@ function printStatus(dir = slotDir()) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+    stopBackgroundCompile();
     const [op, ...rest] = process.argv.slice(2);
     const dash = rest.indexOf("--"), cmd = dash >= 0 ? rest.slice(dash + 1) : [];
     const opts = dash >= 0 ? rest.slice(0, dash) : rest;

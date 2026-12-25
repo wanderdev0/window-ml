@@ -1341,6 +1341,21 @@ test("short: an attached run past its cap says so on stderr, not the longer-time
     assert.deepEqual([look(ticket, { dir, deps: room }).job.kind, look(ticket, { dir, deps: room }).job.state], ["short", "timedout"]);
 });
 
+// --- exit: no background compile that process.exit could wait on for good ---
+
+test("the queue script and the test runner stop V8's background compiles when run, and an import of the queue script does not", () => {
+    const log = `data:text/javascript,import v8 from "node:v8"; const set = v8.setFlagsFromString; v8.setFlagsFromString = (f) => { console.error("v8 flag " + f); set(f); };`;
+    const flags = (...a) => {
+        const r = spawnSync(process.execPath, ["--import", log, ...a], { cwd: ROOT, env: { ...process.env, TEST_SLOT_DIR: tmpDir() }, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stderr.split("\n").filter((l) => l.startsWith("v8 flag ")).map((l) => l.slice("v8 flag ".length));
+    };
+    const both = ["--no-concurrent-sparkplug", "--no-concurrent-recompilation"];
+    assert.deepEqual(flags(SLOT, "status"), both);
+    assert.deepEqual(flags(path.join(ROOT, "scripts", "test.mjs"), "--list"), both);
+    assert.deepEqual(flags("--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(SLOT).href)})`), []);
+});
+
 // --- the wall-clock cap: a job past it is stopped ---
 
 const MIN = 60_000;
