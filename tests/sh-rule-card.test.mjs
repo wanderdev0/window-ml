@@ -173,6 +173,22 @@ test("the box of what else a rule covers has a closed line that names every kind
     assert.equal(allow.lines.length, lineKinds.length);
 });
 
+test("the prose note says every option and every line of the box, for every kind of warning", () => {
+    const { p } = both('c.argv[0] === "git"');
+    for (const effect of ["allow", "ask", "deny"]) for (const n of [1, 30]) {
+        const warnings = WARNINGS.flatMap(({ flag, ...w }) => flag
+            ? Array.from({ length: n }, (_, i) => ({ ...w, program: "git", under: ["log"], flag: `--${w.kind}-${i}` }))
+            : [{ ...w, ...(w.kind === "unannotated" ? { program: "frob" } : {}) }]);
+        // The rows say neither "outside" nor "secret" here, so each of those is a line of the box.
+        const q = { ...p, effect, sh: { ...p.sh, breadth: { ...p.sh.breadth, warnings, paths: { some: false }, cwd: { ...p.sh.breadth.cwd, outsideRoot: false } } } };
+        const { also } = CARD.shRuleCard(q, RECORD), note = CARD.shCardNote(q, RECORD).split("\n");
+        const options = also.effects.flatMap((e) => e.flags.map((f) => `\`${f}\`: ${e.label[0].toLowerCase()}${e.label.slice(1)}`));
+        const lines = also.lines.map((l) => (l.code ? `\`${l.code}\`: ${l.text}` : l.text));
+        assert.equal(options.length + lines.length, warnings.length, "control: every warning is in the box");
+        assert.deepEqual([...options, ...lines].filter((l) => !note.includes(l)), [], `${effect}, ${n} of each`);
+    }
+});
+
 test("a dimension that could not be read is a row of the card, in sight on every card, and never an item of the box", () => {
     for (const effect of ["allow", "ask", "deny"]) {
         const { p } = both('c.argv[0] === "git"', effect);
