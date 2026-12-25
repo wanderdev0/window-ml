@@ -264,12 +264,14 @@ context is valid is a check the harness runs, with no judgement in it. Unbuilt a
 
 What follows from those six, as a reading and not as Shane's words:
 
-- Every piece of text in the context is one of three things: a copy of the log, a deterministic rendering of a logged
-  typed object, or the model's own words in a frame whose type says so. Who wrote a thing is carried by the frame's
-  type, never by prose around it.
+- Every piece of text in the context is one of four things: a copy of the log, a deterministic rendering of a logged
+  typed object, text the harness writes (a stub, a link, the block over a summary), or the model's own words in a frame
+  whose type says so. Who wrote a thing is carried by the frame's type, never by prose around it.
 - The context is a projection of the log: per frame, one choice from a small fixed menu, plus the model's own summary
   frames. Each choice can be undone by rendering from the log again, so an edit costs tokens and cache, never the record.
-- A summary is made from the originals in the log, never from another summary, so it does not degrade by generations.
+- Two older passages meet this section. The `collapse` stub above carries a `Reason:` the model wrote, which is free
+  text inside a tool frame; and the checkpoint's "and nothing else" below predates the fold, which leaves links and no
+  content beside what a checkpoint names. Both are open below.
 
 ## Open questions
 
@@ -284,9 +286,14 @@ What follows from those six, as a reading and not as Shane's words:
 - Does a collapse belong to the session (surviving resume) or to the turn?
 - For the typed stack: what are the entry types and the frame boundaries, and who marks a checkpoint (the model, a tool
   returning, the person's message)?
-- May the model edit entries that have no pointer today (a person's message, its own reasoning, the system text)? Safety
-  does not decide it (see the direction section); usefulness and the cache do.
+- May the model edit its own reasoning and the system text, which have no pointer today? A person's message is settled
+  in "What the types allow": never edited, summarised only as a frame of another type. Safety does not decide the rest
+  (see the direction section); usefulness and the cache do.
 - What does the harness check of a model-made context before it is sent, beyond the budget?
 - What is the reward for the RL reading: task success under a token budget, lookups of dropped entries, cache cost?
 - A frame brought back from the log: to its old position (the prefix cache after it is lost) or to the top of the stack
   (cheap, but out of order)?
+- A collapse's `Reason:` is the model's own words. Does it stay on the stub, move to a model-typed frame beside it, or go?
+- Is a summary made only from the log's originals, never from another summary, so that it does not degrade by
+  generations? Does a checkpoint count as a summary for that rule?
+- With folds, is "and nothing else" in the checkpoint section still the rule, read as "no other content"?
