@@ -671,11 +671,52 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     await page.close();
 });
 
-// --- layout, measured: the note that opens an approval card ---
+// --- layout, measured: the summary dialog's two margins, and the note that opens an approval card ---
 
 /** Wait out the finite animations in `sel`'s subtree, so a box is measured where it rests. */
 const settled = (page, sel) => page.locator(sel).first().evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
     .filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+
+/** The summary dialog's content, as distances from the dialog's left and right edges: the title and the panel's start, the tab strip's rule and the panel's end. */
+const margins = (page) => page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const d = box(".chat-dialog"), scroller = document.querySelector(".sum-page");
+    return {
+        left: [box(".sum-title").left, box(".sum-tabs").left, box("#sum-panel").left].map((x) => x - d.left),
+        right: [box(".sum-tabs").right, box("#sum-panel").right].map((x) => d.right - x),
+        scrolls: scroller.scrollHeight > scroller.clientHeight,
+    };
+});
+
+test("summary dialog: the content is as far from the right edge as from the left, on every tab, with and without a scrollbar", async () => {
+    const scrolled = new Set();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 460, height: 900 }, DESKTOP, { width: 1280, height: 300 }]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}/summary/tasks`, viewport);
+        const dlg = page.locator(".chat-dialog");
+        await dlg.locator("button.task-disc").first().click();
+        for (const tab of ["Tasks", "Summary", "Usage", "Resources", "Files", "Access"]) {
+            await dlg.getByRole("tab", { name: tab }).click();
+            await settled(page, ".chat-dialog");
+            const m = await margins(page);
+            scrolled.add(m.scrolls);
+            const all = [...m.left, ...m.right];
+            expect(Math.max(...all) - Math.min(...all), `${tab} at ${viewport.width}x${viewport.height}: ${JSON.stringify(m)}`).toBeLessThanOrEqual(1);
+            if (tab === "Tasks") {
+                const over = await page.evaluate(() => {
+                    const edge = document.querySelector("#sum-panel").getBoundingClientRect().right;
+                    const d = document.querySelector(".chat-dialog").getBoundingClientRect().right;
+                    const b = document.querySelector("button.task-disc");
+                    return { glyph: b.querySelector("svg").getBoundingClientRect().right - edge, ground: b.getBoundingClientRect().right - d };
+                });
+                expect(over.glyph, `the chevron's glyph stays inside the content: ${JSON.stringify(over)}`).toBeLessThanOrEqual(1);
+                expect(over.ground, "its hover ground stays inside the dialog").toBeLessThanOrEqual(0);
+            }
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+    expect([...scrolled].sort(), "both a tab that scrolls and one that does not were measured").toEqual([false, true]);
+});
 
 test("approval card: a note that opens it has equal room above and below its text, its icon on the first line", async () => {
     const WHY = "Outside the read-only Python dialect: import 'time' (line 1)";

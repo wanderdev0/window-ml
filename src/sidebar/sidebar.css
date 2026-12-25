@@ -4986,7 +4986,9 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 /* The summary card does not scroll itself: its page does, inside the card's padding and rounded edge, so the bar is drawn
    in the frame (a bar on the card sat on its border and corner radius). The thumb is the panel's own scrollbar pattern. */
 .chat-dialog.wide:has(> .sum-page) { padding: 0; overflow: hidden; }
-.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px 20px; box-sizing: border-box; }
+.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px; scrollbar-gutter: stable both-edges; box-sizing: border-box; }
+/* Where the scrollbar takes no room (a touch screen's overlay one), the padding alone is the margin. */
+@media (hover: none) and (pointer: coarse) { .chat-dialog > .sum-page { padding-inline: 16px; } }
 .chat-dialog > .sum-page::-webkit-scrollbar { width: 10px; }
 .chat-dialog > .sum-page::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
 .chat-dialog > .sum-page::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
