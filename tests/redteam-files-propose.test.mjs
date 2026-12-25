@@ -142,7 +142,7 @@ test("RED TEAM: propose_files_rule is the worker's own, declared as a builtin an
 function browser({ calls, local = {} }) {
     const bodies = [];
     const cards = [];
-    const tab = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Tab" };
+    const tab = { id: 7, windowId: 3, active: true, url: "https://site.example/page", title: "Tab", documentId: "doc-1" };
     let bg;
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true },
