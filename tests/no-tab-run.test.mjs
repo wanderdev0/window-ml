@@ -84,7 +84,7 @@ async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, d
         return map;
     };
     // `detached`: started the chat page's way with "No tab" (`agent.start`, a `detached` target), not on tab 7.
-    const { hash } = detached ? await startDetached(port) : await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 6, ...req }, keep ? { keep: true } : undefined);
+    const { hash } = detached ? await startDetached(port, 900, req.maxSteps) : await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 6, ...req }, keep ? { keep: true } : undefined);
     const turns = () => bg.tabMessages.map((a) => a[1]).filter((m) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash).length
         + port.messages.filter((m) => m.type === "event" && m.event?.kind === "agent-result" && m.event.id === hash).length;
     const pageCalls = () => bg.tabMessages.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.precheck && !m.payload.readonlyTry && !m.payload.renderOnly && !m.payload.finish);
@@ -93,8 +93,8 @@ async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, d
     return { bg, hash, script, turns, pageCalls, bodies, rows, live, port };
 }
 /** Starts a run with no tab over the session channel, as the start form's "No tab" does; returns its hash. */
-async function startDetached(port, id = 900) {
-    port.send({ type: "cmd", id, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 6, target: { kind: "detached" } } });
+async function startDetached(port, id = 900, maxSteps = 6) {
+    port.send({ type: "cmd", id, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps, target: { kind: "detached" } } });
     assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === id)), "agent.start is answered");
     const answer = port.messages.find((m) => m.type === "result" && m.id === id).result;
     assert.equal(answer.ok, true, `agent.start with no tab starts: ${JSON.stringify(answer)}`);
@@ -809,12 +809,17 @@ test("navigate as the turn's last step: the run moves onto the opened tab after 
     assert.match(readText(r.bodies().at(-1)), /its navigate opened the tab at https:\/\/news\.example\/today/);
 });
 
-test("navigate as the turn's last step, to a page that redirects while the move is made: the run still moves, onto the tab the arrival judge passed", T, async () => {
-    const r = await run({ detached: true, first: [nav()], openCreated: true, redirectTo: "https://landed.example/home" });
+test("navigate as the last step a turn may take, to a page that redirects while the move is made after it: the run still moves, onto the tab the arrival judge passed", T, async () => {
+    const r = await run({ detached: true, first: [nav()], openCreated: true, redirectTo: "https://landed.example/home", req: { maxSteps: 1 } });
+    // The frame still names the page the card named while the tab names the one it was redirected to.
+    r.bg.commit(4243, { documentId: "doc-4243", url: "https://news.example/today" });
     await answerCard(r, "navigate", "approve");
     assert.ok(await until(() => !r.live()), "the turn ends");
-    assert.equal((await r.bg.context.chrome.webNavigation.getFrame({ tabId: 4243, frameId: 0 }))?.url === "https://landed.example/home", false, "control: the frame's URL and the tab's differ");
+    assert.equal((await r.bg.context.chrome.webNavigation.getFrame({ tabId: 4243, frameId: 0 }))?.url, "https://news.example/today", "control: the frame's URL is not the tab's");
     assert.ok(await until(() => r.rows().get(r.hash)?.background === undefined), "moved after the turn");
+    r.script.push(exec);
+    await send(r, "go on", 2);
+    assert.ok(r.bg.tabMessages.some(([t, m]) => t === 4243 && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec"), "the next turn runs on the opened tab");
 });
 
 // --- navigate from no tab: the page its tab lands on is judged before the move, and granted only what the judge grants ---

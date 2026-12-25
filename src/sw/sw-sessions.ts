@@ -598,9 +598,9 @@ export function configureSessionCommands(run: RunDeps): void {
                 return true;
             };
             // This tab did not take it, so no run stays filed on it: the snapshot goes back to `before`, or away. While another
-            // placement is being made only the tab lets go, and the last one to end does the rest (`beginPlacement`).
+            // placement is being made that waits: the last one to end does it (`beginPlacement`).
             const unfile = (before?: typeof held): void => {
-                if (placing.others()) { placing.unheld(filed, before); if (!placing.shared()) releaseRunTab(tabId, hash); return; }
+                if (placing.others()) { placing.unheld(filed, before); return; }
                 if (before) bgRuns.set(hash, before); else bgRuns.delete(hash);
                 untrackRun(tabId, hash);
             };
