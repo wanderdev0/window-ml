@@ -8,6 +8,7 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript, injectInputs } from "../src/python/python-runtime.ts";
+import { startPackages } from "../src/python/python-env.ts";
 import { recordsTable, recordsHost, recordsWayOut, NotRecords } from "../src/table/records-table.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
@@ -44,7 +45,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow", "beautifulsoup4", "html5lib"]);
+    await startPackages(py);
     wireMaker = py.runPython(WIRE, { globals: py.toPy({}) });
 }, { timeout: 240000 });
 
