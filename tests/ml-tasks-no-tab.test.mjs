@@ -21,6 +21,8 @@ const T = { timeout: 30000 };
 const engine = await newQuickJSWASMModuleFromVariant(variant);
 async function until(done, ms = 8000) { for (const end = Date.now() + ms; Date.now() < end && !done();) await new Promise((r) => setTimeout(r, 2)); return done(); }
 
+/** One stream of a `peek` answer, as the host sends it. */
+const peeked = (text) => ({ size: Buffer.byteLength(text), truncated: false, data: { $bytes: Buffer.from(text).toString("base64") } });
 /**
  * Run a no-tab run whose model makes `steps` in order, every card and ask approved.
  * @param steps each `() => ({ name, args })`, read when the model is asked, so a later call can name an earlier task
@@ -29,7 +31,7 @@ async function until(done, ms = 8000) { for (const end = Date.now() + ms; Date.n
  * @returns the tools' results in order, and the scripts the sandbox was given
  */
 async function noTabRun(steps, cell, { doneDelayMs = 60 } = {}) {
-    const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs, peek: true, peekAnswer: () => ({ stdout: "so far\n", stderr: "" }) });
+    const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs, peek: true, peekAnswer: () => ({ stdout: peeked("line 1\n"), stderr: peeked("") }) });
     const left = [...steps], ran = [], cards = new Set();
     let results = [], cells = 0;
     const bg = loadBackground({
@@ -88,7 +90,8 @@ test("no tab: a read-only script's tail is served by the survey, and never enter
     const r = await noTabRun([py, () => exec(`const t = await ml.tasks.tail("${id}"); return [t.id, t.status, t.text].join("|")`)],
         async (call) => { id = (await call("sh.run", ["ls"], { expectMs: 1 })).error?.task; }, { doneDelayMs: 3000 });
     assert.ok(id, "the call detached");
-    assert.match(r.results[1], new RegExp(`${id}\\|running\\|so far`));
+    assert.ok(r.results[1].includes(`${id}|running|`), r.results[1]);
+    assert.match(r.results[1], /^line 1$/m);
     assert.deepEqual(r.ran, []);
 });
 
@@ -115,5 +118,5 @@ test("no tab: a Python cell's wait and cancel both work", T, async () => {
 });
 
 test("the reference says which of the calls such a run has", () => {
-    assert.ok(ML_API_DOCS.replace(/\s+/g, " ").includes("In a run with no tab, JavaScript has only `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there."));
+    assert.ok(ML_API_DOCS.replace(/\n\s*\* +/g, " ").includes("In a run with no tab, JavaScript has only `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there."));
 });

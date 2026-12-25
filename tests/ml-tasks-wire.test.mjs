@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { STEP_BUDGET, TASK_TAIL_STEPS } from "../src/readonly-exec/limits.ts";
 import { wireRun, wireCall } from "./ml-wire-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
+import { MARKED_AGAIN } from "../src/python/py-mark.ts";
 
 const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" };
 globalThis.chrome = {
@@ -167,13 +168,13 @@ const T = { timeout: 60000 };
 const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 const PY = [{ name: "python_exec", args: { code: "ml.tasks.wait(id)" } }];
 /** A cell that detaches an `ml.sh` call, waits for it from code, and ends as `end` says. */
-async function played(end, extra = {}) {
+async function played(end, more = {}) {
     const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs: 60 });
     let id, waited;
     const { asked } = await wireRun(async (wire, bg) => {
         id = (await wireCall(bg, wire, "sh.run", [["ls"], { expectMs: 1 }])).error?.task;
         waited = await wireCall(bg, wire, "tasks.wait", [id]);
-    }, { calls: PY, configExtra: { ...ON, ...extra }, onNative: host.onNative, pyAnswer: () => end });
+    }, { calls: PY, configExtra: ON, onNative: host.onNative, pyAnswer: () => end, ...more });
     const read = asked.at(-1).filter((m) => m.role !== "system").map((m) => String(m.content));
     return { id, waited, cell: asked.at(-1).filter((m) => m.role === "tool").map((m) => String(m.content))[0], inbox: read.filter((x) => x.includes(`[task ${id} `)) };
 }
@@ -190,8 +191,8 @@ test("a cell that waited and ended well: its result ends with the collected line
     assert.deepEqual(r.inbox, []);
 });
 
-test("with the read-only check off there is no note, and the collected line is the last line of the result", T, async () => {
-    const r = await played({ ok: true, value: "ok", stdout: "" }, { autoApproveReadonly: false });
+test("a later cell of a sandbox already marked carries no note on why it asked, and the collected line is the last line of its result", T, async () => {
+    const r = await played({ ok: true, value: "ok", stdout: "" }, { insideAnswer: () => ({ ok: false, stdout: "", notInDialect: MARKED_AGAIN, marked: true }) });
     assert.equal(r.waited.value?.status, "done", JSON.stringify(r.waited));
     assert.ok(r.cell.split("\n").at(-1).startsWith(`collected task ${r.id}: done`), r.cell);
     assert.ok(!r.cell.includes("This cell asked"), r.cell);
