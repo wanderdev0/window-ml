@@ -239,7 +239,8 @@ export function nodeCompares(file, text) {
  * Sets the hits beside the list of lines that may stay.
  * @param {{ file: string, text: string }[]} hits what the files hold
  * @param {{ file: string, text: string, why: string }[]} exempt the list
- * @param {Set<string>} read the files that were read; an entry for another file is not judged
+ * @param {Set<string>} [read] the files that were read, when not all were: an entry for another file is not judged.
+ *   Without it every entry is, one for a file that is gone included
  * @returns {{ bad: object[], stale: object[] }} the hits no entry names, and the entries that name no hit
  */
 export function judge(hits, exempt, read) {
@@ -247,7 +248,7 @@ export function judge(hits, exempt, read) {
     const key = (h) => `${h.file}\n${h.text}`, left = new Map();
     for (const x of exempt) left.set(key(x), [...(left.get(key(x)) ?? []), x]);
     const bad = hits.filter((h) => !left.get(key(h))?.pop());
-    return { bad, stale: [...left.values()].flat().filter((x) => read.has(x.file)) };
+    return { bad, stale: [...left.values()].flat().filter((x) => !read || read.has(x.file)) };
 }
 
 const git = (...a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -258,8 +259,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     const hits = names.flatMap((f) => nodeCompares(f, staged ? git("show", `:${f}`) : undefined));
     if (process.argv.includes("--json")) { for (const h of hits) console.log(JSON.stringify(h)); process.exit(0); }
     const exempt = JSON.parse(staged ? git("show", `:${EXEMPT}`) : readFileSync(path.join(ROOT, EXEMPT), "utf8"));
-    const { bad, stale } = judge(hits, exempt, new Set(names));
+    const { bad, stale } = judge(hits, exempt, staged ? new Set(names) : undefined);
     for (const h of bad) console.error(`${h.file}:${h.line}: assert.${h.method} is given a page element: use sameNode or notSameNode (tests/same-node.mjs)\n    ${h.text.slice(0, 160)}`);
-    for (const x of stale) console.error(`${EXEMPT}: no such line in ${x.file} any more, so take the entry out:\n    ${x.text.slice(0, 160)}`);
+    for (const x of stale) console.error(`${EXEMPT}: no such line in ${x.file} any more (or no such file), so take the entry out:\n    ${x.text.slice(0, 160)}`);
     if (bad.length || stale.length) process.exit(1);
 }

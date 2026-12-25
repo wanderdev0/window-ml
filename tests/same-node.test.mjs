@@ -108,6 +108,7 @@ test("one exemption lets one line stay, and one that matches nothing is refused"
     assert.deepEqual(judge([line, { ...line, line: 9 }], [line], read).bad.length, 1, "a second copy of the line");
     assert.deepEqual(judge([], [line], read), { bad: [], stale: [line] });
     assert.deepEqual(judge([], [line], new Set()).stale, [], "a file that was not read is not judged");
+    assert.deepEqual(judge([], [line]).stale, [line], "a full run judges every entry, one for a deleted file included");
 });
 
 test("no test file on this tree hands a page element to assert.equal, the exempt lines aside", () => {
