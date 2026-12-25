@@ -116,6 +116,7 @@ test("another run's approval appears between two characters: every character sti
     await page.waitForFunction(() => document.activeElement?.id === "ml-sb-card");
     await page.evaluate(() => fld.focus());
     fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'" } }, { content: "typed" }, { content: "done" }]);
+    const from = fake.calls().length;
     // The typing stands still after its second character until the other approval has been drawn.
     await ext.sw.evaluate(() => {
         const real = chrome.debugger.sendCommand.bind(chrome.debugger), at = globalThis.__still = { ups: 0, reached: false, go: null };
@@ -140,6 +141,7 @@ test("another run's approval appears between two characters: every character sti
     } finally {
         await ext.sw.evaluate(() => { globalThis.__still.go?.(); globalThis.__still.restore(); });
         for (const g of await gates()) await resolve(g.key, false);
+        await expect.poll(() => fake.calls().length, { timeout: 40000 }).toBe(from + 3);   // both runs seen to their end
         await page.close();
     }
 });
@@ -167,4 +169,9 @@ test("the worker's hold on the card's focus ends with the worker", async () => {
     await cdp.send("ServiceWorker.enable");
     await cdp.send("ServiceWorker.stopAllWorkers");
     await page.waitForFunction(() => document.activeElement?.id === "ml-sb-card", null, { timeout: 20000 });
+    // A run whose worker stopped at its card goes on once its page loads again; it is seen to its end.
+    fake.setScript([{ content: "done" }]);
+    const from = fake.calls().length;
+    await page.reload();
+    await expect.poll(() => fake.calls().length, { timeout: 40000 }).toBe(from + 1);
 });
