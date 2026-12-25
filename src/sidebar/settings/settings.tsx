@@ -5,6 +5,7 @@
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
 import { OnOff } from "../switch";
@@ -1216,6 +1217,7 @@ function usePolicies(): [PolicyView | null, (v: PolicyView) => void] {
 /**
  * One line of the policy page: a stored policy with its effect, label and source, an Edit that opens an inline editor, and a remove. A policy the evaluator cannot run shows why, and that it decides nothing until fixed.
  * @group settings
+ * @gallery scoped to a repository {"policy": {"id": "p2c3d4e", "scope": "global", "consumer": "sh", "effect": "allow", "source": "(c) => c.credential.provider === \"github\" && c.effects.writes.every((r) => r.kind === \"api\" ? r.family === \"pr.merge\" && r.target === \"me/site\" : r.kind === \"net\")", "label": "merge in me/site", "origin": "person", "created": 1760000000000}}
  * @gallery broken card allow {"policy": {"id": "p1a2b3c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.kind === \"fetch\" && c.uurl === \"https://example.com/data.json\"", "label": "fetch https://example.com/data.json", "origin": "card", "created": 1760000000000}, "broken": "not allowed in a policy: the call has no field 'uurl'"}
  * @gallery proposed allow {"policy": {"id": "p7a8b9c", "scope": "run", "consumer": "fetch", "effect": "allow", "source": "(c) => c.host === \"docs.python.org\" && !c.credentials", "label": "Read docs.python.org", "origin": "proposed", "created": 1760000000000}}
  * @gallery proposed sh not derived {"policy": {"id": "p9c1d2e", "scope": "run", "consumer": "sh", "effect": "allow", "source": "(c) => c.argv.join(\" \") === \"git status\"", "label": "Run git status", "origin": "proposed", "created": 1760000000000}, "notDerived": true}
@@ -1252,6 +1254,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
                 notDerived ? <span class="pol-tag" {...cursorTipOn("This version cannot work out what this rule covers. It still decides calls by its code.")}>not derived</span> : null,
             ]} />
+            {policy.consumer === "sh" && mentionsApi(policy.source) ? <div class="set-hint pol-unenforced"><span {...cursorTipOn("This policy checks which repository (or other target) a call names. Nothing stops the program from reaching another one with the same token. What does bound the call: the hosts its proxy lets it reach, and the folders the sandbox lets it write to.")}>Decided here, not enforced by the sandbox or the credential</span></div> : null}
             {policy.origin === "proposed" && policy.consumer === "sh" && policy.effect === "allow" ? <div class="set-hint">{PROPOSED_SH_REACH}</div> : null}
             {broken ? <WarnCard tone="red" title="Problem: this policy is broken" class="pol-broken">Broken: <VisibleText text={broken} line />. It decides nothing until fixed.</WarnCard> : null}
             {editing
