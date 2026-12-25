@@ -422,7 +422,7 @@ test("switching the kind keeps the draft, and each kind has its own placeholder"
 
 test("a chat with one runtime draws no tray; an agent's page picker is in it", async () => {
     const host = await mount("chat");
-    assert.equal(tray(host), null);
+    assert.ok(tray(host) === null);
     radio(host, "Agent").click();
     await flush();
     assert.ok(tray(host).querySelector('button[aria-label^="Where it runs"]'), "the page picker is in the tray");
@@ -430,14 +430,14 @@ test("a chat with one runtime draws no tray; an agent's page picker is in it", a
 
 test("where only one kind can be started there is no switch", async () => {
     const host = await mount("agent", { chat: false });
-    assert.equal(host.querySelector('[role="radiogroup"]'), null);
+    assert.ok(host.querySelector('[role="radiogroup"]') === null);
 });
 
 test("the model button is in the box beside send, and opens the model list from the keyboard", async () => {
     const host = await mount("agent");
     const model = host.querySelector('.chat-start-box button[aria-label^="Model:"]');
     assert.equal(model.getAttribute("aria-haspopup"), "listbox");
-    assert.equal(model.nextElementSibling, send(host));
+    assert.ok(model.nextElementSibling === send(host));
     model.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     await flush();
     assert.equal(model.getAttribute("aria-expanded"), "true");
@@ -453,7 +453,7 @@ test("the page button opens the page picker; 'No tab' picked there puts no line 
     [...list.querySelectorAll('[role="option"]')].find((o) => o.querySelector(".tp-title").textContent === "No tab").click();
     await flush();
     assert.equal(tray(host).textContent.trim(), "No tab");
-    assert.equal(host.querySelector('[data-field="no-tab"]'), null);
+    assert.ok(host.querySelector('[data-field="no-tab"]') === null);
 });
 
 // --- THE UPGRADE: the last-used page choice the old page stored ---
