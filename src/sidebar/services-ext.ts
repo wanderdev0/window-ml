@@ -14,6 +14,7 @@ import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
 import { askScan } from "./scan-ask";
 import { SESSIONS_PORT } from "../session/session-server";
+import { attachmentsOverPort } from "./session-attachments";
 
 
 /** A utility-model call through the background's `FETCH_LLM`, tagged as a side task about the session. */
@@ -65,6 +66,8 @@ export function askReloadCrashed(hash: string): Promise<{ ok: true } | { error: 
 /** The extension frames' services. Installed by `app.tsx` before it renders. */
 export const extensionServices: SidebarServices = {
     sideCall,
+    // No store of its own here: the root `files.list` is asked over a port when a view shows a file.
+    ...attachmentsOverPort(() => chrome.runtime.connect({ name: SESSIONS_PORT })),
     // The session summary's tasks tab: this browser's worker's task table (TASK_LIST), and Stop on a click (TASK_CANCEL).
     tasks: listTasks,
     cancelTask,

@@ -14,7 +14,7 @@ import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
 import type { TokenUsage } from "../../contract/contract-chat";
 import type {
-    ExportDocument, ExportSession, ExportBuild, ExportPage, ExportResume, ExportStep, ExportMessage,
+    ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportStep, ExportMessage,
     ExportOutcome, ExportTotals, ExportModelUsage, ExportStatus, IsoTimestamp,
     ExportEvent, ExportEventCost,
 } from "../../export-schema";
@@ -397,8 +397,9 @@ function pageOf(s: Session): ExportPage | undefined {
  *  `session.events`: the resource panel's whole timeline, derived by the same `eventsFrom` the panel
  *  uses, so a consumer never redoes arithmetic that is wrong in the same three places every time.
  *
- *  `prov` is build provenance, and a bare STRING is read as the version — the short form most callers pass. */
-export function sessionToJson(s: Session, prov?: ExportProvenance | string): ExportDocument {
+ *  `prov` is build provenance, and a bare STRING is read as the version — the short form most callers pass.
+ *  `deleted` is the session's deleted attached files, where the caller knows them. */
+export function sessionToJson(s: Session, prov?: ExportProvenance | string, deleted?: readonly ExportDeletedFile[]): ExportDocument {
     const p: ExportProvenance = typeof prov === "string" ? { version: prov } : (prov || {});
     const isAgent = s.kind === "agent";
 
@@ -441,6 +442,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
             : undefined,
         // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
         taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
+        deletedFiles: deleted?.length ? deleted.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: d.by })) : undefined,
     });
 
     const build = buildOf(p);
@@ -455,6 +457,6 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
 }
 
 /** The document as a `.json` file body: 2-space indent, so a human can read a diff. */
-export function serializeSessionJson(s: Session, prov?: ExportProvenance | string): string {
-    return JSON.stringify(sessionToJson(s, prov), null, 2) + "\n";
+export function serializeSessionJson(s: Session, prov?: ExportProvenance | string, deleted?: readonly ExportDeletedFile[]): string {
+    return JSON.stringify(sessionToJson(s, prov, deleted), null, 2) + "\n";
 }
