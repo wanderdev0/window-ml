@@ -415,6 +415,25 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { error: fail("invalid", "a run needs a target: a tab, or a blank tab") };
     };
 
+    /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
+     *  target does, and what `session.send` does first for a run this worker no longer holds. */
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+        // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
+        // page it STARTED on, and a resume of a saved session onto a tab does not move it.
+        const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
+        if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
+        noteResume(id.hash, summary, undefined, undefined, python);
+        return null;
+    };
+    /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
+     *  hold it (an eviction drops a settled run). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
+     *  refusal, or of null once it is held. */
+    const heldAgain = (id: SessionId, row: SessionSummary): Promise<CommandResult<any> | null> | null => {
+        if (row.kind !== "agent" || !row.saved || !row.background?.noTab || !deps.resumeDetached || deps.workerTab?.(id.hash) != null) return null;
+        return deps.history(id.hash).then((history) => (history?.kind === "agent" && history.payload ? holdNoTab(id, row, history) : null));
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
@@ -690,13 +709,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
-                // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
-                if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
-                if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary, undefined, undefined, python);
+                const refused = await holdNoTab(s.id, summary, resumed);
+                if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -800,6 +814,13 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             const status = deps.index.get(s.id.hash)!.status;
             const running = status === "running" || status === "waiting";
+            // A ROW THAT SAYS `noTab` TAKES THE MESSAGE, so a client sends it with no resume first. The worker's memory
+            // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
+            // is then filled from the stored history, as a pageless chat's is.
+            const row = deps.index.get(s.id.hash)!;
+            const holding = running ? null : heldAgain(s.id, row);
+            const refused = holding && await holding;
+            if (refused) return refused;
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {
@@ -867,6 +888,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
                 return fail("invalid", `maxSteps must be a whole number of steps, 1 to ${MAX_CONTINUE_STEPS}`);
+            const holding = heldAgain(s.id, deps.index.get(s.id.hash)!);
+            const refused = holding && await holding;
+            if (refused) return refused;
             const r = await viaPage(s.id.hash, "continue", c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
             if (typeof r !== "string") return r;
             if (r === "continued") return ok(c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
