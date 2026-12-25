@@ -31,6 +31,7 @@ export function answerMediaShape(els: Element[], show?: "inline" | "highlight"):
 }
 import { truncate, clipOut, clipValue, errText, elPath, normalizeText, clickSelector, elLine, describeSkeleton, queryAll, deepQueryAll, closedShadowHosts, frameHostOf, selectorError, isCspEvalBlocked, firstHopSealed, isSealedHost } from "../dom/dom";
 import { expandPointers, execCodeIn } from "../pointers/pointer-macro";   // `@tool:` fantasy syntax → a real dereference call
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { execErrorLine, execErrorExcerpt, evalWrapper, asyncWrapper } from "./exec-trace";       // a stack frame → the model's own line number
 import { runPipe, pipeHint, PIPE_SYNTAX, PIPE_REF } from "../pointers/text-pipe";
 import { outputCapParams, retryParams } from "./tool-params";
@@ -703,7 +704,7 @@ export const makeDomTools = (defineTool: (tool?: Partial<MlTool>) => MlTool, ver
                         && /querySelectorAll|getElementsBy|\.children\b|\.childNodes\b|classList/.test(js);
                     const hint = arrayish
                         ? " — querySelectorAll / .children / getElementsBy* return a NodeList/HTMLCollection, not an Array. Wrap it first: [...document.querySelectorAll('…')].map(…) or Array.from(…)."
-                        : "";
+                        : fetchFieldHint(msg, js);
                     return timed({ content: labelled(`Error: ${msg}${where}${hint}${there}`), render: execRender(undefined, `${msg}${where}${hint}${there}`, at) });
                 }
 
