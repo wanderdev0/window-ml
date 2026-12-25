@@ -35,6 +35,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
+import { shownNameNow, warmShownNames } from "./sw-scrub";
 import { browserSession, sessionToken, sessionTokenNow } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
@@ -807,11 +808,12 @@ export const payloadFiles = (p: StartRunPayload | undefined): FilePointer[] =>
 /** The files a run the worker built holds, from its payload. */
 const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(runId)?.p);
 
+/** The records of the attached files the person deleted that a payload carries, when the worker built its run. */
+export const payloadDeletedFiles = (p: StartRunPayload | undefined): DeletedFile[] =>
+    (p?.builtBy === "worker" && Array.isArray(p.deletedFiles) ? p.deletedFiles : []);
+
 /** The records of the attached files the person deleted from a run the worker built, from its payload. */
-function workerDeletedFiles(runId: string): DeletedFile[] {
-    const p = bgRuns.get(runId)?.p;
-    return p?.builtBy === "worker" && Array.isArray(p.deletedFiles) ? p.deletedFiles : [];
-}
+const workerDeletedFiles = (runId: string): DeletedFile[] => payloadDeletedFiles(bgRuns.get(runId)?.p);
 
 /**
  * The person deleted an attached file: every copy of the run in this worker's memory follows, in place, since the live
@@ -819,6 +821,7 @@ function workerDeletedFiles(runId: string): DeletedFile[] {
  */
 export function dropFileFromMemory(runId: string, record: DeletedFile): void {
     for (const p of heldPayloads(runId)) Object.assign(p, withoutFile(p, record));
+    void warmShownNames();
     tokensByRun.get(runId)?.files.noteDeleted(record);
 }
 
@@ -833,6 +836,16 @@ export function attachedFilesOf(runId: string): FilePointer[] | undefined {
     return live ? live.files.all() : bgRuns.has(runId) ? workerFiles(runId) : undefined;
 }
 
+/**
+ * The records of the attached files the person deleted from a session, read as {@link attachedFilesOf} reads its files.
+ * @param runId the session's run id
+ * @returns the records, or undefined for a run this worker does not hold
+ */
+export function deletedFilesOf(runId: string): DeletedFile[] | undefined {
+    const live = tokensByRun.get(runId);
+    return live ? live.files.deleted() : bgRuns.has(runId) ? workerDeletedFiles(runId) : undefined;
+}
+
 /** This run's pointer store, created on the first turn and REUSED by every later turn of the same session. A store
  *  made after the worker was evicted puts the run's attached files back on its shelf. */
 export const sessionTokens = (runId: string): TokenStore => {
@@ -840,7 +853,9 @@ export const sessionTokens = (runId: string): TokenStore => {
     if (existing) { tokensByRun.delete(runId); tokensByRun.set(runId, existing); return existing; }   // keep it fresh
     const fresh = new TokenStore();
     for (const f of workerFiles(runId)) fresh.files.note(f);
-    for (const d of workerDeletedFiles(runId)) fresh.files.noteDeleted(d);
+    // A deleted file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
+    fresh.files.nameShown = shownNameNow;
+    for (const d of workerDeletedFiles(runId)) { fresh.files.noteDeleted(d); void warmShownNames(); }
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;

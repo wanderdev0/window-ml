@@ -75,13 +75,17 @@ export const deletedRecord = (f: FilePointer, at: number): DeletedFile => ({ id:
 export const attachedPath = (f: Pick<FilePointer, "id" | "name">): string | undefined =>
     f.name.includes("/") || f.name === "." || f.name === ".." ? undefined : `/files/attached/${f.id}/${f.name}`;
 
-/** What a read of a deleted file is told, by pointer, name or path: "'/files/attached/…/a.csv' was deleted at 2026-12-25
- *  14:03 UTC by the person; its contents are gone." */
-export function deletedSaid(d: DeletedFile): string {
+/**
+ * What a read of a deleted file is told, by pointer, name or path: "'/files/attached/…/a.csv' was deleted at 2026-12-25
+ * 14:03 UTC by the person; its contents are gone."
+ * @param d the record; its own `name` is the stored one, which may hold a secret, and is never said
+ * @param shown the name as the model is shown it, or undefined when that cannot be told now: the sentence then names the file by its id alone
+ */
+export function deletedSaid(d: DeletedFile, shown: string | undefined): string {
     const at = new Date(d.at).toISOString();
-    const path = attachedPath(d);
+    const path = shown === undefined ? undefined : attachedPath({ id: d.id, name: shown });
     // Quoted as every other path the model reads in an error: a name can neither start a line nor leave its quote.
-    return `${path ? quotedPath(path) : `${fileRef(d)} ${quoteName(d.name)}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
+    return `${path ? quotedPath(path) : `${fileRef(d)}${shown === undefined ? "" : ` ${quoteName(shown)}`}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
 }
 
 /** The id of a run's `n`th attached file: a pointer id in its own domain, so it never collides with a tool output's. */
@@ -232,6 +236,10 @@ export class FileShelf {
     private byId = new Map<string, FilePointer>();
     private gone = new Map<string, DeletedFile>();
 
+    /** A stored name as the model is shown it, its secrets masked; undefined when that cannot be told now. The worker's
+     *  shelf gets the real one (sw-runs.ts `sessionTokens`); with none, a deleted file is named by its id alone. */
+    nameShown: (name: string) => string | undefined = () => undefined;
+
     /** Hold a file. The same bytes held twice are one file: the pointer already held is returned. */
     note(f: FilePointer): FilePointer {
         for (const g of this.byId.values()) if (g.sha256 === f.sha256) return g;
@@ -285,14 +293,14 @@ export class FileShelf {
                 return { error: `${hits.length} attached files are named ${quoteName(hits[0].name)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
             }
             // Only once no held file has the name: a file attached again under a deleted one's name is the one meant.
-            const gone = this.deleted().filter((g) => nameKey(g.name) === want).pop();
-            if (gone) return { error: deletedSaid(gone), deleted: true };
+            const gone = this.deleted().filter((g) => nameKey(g.name) === want || nameKey(this.nameShown(g.name) ?? g.name) === want).pop();
+            if (gone) return { error: deletedSaid(gone, this.nameShown(gone.name)), deleted: true };
             return { error: this.fault(bare) };
         }
         const hit = isTokenShape(bare) ? this.byId.get(bare) : undefined;
         if (hit) return { file: hit };
         const gone = isTokenShape(bare) ? this.gone.get(bare) : undefined;
-        if (gone) return { error: deletedSaid(gone), deleted: true };
+        if (gone) return { error: deletedSaid(gone, this.nameShown(gone.name)), deleted: true };
         const named = this.all().find((g) => nameKey(g.name) === nameKey(bare));
         if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(named.name)}, or by id ${fileRef(named)}.` };
         return { error: this.fault(bare) };

@@ -49,6 +49,8 @@ local.ml_bgrun_neighbour = snapshot("neighbour", A, B);
 
 const runs = await import("../src/sw/sw-runs.ts");
 const journal = await import("../src/sw/sw-file-deletes.ts");
+const scrub = await import("../src/sw/sw-scrub.ts");
+const registry = await import("../src/sw/sw-secret-registry.ts");
 const manage = await import("../src/sw/sw-files-manage.ts");
 const { housekeeping } = await import("../src/sw/sw-housekeeping.ts");
 
@@ -272,10 +274,31 @@ test("dropFileFromMemory changes the held payloads in place, and the live shelf 
     assert.equal(runs.turnByRun.get("mem")().payload, live, "the same object");
     assert.equal(runs.bgRuns.get("mem").p, held, "the same object");
     assert.deepEqual([names(live), names(held)], [WITHOUT, WITHOUT]);
-    assert.deepEqual(shelf.resolve(A), { error: deletedSaid(rec(A)), deleted: true });
-    assert.deepEqual(shelf.resolve(`@file:${A}`), { error: deletedSaid(rec(A)), deleted: true });
+    await scrub.warmShownNames();
+    assert.deepEqual(shelf.resolve(A), { error: deletedSaid(rec(A), rec(A).name), deleted: true });
+    assert.deepEqual(shelf.resolve(`@file:${A}`), { error: deletedSaid(rec(A), rec(A).name), deleted: true });
     assert.equal(shelf.resolve(B).file.id, B);
     runs.bgRuns.delete("mem"); runs.turnByRun.delete("mem");
+});
+
+test("a run's deleted sentence masks a registered value in the file's name, and says the id alone while the values are being read", async () => {
+    await runs.hydrationDone;
+    const value = "hunter2-db-secret", name = `${value}.csv`;
+    try {
+        registry._setRegistryForTest([]);
+        await scrub.warmShownNames();
+        runs.bgRuns.set("masked", { p: { ...payload("masked", B), deletedFiles: [rec(A, { name })] }, tabId: 1, messages: [] });
+        const shelf = runs.sessionTokens("masked").files;
+        assert.ok(shelf.resolve(A).error.includes(name), "nothing is registered, so the name is said as it is");
+        // Registered while the store is live: no sentence after it holds the value, not even the first.
+        const done = await registry.secretRegistryOp({ op: "add", name: "DB_PASSWORD", value });
+        assert.ok(done.data, JSON.stringify(done));
+        const first = shelf.resolve(A).error;
+        assert.ok(!first.includes(value), first);
+        await scrub.warmShownNames();
+        for (const ref of [A, `@file:${A}`, `@file:"${name}"`])
+            assert.equal(shelf.resolve(ref).error, deletedSaid(rec(A), "[REDACTED:DB_PASSWORD].csv"), ref);
+    } finally { runs.bgRuns.delete("masked"); registry._setRegistryForTest([]); }
 });
 
 // --- the restore at worker start ---
