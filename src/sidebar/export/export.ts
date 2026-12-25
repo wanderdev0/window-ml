@@ -327,6 +327,14 @@ function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
 const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
     : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
 
+/** A code card's note as a block of plain text, since it can hold text from outside: its line breaks stay, and each
+ *  line's hidden characters are marked as on the other cards. */
+function cardNoteBlock(note: string | undefined, d: Sink): void {
+    if (!note) return;
+    const line = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
+    d.block("Note", note.split(/\r?\n/).map(line).join("\n"), "text");
+}
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -517,7 +525,18 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("In", pin.code, "python");
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "code") {
-            d.block("In", st.renderIn.format ? beautifyJs(st.renderIn.text) : st.renderIn.text, st.renderIn.lang || "javascript");
+            const ri = st.renderIn, lang = ri.lang || "javascript";
+            const shown = (code: string): string => ri.format ? beautifyJs(code) : code;
+            // Several rules: each rule's code with its own note under it, in place of the joined text and note.
+            const rules = ri.rules;
+            if (rules && rules.length > 1) rules.forEach((r, i) => {
+                d.block("In", shown(`// Rule ${i + 1} of ${rules.length}: ${r.effect}\n${r.source}`), lang);
+                cardNoteBlock(r.note, d);
+            });
+            else {
+                d.block("In", shown(ri.text), lang);
+                cardNoteBlock(ri.note, d);
+            }
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "packages") {
             // python_install's card as the person saw it: every file with its full sha256, index text escaped as on the
