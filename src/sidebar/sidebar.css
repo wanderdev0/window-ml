@@ -118,8 +118,16 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* ONE ROW, always. The header gains and loses controls as you use the panel — the zoom chip appears when you
    scrub, the view picker only once capacity is known — and a row that reflows when one arrives shifts every
    surface below it, including the strip you are mid-drag on. So it never wraps, and the total (the longest
-   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut. */
+   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut.
+   The one exception is a panel too narrow to hold the figure and both scope labels (a 360px phone): there it wraps. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
+/* Only where the header sits in the panel itself: a dock's tab bar sizes its slot from the content, which a size
+   container would report as nothing. */
+.vram > .vram-headbox { container: vramhead / inline-size; }
+@container vramhead (max-width: 289px) {
+    .vram-head { flex-wrap: wrap; }
+    .vram-head > .rc-scope { flex-shrink: 0; }
+}
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
 .vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;

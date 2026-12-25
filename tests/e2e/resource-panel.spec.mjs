@@ -3802,23 +3802,30 @@ test("resource panel: where the header has no room for \"in use\", it reads the 
         const { page, frame } = await openPanel(fake, ext);
         const total = frame.locator(".vram-head .vram-total");
         await expect(total).toHaveText("18.00 GiB in use", { timeout: 25000 });
-        // The figure and its unit, each against the one-line box that draws them. Read as ranges of the box's own text,
-        // so the answer is where the words are drawn, however the markup splits them.
+        // What the one-line box draws of its own words. Each width is measured on an unshrunk copy, since a range inside
+        // a clipped box answers with the clipped width.
         const layout = () => total.evaluate((el) => {
-            const nodes = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-            for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement.closest(".tt-pop")) nodes.push(n);
-            const text = nodes.map((n) => n.data).join("");
-            const rectOf = (from, to) => {
-                const at = (i) => { for (const n of nodes) { if (i <= n.length) return [n, i]; i -= n.length; } return null; };
-                const r = document.createRange(); r.setStart(...at(from)); r.setEnd(...at(to));
-                return [...r.getClientRects()].pop();
+            const natural = (text) => {
+                const copy = el.cloneNode(false);
+                copy.textContent = text;
+                copy.style.cssText = "position:absolute;visibility:hidden;display:inline-block;width:auto;height:auto;white-space:nowrap";
+                el.parentElement.append(copy);
+                const w = copy.getBoundingClientRect().width;
+                copy.remove();
+                return w;
             };
-            const box = el.getBoundingClientRect(), cut = text.indexOf("in use");
-            const a = rectOf(0, cut - 1), u = rectOf(cut, text.length);
-            const below = u.top >= box.bottom - 1;
-            return { figureWhole: a.left >= box.left - 0.5 && a.right <= box.right + 0.5,
-                unit: below ? "not drawn" : u.right <= box.right + 0.5 ? "whole" : "cut",
-                oneLine: box.height < a.height * 1.5 };
+            const box = el.getBoundingClientRect();
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let unit = null;
+            for (let n = walk.nextNode(); n && !unit; n = walk.nextNode()) {
+                const at = n.data.indexOf("in use");
+                if (at >= 0) { unit = document.createRange(); unit.setStart(n, at); unit.setEnd(n, at + 6); }
+            }
+            const below = [...unit.getClientRects()].every((r) => r.top >= box.bottom - 1);
+            const full = el.textContent.slice(0, el.textContent.indexOf("in use") + 6);
+            return { figureWhole: box.width >= natural(full.slice(0, -7)) - 0.5,
+                unit: below ? "not drawn" : box.width >= natural(full) - 0.5 ? "whole" : "cut",
+                oneLine: box.height < parseFloat(getComputedStyle(el).fontSize) * 2 };
         });
         const width = (px) => inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = w; }, `${px}px`);
 
@@ -3828,6 +3835,20 @@ test("resource panel: where the header has no room for \"in use\", it reads the 
         await expect.poll(layout).toEqual({ figureWhole: true, unit: "not drawn", oneLine: true });
         // Not drawn, and still read out: the text is whole.
         await expect(total).toHaveText("18.00 GiB in use");
+
+        // As narrow as a 360px phone's summary dialog leaves the header (about 260px): it wraps, and neither the
+        // figure nor a scope label is cut.
+        await width(284);
+        const scopeLabels = () => frame.locator(".vram-head .rc-scope").evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return [...el.querySelectorAll(".rc-scope-seg")].map((seg) => {
+                const r = document.createRange(); r.selectNodeContents(seg.firstChild);
+                const t = r.getBoundingClientRect();
+                return `${seg.firstChild.textContent}: ${t.left >= box.left - 0.5 && t.right <= box.right + 0.5 ? "whole" : "cut"}`;
+            });
+        });
+        await expect.poll(scopeLabels).toEqual(["session: whole", "full: whole"]);
+        await expect.poll(layout).toMatchObject({ figureWhole: true, oneLine: true });
     } finally { await ext.close(); await fake.stop(); }
 });
 

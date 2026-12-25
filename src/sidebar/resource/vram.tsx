@@ -518,7 +518,7 @@ export function VramPanel() {
             style={vramH.value ? { height: `${Math.max(vramH.value, minH)}px`, minHeight: `${minH}px` } : undefined}>
             {/* The header row goes into the dock's tab bar when the panel is docked (the chat page), so there is
                 one bar rather than tabs over a second row of controls. */}
-            <PanelHead><div class="vram-head">
+            <PanelHead><div class="vram-headbox"><div class="vram-head">
                 {/* WHAT IS IN USE, not what /api/ps happened to attribute. The two are the same number almost
                     always and wildly different for the seconds of a load: ps has no runner object yet, so
                     attribution is zero while the card is already 92% full — and the header read "0 B in use"
@@ -584,7 +584,7 @@ export function VramPanel() {
                         <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
                     </button>
                 ) : null}
-            </div></PanelHead>
+            </div></div></PanelHead>
             {/* Kept MOUNTED so it can animate both ways: unmounting on close would snap it out of existence,
                 and a collapse has nothing to animate if the content is already gone. */}
             {latestSample ? <div class={`rc-editor-wrap${editorOpen.value ? " open" : ""}`}
