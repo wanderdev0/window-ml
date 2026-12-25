@@ -312,6 +312,9 @@ export interface ExecLeaseCtl {
     onContext: (id: number) => void;
     /** Whether the call was stopped, read right before its script is sent to the tab. */
     stopped: () => boolean;
+    /** Aborted when the call ends, when a Stop reaches it attached, and when its task's end begins: what ends a served
+     *  call that only waits (`ml.tasks.wait`), whose time is charged to the lease. */
+    signal: AbortSignal;
 }
 
 /** What the tool call answers once its exec detached: the spec's shape and the sentence the model reads. */
@@ -375,6 +378,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
     let innerMs = 0, innerOpen = 0, innerSince = 0;
     let detached = false, ended = false, cancelling = false;
     let contextId: number | undefined;
+    const over = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settleTask: ((x: { ok: R } | { err: unknown } | { cancelled: string; confirmed: boolean }) => void) | undefined;
     return new Promise<R | ExecDetached>((resolve, reject) => {
@@ -401,6 +405,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             },
             onContext: (id) => { contextId = id; },
             stopped,
+            signal: over.signal,
         };
         const detach = async (): Promise<void> => {
             detached = true;
@@ -420,6 +425,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             /** The cancel, once: every later ask gets the first one's answer. */
             const cancelOnce = (why: "asked" | "cap"): Promise<{ verdict: ExecVerdict; text: string }> => (cancel ??= (async () => {
                 cancelling = true;
+                over.abort();
                 const c = await cancelExecTask(o.tabId, { tag, ...(contextId !== undefined ? { contextId } : {}) });
                 // A real result that came within the verify window wins (measured M5); an error then is the terminate's.
                 if (!ended) settleTask?.({ cancelled: why === "cap" ? execCapText(id, c.verdict) : c.text, confirmed: confirmedVerdict(c.verdict) });
@@ -454,12 +460,13 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
         const signal = turnSignal(o.runId, o.seq);
         if (signal?.aborted) { reject(new Error(TURN_STOPPED)); return; }
         timer = setTimeout(check, leaseMs);
-        const onAbort = (): void => { if (!detached) cancelling = true; };
+        const onAbort = (): void => { if (!detached) { cancelling = true; over.abort(); } };
         signal?.addEventListener("abort", onAbort, { once: true });
         let call: Promise<R>;
         try { call = o.run(ctl); } catch (e) { call = Promise.reject(e); }
         call.then((r) => ({ ok: r }), (err) => ({ err })).then((x) => {
             if (timer) clearTimeout(timer);
+            over.abort();
             signal?.removeEventListener("abort", onAbort);
             if (!detached) { ended = true; if ("ok" in x) resolve(x.ok); else reject(x.err); return; }
             // Detached: a cancel under way, or the one a Stop of the turn brings (`endTurnTasks`), keeps its verdict unless the
