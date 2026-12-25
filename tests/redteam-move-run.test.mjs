@@ -405,7 +405,7 @@ test("a turn cannot be moved onto a page we own: MOVE_RUN from a surface in the 
 //   is the row that failed at 23bde4f7, before the builder made the running row take the same scrub as the settled row).
 
 const OTHER_URL = "https://other.example/doc";
-const hudFrame = (tabId, url = SITE_URL) => ({ tab: { id: tabId, url }, url: "chrome-extension://test/sidebar.html", frameId: 1 });
+const hudFrame = (tabId, url = tabId === ELSEWHERE ? OTHER_URL : SITE_URL) => ({ tab: { id: tabId, url }, url: "chrome-extension://test/sidebar.html", frameId: 1 });
 const pageFrame = (tabId, url = SITE_URL) => ({ tab: { id: tabId, url }, url, origin: "https://site.example", frameId: 0 });
 const FINDBY = { name: "findByText", args: { text: "x" } };
 const EXEC = { name: "exec", args: { js: "document.body.remove()" } };
