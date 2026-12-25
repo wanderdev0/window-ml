@@ -26,7 +26,7 @@ import { type StartRunPayload } from "../contract/contract-messages";
 import { createNavBarrier } from "./nav-barrier";
 import { releaseSessionValues } from "./sw-values";
 import { TokenStore } from "../pointers/token-pipe";
-import type { FilePointer } from "../pointers/file-pointer";
+import type { DeletedFile, FilePointer } from "../pointers/file-pointer";
 import { defineState } from "../state-registry";
 import { type CurrentSnapshot } from "../agent/current-context";
 import { contextTextOf, messageRow, pointerRow } from "../agent/state-rows";
@@ -782,6 +782,12 @@ function workerFiles(runId: string): FilePointer[] {
     return p?.builtBy === "worker" && Array.isArray(p.files) ? p.files : [];
 }
 
+/** The records of the attached files the person deleted from a run the worker built, from its payload. */
+function workerDeletedFiles(runId: string): DeletedFile[] {
+    const p = bgRuns.get(runId)?.p;
+    return p?.builtBy === "worker" && Array.isArray(p.deletedFiles) ? p.deletedFiles : [];
+}
+
 /**
  * The files attached to a session, read without making a pointer store for it: its live store's shelf, else the run's
  * payload (a worker evicted since). Empty for a session this worker does not know.
@@ -800,6 +806,7 @@ export const sessionTokens = (runId: string): TokenStore => {
     if (existing) { tokensByRun.delete(runId); tokensByRun.set(runId, existing); return existing; }   // keep it fresh
     const fresh = new TokenStore();
     for (const f of workerFiles(runId)) fresh.files.note(f);
+    for (const d of workerDeletedFiles(runId)) fresh.files.noteDeleted(d);
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;

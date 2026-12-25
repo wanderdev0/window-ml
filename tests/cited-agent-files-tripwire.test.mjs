@@ -48,7 +48,7 @@ test("every fileRef( call in src/, by file and count: each names an attachment o
     }
     assert.deepEqual(calls, {
         "src/agent/agent-loop.ts": 9,
-        "src/pointers/file-pointer.ts": 9,
+        "src/pointers/file-pointer.ts": 10,
         "src/sw/sw-attach.ts": 5,
     }, `a fileRef( call was added, moved or removed.\n${RULING}`);
 });

@@ -147,6 +147,9 @@ export interface StartRunPayload {
     /** the files the person attached, as `@file:` pointers (file-pointer.ts): the run's shelf is put back from these
      *  after the worker is evicted. Honoured only on a run the worker built; a page's payload has it removed. */
     files?: import("../pointers/file-pointer").FilePointer[];
+    /** What is kept of the attached files the person deleted, beside {@link files}. Absent
+     *  when none was. Removed from a page's payload, as `files` is. */
+    deletedFiles?: import("../pointers/file-pointer").DeletedFile[];
     /** how many messages the person has sent the run, its first included: the turn a file sent with the next one is
      *  attached in (sw-run-start.ts, `nextSend`). Absent on a payload written before it was counted, and read then as
      *  the first message alone. The worker's to set, as `files` is. */

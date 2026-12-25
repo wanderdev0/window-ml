@@ -51,6 +51,36 @@ export interface FilePointer {
     truncated?: string;
 }
 
+/** What is kept of an attached file the person deleted (FILE_MANAGE.md, "A deleted attachment that history still shows"):
+ *  no byte and no hash of it. On the run's payload beside its files, and on the {@link FileShelf}. */
+export interface DeletedFile {
+    /** The pointer id it had, which no later file takes ({@link FileShelf.nextNumber}). */
+    id: string;
+    name: string;
+    /** Bytes, as attached. */
+    size: number;
+    /** The turn it was attached in, 1-based. */
+    turn: number;
+    /** When it was deleted, epoch ms. */
+    at: number;
+    /** Who deleted it. A run cannot until the `files-edit` grant is built. */
+    by: "person";
+}
+
+/** The record a delete of `f` leaves. */
+export const deletedRecord = (f: FilePointer, at: number): DeletedFile => ({ id: f.id, name: f.name, size: f.bytes, turn: f.turn, at, by: "person" });
+
+/** The path code opens an attached file at, or undefined when its name cannot be one path segment. */
+export const attachedPath = (f: Pick<FilePointer, "id" | "name">): string | undefined =>
+    f.name.includes("/") || f.name === "." || f.name === ".." ? undefined : `/files/attached/${f.id}/${f.name}`;
+
+/** What a read of a deleted file is told, by pointer, name or path: "/files/attached/…/a.csv was deleted at 2026-12-25
+ *  14:03 UTC by the person; its contents are gone." */
+export function deletedSaid(d: DeletedFile): string {
+    const at = new Date(d.at).toISOString();
+    return `${attachedPath(d) ?? `${fileRef(d)} ${quoteName(d.name)}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
+}
+
 /** The id of a run's `n`th attached file: a pointer id in its own domain, so it never collides with a tool output's. */
 export const fileId = (runHash: string, n: number): string => toolToken(`${runHash}:file`, n);
 
@@ -197,6 +227,7 @@ export type FileResolution = { file: FilePointer; error?: undefined } | { file?:
  *  held in the value store for the session's life, so a pointer to one must not lapse while its bytes are kept. */
 export class FileShelf {
     private byId = new Map<string, FilePointer>();
+    private gone = new Map<string, DeletedFile>();
 
     /** Hold a file. The same bytes held twice are one file: the pointer already held is returned. */
     note(f: FilePointer): FilePointer {
@@ -210,6 +241,19 @@ export class FileShelf {
     drop(ids: readonly string[]): void {
         for (const id of ids) this.byId.delete(id);
     }
+
+    /** A file the person deleted: off the shelf, its record kept, so a read says so and its id is never given again. */
+    noteDeleted(d: DeletedFile): void {
+        this.byId.delete(d.id);
+        this.gone.set(d.id, d);
+    }
+
+    /** The records of deleted files, in the order deleted. */
+    deleted(): DeletedFile[] { return [...this.gone.values()].sort((a, b) => a.at - b.at); }
+
+    /** The number of the next file attached ({@link fileId}), counting the deleted ones: a count of the held files alone
+     *  would give a new file the id of one still held or of one deleted. */
+    get nextNumber(): number { return this.byId.size + this.gone.size + 1; }
 
     /** The earliest other file held under `name`, for a second file's outline. */
     firstNamed(name: string, except?: string): FilePointer | undefined {
@@ -237,10 +281,15 @@ export class FileShelf {
                 const list = hits.map((g) => `  - ${fileRef(g)} (${fileSizeSaid(g)}, attached in turn ${g.turn})`).join("\n");
                 return { error: `${hits.length} attached files are named ${quoteName(hits[0].name)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
             }
+            // Only once no held file has the name: a file attached again under a deleted one's name is the one meant.
+            const gone = this.deleted().filter((g) => nameKey(g.name) === want).pop();
+            if (gone) return { error: deletedSaid(gone) };
             return { error: this.fault(bare) };
         }
         const hit = isTokenShape(bare) ? this.byId.get(bare) : undefined;
         if (hit) return { file: hit };
+        const gone = isTokenShape(bare) ? this.gone.get(bare) : undefined;
+        if (gone) return { error: deletedSaid(gone) };
         const named = this.all().find((g) => nameKey(g.name) === nameKey(bare));
         if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(named.name)}, or by id ${fileRef(named)}.` };
         return { error: this.fault(bare) };
