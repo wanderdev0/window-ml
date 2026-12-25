@@ -1671,7 +1671,7 @@ describe("clampWindow", () => {
 // until its load finishes, so ps does not report it vaguely, it omits it. Read literally that is a card 92%
 // full with nothing accounting for it, and the panel duly drew "unattributed 87.82 GiB". The load edges are
 // what we have instead, and `ResourceSample.loading` carries them into the derivation.
-test("deviceBands: a residual a LOAD explains is named as the load, not as unattributed", () => {
+test("deviceBands: a residual a LOAD explains is named as the load, not as other", () => {
     const GB = 1024 ** 3;
     // The capture's own numbers: card 0 with 87.82 GiB gone and ps empty.
     const mid = { compute: { ...CUDA_INFO.compute, supported_gpus: [
@@ -1682,7 +1682,7 @@ test("deviceBands: a residual a LOAD explains is named as the load, not as unatt
 
     const blind = B.deviceBands({ t: 1, models: [], capacity: cap }, "0");
     assert.equal(blind.find((b) => b.key === "other").label, B.OTHER_BAND_LABEL,
-        "with nothing loading, a big residual really is unattributed");
+        "with nothing loading, a big residual really is other");
 
     const knowing = B.deviceBands({ t: 1, models: [], capacity: cap, loading: ["qwen3.8-flash-next:vision"] }, "0");
     const other = knowing.find((b) => b.key === "other");
