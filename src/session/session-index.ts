@@ -167,7 +167,7 @@ export class SessionIndex {
 
     /** Could the saved rows not be read when the worker started? The index then holds only what it has seen since, and a
      *  session it does not hold may still be saved. */
-    savedUnread = false;
+    savedUnread = false;   // state: plumbing — this worker's start, once
 
     constructor(opts: SessionIndexOptions) {
         this.runtime = opts.runtime;
