@@ -110,6 +110,63 @@ export function treePids(table, root, exclude = new Set()) {
 /** The resident memory of `root`'s tree (`treePids`). 0 when it is gone. */
 export const treeRss = (table, root, exclude = new Set()) => treePids(table, root, exclude).reduce((a, pid) => a + (table.get(pid)?.rss ?? 0), 0);
 
+/** Each process's real footprint in bytes from `/usr/bin/footprint -f bytes` (phys_footprint, which includes compressed
+ *  and swapped pages), keyed by pid; an absent pid is left out. */
+export function parseFootprint(text) {
+    const out = new Map();
+    let cur = null, header = 0;
+    for (const line of String(text ?? "").split("\n")) {
+        const h = /\[(\d+)\]:.*\bFootprint:\s*(\d+)\s*B/.exec(line);
+        if (h) {
+            if (cur != null && !out.has(cur)) out.set(cur, header);
+            cur = Number(h[1]); header = Number(h[2]);
+            continue;
+        }
+        const p = /^\s*phys_footprint:\s*(\d+)\s*B\s*$/.exec(line);
+        if (p && cur != null) out.set(cur, Number(p[1]));
+    }
+    if (cur != null && !out.has(cur)) out.set(cur, header);
+    return out;
+}
+
+/** Each pid's real footprint in bytes: macOS's `/usr/bin/footprint -f bytes` (phys_footprint); Linux's
+ *  /proc/<pid>/status RssAnon + RssShmem + VmSwap; null where neither can be read. Missing pids are left out. */
+export function footprintTable(pids, platform = process.platform) {
+    const list = [...new Set((pids ?? []).filter((p) => Number.isInteger(p) && p > 0))];
+    if (!list.length) return new Map();
+    try {
+        if (platform === "darwin") {
+            let out;
+            try { out = execFileSync("/usr/bin/footprint", ["-f", "bytes", ...list.map(String)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, maxBuffer: 16 * 1024 ** 2 }); }
+            catch (e) { if (e?.status === 66) return new Map();   // every pid already gone
+                throw e; }
+            return parseFootprint(out);
+        }
+        if (platform === "linux") {
+            if (!fs.existsSync("/proc")) return null;
+            const out = new Map();
+            for (const pid of list) {
+                try {
+                    const st = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+                    const kb = (k) => Number(new RegExp(`^${k}:\\s+(\\d+) kB`, "m").exec(st)?.[1] ?? 0) * 1024;
+                    out.set(pid, kb("RssAnon") + kb("RssShmem") + kb("VmSwap"));
+                } catch { /* gone */ }
+            }
+            return out;
+        }
+    } catch { /* unknown */ }
+    return null;
+}
+
+/** The real footprint of `root`'s tree (`treePids`), summed from `read` (`footprintTable`), falling back to RSS when
+ *  no footprint reader is available. 0 when the tree is gone. */
+export function treeFootprint(table, root, read = footprintTable) {
+    const pids = treePids(table, root);
+    if (!pids.length) return 0;
+    const fp = read(pids);
+    return fp ? pids.reduce((a, pid) => a + (fp.get(pid) ?? 0), 0) : treeRss(table, root);
+}
+
 // --- memory pressure: the machine's, its swap, and how much of ours is out of RAM ---
 
 const UNIT = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 };

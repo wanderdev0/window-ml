@@ -23,6 +23,7 @@ const { builtinTools } = await import("../src/tools/tool-registry.ts");
 const { THUMB_SOURCE_MAX } = await import("../src/session/files-thumb-serve.ts");
 const { FILE_PREVIEW_MAX } = await import("../src/session/session-host.ts");
 const { PREVIEW_SENTENCE } = await import("../src/session/files-preview.ts");
+const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
 
 const T = { timeout: 30000 };
 const PAGE = { url: "chrome-extension://test/chat.html" };
@@ -149,10 +150,12 @@ function panelHost({ roots = ["/w/work"], entries = [], mounts: offers = true, p
  * A worker world: a fake mount-capable host on the native port, shell on with `roots`, a detached run as the session,
  * and the extension page's `ml-sessions` port. `cmd` sends one command and returns its result.
  */
-async function world({ roots = ["/w/work"], entries = [], hostOpts = {}, config = {}, sessions = 1 } = {}) {
+async function world({ roots = ["/w/work"], entries = [], hostOpts = {}, config = {}, sessions = 1, local = {}, session } = {}) {
     const host = panelHost({ roots, entries, ...hostOpts });
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", shellEnabled: true, shellRoots: roots, ...config },
+        local,
+        ...(session ? { session } : {}),
         onNative: host.onNative,
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
@@ -800,4 +803,46 @@ test("RED TEAM (panel mounts): a roots listing carries each root's `name` and `t
     assert.equal(nm.ok, true, `the shelf answer still comes: ${JSON.stringify(nm)}`);
     assert.equal("mounts" in (nm.data ?? {}), false, `a host without mounts listed some: ${JSON.stringify(nm.data)}`);
     assert.equal(noMounts.host.calls.some((c) => !["hello", "configure"].includes(c.call)), false, `a host without mounts was asked: ${JSON.stringify(noMounts.host.calls)}`);
+});
+
+// --- R16: privacy mode on for every tab still shows each session's own panel the runtime's roots (spec Q1: every session shows the same roots; the roots listing is the person's view, not a run's read) ---
+
+test("RED TEAM (panel mounts): with privacy mode on for every tab, every session's roots listing shows the same roots in the same order under its own tokens, a mounted listing still answers, and the switch is live in the same worker", T, async () => {
+    const roots = ["/w/notes", "/w/work"];
+    const entries = [{ path: "a.txt", kind: "file", data: Buffer.from("hello") }];
+    const SHEET = "https://docs.google.com/spreadsheets/d/abc/export?format=csv";
+    const EXT = { url: "chrome-extension://test/sidebar.html" };
+    const w = await world({ roots, entries, sessions: 2, local: { privacyMode: { all: true, tabs: [], urls: {}, pending: [] } }, session: { privacyModeSession: true } });
+    const [A, B] = w.hashes;
+    // The switch is live in this worker: a sheet read answers the fixed sentence and makes no request.
+    const sheet = await w.bg.send({ type: "FETCH_SHEET", payload: { url: SHEET } }, EXT);
+    assert.equal(sheet?.error, PRIVACY_REFUSAL, `the seeded switch is not honoured in this worker: ${JSON.stringify(sheet)?.slice(0, 160)}`);
+    assert.deepEqual(w.bg.calls.filter((c) => String(c.url).includes("docs.google.com")), [], "a request went out with privacy on for every tab");
+    // Control: with the switch off the same read asks Google.
+    const off = await world({ roots, entries });
+    await off.bg.send({ type: "FETCH_SHEET", payload: { url: SHEET } }, EXT);
+    assert.ok(off.bg.calls.some((c) => String(c.url).includes("docs.google.com")), "control: with privacy off the sheet read asks Google");
+    // Every session's panel still gets the same roots, in settings order, one token each, and no parent segment.
+    const ra = await rootsOf(w, A), rb = await rootsOf(w, B);
+    for (const [who, r] of [["A", ra], ["B", rb]]) {
+        assert.equal(r.ok, true, `${who}: roots listing under privacy: ${JSON.stringify(r)}`);
+        assert.deepEqual(r.data?.mounts?.map((m) => m.name), ["notes", "work"], `${who}: the same roots in the same order`);
+        for (const m of r.data.mounts) assert.deepEqual(Object.keys(m).sort(), ["name", "token"], `${who}: a mount carries name and token only: ${JSON.stringify(m)}`);
+    }
+    const ta = ra.data.mounts.map((m) => m.token), tb = rb.data.mounts.map((m) => m.token);
+    assert.equal(new Set([...ta, ...tb]).size, 4, `each session's root has its own token: ${JSON.stringify([ta, tb])}`);
+    const text = JSON.stringify([ra, rb]);
+    for (const bad of ["/w/", "notes/", "Users"]) assert.equal(text.includes(bad), false, `a parent segment reached a client (${bad}): ${text}`);
+    // A person's mounted listing, thumbnail and preview still answer while the switch is on, and only for the session's own token.
+    const la = await list(w, A, ta[1], "");
+    assert.equal(la.ok, true, `A's work root listing under privacy: ${JSON.stringify(la)}`);
+    assert.deepEqual(la.data.entries.map((e) => e.name), ["a.txt"]);
+    // A thumbnail of a file that is not an image is answered (its refusal is not the unknown-token one): the host is asked for it.
+    const th = await thumb(w, A, ta[1], "a.txt");
+    assert.notEqual(th.error?.message, "no such folder: list the roots again", `A's thumbnail under privacy is not an unknown token: ${JSON.stringify(th)}`);
+    assert.ok(w.host.calls.some((c) => c.call === "stat" && c.args.path === "a.txt"), "the host was asked for the thumbnail's file under privacy");
+    assert.equal((await preview(w, A, ta[1], "a.txt")).ok, true, "A's preview under privacy");
+    const other = await list(w, B, ta[1], "");
+    assert.equal(other.ok, false, `control: A's token is not B's: ${JSON.stringify(other)}`);
+    assert.equal(other.error?.code, "invalid");
 });

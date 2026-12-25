@@ -18,7 +18,9 @@ import { useLayout } from "./narrow";
  *  word at the right — WHICH thing the row acts on, where the label alone would not say. It is the slot the theme
  *  row already used for its current choice (`.chat-menu-val`), so a row that must name a device says it the same
  *  way rather than growing the label into a sentence. */
-export function MenuItem({ icon, label, detail, note, on, radio, sub, off, onPick }: { icon: ComponentChildren; label: string; detail?: string;
+export function MenuItem({ icon, label, drawn, detail, note, on, radio, sub, off, onPick }: { icon: ComponentChildren; label: string; detail?: string;
+    /** drawn in place of `label`: a name from outside, with its invisible characters marked */
+    drawn?: ComponentChildren;
     /** a dim second LINE under the label. Where `off` is set this is the reason, which is the whole point of showing
      *  a row that cannot be used: a tooltip would be pointer-only, and a disabled control is not hoverable anyway. */
     note?: string; on?: boolean;
@@ -37,7 +39,7 @@ export function MenuItem({ icon, label, detail, note, on, radio, sub, off, onPic
             {/* A child row carries no glyph: its group's own row above it already said what these are, and an icon
                 there pushed the label 30px past every other child's. */}
             {icon ? <span class="chat-menu-ico" aria-hidden="true">{icon}</span> : null}
-            <span class="chat-menu-label">{label}{note ? <span class="chat-menu-note">{note}</span> : null}</span>
+            <span class="chat-menu-label">{drawn ?? label}{note ? <span class="chat-menu-note">{note}</span> : null}</span>
             {detail ? <span class="chat-menu-val">{detail}</span> : null}
             {on || radio?.on ? <span class="chat-menu-on" aria-hidden="true"><IconCheck /></span> : null}
         </button>
