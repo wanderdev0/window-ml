@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, JSX } from "preact";
 import { hasGoToModifier, isMacPlatform } from "../sidebar/transcript/file-goto";
 import { HIDE_EVENT, MENU_EVENT, SelectionMenu } from "./files-menu";
-import { LONG_PRESS_MS } from "./pin-reorder";
+import { useLongPress } from "./long-press";
 import { NO_SELECTION, arrowTarget, moveSelection, pruneSelection, rangeTo, selectOne, toggleKey, type ArrowKey, type Selection } from "./files-selection";
 
 /** A row that can open listens for this; the panel's body sends it on a double click, a tap or Enter. */
@@ -16,8 +16,6 @@ const OPEN_EVENT = "onfp-open";
 /** The props of a row that can open: `open` on a double click, a tap or Enter, and the mark that says it can. */
 export const opensWith = (open: (() => void) | undefined) => (open ? { "data-opens": "", [OPEN_EVENT]: open } : {});
 
-/** How far a resting finger may wander and still be a long press; past it the touch is a scroll. */
-const PRESS_SLOP_PX = 8;
 /** A place a key is text, not a command. */
 const TEXT_FIELD = "input, textarea, select, [contenteditable]";
 /** Parts of a row that act for themselves. */
@@ -66,9 +64,6 @@ export interface FilesSelection {
 export function useFilesSelection(body: { current: HTMLDivElement | null }, scope: string, grid: boolean, initial?: readonly string[], actsFor?: (keys: readonly string[]) => SelectionActs): FilesSelection {
     const [held, setHeld] = useState<{ scope: string; sel: Selection }>(() => ({ scope, sel: initial ? { keys: new Set(initial), anchor: initial[0] ?? null } : NO_SELECTION }));   // state: ui (the selected rows of this panel; not kept)
     const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);   // state: ui (where the menu of several rows is open)
-    const touch = useRef(false);   // state: plumbing (whether the last pointer down was a finger or a pen)
-    const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);   // state: plumbing (a finger resting on a row)
-    const pressed = useRef(false);   // state: plumbing (a long press fired: the click that may follow it is not a tap)
     const sel = held.scope === scope ? held.sel : NO_SELECTION;
     const latest = useRef({ sel, scope });   // state: plumbing (what a timer or a handler reads between renders)
     latest.current = { sel, scope };
@@ -86,22 +81,17 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
         const next = pruneSelection(latest.current.sel, order());
         if (next !== latest.current.sel) put(next);
     });
-    const endPress = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; };
-    useLayoutEffect(() => endPress, []);
+    const press = useLongPress((key) => put(toggleKey(latest.current.sel, key)));
+    const touch = press.touch;
 
     const bodyProps: FilesSelection["bodyProps"] = {
         onPointerDown: (e) => {
-            touch.current = e.pointerType === "touch" || e.pointerType === "pen";
-            pressed.current = false;
-            endPress();
             const row = rowAt(e.target);
-            if (!touch.current || !row || own(e.target) || chevron(e.target)) return;
-            const key = row.dataset.sel!;
-            press.current = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { press.current = null; pressed.current = true; put(toggleKey(latest.current.sel, key)); }, LONG_PRESS_MS) };
+            press.down(e, row && !own(e.target) && !chevron(e.target) ? row.dataset.sel! : null);
         },
-        onPointerMove: (e) => { const p = press.current; if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP_PX) endPress(); },
-        onPointerUp: endPress,
-        onPointerCancel: endPress,
+        onPointerMove: press.move,
+        onPointerUp: press.end,
+        onPointerCancel: press.end,
         // ⋮ on one of several selected rows is the selection's menu, as a right click there is: on touch, the only way to it.
         onClickCapture: (e) => {
             const button = (e.target as Element).closest?.(".fp-more-btn"), row = button && rowOfButton(button), now = latest.current.sel.keys;
@@ -114,7 +104,7 @@ export function useFilesSelection(body: { current: HTMLDivElement | null }, scop
         onClick: (e) => {
             const row = rowAt(e.target);
             if (!row || own(e.target)) return;
-            if (pressed.current) { pressed.current = false; return; }
+            if (press.swallow()) return;
             // The disclosure arrow is a control of its own: one click opens or closes, and nothing is selected.
             if (chevron(e.target) && row.classList.contains("fp-dir")) { send(row, OPEN_EVENT); return; }
             const key = row.dataset.sel!;

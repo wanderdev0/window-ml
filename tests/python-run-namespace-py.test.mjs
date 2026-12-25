@@ -9,6 +9,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { wrapUserCode, releaseNamespace } from "../src/python/python-runtime.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
@@ -20,7 +21,7 @@ before(async () => {
     if (!hasPyodide) return;
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
-    await py.loadPackage(["numpy", "pillow", "pandas"]);
+    await startPackages(py);
 }, { timeout: 180000 });
 
 // --- the worker's runs Map, rebuilt against the real interpreter ---

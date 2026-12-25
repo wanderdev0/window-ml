@@ -1,0 +1,281 @@
+{
+  "empty": [],
+  "one": [
+    {
+      "name": "ACME_TOKEN",
+      "value": "Zq9SecretValue7731"
+    }
+  ],
+  "many": [
+    {
+      "name": "KEY_0",
+      "value": "stored-value-0000"
+    },
+    {
+      "name": "KEY_1",
+      "value": "stored-value-0001"
+    },
+    {
+      "name": "KEY_2",
+      "value": "stored-value-0002"
+    },
+    {
+      "name": "KEY_3",
+      "value": "stored-value-0003"
+    },
+    {
+      "name": "KEY_4",
+      "value": "stored-value-0004"
+    },
+    {
+      "name": "KEY_5",
+      "value": "stored-value-0005"
+    },
+    {
+      "name": "KEY_6",
+      "value": "stored-value-0006"
+    },
+    {
+      "name": "KEY_7",
+      "value": "stored-value-0007"
+    },
+    {
+      "name": "KEY_8",
+      "value": "stored-value-0008"
+    },
+    {
+      "name": "KEY_9",
+      "value": "stored-value-0009"
+    },
+    {
+      "name": "KEY_10",
+      "value": "stored-value-0010"
+    },
+    {
+      "name": "KEY_11",
+      "value": "stored-value-0011"
+    },
+    {
+      "name": "KEY_12",
+      "value": "stored-value-0012"
+    },
+    {
+      "name": "KEY_13",
+      "value": "stored-value-0013"
+    },
+    {
+      "name": "KEY_14",
+      "value": "stored-value-0014"
+    },
+    {
+      "name": "KEY_15",
+      "value": "stored-value-0015"
+    },
+    {
+      "name": "KEY_16",
+      "value": "stored-value-0016"
+    },
+    {
+      "name": "KEY_17",
+      "value": "stored-value-0017"
+    },
+    {
+      "name": "KEY_18",
+      "value": "stored-value-0018"
+    },
+    {
+      "name": "KEY_19",
+      "value": "stored-value-0019"
+    },
+    {
+      "name": "KEY_20",
+      "value": "stored-value-0020"
+    },
+    {
+      "name": "KEY_21",
+      "value": "stored-value-0021"
+    },
+    {
+      "name": "KEY_22",
+      "value": "stored-value-0022"
+    },
+    {
+      "name": "KEY_23",
+      "value": "stored-value-0023"
+    },
+    {
+      "name": "KEY_24",
+      "value": "stored-value-0024"
+    },
+    {
+      "name": "KEY_25",
+      "value": "stored-value-0025"
+    },
+    {
+      "name": "KEY_26",
+      "value": "stored-value-0026"
+    },
+    {
+      "name": "KEY_27",
+      "value": "stored-value-0027"
+    },
+    {
+      "name": "KEY_28",
+      "value": "stored-value-0028"
+    },
+    {
+      "name": "KEY_29",
+      "value": "stored-value-0029"
+    },
+    {
+      "name": "KEY_30",
+      "value": "stored-value-0030"
+    },
+    {
+      "name": "KEY_31",
+      "value": "stored-value-0031"
+    },
+    {
+      "name": "KEY_32",
+      "value": "stored-value-0032"
+    },
+    {
+      "name": "KEY_33",
+      "value": "stored-value-0033"
+    },
+    {
+      "name": "KEY_34",
+      "value": "stored-value-0034"
+    },
+    {
+      "name": "KEY_35",
+      "value": "stored-value-0035"
+    },
+    {
+      "name": "KEY_36",
+      "value": "stored-value-0036"
+    },
+    {
+      "name": "KEY_37",
+      "value": "stored-value-0037"
+    },
+    {
+      "name": "KEY_38",
+      "value": "stored-value-0038"
+    },
+    {
+      "name": "KEY_39",
+      "value": "stored-value-0039"
+    },
+    {
+      "name": "KEY_40",
+      "value": "stored-value-0040"
+    },
+    {
+      "name": "KEY_41",
+      "value": "stored-value-0041"
+    },
+    {
+      "name": "KEY_42",
+      "value": "stored-value-0042"
+    },
+    {
+      "name": "KEY_43",
+      "value": "stored-value-0043"
+    },
+    {
+      "name": "KEY_44",
+      "value": "stored-value-0044"
+    },
+    {
+      "name": "KEY_45",
+      "value": "stored-value-0045"
+    },
+    {
+      "name": "KEY_46",
+      "value": "stored-value-0046"
+    },
+    {
+      "name": "KEY_47",
+      "value": "stored-value-0047"
+    },
+    {
+      "name": "KEY_48",
+      "value": "stored-value-0048"
+    },
+    {
+      "name": "KEY_49",
+      "value": "stored-value-0049"
+    },
+    {
+      "name": "KEY_50",
+      "value": "stored-value-0050"
+    },
+    {
+      "name": "KEY_51",
+      "value": "stored-value-0051"
+    },
+    {
+      "name": "KEY_52",
+      "value": "stored-value-0052"
+    },
+    {
+      "name": "KEY_53",
+      "value": "stored-value-0053"
+    },
+    {
+      "name": "KEY_54",
+      "value": "stored-value-0054"
+    },
+    {
+      "name": "KEY_55",
+      "value": "stored-value-0055"
+    },
+    {
+      "name": "KEY_56",
+      "value": "stored-value-0056"
+    },
+    {
+      "name": "KEY_57",
+      "value": "stored-value-0057"
+    },
+    {
+      "name": "KEY_58",
+      "value": "stored-value-0058"
+    },
+    {
+      "name": "KEY_59",
+      "value": "stored-value-0059"
+    },
+    {
+      "name": "KEY_60",
+      "value": "stored-value-0060"
+    },
+    {
+      "name": "KEY_61",
+      "value": "stored-value-0061"
+    },
+    {
+      "name": "KEY_62",
+      "value": "stored-value-0062"
+    },
+    {
+      "name": "KEY_63",
+      "value": "stored-value-0063"
+    }
+  ],
+  "odd": [
+    {
+      "name": "LONG",
+      "value": "🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑🔑"
+    },
+    {
+      "name": "KEPT",
+      "value": "secret-�-kept-7"
+    },
+    {
+      "name": "UNI",
+      "value": "pässwörd-値-9"
+    }
+  ]
+}
