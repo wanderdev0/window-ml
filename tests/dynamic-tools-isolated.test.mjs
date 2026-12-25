@@ -270,7 +270,7 @@ test("HOST: the \"@page\" set is empty on a functionSurface run until the site-t
 test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
     const SECRET = "orchid-lantern-meridian-4471";
     const { text } = await isoRun(`const r = await ml.dynamicTools.srv1.search({ q: "x" }); return { raw: r.includes(${JSON.stringify(SECRET.slice(0, 10))} + ${JSON.stringify(SECRET.slice(10))}), fake: /^pass=RDCT[A-Za-z0-9]+$/.test(r) };`, {
-        result: `pass=${SECRET}`, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "gh", value: SECRET }] }),
+        result: `pass=${SECRET}`, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "GH", value: SECRET }] }),
     });
     assert.deepEqual(answerOf(text), { raw: false, fake: true }, text);
 });

@@ -5,6 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { IDBFactory } from "fake-indexeddb";
 
 const KEY = "ml_secret_registry";
 const NAME = "ACME_TOKEN", VALUE = "Zq9SecretValue7731", MARK = `[REDACTED:${NAME}]`;
@@ -26,6 +27,7 @@ const REPAIR = "The registered secrets could not be read. The person can repair 
 
 /** The store the worker reads: `data` is what it holds, `gateGet` and `gateSet` hold a read or a write until released. */
 const store = { data: {}, listeners: [], gateGet: null, gateSet: null, gets: 0 };
+globalThis.indexedDB = new IDBFactory();
 globalThis.chrome = {
     storage: {
         local: {
@@ -54,6 +56,7 @@ const stored = () => JSON.stringify(store.data[KEY]);
 function cold(v) {
     store.data = v === undefined ? {} : { [KEY]: structuredClone(v) };
     store.gateGet = store.gateSet = null;
+    globalThis.indexedDB = new IDBFactory();
     R._coldRegistryForTest();
 }
 /** The store changes under the worker, and Chrome says so. */
@@ -61,9 +64,9 @@ function change(v) {
     store.data = v === undefined ? {} : { [KEY]: structuredClone(v) };
     for (const f of store.listeners) f({ [KEY]: { newValue: structuredClone(v) } }, "local");
 }
-/** Yields until `done()`, at most `cap` macrotasks; throws `what` when it never holds. */
-async function untilTrue(done, what, cap = 500) {
-    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => setImmediate(r)); }
+/** Yields until `done()`, at most `cap` turns: macrotasks first, then 5 ms timers, since real AES runs off the event loop; throws `what` when it never holds. */
+async function untilTrue(done, what, cap = 2500) {
+    for (let i = 0; i < cap; i++) { if (done()) return; await new Promise((r) => i < 500 ? setImmediate(r) : setTimeout(r, 5)); }
     throw new Error(`never reached: ${what}`);
 }
 /** A gate: `at` counts who waits, `open()` lets them on. */
@@ -79,6 +82,9 @@ function assertNoSecretText(s, what) {
 }
 /** Whether any stored entry holds half of a surrogate pair. */
 const holdsHalf = (v) => Array.isArray(v) && v.some((e) => e && typeof e.value === "string" && /\p{Cs}/u.test(e.value));
+/** The stored entries, in whichever form the store holds them. */
+const storedEntries = () => { const v = store.data[KEY]; return Array.isArray(v) ? v : v && Array.isArray(v.entries) ? v.entries : []; };
+const storedNames = () => storedEntries().map((e) => e && e.name);
 
 // --- every way a half-character value could reach the store ---
 
@@ -149,7 +155,7 @@ test("RED TEAM secret forms: two changes sent together where one carries half a 
     ]);
     assert.ok("data" in both[0] && /half of a character/.test(both[1].error));
     assert.equal(holdsHalf(store.data[KEY]), false);
-    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "B_KEY"]);
+    assert.deepEqual(storedNames(), [NAME, "B_KEY"]);
     assert.equal(R.registryIsReady(), true);
     assert.equal((await S.forModel(`x ${VALUE} y second-secret-value z`)).text, "x [REDACTED:ACME_TOKEN] y [REDACTED:B_KEY] z");
 
@@ -161,7 +167,8 @@ test("RED TEAM secret forms: two changes sent together where one carries half a 
         await R.registryReady();
         const rs = await Promise.all([R.secretRegistryOp(first), R.secretRegistryOp(second)]);
         assert.equal(holdsHalf(store.data[KEY]), false, what);
-        assert.deepEqual(store.data[KEY], [{ name: NAME, value: "replacement-value-1" }], what);
+        assert.deepEqual(storedNames(), [NAME], what);
+        assert.ok(!stored().includes("replacement-value-1"), `${what}: the value is stored in the clear`);
         assert.equal(rs.filter((r) => "data" in r).length, 1, what);
         assert.equal(R.registryIsReady(), true, what);
         assert.equal((await S.forModel("x replacement-value-1 y")).text, "x [REDACTED:ACME_TOKEN] y", what);
@@ -182,7 +189,7 @@ test("RED TEAM secret forms: two changes sent together where one carries half a 
     const [, second] = await Promise.all([firstAdd, secondAdd]);
     assert.match(second.error, /half of a character/);
     assert.equal(holdsHalf(store.data[KEY]), false);
-    assert.deepEqual(store.data[KEY].map((e) => e.name), [NAME, "C_KEY"]);
+    assert.deepEqual(storedNames(), [NAME, "C_KEY"]);
     assert.equal(R.registryIsReady(), true);
 });
 
@@ -197,9 +204,11 @@ test("RED TEAM secret forms: a storage change event carrying half a pair closes 
     // An add of another name is still stored, keeps the unreadable entry as it was, and cannot introduce a half value.
     assert.match((await R.secretRegistryOp({ op: "add", name: "OTHER", value: HALVES["a low half"] })).error, /half of a character/);
     assert.equal(stored(), JSON.stringify(evil));
-    await R.secretRegistryOp({ op: "add", name: "OTHER", value: "other-secret-value" });
+    const other = await R.secretRegistryOp({ op: "add", name: "OTHER", value: "other-secret-value" });
+    assert.match(other.error, /First enter again or remove/, "a new name over an old list holding a half entry was not refused");
+    assert.equal(stored(), JSON.stringify(evil), "a new value was written over an old list holding a half entry");
     assert.equal(holdsHalf(store.data[KEY]), true, "the stored unreadable entry stays as it was");
-    assert.ok(store.data[KEY].some((e) => e.name === "OTHER" && e.value === "other-secret-value"), "the good change landed");
+    assert.ok(!stored().includes("other-secret-value"), "the refused value was stored");
     assert.equal(R.registryIsReady(), false, "the store stays closed while the half entry is there");
     assert.ok(!(await S.forModel("x other-secret-value y")).text.includes("other-secret-value"), "a checked crossing stays closed");
 });
@@ -207,20 +216,22 @@ test("RED TEAM secret forms: a storage change event carrying half a pair closes 
 // --- a stored half entry beside readable ones ---
 
 test("RED TEAM secret forms: a stored half entry is unreadable, and every readable entry beside it is still matched by a caller that does not check", async () => {
-    for (const [what, v, present] of [
-        ["half first", [HALF_ENTRY, GOOD[0], LATER], [VALUE, LATER.value]],
-        ["half in the middle", OLD_STORE, [VALUE, LATER.value]],
-        ["half last", [GOOD[0], LATER, HALF_ENTRY], [VALUE, LATER.value]],
-        ["half beside only one readable", [HALF_ENTRY, LATER], [LATER.value]],
+    for (const [what, v, present, expected] of [
+        ["half first", [HALF_ENTRY, GOOD[0], LATER], [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half in the middle", OLD_STORE, [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half last", [GOOD[0], LATER, HALF_ENTRY], [VALUE, LATER.value], "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c"],
+        ["half beside only one readable", [HALF_ENTRY, LATER], [LATER.value], `a ${VALUE} b [REDACTED:LATER_KEY] c`],
     ]) {
         cold(v);
         await assert.rejects(R.registryReady(), { name: "RegistryUnreadable" }, what);
         assert.equal(R.registryIsReady(), false, what);
         assert.equal(R.registryNeedsRepair(), true, what);
-        // maskThenCut is the caller that does not ask (a page error, a geometry line, a verify line).
+        // maskThenCut is the caller that does not ask (a page error, a geometry line, a verify line). A cold worker
+        // holds only the readable entries of this list, so the one list without ACME_TOKEN leaves its value as it is.
         const masked = R.maskThenCut(`a ${VALUE} b ${LATER.value} c`, ID, 1000);
-        assert.equal(masked, "a [REDACTED:ACME_TOKEN] b [REDACTED:LATER_KEY] c", what);
+        assert.equal(masked, expected, what);
         for (const val of present) assert.ok(R.registrySubsNow().some((s) => s.find === val), `${what}: ${val.slice(0, 4)} not in subs`);
+        if (!present.includes(VALUE)) assert.ok(!R.registrySubsNow().some((s) => s.find === VALUE), `${what}: a value not in the list is not in a cold worker's subs`);
         assert.ok(R.maskThenCut(`x ${HALVES["a high half"]} y`, ID, 1000).length > 0, `${what}: maskThenCut ran`);
     }
 });
@@ -283,13 +294,13 @@ test("RED TEAM secret forms: a cold worker over a list whose only entries are a 
 test("RED TEAM secret forms: the list answer over a stored half entry shows usable names, a count and the unreadable name, never a value or an odd name", async () => {
     cold(OLD_STORE);
     const r = await R.secretRegistryOp({ op: "list" });
-    assert.deepEqual(r, { data: { names: [NAME, LATER.name], count: 3, unreadable: { names: ["HALF"], unnamed: 0, whole: false } } });
+    assert.deepEqual(r, { data: { names: [NAME, LATER.name], count: 3, plain: true, unreadable: { names: ["HALF"], unnamed: 0, whole: false } } });
     assertNoSecretText(JSON.stringify(r), "the list answer");
     assert.equal(stored(), JSON.stringify(OLD_STORE), "listing rewrote the store");
 
     cold([...GOOD, { name: VALUE, value: 7 }, { name: "abcdefgh\ud83d", value: 7 }, HALF_ENTRY]);
     const r2 = await R.secretRegistryOp({ op: "list" });
-    assert.deepEqual(r2, { data: { names: [NAME], count: 4, unreadable: { names: ["HALF"], unnamed: 2, whole: false } } });
+    assert.deepEqual(r2, { data: { names: [NAME], count: 4, plain: true, unreadable: { names: ["HALF"], unnamed: 2, whole: false } } });
     assertNoSecretText(JSON.stringify(r2), "an odd name is not shown");
     assert.equal(r2.data.unreadable.unnamed, 2, "a name that is the secret itself is unnamed");
 

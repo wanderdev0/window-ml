@@ -2,6 +2,7 @@
 // `variables` tab) is drawn when something is kept even with no result, and absent when nothing is kept.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true });
@@ -27,7 +28,7 @@ const draw = async () => {
 test("no run yet and nothing kept: no output pane, as before", async () => {
     store.benchResult.value = null; store.benchKept.value = null; store.benchRunning.value = false;
     const root = await draw();
-    assert.equal(root.querySelector(".bench-outpane"), null);
+    sameNode(root.querySelector(".bench-outpane"), null);
 });
 
 test("no run yet but variables kept: the pane shows, on the variables tab, with them listed and Reset enabled", async () => {
@@ -51,7 +52,7 @@ test("a kept variable's value is drawn beside its name and type", async () => {
     assert.deepEqual(rows.map((li) => li.querySelector("code").textContent), ["n", "m"]);
     assert.equal(rows[0].querySelector(".bench-env-val")?.textContent, "7");
     assert.equal(rows[0].querySelector(".bench-env-pv").textContent, "int");
-    assert.equal(rows[1].querySelector(".bench-env-val"), null, "a variable with no value (its own class) shows the type alone");
+    sameNode(rows[1].querySelector(".bench-env-val"), null, "a variable with no value (its own class) shows the type alone");
 });
 
 test("a value that is markup is drawn as text and makes no element", async () => {
@@ -61,6 +62,6 @@ test("a value that is markup is drawn as text and makes no element", async () =>
     const root = await draw();
     const vals = [...root.querySelectorAll(".bench-env-val")];
     assert.deepEqual(vals.map((v) => v.textContent), hostile);
-    assert.equal(root.querySelector(".bench-env-list b, .bench-env-list img"), null);
+    sameNode(root.querySelector(".bench-env-list b, .bench-env-list img"), null);
     assert.equal(root.querySelectorAll(".bench-env-list li *").length, 3 * 2, "only our own code, value and type per row");
 });
