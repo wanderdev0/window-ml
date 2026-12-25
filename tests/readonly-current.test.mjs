@@ -14,6 +14,7 @@ import { runAgentLoop } from "../src/agent/agent-loop.ts";
 import { snapshotCurrent, logText, messageId, UNRECORDED } from "../src/agent/current-context.ts";
 import { evalReadonly, NotInDialect, Denied, NeedsPage, ABRIDGE_OVER, describeSwaps } from "../src/readonly-exec.ts";
 import { evalReadonlyInWorker } from "../src/sw/sw-readonly.ts";
+import { CURRENT_READ_ONLY, MESSAGES_READ_ONLY } from "../src/agent/current-read-only.ts";
 import { mlPipe } from "../src/pointers/text-pipe.ts";
 import { toolToken } from "../src/util.ts";
 import { watchdogMs, assertNotHung } from "./fixtures/hang-watchdog.mjs";
@@ -167,7 +168,7 @@ return ml.current.messages
     assert.match(value[0], / system 900t$/);
 });
 
-test("WRITE RULES: messages throw a TypeError the model reads (never the approval gate); meta and run are copies it owns", async () => {
+test("WRITE RULES: every write throws a TypeError the model reads (never the approval gate), and a copy is writable", async () => {
     for (const js of [
         `ml.current.messages[0].content = "x"`,
         `ml.current.messages.push({ role: "user", content: "x" })`,
@@ -183,14 +184,25 @@ test("WRITE RULES: messages throw a TypeError the model reads (never the approva
     // A top-level copy is the script's own: writable one level down, and the protection stays on what it aliases.
     assert.equal((await inWorkerRealm(`const c = { ...ml.current.messages[1] }; c.content = "mine"; return c.content`)).value, "mine");
     await assert.rejects(inWorkerRealm(`const c = { ...ml.current.messages[2] }; c.tool_calls.push(1)`), TypeError);
-    // meta: annotate a working copy, which is how a compaction is planned.
-    assert.equal((await inWorkerRealm(`const m = ml.current.meta; m[0].drop = true; m.push({ note: 1 }); return m.length + ":" + m[0].drop`)).value, "5:true");
-    assert.equal((await inWorkerRealm(`ml.current.run.step = 99; return ml.current.run.step`)).value, 99);
+    // Everything else on ml.current, itself included: the same rule as in an approved exec.
+    for (const js of [
+        `ml.current = 1`, `ml.current.mine = 1`, `ml.current.run = {}`, `ml.current.run.step = 99`, `ml.current.run.step++`,
+        `ml.current.meta[0].drop = true`, `ml.current.meta.push({ note: 1 })`, `ml.current.meta.pop()`, `ml.current.meta.sort()`,
+        `const m = ml.current.meta; m[0].drop = true`, `ml.current.meta.forEach(m => { m.drop = true })`, `ml.current.meta.find(m => m.id).drop = true`,
+        `const [first] = ml.current.meta; first.drop = true`, `ml.current.log.push(1)`, `ml.current.log.text = ""`,
+        `Object.assign(ml.current.run, { step: 9 })`, `Object.assign(ml.current, { run: 1 })`,
+    ]) await assert.rejects(inWorkerRealm(js), (e) => e instanceof TypeError && e.message === CURRENT_READ_ONLY, js);
+    await assert.rejects(inWorkerRealm(`ml.current.messages = []`), (e) => e instanceof TypeError && e.message === MESSAGES_READ_ONLY);
+    // A working copy of meta, which is how a compaction is planned, is one `map` away, as the sentence says of a record.
+    assert.equal((await inWorkerRealm(`const m = ml.current.meta.map(r => ({ ...r })); m[0].drop = true; m.push({ note: 1 }); return m.length + ":" + m[0].drop + ":" + (ml.current.meta[0].drop !== undefined)`)).value, "5:true:false");
+    assert.equal((await inWorkerRealm(`const r = { ...ml.current.run }; r.step = 99; return r.step`)).value, 99);
 });
 
-test("WRITE RULES: an annotated meta never reaches the next snapshot, and the snapshot source is never touched", async () => {
+test("WRITE RULES: a script that writes and catches the error changes neither its own ml.current nor the snapshot source", async () => {
     const snap = sampleSnapshot();
-    await inWorkerRealm(`ml.current.meta[0].tokens = 1; ml.current.meta.pop(); ml.current.run.id = "forged"`, snap);
+    const { value } = await inWorkerRealm(`for (const f of [() => { ml.current.meta[0].tokens = 1 }, () => ml.current.meta.pop(), () => { ml.current.run.id = "forged" }]) { try { f() } catch (e) {} }
+return [ml.current.meta.length, ml.current.run.id].join()`, snap);
+    assert.equal(value, "4,runhash1");
     assert.equal(snap.meta.length, 4, "the snapshot's own meta array is unchanged");
     assert.notEqual(snap.meta[0].tokens, 1);
     assert.equal(snap.run.id, "runhash1");
@@ -469,7 +481,7 @@ test("ADVERSARIAL: ml.current.debug cannot be written, at any depth, by assignme
         assert.ok(threw instanceof TypeError || outOfDialect(threw), `${src}: got ${threw?.constructor?.name}: ${threw?.message}`);
         if (threw instanceof TypeError) assert.match(threw.message, /ml\.current\.debug is read-only/, src);
     }
-    await assert.rejects(inWorkerRealm("ml.current.debug = {}", snap), outOfDialect, "the facade is the environment's");
+    await assert.rejects(inWorkerRealm("ml.current.debug = {}", snap), (e) => e instanceof TypeError && /ml\.current\.debug is read-only/.test(e.message), "the field itself, too");
     assert.deepEqual(snap.debug, before, "the host's copy is untouched");
     assert.deepEqual((await inWorkerRealm("const l = [...ml.current.debug.userWatches]; l.push(1); l.length", snap)).value, 4,
         "a copy the script makes is its own, as the error says");
@@ -510,11 +522,12 @@ test("a survey's ml.current has every field the snapshot has: one the facade for
     assert.deepEqual(keys.sort(), Object.keys(fullSnapshot()).sort());
 });
 
-test("a survey reads ml.current.env whole, and writing its own copy changes nothing the next read sees", async () => {
+test("a survey reads ml.current.env whole, and a write to it throws at any depth", async () => {
     const snap = fullSnapshot();
     assert.deepEqual(JSON.parse((await inWorkerRealm("return JSON.stringify(ml.current.env)", snap)).value), ENV);
     assert.equal((await inWorkerRealm("return ml.current.env.exec.readsCurrent", snap)).value, "isolated");
-    await inWorkerRealm("ml.current.env.exec.readsNeither = 'refused'; ml.current.env.page.approved = false; return 1", snap);
+    for (const js of ["ml.current.env.exec.readsNeither = 'refused'", "ml.current.env.page.approved = false", "ml.current.env = {}"])
+        await assert.rejects(inWorkerRealm(js, snap), (e) => e instanceof TypeError && e.message === CURRENT_READ_ONLY, js);
     assert.deepEqual(snap.env, ENV, "the snapshot the host made is untouched");
     // Absent where the host adds none (a page-hosted run): no field, not an empty one.
     assert.equal((await inWorkerRealm("return String(ml.current.env)", sampleSnapshot())).value, "undefined");
@@ -524,14 +537,14 @@ test("ADVERSARIAL: a field copied whole gives no way to its realm, and a deep on
     const snap = fullSnapshot();
     for (const js of ["return ml.current.env.constructor", "return ml.current.env.__proto__", "return ml.current.env.page.constructor.constructor('return 1')()", "return Object.getPrototypeOf(ml.current.env.exec)"])
         await assert.rejects(inWorkerRealm(js, snap), (e) => e instanceof Denied || e instanceof NotInDialect, js);
-    // A future field that is deep: copied and owned, without hanging on it or overflowing the stack (a recursive clone
+    // A future field that is deep: copied and read-only all the way down, without hanging on it or overflowing the stack (a recursive clone
     // of this chain did, on CI's smaller stack at 2,000 and everywhere at 50,000).
     let deep = {}; const top = deep;
     for (let i = 0; i < 50_000; i++) { deep.next = { i }; deep = deep.next; }
     const t0 = Date.now();
-    const r = await inWorkerRealm("let n = ml.current.later; let d = 0; for (const _ of ml.range(50)) { n = n.next; d += 1 } n.i = -1; return d", { ...snap, later: top });
-    assert.equal(r.value, 50);
-    assert.equal(top.next.next.i, 1, "the host's object was not written through the script's copy");
+    const r = await inWorkerRealm("let n = ml.current.later; let d = 0; for (const _ of ml.range(50)) { n = n.next; d += 1 } try { n.i = -1 } catch (e) { return [d, e.message] } return d", { ...snap, later: top });
+    assert.deepEqual(r.value, [50, CURRENT_READ_ONLY], "a write 50 levels down is refused with the sentence");
+    assert.equal(top.next.next.i, 1, "the host's object is not written through");
     assert.ok(Date.now() - t0 < 2000, "walking a deep field is bounded");
     const cut = await inWorkerRealm("let n = ml.current.later; let d = 0; for (const _ of ml.range(20000)) { if (typeof n.next !== 'object') return [d, n.next]; n = n.next; d += 1 } return d", { ...snap, later: top });
     assert.deepEqual(cut.value, [9999, "[cut: over 10000 objects]"], "past the cap the rest is cut to a note, never handed over by reference");
@@ -746,7 +759,7 @@ test("HALTING: the Number statics, number keys and for…of patterns in a long l
 
 test("FAILURE: a survey that reads ml.current and then falls out of dialect leaves the snapshot as it was", async () => {
     const snap = sampleSnapshot();
-    await assert.rejects(inWorkerRealm(`const m = ml.current.meta; m[0].tokens = 0; m.length = 0; window.x`, snap), outOfDialect);
+    await assert.rejects(inWorkerRealm(`const m = ml.current.meta; try { m[0].tokens = 0 } catch (e) {} try { m.length = 0 } catch (e) {} window.x`, snap), outOfDialect);
     assert.equal(snap.meta.length, 4);
     assert.notEqual(snap.meta[0].tokens, 0);
 });

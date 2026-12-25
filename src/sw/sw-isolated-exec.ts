@@ -136,11 +136,12 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     const __stages = (p) => Array.isArray(p) ? p.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()) : (typeof p === "string" && p.trim() ? __split(p) : []);
     const __reads = new Map(__B.reads.map((r, i) => [JSON.stringify([r.ref, r.pipe]), { r, i }]));
     const __no = (k, gone) => { throw new Error("ml." + k + " is not available in this exec, which runs in an isolated world: it has ml." + __B.members.filter((m) => !gone || m !== k).join(", ml.") + "." + (k === "fetch" ? " Read the URL with the fetch_url tool." : " Do the rest in another call.")); };
-    const __freeze = (o) => { if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) __freeze(o[k]); } return o; };
-    const __cur = __B.current ? __freeze({ ...__B.current.current, log: Object.assign([...__B.current.current.log], { text: __B.current.logText }) }) : undefined;
     // The page's pointer value (deref-read.ts DerefText), from the kit; a re-pipe or a stored table's columns ask the
     // worker over the call's channel, which answers only for this call (iso-channel.ts).
     ${ISOLATED_KIT_SOURCE}
+    // ml.current: this call's own copy of the snapshot. A write to it throws (current-read-only.ts): this body is not
+    // strict, so a frozen object alone would drop the write and let the script go on as if it had worked.
+    const __cur = __B.current ? __mlIsoKit.guardCurrent({ ...__B.current.current, log: Object.assign([...__B.current.current.log], { text: __B.current.logText }) }) : undefined;
     const __chan = ${ask || "undefined"};
     const __chanAsk = __chan && (async (req) => {
         const r = await __chan(req);
@@ -221,7 +222,8 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         // A fresh copy each call, so a script that edits what it read changes nothing it reads next.
         if (k === "settings") return __B.settings ? () => JSON.parse(JSON.stringify(__B.settings)) : __no(k);
         return k in t ? t[k] : __no(k);
-    }, set() { return false; } });
+    }, set(_t, k) { if (k === "current" && __cur) throw new TypeError(__mlIsoKit.CURRENT_READ_ONLY); return false; },
+    deleteProperty(_t, k) { if (k === "current" && __cur) throw new TypeError(__mlIsoKit.CURRENT_READ_ONLY); return true; } });
     const state = (globalThis.__mlState ??= {});
     // \`console\` is a parameter of the script bound to this collector, as in the main world (tools.ts): the world's own
     // console is never replaced, and a line after the call returns goes to it.

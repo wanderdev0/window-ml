@@ -2,6 +2,7 @@
 // run it: `runAsync` awaits each yield, `runSync` serves the callbacks a host method invokes synchronously.
 
 import type { CurrentSnapshot } from "../agent/current-context";
+import { CURRENT_READ_ONLY, currentWriteText } from "../agent/current-read-only";   // imports nothing
 import { isEmbedding } from "../ml/embedding";   // by brand, as a table is; embedding.ts imports nothing
 import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_TABLE } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
@@ -111,7 +112,7 @@ const isRegExp = (v: unknown): v is RegExp => v !== null && typeof v === "object
 /** The `ml.current` fields `adoptCurrent` treats specially; every other field is copied whole. */
 const SPECIAL_CURRENT_FIELDS = new Set(["run", "messages", "meta", "log", "debug"]);
 /** How many objects one non-special `ml.current` field may copy into a survey before the rest is cut. */
-const OWNED_COPY_NODES = 10_000;
+const PLAIN_COPY_NODES = 10_000;
 
 /** One host function's row of a {@link CellMeter}: how often the script called it, and the steps charged to it. */
 export interface CellMeterRow { calls: number; charged: number }
@@ -593,13 +594,11 @@ export class Evaluator {
         if (isWritableTarget(v)) this.owned.add(v as object);
         return v;
     }
-    /** Containers that are READ-ONLY with a message saying so: `ml.current.messages`, its rows, and everything inside
-     *  them. A write there is not a refusal (the human gate would then run the script on the page, where there is no
-     *  `ml.current`) but a TypeError the model reads. The write half will one day make these writes MEAN something
-     *  (docs/spec/AGENT_COMPACTION.md), so the error is loud now rather than a copy that silently discards them. */
-    private readOnly = new WeakSet<object>();
-    /** The part of {@link readOnly} that is `ml.current.debug`, so a write there is told what it hit. */
-    private shared = new WeakSet<object>();
+    /** Every object under `ml.current`, itself included, to the sentence a write to it throws. Not a refusal (the person
+     *  would be asked about a script that cannot do what it says) but a TypeError the model reads: a copy that took the
+     *  write and lost it by the next exec would teach that editing its context works. `messages` will one day take
+     *  writes that MEAN something (docs/spec/AGENT_COMPACTION.md). */
+    private readOnly = new WeakMap<object, string>();
     /** Each message row, to its index: the print boundary abridges a large one and names how to print it whole. */
     private rows = new Map<object, number>();
     constructor(private ml: Record<string, unknown> | null, private budget: number = STEP_BUDGET, private realm: ReadonlyRealm = "page") { this.fuel = budget; }
@@ -679,46 +678,44 @@ export class Evaluator {
         throw new NotInDialect(`method '${key}' not allowed`, { name: `ml.${key}` });
     }
 
-    /** Build what `ml.current` reads from a snapshot. `messages` is the snapshot's own copy, protected; `run`, `meta`
-     *  and `log` are copies the script OWNS, since they will never be writable and annotating a working copy of the
-     *  metadata is how a compaction is planned. Flat records, so one level of ownership covers all of them. `debug`,
-     *  where the host adds it, is a read-only copy. Any OTHER field (`env`, and whatever comes next) is copied whole
-     *  for the script to own, so nothing new is silently absent from a survey (`env` was, while this listed fields). */
+    /** Build what `ml.current` reads from a snapshot: every field, all of it read-only ({@link readOnly}). `messages` is
+     *  the snapshot's own array; the rest is copied, so no record the run keeps is reachable. A field this does not name
+     *  (`env`, and whatever comes next) is copied whole, so nothing new is silently absent from a survey. */
     adoptCurrent(snap: CurrentSnapshot): Record<string, unknown> {
-        const protect = (v: unknown, depth: number, shared = false): void => {
-            if (v === null || typeof v !== "object" || depth > 8 || this.readOnly.has(v)) return;
-            this.readOnly.add(v);
-            if (shared) this.shared.add(v);
-            for (const x of Object.values(v)) protect(x, depth + 1, shared);
-        };
-        protect(snap.messages, 0);
         snap.messages.forEach((m, i) => this.rows.set(m as object, i));
-        const log = this.own(snap.log.map((r) => this.own({ ...r })));
-        // What the PERSON shared (`debug.userWatches`, a worker-hosted run's): a copy, read-only like `messages`, since
-        // it is their words and a script annotating it would be the model rewriting what it was told to look at.
-        const debug = snap.debug ? structuredClone({ userWatches: snap.debug.userWatches }) : undefined;
-        if (debug) protect(debug, 0, true);
-        return Object.assign(Object.create(null), {
-            run: this.own({ ...snap.run }),
+        const current: Record<string, unknown> = Object.assign(Object.create(null), {
+            run: { ...snap.run },
             messages: snap.messages,
-            meta: this.own(snap.meta.map((r) => this.own({ ...r }))),
-            log: Object.assign(log, { text: snap.log.text }),
-            ...(debug ? { debug } : {}),
-            // Every other field (`env`, and whatever is added next) is plain data: a deep copy the script owns, walked
-            // whole, so a new field reaches a survey without a line here.
-            ...Object.fromEntries(Object.entries(snap).filter(([k, v]) => !SPECIAL_CURRENT_FIELDS.has(k) && v !== undefined).map(([k, v]) => [k, this.ownedCopy(v)])),
+            meta: snap.meta.map((r) => ({ ...r })),
+            log: Object.assign(snap.log.map((r) => ({ ...r })), { text: snap.log.text }),
+            ...(snap.debug ? { debug: structuredClone({ userWatches: snap.debug.userWatches }) } : {}),
+            ...Object.fromEntries(Object.entries(snap).filter(([k, v]) => !SPECIAL_CURRENT_FIELDS.has(k) && v !== undefined).map(([k, v]) => [k, this.plainCopy(v)])),
         });
+        this.readOnly.set(current, CURRENT_READ_ONLY);
+        for (const [k, v] of Object.entries(current)) this.protect(v, currentWriteText(k));
+        return current;
     }
 
-    /** A copy of `v` the script owns, made breadth first so a deep field cannot overflow the stack (`structuredClone`
-     *  recurses). Plain objects and arrays are copied and owned; anything else is cloned whole as a leaf. Past
-     *  {@link OWNED_COPY_NODES} objects the rest is cut to a note rather than handed over by reference. */
-    private ownedCopy(v: unknown): unknown {
+    /** Mark `v` and everything inside it read-only, with the sentence a write throws. A queue, so depth costs no stack. */
+    private protect(v: unknown, say: string): void {
+        const queue = [v];
+        for (let n = 0; n < queue.length; n++) {
+            const x = queue[n];
+            if (x === null || typeof x !== "object" || this.readOnly.has(x)) continue;
+            this.readOnly.set(x, say);
+            for (const y of Object.values(x)) queue.push(y);
+        }
+    }
+
+    /** A copy of `v`, made breadth first so a deep field cannot overflow the stack (`structuredClone`
+     *  recurses). Plain objects and arrays are copied; anything else is cloned whole as a leaf. Past
+     *  {@link PLAIN_COPY_NODES} objects the rest is cut to a note rather than handed over by reference. */
+    private plainCopy(v: unknown): unknown {
         const fresh = (x: object): object => Array.isArray(x) ? new Array(x.length) : {};
         const plain = (x: object): boolean => Array.isArray(x) || [Object.prototype, null].includes(Object.getPrototypeOf(x));
         if (v === null || typeof v !== "object") return v;
         if (!plain(v)) return structuredClone(v);
-        const seen = new Map<object, object>([[v, this.own(fresh(v))]]);
+        const seen = new Map<object, object>([[v, fresh(v)]]);
         const queue: object[] = [v];
         for (let n = 0; n < queue.length; n++) {
             const from = queue[n], to = seen.get(from) as Record<string, unknown>;
@@ -726,8 +723,8 @@ export class Evaluator {
                 if (x === null || typeof x !== "object") to[k] = x;
                 else if (seen.has(x)) to[k] = seen.get(x);
                 else if (!plain(x)) to[k] = structuredClone(x);
-                else if (seen.size >= OWNED_COPY_NODES) to[k] = `[cut: over ${OWNED_COPY_NODES} objects]`;
-                else { seen.set(x, this.own(fresh(x))); to[k] = seen.get(x); queue.push(x); }
+                else if (seen.size >= PLAIN_COPY_NODES) to[k] = `[cut: over ${PLAIN_COPY_NODES} objects]`;
+                else { seen.set(x, fresh(x)); to[k] = seen.get(x); queue.push(x); }
             }
         }
         return seen.get(v);
@@ -760,12 +757,13 @@ export class Evaluator {
         return out;
     }
 
-    private refuseWrite(obj: unknown): void {
+    private refuseWrite(obj: unknown, key?: string): void {
         if (isFrozenTablePart(obj)) throw new TypeError(READ_ONLY_TABLE);
-        if (obj !== null && typeof obj === "object" && this.shared.has(obj))
-            throw new TypeError("ml.current.debug is read-only: it is what the person shared with you. To work on it as data, copy what you need ([...ml.current.debug.userWatches]).");
-        if (obj !== null && typeof obj === "object" && this.readOnly.has(obj))
-            throw new TypeError("ml.current.messages is read-only: it is the context the next model call gets. To work on the messages as data, build what you need (msgs.map(m => ({ role: m.role, content: m.content }))).");
+        if (obj === null || typeof obj !== "object") return;
+        // `ml.current = x`, and `ml.current.messages = []`, which is told about the messages.
+        if (obj === this.ml && key === "current" && Object.hasOwn(obj, key)) throw new TypeError(CURRENT_READ_ONLY);
+        const say = this.readOnly.get(obj);
+        if (say !== undefined) throw new TypeError(obj === this.ml?.current && key !== undefined ? currentWriteText(key) : say);
     }
 
     private guardKey(key: unknown): string {
@@ -1104,7 +1102,7 @@ export class Evaluator {
                         throw new NotInDialect("assignment is allowed only to a name you declared, or to a property of an object/array you built (o[k] = v)");
                     const obj: any = yield* this.eval(node.target.obj, scope);
                     const key = node.target.computed ? this.guardKey(yield* this.eval(node.target.prop, scope)) : this.guardKey(node.target.prop);
-                    this.refuseWrite(obj);
+                    this.refuseWrite(obj, key);
                     // owned AND a plain object/array: a script-created Set/Map is owned (so its mutator METHODS
                     // work) but is NOT a valid `o[k]=v` target — mutate it through .add/.set, not property writes.
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
@@ -1128,7 +1126,7 @@ export class Evaluator {
                     if (node.arg.type !== "Member") throw new NotInDialect("++ and -- apply to a name you declared or to a property of an object you built");
                     const obj: any = yield* this.eval(node.arg.obj, scope);
                     const key = node.arg.computed ? this.guardKey(yield* this.eval(node.arg.prop, scope)) : this.guardKey(node.arg.prop);
-                    this.refuseWrite(obj);
+                    this.refuseWrite(obj, key);
                     if (!this.owned.has(obj) || !isWritableTarget(obj))
                         throw new Denied("can only assign to an object or array you built — never a DOM node, a page object, or the environment");
                     this.notIterating(obj, "assign into");

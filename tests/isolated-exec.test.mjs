@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const { jsonResponse, streamResponse, loadBackground } = require("./helpers");
 const { routeExec, execNames, namesDynamicTools } = await import("../src/sw/exec-routing.ts");
 const { isolatedWrapper, returnLastExpression } = await import("../src/sw/sw-isolated-exec.ts");
+const { MESSAGES_READ_ONLY, DEBUG_READ_ONLY, CURRENT_READ_ONLY } = await import("../src/agent/current-read-only.ts");
 const { envOf } = await import("../src/sw/sw-current-env.ts");
 
 const T = { timeout: 10000 };
@@ -165,8 +166,6 @@ test("a pointer value is the page's own: a String with its facts, its table's fa
 });
 
 test("ml.current is the frozen copy with its log text restored; over the cap it is the sentence; absent, the member is refused", async () => {
-    const r = await runWrapped("{ const c = ml.current; c.messages.push(1); return [c.messages.length, c.log.text, Object.isFrozen(c)] }", { reads: [], current: CURRENT });
-    assert.match(r.out.threw ?? "", /object is not extensible|read only|frozen|Cannot add/, "the snapshot cannot be changed");
     const ok = await runWrapped("([ml.current.messages[0].content, ml.current.log.text, Object.isFrozen(ml.current)])", { reads: [], current: CURRENT });
     assert.equal(ok.out.v, JSON.stringify(["the task", "x happened", true]));
     assert.match((await runWrapped("(ml.current)", { reads: [], currentError: "ml.current is 600000 characters here" })).out.threw, /600000 characters/);
@@ -191,6 +190,97 @@ test("a throw in the isolated world reaches the model as its message alone: no f
     }
     const nested = (await runWrapped("{ const f = () => g(); const g = () => { throw new RangeError('deep') }; f() }", { reads: [] })).out.threw;
     assert.equal(nested, "RangeError: deep", "a throw several calls down is still one line");
+});
+
+// --- a write to ml.current in an approved exec throws, whatever kind of write it is ---
+
+/** A snapshot with every kind of field: a flat record, the messages with a nested array, a log, what was shared. */
+const FULL_CURRENT = { current: {
+    run: { id: "r1", step: 3 }, messages: [{ role: "user", content: "the task" }, { role: "assistant", content: null, tool_calls: [{ id: "c1", name: "exec" }] }],
+    meta: [{ id: "m1", tokens: 5 }, { id: "m2", tokens: 6 }], log: [{ kind: "x" }], usage: { context: { used: 10 } }, debug: { userWatches: [{ note: "why" }] },
+}, logText: "x happened" };
+
+/** Each write, by the sentence it throws. */
+const CURRENT_WRITES = {
+    [MESSAGES_READ_ONLY]: [
+        "ml.current.messages = []", "ml.current.messages[0] = 1", "ml.current.messages[0].content = 'x'", "ml.current.messages[0].content += '!'",
+        "ml.current.messages[1].tool_calls[0].name = 'evil'", "ml.current.messages.push(1)", "ml.current.messages.pop()", "ml.current.messages.shift()",
+        "ml.current.messages.splice(0, 1)", "ml.current.messages.sort()", "ml.current.messages.reverse()", "ml.current.messages.fill(0)", "ml.current.messages.length = 0",
+        "ml.current.messages.forEach((m) => { m.seen = true })", "const { messages } = ml.current; messages[0].role = 'system'",
+        "delete ml.current.messages[0].content", "Object.assign(ml.current.messages[0], { content: 'x' })", "Object.setPrototypeOf(ml.current.messages[0], null)",
+    ],
+    [DEBUG_READ_ONLY]: ["ml.current.debug = {}", "ml.current.debug.userWatches[0].note = 'an answer'", "ml.current.debug.userWatches.push(1)"],
+    [CURRENT_READ_ONLY]: [
+        "ml.current = 1", "delete ml.current", "ml.current.mine = 1", "ml.current.run = {}", "ml.current.run.step = 99", "ml.current.run.step++", "delete ml.current.run.step",
+        "delete ml.current.run", "ml.current.meta[0].drop = true", "ml.current.meta.pop()", "ml.current.usage.context.used = 0", "ml.current.log.push(1)", "ml.current.log.text = ''",
+        "Object.defineProperty(ml.current.run, 'step', { value: 9 })", "Object.defineProperty(ml.current, 'mine', { value: 9 })", "Object.setPrototypeOf(ml.current, { a: 1 })",
+        "Reflect.set(ml.current.run, 'step', 9)", "ml.current.run.messages = 1",
+    ],
+};
+
+test("every write to ml.current throws the sentence for the field it hits, and the script stops there", async () => {
+    for (const [say, writes] of Object.entries(CURRENT_WRITES)) for (const js of writes) {
+        const { out } = await runWrapped(`{ ${js}; console.log('went on'); return 1 }`, { reads: [], current: FULL_CURRENT });
+        assert.equal(out.threw, `TypeError: ${say}`, js);
+        assert.deepEqual(out.logs, [], `${js}: nothing after the write runs`);
+    }
+});
+
+test("a script that catches the error reads the same snapshot as before the write", async () => {
+    const all = Object.values(CURRENT_WRITES).flat().map((js) => `try { ${js} } catch {}`).join("\n");
+    const { out } = await runWrapped(`{ const before = JSON.stringify(ml.current);\n${all.replaceAll("const { messages }", "var { messages }")}\nreturn before === JSON.stringify(ml.current) && before }`, { reads: [], current: FULL_CURRENT });
+    assert.deepEqual(JSON.parse(out.v), FULL_CURRENT.current);
+});
+
+test("reading ml.current is unchanged by the guard: arrays are arrays, identity holds, and a copy is the script's own", async () => {
+    const { out } = await runWrapped(`{
+        const c = ml.current, mine = { ...c.run }, rows = c.meta.map((r) => ({ ...r })), msgs = c.messages.map((m) => ({ role: m.role, content: m.content }));
+        mine.step = 9; rows[0].drop = true; rows.push(1); msgs[0].content = 'x';
+        const list = [...c.debug.userWatches]; list.push(1);
+        const deep = JSON.parse(JSON.stringify(c.messages)); deep[1].tool_calls[0].name = 'x';
+        Object.freeze(c); Object.freeze(c.run);
+        return [Array.isArray(c.messages), c.messages[0] === c.messages[0], c === ml.current, Object.keys(c.run), c.messages.filter((m) => m.role === 'user').length,
+            c.messages.concat([1]).length, c.meta.toSorted((a, b) => b.tokens - a.tokens)[0].id, 'run' in c, c.log.text, c.absent === undefined, mine.step, rows.length, list.length, c.run.step];
+    }`, { reads: [], current: FULL_CURRENT });
+    assert.equal(out.v, JSON.stringify([true, true, true, ["id", "step"], 1, 3, "m2", true, "x happened", true, 9, 3, 2, 3]), out.threw);
+});
+
+test("with no snapshot sent, a write to ml.current is not told there is one", async () => {
+    assert.doesNotMatch(JSON.stringify((await runWrapped("{ ml.current = 1; return 'x' }", { reads: [] })).out), /snapshot/);
+});
+
+test("both routes of an approved exec refuse the write, and the model reads why: user scripts and the debugger's world", T, async () => {
+    const js = "window.b = 1; ml.current.messages[0].content = 'x'; return 'went on'", other = "window.b = 1; ml.current.run.step = 99; return 'went on'";
+    const w = cdpWorld();
+    for (const [how, opts] of [["userScripts", { us: true }], ["cdp", { cdp: true, onDebuggerCommand: w.onDebuggerCommand, onBg: (bg) => { w.bg = bg; } }]]) {
+        const { results, log } = await isoRun([js, other], opts);
+        assert.ok(results[0].includes(MESSAGES_READ_ONLY), `${how}: ${results[0]}`);
+        assert.ok(results[1].includes(CURRENT_READ_ONLY), `${how}: ${results[1]}`);
+        assert.doesNotMatch(results.join("\n"), /went on/, how);
+        assert.deepEqual(log.map((r) => [r.kind, r.detail?.how]), [["exec-isolated", how], ["exec-isolated", how]]);
+    }
+});
+
+test("a survey that writes to ml.current is answered with the sentence and never raises an approval; a survey the dialect refuses does", T, async () => {
+    for (const [js, say] of [["ml.current.run.step = 99; return 1", CURRENT_READ_ONLY], ["ml.current.meta.push(1); return 1", CURRENT_READ_ONLY], ["ml.current = 1; return 1", CURRENT_READ_ONLY], ["ml.current.messages[0].content = 'x'; return 1", MESSAGES_READ_ONLY]]) {
+        const { results, approvals, log } = await isoRun([js], { us: true, auto: true });
+        assert.ok(results[0].includes(say), `${js}: ${results[0]}`);
+        assert.equal(approvals.length, 0, `${js}: nobody is asked`);
+        assert.ok(log.every((r) => r.kind !== "exec-isolated"), `${js}: it never ran as an approved exec`);
+    }
+    // The control: a write the dialect refuses outright goes to the person, so a count of 0 above means something.
+    const { approvals } = await isoRun(["window.b = 1; return ml.current.run.id"], { us: true, auto: true });
+    assert.equal(approvals.length, 1, "the harness counts an approval when there is one");
+});
+
+test("UPGRADE: a script an older build ran, editing its copy of run, meta or log, now reads the sentence with nobody asked, and its corrected form runs", T, async () => {
+    // Each ran to its value before `ml.current` refused every write; a model may repeat one from its own history.
+    const old = ["const m = ml.current.meta; m[0].drop = true; m.push({ note: 1 }); return m.length", "ml.current.run.step = 99; return ml.current.run.step", "const l = ml.current.log; l.push({ mine: 1 }); return l.length"];
+    const now = "const m = ml.current.meta.map((r) => ({ ...r })); m[0].drop = true; m.push({ note: 1 }); return 'kept ' + m.filter((r) => r.drop).length";
+    const { results, approvals } = await isoRun([...old, now], { us: true, auto: true });
+    old.forEach((js, i) => assert.ok(results[i].includes(CURRENT_READ_ONLY), `${js}: ${results[i]}`));
+    assert.match(results[3], /kept 1/);
+    assert.equal(approvals.length, 0, "no card for any of the four");
 });
 
 // --- the read-only helpers in the isolated world: the page's own functions, over the shared DOM ---
