@@ -3,6 +3,7 @@
 // refresh that keeps the list it had rather than flashing empty (docs/dev/chat-page.md).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 
@@ -304,20 +305,20 @@ test("PagePick: a run with a tab opens the picker only with detachTab, and only 
     const onPick = () => {};
     // Without detachTab: the title, read-only, as before.
     let root = await draw({ page, busy: false, onPick });
-    assert.equal(root.querySelector("button"), null);
+    sameNode(root.querySelector("button"), null);
     assert.equal(root.textContent, "A page");
     // With it: a button showing the tab's title.
     root = await draw({ page, busy: false, onPick, detachTab: true });
     assert.equal(root.querySelector("button.chat-pagepick-go").textContent, "A page ▾");
     // While a turn runs: no button, the wait note says so, and keeps the full sentence as its accessible name.
     root = await draw({ page, busy: true, onPick, detachTab: true });
-    assert.equal(root.querySelector("button"), null);
+    sameNode(root.querySelector("button"), null);
     const wait = root.querySelector(".chat-pagepick-wait");
     assert.match(wait.getAttribute("aria-label"), /picking a tab waits for the turn to end/);
     assert.equal(wait.getAttribute("data-short"), "page: A page · after this turn");
     // A device that may not resume gets no picker even with detachTab.
     root = await draw({ page, busy: false, detachTab: true });
-    assert.equal(root.querySelector("button"), null);
+    sameNode(root.querySelector("button"), null);
     // No tab at all: unchanged, and the narrow form reads `page: none · after this turn`.
     root = await draw({ busy: true, onPick });
     assert.equal(root.querySelector(".chat-pagepick-wait").getAttribute("data-short"), "page: none · after this turn");

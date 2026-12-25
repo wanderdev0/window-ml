@@ -4,6 +4,7 @@
 // must not offer a button whose press would be a plain Deny. The deck is rendered DIRECTLY here, with the host swapped.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -95,7 +96,7 @@ test("the chat page's host draws Approve and Deny but no Deny-the-rest, and a De
     await withHost(host, async (card) => {
         assert.ok(card.querySelector(".appr-btn.yes"), "no Approve");
         assert.ok(card.querySelector(".appr-btn.no"), "no Deny");
-        assert.equal(card.querySelector(".task-ask-rest"), null, "the chat host cannot carry rest, so no button");
+        sameNodeLoose(card.querySelector(".task-ask-rest"), null, "the chat host cannot carry rest, so no button");
         await press(card.querySelector(".appr-btn.no"));
         const answers = sent.filter((c) => c.type === "approval.answer");
         assert.equal(answers.length, 1);
@@ -109,7 +110,7 @@ test("a host with no answersRest member draws no Deny-the-rest button", async ()
     delete host.answersRest;
     await withHost(host, async (card) => {
         assert.ok(card.querySelector(".appr-btn.no"), "Deny is still drawn");
-        assert.equal(card.querySelector(".task-ask-rest"), null);
+        sameNodeLoose(card.querySelector(".task-ask-rest"), null);
     });
 });
 
@@ -118,7 +119,7 @@ test("a host whose answersRest returns a truthy non-true value (1, \"true\") dra
         const host = { ...extensionServices, answersRest: () => v, answerApproval() {} };
         await withHost(host, async (card) => {
             assert.ok(card.querySelector(".appr-btn.no"), `Deny is still drawn (answersRest → ${JSON.stringify(v)})`);
-            assert.equal(card.querySelector(".task-ask-rest"), null, `answersRest → ${JSON.stringify(v)} drew Deny-the-rest`);
+            sameNodeLoose(card.querySelector(".task-ask-rest"), null, `answersRest → ${JSON.stringify(v)} drew Deny-the-rest`);
         });
     }
 });
