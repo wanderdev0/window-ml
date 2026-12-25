@@ -25,7 +25,7 @@ import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks, fmtAge } from "../timestamps";
-import type { StepLimit } from "../step-limit";
+import { limitAt, type StepLimit } from "../step-limit";
 import { markdown, truncate, pretty, highlight } from "../format";
 import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
 import { localHostOf } from "../../local-address";
@@ -1556,8 +1556,9 @@ export function RunningFor({ since, limit }: { since?: number; limit?: StepLimit
         return () => clearInterval(id);
     }, [since]);
     const ms = since == null ? 0 : Math.max(0, now - since);
-    // With a limit both figures are there from the first draw, in whole seconds.
-    if (limit) return <span class="astep-elapsed" {...cursorTipPlain(limit.tip)}> ({fmtAge(ms)} / {fmtAge(limit.ms)})</span>;
+    // With a limit both figures are there from the first draw, in whole seconds, until the time has passed it.
+    const most = limitAt(limit, ms);
+    if (most) return <span class="astep-elapsed" {...cursorTipPlain(most.tip)}> ({fmtAge(ms)} / {fmtAge(most.ms)})</span>;
     if (ms < 500) return null;
     return <span class="astep-elapsed"> ({fmtDur(ms)})</span>;
 }
@@ -1575,8 +1576,11 @@ export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?
         const id = setInterval(() => setNow(Date.now()), 100);
         return () => clearInterval(id);
     }, [live, since]);
-    if (live && since != null && limit) return <div class="r-ranfor live">running… <span class="astep-elapsed" {...cursorTipPlain(limit.tip)}>{fmtAge(Math.max(0, now - since))} / {fmtAge(limit.ms)}</span></div>;
-    if (live && since != null) return <div class="r-ranfor live">running… {fmtDur(Math.max(0, now - since))}</div>;
+    if (live && since != null) {
+        const ran = Math.max(0, now - since), most = limitAt(limit, ran);
+        if (most) return <div class="r-ranfor live">running… <span class="astep-elapsed" {...cursorTipPlain(most.tip)}>{fmtAge(ran)} / {fmtAge(most.ms)}</span></div>;
+        return <div class="r-ranfor live">running… {fmtDur(ran)}</div>;
+    }
     if (ms == null) return null;
     // A COLD START is not the script. The first python_exec of a session spends seconds fetching Pyodide and
     // its wheels before a line of the code runs, and a single figure charges the script for time it never

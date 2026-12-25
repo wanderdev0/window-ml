@@ -23,13 +23,16 @@ globalThis.localStorage = win.localStorage;
 const { h, render } = require("preact");
 const { signal } = require("@preact/signals");
 const services = await import("../src/sidebar/services.ts");
-const { sessionMap } = await import("../src/sidebar/store.ts");
+const { sessionMap, config } = await import("../src/sidebar/store.ts");
 const { ToolStep } = await import("../src/sidebar/transcript/agent-detail.tsx");
 const { detachLimit } = await import("../src/agent/detach-limit.ts");
 const { limitTip, stepLimit } = await import("../src/sidebar/step-limit.ts");
 const { PY_LEASE_MS, PY_LEASE_MAX_MS } = await import("../src/python/py-lease.ts");
 const { FETCH_LEASE_MS, FETCH_LEASE_MAX_MS } = await import("../src/agent/fetch-lease.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
+const { extensionServices } = await import("../src/sidebar/services-ext.ts");
+const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
+const { taskHost } = await import("../src/sidebar/step-tasks.ts");
 const { webPlatform } = await import("../src/chat/platform.ts");
 const { fixtureTaskService } = await import("../src/chat/task-fixture.ts");
 const { fmtAge } = await import("../src/sidebar/timestamps.ts");
@@ -174,4 +177,96 @@ test("when the call detaches the figure goes and the dot takes over", async () =
     render(h(ToolStep, { st: done, hash: KEY }), root());
     assert.ok(await waitFor(() => !!root().querySelector(".dot-btn .dot.pending")), root().innerHTML);
     assert.deepEqual(figures(), []);
+});
+
+/** Put the pointer on an element and give back the tip it raises, or null; the tip is taken down again. */
+function tipOn(el) {
+    cursorTip.value = null;
+    // Preact keeps the handler's own capitals where the DOM implementation has no lower-case property for it.
+    el.dispatchEvent(new win.MouseEvent("onpointermove" in el ? "pointermove" : "PointerMove", { bubbles: true }));
+    const text = cursorTip.value?.text ?? null;
+    cursorTip.value = null;
+    return text;
+}
+const openLive = async () => {
+    root().querySelector(".astep-head").click();
+    assert.ok(await waitFor(() => !!root().querySelector(".r-ranfor.live")), root().innerHTML);
+    return root().querySelector(".r-ranfor.live");
+};
+const PAST = /^\(2\d\.\ds\)$/, PAST_OPEN = /^running… 2\d\.\ds$/;
+
+test("a python cell started further back than its limit draws its elapsed time, with no limit and no limit tooltip, folded and open", async (t) => {
+    t.after(() => render(null, root()));   // a failed row must not leave the ticking step mounted
+    show(step({ ts: Date.now() - 25_000 }));
+    assert.equal(figures().length, 1);
+    assert.match(figures()[0], PAST);
+    const folded = root().querySelector(".astep-elapsed");
+    assert.ok(!folded.hasAttribute("data-tip"));
+    assert.equal(tipOn(folded), null);
+    const open = await openLive();
+    assert.match(open.textContent, PAST_OPEN);
+    assert.ok(!open.querySelector("[data-tip]"));
+    assert.equal(tipOn(open), null);
+});
+
+test("a python cell still under its limit draws its elapsed time, the limit and the tooltip, folded and open", async (t) => {
+    t.after(() => render(null, root()));   // a failed row must not leave the ticking step mounted
+    show(step({ ts: Date.now() - 5_000 }));
+    assert.equal(figures().length, 1);
+    assert.match(figures()[0], /^\([5-9]s \/ 20s\)$/);
+    assert.equal(tipOn(root().querySelector(".astep-elapsed")), limitTip(20_000, 20_000));
+    const open = await openLive();
+    assert.match(open.textContent, /^running… [5-9]s \/ 20s$/);
+    assert.equal(tipOn(open.querySelector(".astep-elapsed")), limitTip(20_000, 20_000));
+});
+
+test("the limit goes by itself when the time passes it on screen, folded and open", async (t) => {
+    t.after(() => render(null, root()));   // a failed row must not leave the ticking step mounted
+    const short = () => step({ ts: Date.now(), arguments: { code: "x", expect_ms: 1500 } });
+    show(short());
+    assert.deepEqual(figures(), ["(0s / 1s)"]);
+    assert.ok(await waitFor(() => !figures()[0].includes("/")), figures()[0]);
+    assert.match(figures()[0], /^\(\d\.\ds\)$/);
+    show(short());
+    const open = await openLive();
+    assert.ok(open.textContent.includes("/ 1s"), open.textContent);
+    assert.ok(await waitFor(() => !open.textContent.includes("/")), open.textContent);
+    assert.match(open.textContent, /^running… \d\.\ds$/);
+});
+
+// --- the setting, on each surface's own services -------------------------------------------------------------------
+
+/** A running python call expecting 100s, drawn over whatever services are installed. */
+function drawLong() {
+    render(null, root());
+    sessionMap.clear();
+    const st = step({ arguments: { code: "x", expect_ms: 100_000 } });
+    sessionMap.set(KEY, session({ steps: [st] }));
+    render(h(ToolStep, { st, hash: KEY }), root());
+}
+
+test("the sidebar and DevTools draw the limit the setting allows", () => {
+    const was = config.value;
+    try {
+        taskHost.value = null;
+        services.installServices(extensionServices);
+        config.value = { ...was, detachedTaskMaxMin: 1 };
+        drawLong();
+        assert.deepEqual(figures(), ["(0s / 30s)"]);
+        config.value = { ...was, detachedTaskMaxMin: 60 };
+        drawLong();
+        assert.deepEqual(figures(), ["(0s / 1m 40s)"]);
+    } finally { render(null, root()); config.value = was; }
+});
+
+test("the extension's chat page draws the limit the setting allows, past 30s too", (t) => {
+    t.after(() => render(null, root()));   // a failed row must not leave the ticking step mounted
+    let capMin = 1;
+    const store = { index: signal(new Map()), isLocal: (r) => r === "laptop" };
+    services.installServices(hostServices(store, webPlatform, { detachCapMin: () => capMin }));
+    drawLong();
+    assert.deepEqual(figures(), ["(0s / 30s)"]);
+    capMin = 60;
+    drawLong();
+    assert.deepEqual(figures(), ["(0s / 1m 40s)"]);
 });

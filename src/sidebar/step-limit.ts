@@ -10,6 +10,14 @@ import { services } from "./services";
 export interface StepLimit { ms: number; tip: string }
 
 /**
+ * The limit while the time beside it has not passed it, else null. The time counts from the step's start and a python
+ * cell's limit from the cell's, after its sandbox has loaded: past it, the figure would name a move that has not come.
+ * @param limit the step's limit
+ * @param ms the time drawn beside it
+ */
+export const limitAt = (limit: StepLimit | null | undefined, ms: number): StepLimit | null => limit && ms <= limit.ms ? limit : null;
+
+/**
  * The tooltip on the figure.
  * @param ms when the call moves to the background
  * @param expected the model's own `expect_ms`, or null
