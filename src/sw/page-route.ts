@@ -41,6 +41,22 @@ export class RunMoved extends PageGone {
     constructor(message: string = RUN_MOVED) { super(); this.message = message; this.name = "RunMoved"; }
 }
 
+/** The sentence for a message sent from the chat page, which is on no tab of the run's, when the run changed tabs while
+ *  the message was on its way. */
+export const RUN_CHANGED_TABS = "This session changed tabs while your message was being sent, so the message was not sent. Send it again.";
+
+/** A person's message refused because the run left its tab while the message was on its way: said as {@link RunMoved}
+ *  says it on the tab it was typed on, and as {@link RUN_CHANGED_TABS} on the chat page. */
+export class MovedDuringSend extends RunMoved {
+    constructor(detached: boolean) { super(detached ? RUN_DETACHED : RUN_MOVED); this.name = "MovedDuringSend"; }
+}
+
+/** A person's message taken back because its turn was refused as it was hosted: a {@link PageGone}, so every refusal
+ *  path that handles one handles it. The message is the reason, already scrubbed. */
+export class TurnNotHosted extends PageGone {
+    constructor(reason: string) { super(); this.message = reason; this.name = "TurnNotHosted"; }
+}
+
 /** The sentence for a person's message sent from a tab the person detached the session from (TABLESS_RUN.md, "As built,
  *  part 5"): it has no tab now. Names no site. */
 export const RUN_DETACHED = "This session left this tab and has no tab now, so this message was not sent. Continue it on the chat page, or bring it back here with \"Bring a session here\".";

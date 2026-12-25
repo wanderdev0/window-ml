@@ -68,6 +68,36 @@ export function beginStart(runId: string, tabId: number): AbortController {
     return ctl;
 }
 
+/** How many sends and Continues are on their way to a run: from the message's arrival until it is delivered, refused or
+ *  thrown. A move, a detach or a release that would take the run off its tab waits for it. A count rather than a start:
+ *  a second message must not depend on whether the first is accepted. */
+const sendHolds = new Map<string, number>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
+const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+
+/**
+ * Hold a run where it is while a message for it is on its way.
+ * @param runId the run
+ * @returns lets go of this hold; a second call does nothing
+ */
+export function holdForSend(runId: string): () => void {
+    sendHolds.set(runId, (sendHolds.get(runId) ?? 0) + 1);
+    let held = true;
+    return () => {
+        if (!held) return;
+        held = false;
+        const left = (sendHolds.get(runId) ?? 1) - 1;
+        if (left > 0) { sendHolds.set(runId, left); return; }
+        sendHolds.delete(runId);
+        for (const f of holdEnded) f(runId);
+    };
+}
+
+/** Whether a message is on its way to a run ({@link holdForSend}). */
+export const heldForSend = (runId: string): boolean => sendHolds.has(runId);
+
+/** Add what runs when the last hold on a run ends ({@link holdForSend}). */
+export function onHoldEnded(f: (runId: string) => void): void { holdEnded.push(f); }
+
 /**
  * Drop a start's registration once it has been refused, or once `hostRun` has the real controller.
  * @param runId the run

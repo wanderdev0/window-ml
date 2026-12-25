@@ -414,6 +414,8 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
     if (t.delivered) return;
     const stored = bgRuns.get(runId);
     if (!isWorkerRun(runId)) return why("page-run");
+    // A message on its way to the run (`holdForSend`) is not busy: this turn is a real start, so the message joins it as a
+    // steer. Counted, a message refused after all would leave this result unread until the next one.
     if (runInboxes.has(runId) || runControllers.has(runId) || startingControllers.has(runId)) return why("busy");
     if (!stored || !tab || stored.tabId !== stored0?.tabId) return why("no-tab");
     // A page the extension owns hosts no run: it has no page to act on.

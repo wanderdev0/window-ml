@@ -1,7 +1,7 @@
 // move-run.ts — move a run to another tab the person chose, between its turns or between the steps of a running one
 // (docs/spec/MOVE_RUN.md, shapes (a) and (b)).
 
-import { activeRuns, bgRuns, firstTurnLeftTabs, noTabReplay, releaseRunTab, isWorkerRun, makeWorkerRun, rekeyRunInbox, runControllers, runRebuilds, runInboxes, runReplayBuffer, startingControllers, tabHasBgRun, trackRun } from "./sw-runs";
+import { activeRuns, bgRuns, firstTurnLeftTabs, noTabReplay, releaseRunTab, isWorkerRun, makeWorkerRun, rekeyRunInbox, runControllers, runRebuilds, runInboxes, runReplayBuffer, onHoldEnded, heldForSend, startingControllers, tabHasBgRun, trackRun } from "./sw-runs";
 import type { RebuildConfig } from "../contract";
 import { adoptOnTab } from "./adopt-run";
 import { runCovered } from "./run-covered";
@@ -78,11 +78,15 @@ export const detachedAway = (graceMin: number): string =>
 export const detachedNote = (fromUrl: string | undefined, navigate: boolean): string =>
     `[the person detached this run from its tab${fromUrl ? ` (${noteUrl(fromUrl)})` : ""}: it has no tab now. The tools that need a page answer that they need one; the others work.${navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
 
+/** A move that waits for a turn to end its step. `until` is set once the turn has ended and a message on its way to the
+ *  run holds the move back: when it is dropped if messages still do, never for a navigate's own. */
+interface QueuedMove { tab: number; nav?: NavMove; until?: number }
+
 /** The moves the person asked for while the run's turn ran, by run: the destination tab. Applied at the turn's next step
  *  boundary ({@link applyLiveMove}) or, when the turn ends first, after it ({@link moveAfterTurn}); a later ask replaces
  *  an earlier one. `nav` marks the tab a run with no tab opened with `navigate` (no-tab-nav.ts), which the model is told
  *  as its own navigation; `named` is the page that navigate's card or policy passed, without its fragment. */
-const queuedMoves = new Map<string, { tab: number; nav?: NavMove }>();
+const queuedMoves = new Map<string, QueuedMove>();
 defineState({
     id: "run.queuedMove", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction"],
     describe: "The tab the person moved the run to while its turn ran, which it moves to when its current step ends; no tab (-1) for a detach from the HUD (TABLESS_RUN.md, part 5).",
@@ -173,6 +177,8 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (covered) return { refused: covered };
     if (startingControllers.has(runId)) return { refused: RUNNING };
     if (runControllers.has(runId) || runInboxes.has(runId)) return queueLiveMove(runId, toTabId);
+    // A message is on its way to the settled run: its turn starts on the tab the run is on now.
+    if (heldForSend(runId)) return { refused: RUNNING };
     const snap = bgRuns.get(runId);
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
@@ -186,6 +192,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // A turn may have started during the await: it takes the move at its first step boundary instead.
     if (startingControllers.has(runId)) return { refused: RUNNING };
     if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId);
+    if (heldForSend(runId)) return { refused: RUNNING };
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
     const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
@@ -285,6 +292,7 @@ export async function detachRun(runId: string): Promise<MoveOutcome> {
         recordRunLog(runId, { subsystem: "tab", kind: "move-queued", reason: "detach", detail: { to: NO_TAB } });
         return { queued: DETACH_QUEUED };
     }
+    if (heldForSend(runId)) return { refused: RUNNING };
     const snap = bgRuns.get(runId);
     if (!snap) return { refused: "This browser no longer holds that session in memory." };
     const from = snap.tabId;
@@ -471,13 +479,62 @@ async function detachLive(runId: string, from: number, turn: LiveTurn): Promise<
  */
 export function moveAfterTurn(runId: string): void {
     const queued = queuedMoves.get(runId);
-    if (!queued) return;
+    if (queued) makeQueued(runId, { tab: queued.tab, ...(queued.nav ? { nav: queued.nav } : {}) });
+}
+
+/** How long a move the turn's end should have made waits for the messages on their way to the run. */
+const HELD_MOVE_MS = 60_000;
+
+/** What the person is told, where the run is shown, when messages held its queued move back too long. */
+export const MOVE_HELD_TOO_LONG = "This session was not moved: messages were still being sent to it. Move it again.";
+
+/** Whether nothing keeps a settled run from moving now. */
+const movable = (runId: string): boolean => !runControllers.has(runId) && !runInboxes.has(runId) && !startingControllers.has(runId) && !heldForSend(runId);
+
+/** Make a queued move of a run whose turn has ended. One refused only because a message is on its way goes back in the
+ *  queue: the turn that message starts takes it at its first step boundary, or the end of the last hold makes it. */
+function makeQueued(runId: string, move: QueuedMove): void {
     queuedMoves.delete(runId);
-    const to = queued.tab;
+    const to = move.tab;
     // A detach queued in the turn's last model call (no step boundary after it) is a detach, not a move to a tab: moveRun
     // would look the sentinel up as a tab and refuse it, leaving the run on the tab the person was told it leaves.
-    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, queued.nav ? { nav: queued.nav } : {});
+    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, move.nav ? { nav: move.nav } : {});
     void made.then((r) => {
-        if ("refused" in r) recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
+        if (!("refused" in r)) return;
+        if (r.refused === RUNNING) return requeue(runId, move);
+        recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
     }, () => recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } }));
 }
+
+/** Put a held-back move in the queue again, unless the person has asked for another since. Its one deadline is set the
+ *  first time and kept, so messages sent one after another cannot put the move off without end. */
+function requeue(runId: string, move: QueuedMove): void {
+    if (queuedMoves.has(runId)) return;
+    // A navigate's own waits as long as it takes: dropped, it would leave the run off the page the model was told it opened.
+    const waiting: QueuedMove = { ...move, until: move.until ?? (move.nav ? Infinity : Date.now() + HELD_MOVE_MS) };
+    if (Date.now() >= waiting.until!) return dropHeld(runId, move.tab);
+    queuedMoves.set(runId, waiting);
+    if (!move.nav) setTimeout(() => {
+        // Made, replaced, or a live turn has it: that turn's step boundary or end makes it.
+        if (queuedMoves.get(runId) !== waiting || runControllers.has(runId) || runInboxes.has(runId)) return;
+        queuedMoves.delete(runId);
+        dropHeld(runId, move.tab);
+    }, waiting.until! - Date.now());
+    // The hold can have ended between the refusal and here.
+    if (movable(runId)) makeQueued(runId, waiting);
+}
+
+let onHeldDropped: ((runId: string, text: string) => void) | null = null;   // state: plumbing
+/** Set what says a line on a run, wherever it is shown: its card, its panel, and the chat page for a run with no tab. */
+export function setOnHeldDropped(f: ((runId: string, text: string) => void) | null): void { onHeldDropped = f; }
+
+/** Give up a move that messages held back past its deadline, and say so where the run is shown. */
+function dropHeld(runId: string, to: number): void {
+    recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "held", detail: { to } });
+    onHeldDropped?.(runId, MOVE_HELD_TOO_LONG);
+}
+
+onHoldEnded((runId) => {
+    const waiting = queuedMoves.get(runId);
+    if (waiting?.until !== undefined && movable(runId)) makeQueued(runId, waiting);
+});
