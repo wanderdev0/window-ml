@@ -68,3 +68,37 @@ test("an unasked cell's ml.Point becomes a token, one kept for the next cell too
         expect(described).toContain(POINTS_DESCRIPTION);
     } finally { await ext.close(); fake.stop?.(); await site.close(); }
 });
+
+// --- a run whose loop is in the page ---
+
+// The page's own `ml.pythonExec` answer carries `points` for this path: the tool runs in the page and mints there.
+test("an agent run hosted in the page mints a returned ml.Point in the page, and its click on the token lands", async () => {
+    test.skip(!HAS_FORK, "needs the restricted-mode fork core in dist/pyodide (npm run fetch-pyodide, then build)");
+    test.setTimeout(180000);
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const site = await servePage();
+    const ext = await launchExtension();
+    try {
+        // No debug surface, and an origin that approves its own calls: the loop stays in the page.
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off", pageApprovalDomains: [new URL(site.url).origin] });
+        const page = await ext.context.newPage();
+        await page.goto(site.url);
+        await waitForMl(page);
+        fake.setScript([
+            { tool: "python_exec", args: { code: "return [ml.Point(200, 150), 7]" } },
+            (body) => ({ tool: "click", args: { selector: JSON.stringify(body.messages).match(/@pt:[0-9a-f]+/g)?.at(-1) ?? "none" } }),
+            { content: "done" },
+        ]);
+        const answer = await page.evaluate(async () => {
+            const direct = await window.ml.pythonExec("return [ml.Point(200, 150), 7]");
+            await window.ml.agent("click the button", { env: false, approve: () => true, extraTools: [window.ml.pythonTool(), window.ml.clickTool()] });
+            return direct;
+        });
+        expect(answer.value).toEqual([{ x: 200, y: 150 }, 7]);
+        expect(answer.points).toEqual({ points: [[[0], [200, 150]]], total: 1, cut: false });
+        const out = fake.calls().at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content ?? ""));
+        expect(out[0]).toMatch(/\["@pt:[0-9a-f]+ \(200, 150\)",7\]/);
+        await expect(page).toHaveTitle("clicked");
+        expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list().length), "nothing was hosted by the worker").toBe(0);
+    } finally { await ext.close(); fake.stop?.(); await site.close(); }
+});

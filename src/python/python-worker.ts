@@ -454,7 +454,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         const render = renderHint === "latex" || renderHint === "img" || renderHint === "figure" ? renderHint : undefined;
         // The ml.Point and ml.Box values the cell returned, for the tool that mints them; it checks them again (ml-points.ts).
         // Sent on both paths: beside a value that is not JSON none is minted, and the tool says so.
-        const jsonPoints = ns.get("_json_points");
+        const jsonPoints = at.get("_json_points");
         let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }

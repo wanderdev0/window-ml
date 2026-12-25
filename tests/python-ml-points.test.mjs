@@ -134,6 +134,27 @@ return seen`, { inside: false });
     assert.deepEqual(s.value, ["refused"]);
 });
 
+row("a point an earlier cell kept is read unasked by a later one: alone, in a container, in a function's closure and as an argument", async () => {
+    const { ns } = await ran("p, b = ml.Point(1, 2), ml.Box(1, 2, 3, 4)\nrows = [{'at': p}, (b,)]\ndef mid(): return (b.left + b.right) / 2");
+    const r = await ran("return [p, rows, mid(), p.x, sorted([p, ml.Point(0, 5)], key=lambda q: q.x)[0].y, p == ml.Point(1, 2), {p: 1}[p]]", { ns });
+    assert.deepEqual(r.value, [{ x: 1, y: 2 }, [{ at: { x: 1, y: 2 } }, [{ left: 1, top: 2, right: 3, bottom: 4 }]], 2, 1, 5, true, 1]);
+});
+
+row("a kept point whose field holds something other than a number is not read: what the field holds is judged, and none of it runs", async () => {
+    const { ns } = await ran("p = ml.Point(1, 2)\nq = ml.Point(3, 4)");
+    await ran(`
+seen = []
+class Odd:
+    def __getattribute__(self, n): seen.append(n); return object.__getattribute__(self, n)
+    def __hash__(self): seen.append("hash"); return 1
+    def __eq__(self, o): seen.append("eq"); return True
+object.__setattr__(p, "x", Odd())
+seen.clear()`, { ns, inside: false });
+    assert.match((await cell("return p.y", { ns })).refused ?? "", /Odd, which the dialect does not know/);
+    assert.equal((await ran("return q.y", { ns })).value, 4, "control: a sound one is read");
+    assert.deepEqual((await ran("return seen", { ns, inside: false })).value, []);
+});
+
 row("the data check: a point whose field an approved cell replaced is refused when a later cell returns or binds it", async () => {
     // The outside mark keeps such a cell from being tried at all; this wrapper sits below it, so the check itself answers.
     for (const bad of ["len", "'5'", "object()", "[1]", "True", "float('nan')", "float('inf')", "(lambda: 1)"]) {

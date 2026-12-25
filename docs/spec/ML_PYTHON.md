@@ -133,6 +133,10 @@ In both languages:
 - **A point is only numbers.** It does not follow the page: one kept across a scroll or a navigation is minted where
   its numbers say, on the page that is there then. The token grants nothing: a click on it goes through click's own
   gate.
+- **`points`, on a page's own answer.** `ml.pythonExec` called in a page also answers `points` when the cell returned
+  any: `{ points: [[path, numbers], …], total, cut }`, `path` being the keys and indexes that lead to the value and
+  `numbers` its two or four coordinates. It is a report on the page's own cell and holds no token. An agent run hosted
+  in the page mints from it, in the page, as its `cast` does; no one else reads it.
 
 Python alone:
 
