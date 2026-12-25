@@ -5,7 +5,7 @@
 
 import { SURVEY_HINTS } from "../tools/survey-hints";
 import { notePageBuilt } from "./page-route";
-import { runBackgroundAgent, resumableHistory, type TurnFailure } from "../agent/agent-host";
+import { runBackgroundAgent, resumableHistory, turnUserMessage, type TurnFailure } from "../agent/agent-host";
 import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
@@ -625,6 +625,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let resumeMessages: NeutralMessage[] | undefined;
     let priorSub: import("../contract").SubcallUsage | undefined;   // a resumed session's accumulated sub-call spend
     let resumeOriginalTask: string | undefined;   // the run's ORIGINAL task (rp.task is the follow-up; empty on an auto-resume)
+    let unsentFrom: string | undefined;           // a resume that runs a site's unsent turn again: the site, whose words the task is
     let cutRepair: CutRepair | undefined;           // a resume's repair of a history cut mid-step (cut-call.ts)
     let cutAt: InFlightCall | undefined;            // the call the snapshot named in flight, as the session's events number it
     let capRaised = false;                        // this resume changed the step budget → say so, since no start event will
@@ -640,7 +641,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // The first turn's images were that turn's (a page's, for a run a site started), and a resumed turn that carried
         // them again would show the model the same pictures as this turn's, unlabelled. This turn's own are the
         // worker's argument, routed for the run's vision (`routeTurnImages`), never a field a page's RESUME_RUN sets.
-        p = { ...stored.p, task: rp.task, images: turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
+        // A snapshot with no history is a turn that never reached a request (or one an older build stored before its first
+        // reply): the worker's own resume, when it brings no message, runs that turn again from its task and its images. Not
+        // one a page relayed (`site`): the stored task would be told as what that page, or the person in it, says now.
+        const unsent = !site && !stored.messages.length && !rp.task && !turnImages?.length;
+        if (unsent) unsentFrom = runOriginOf(rp.runId);
+        p = { ...stored.p, task: unsent ? stored.p.task : rp.task, images: unsent ? stored.p.images : turnImages?.length ? turnImages : undefined, ...(budget ? { maxSteps: budget } : {}), ...(turnOrigin ? { origin: turnOrigin } : {}) };
         capRaised = budget != null && budget !== stored.p.maxSteps;
         resumeOriginalTask = stored.p.task;
         // A run cut mid-step (an eviction, a restart) resumes with its history repaired: the call it was on gets the resume's
@@ -684,7 +690,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     // theirs (`site.person`).
     // A turn of images alone is the page's too: its marker is what tells the model whose pictures they are.
     const framedTask = site && site.person && site.pagePrefix ? `${pageTurnText(site.origin, site.pagePrefix)}\n\n${p.task.slice(site.pagePrefix.length + 2)}`
-        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "") : p.task;
+        : site && !site.person && (p.task || p.images?.length) ? pageTurnText(site.origin, p.task || "")
+        : unsentFrom ? pageTurnText(unsentFrom, p.task || "") : p.task;
     // The line saying registered secrets were taken out of the task, which the model reads and the bubble does not show.
     const modelTask = inputNote ? `${framedTask}${inputNote}` : framedTask;
     // A history stored before the input scrub (ruling 39) holds the person's turns raw: they are scrubbed on the way to the
@@ -1044,9 +1051,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // Register the run against its tab so the navigation sensor watches it — UNLESS the run opted out of
         // cross-page persistence (navigate: false), in which case a nav simply ends it (no barrier, no adopt).
         if (p.crossPage !== false) trackRun(tabId, runId, p.rebuild);
-        // Durable resume: snapshot the run NOW (before the first step) + after each step (the checkpoint dep),
-        // so an SW evicted mid-run rehydrates from storage. Cleared when the run settles (finally).
-        checkpointRun({ p: storedP(), tabId, messages: resumeMessages || [], sub: snapSub(), ...keptOnRebuild(runId) });
         // `remote` has to survive into the loop's ToolMeta: it is what makes a remote tool's output CITABLE
         // (`meta?.remote` in agent-loop), and it cannot be recovered from the name — the name is generated
         // from the server's own bundle, so no hardcoded list can hold it. Dropping it here made the whole
@@ -1098,6 +1102,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         // A bench variant's turn note also carries the pointer to the Secrets section (`atmark`); the same text as `modelTask` in what ships.
         const turnTask = inputNote ? `${framedTask}${withSecretsAtTurn(inputNote, modelTools)}` : framedTask;
+        // Durable resume: snapshot the run NOW (before the first step) + after each step (the checkpoint dep),
+        // so an SW evicted mid-run rehydrates from storage. Cleared when the run settles (finally). It holds this turn's
+        // message as the model is sent it: the page's re-adopt brings an empty task, so a message not stored here would be
+        // lost. A first turn's system prompt is left out, since a resume builds it anew from what the page offers then.
+        checkpointRun({ p: storedP(), tabId, messages: [...(resumeMessages || []), ...turnUserMessage({ task: turnTask, pageContext: p.pageContext, images: p.images, resumeMessages })], sub: snapSub(), ...keptOnRebuild(runId) });
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
         // state: plumbing — why this run's python_exec cell was not run inside the dialect, by its exact source: written by the
         // read-only try, read once by the gate's why-asks line. A cell with no entry (edited, or never tried) is outside.

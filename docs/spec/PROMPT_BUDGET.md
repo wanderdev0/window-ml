@@ -940,7 +940,7 @@ only by a call that returns it. Characters, and tokens at four characters each.
 
 | Part | Before | After | Change |
 | --- | --- | --- | --- |
-| `agent_api_docs`, whole | 99,022 | 101,099 | +2,077 chars, ~+519 tok |
+| `agent_api_docs`, whole | 99,022 | 101,251 | +2,229 chars, ~+557 tok |
 
 - It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
 - A refused wait or cancel costs one sentence, paid by the call it answers.

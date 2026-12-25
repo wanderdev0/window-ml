@@ -161,7 +161,7 @@ export interface MlTasks {
     /** A running task's last lines of output (`text` null: its output cannot be read while it runs; "": nothing printed
      *  yet), or an ended one's text.
      * @param id the task
-     * @param opts `lines`: how many (default 20) */
+     * @param opts `lines`: how many (default 20, at most 200) */
     tail(id: string, opts?: { lines?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string | null; queuedBehind?: string }>;
 }
 
@@ -201,7 +201,8 @@ export interface MlApi {
     /** Wait for, cancel or read the output of THIS RUN's detached calls: `const r = await ml.tasks.wait(e.task)`.
      *  Present only inside an `exec` or Python cell of a run the extension hosts, for that run's own tasks; a page's
      *  `window.ml` has none. The list of tasks is `ml.current.tasks`. In Python the calls are not awaited:
-     *  `r = ml.tasks.wait(id, timeoutMs=5000)`. */
+     *  `r = ml.tasks.wait(id, timeoutMs=5000)`. In a run with no tab, JavaScript has only
+     *  `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there. */
     readonly tasks?: MlTasks;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from

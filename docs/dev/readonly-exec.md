@@ -820,7 +820,7 @@ before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end throu
   facade (`mlFacade`) carries both as names that refuse, so taking one off it first (`const { wait } = ml.tasks`) is put to the person like
   a direct call, and never reads as a member that does not exist. The gate is by identity (`onTasks`, `TASKS_READONLY_METHODS`).
 - **The number of reads is bounded.** Each may ask the process host, whose time no step counts, so one costs `TASK_TAIL_STEPS` before it is made:
-  a hundred spend the whole budget, and the script stops there with the budget's error. In a read-only Python cell the wire charges the same
+  `STEP_BUDGET / TASK_TAIL_STEPS` of them spend the whole budget, and the script stops there with the budget's error. In a read-only Python cell the wire charges the same
   (`tasksMember`, `sw-ml-wire.ts`), with `OverBudget`. An approved cell or exec does not pay it.
 - **What crosses** is a plain copy of the arguments in, and a scrubbed, faked answer out (`surveyTail`, `fakedMember`), scoped to the run by the
   worker. The answer is not the script's own, so a write to it asks.

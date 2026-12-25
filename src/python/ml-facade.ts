@@ -197,7 +197,7 @@ def _ml_make(_send, _codec):
 
     def _wait(id, timeoutMs=None):
         """Wait for a task of this run and get its result: \`r = ml.tasks.wait(e.task)\`, then \`r["status"]\`, \`r["text"]\` and,
-        when the whole was stored, \`r["value"]\`. Past \`timeoutMs\` it raises MlError \`StillRunning\`; the task runs on."""
+        when the whole result was stored, \`r["value"]\`. Past \`timeoutMs\` it raises MlError \`StillRunning\`; the task runs on."""
         return _call_sync("tasks.wait", (id,), {} if timeoutMs is None else {"timeoutMs": timeoutMs})
 
     def _cancel(id):
@@ -205,10 +205,10 @@ def _ml_make(_send, _codec):
         return _call_sync("tasks.cancel", (id,), {})
 
     def _tail(id, lines=None):
-        """A running task's last \`lines\` lines of output (default 20), or an ended one's text, in \`text\`."""
+        """A running task's last \`lines\` lines of output (default 20, at most 200), or an ended one's text, in \`text\`."""
         # Exact types: read-only code calls this lifted, so no method of an object the cell made may run here.
         if type(id) is not str: raise TypeError("ml.tasks.tail takes a task id string, got " + type(id).__name__)
-        if lines is not None and type(lines) is not int: raise TypeError("ml.tasks.tail: lines is a whole number")
+        if lines is not None and (type(lines) is not int or lines <= 0): raise TypeError("ml.tasks.tail: lines is a whole number above 0")
         return _call_sync("tasks.tail", (id,), {} if lines is None else {"lines": lines})
 
     class _Tasks:
