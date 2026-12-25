@@ -222,6 +222,78 @@ export function fakeSecretText(text: string, forms: readonly FakedForm[]): strin
     return fakeSecretBytes(bytes, forms) ? new TextDecoder().decode(bytes) : text;
 }
 
+const BACKSLASH = 0x5c;
+/** The byte each one-letter JSON escape stands for, by its letter's byte. */
+const SHORT_ESCAPES = new Map([..."\"\\/bfnrt"].map((c, i) => [c.charCodeAt(0), "\"\\/\b\f\n\r\t".charCodeAt(i)]));
+
+/** The value of the four hex digits at `i`, or -1 when they are not four. */
+function hex4(b: Uint8Array, i: number): number {
+    let v = 0;
+    for (let k = i; k < i + 4; k++) {
+        const c = b[k] ?? 0, low = c | 0x20;
+        const d = c >= 0x30 && c <= 0x39 ? c - 0x30 : low >= 0x61 && low <= 0x66 ? low - 0x57 : -1;
+        if (d < 0) return -1;
+        v = v * 16 + d;
+    }
+    return v;
+}
+
+/**
+ * A text served to code, masked: JSON text is masked per string literal, so it parses to what {@link fakeValue} gives
+ * for the parsed value. Each JSON escape is read, left to right, into a copy that {@link fakeSecretBytes} masks, and a
+ * character the mask changed is written back as the masked bytes; every other byte stays as it was written. It then
+ * masks as {@link fakeSecretText} does. It parses nothing and needs no whole document, so a cut text or one that is not
+ * JSON is read the same way. The result can be shorter than the text, and has the same line breaks.
+ * @param text the text
+ * @param forms the session's forms with their fakes
+ * @returns the text, unchanged when nothing matched
+ */
+export function fakeServedText(text: string, forms: readonly FakedForm[]): string {
+    if (!text.includes("\\")) return fakeSecretText(text, forms);
+    const raw = utf8.encode(text);
+    // The text with its escapes read, never longer than the text; for each escape, where it starts in both and its two lengths.
+    const read = new Uint8Array(raw.length), escapes: number[] = [];
+    let from = 0, at = 0;
+    for (let i = raw.indexOf(BACKSLASH); i >= 0 && i + 1 < raw.length;) {
+        let size = 2, chars: Uint8Array | number | undefined = SHORT_ESCAPES.get(raw[i + 1]);
+        if (raw[i + 1] === 0x75) {
+            const high = hex4(raw, i + 2);
+            if (high >= 0) {
+                const low = high >= 0xd800 && high < 0xdc00 && raw[i + 6] === BACKSLASH && raw[i + 7] === 0x75 ? hex4(raw, i + 8) : -1;
+                const pair = low >= 0xdc00 && low < 0xe000;
+                size = pair ? 12 : 6;
+                chars = high < 0x80 ? high : utf8.encode(pair ? String.fromCharCode(high, low) : String.fromCharCode(high));
+            }
+        }
+        if (chars === undefined) { i = raw.indexOf(BACKSLASH, i + 1); continue; }
+        read.set(raw.subarray(from, i), at);
+        at += i - from;
+        const length = typeof chars === "number" ? 1 : chars.length;
+        escapes.push(i, at, size, length);
+        if (typeof chars === "number") read[at] = chars; else read.set(chars, at);
+        at += length;
+        from = i + size;
+        i = raw.indexOf(BACKSLASH, from);
+    }
+    if (!escapes.length) return fakeSecretText(text, forms);
+    read.set(raw.subarray(from), at);
+    const plain = read.subarray(0, at + raw.length - from), masked = plain.slice();
+    if (!fakeSecretBytes(masked, forms)) return fakeSecretText(text, forms);
+    const out = new Uint8Array(raw.length);
+    let n = 0, done = 0;
+    const put = (b: Uint8Array): void => { out.set(b, n); n += b.length; };
+    for (let e = 0; e < escapes.length; e += 4) {
+        const [start, readAt, size, length] = [escapes[e], escapes[e + 1], escapes[e + 2], escapes[e + 3]];
+        put(masked.subarray(done, readAt));
+        done = readAt + length;
+        let same = true;
+        for (let k = readAt; k < done; k++) if (masked[k] !== plain[k]) { same = false; break; }
+        put(same ? raw.subarray(start, start + size) : masked.subarray(readAt, done));
+    }
+    put(masked.subarray(done));
+    return fakeSecretText(new TextDecoder("utf-8", { ignoreBOM: true }).decode(out.subarray(0, n)), forms);
+}
+
 /** What {@link fakeStrings} joins its strings on, when no form contains it. */
 const JOINT = "\u0000";
 
@@ -232,15 +304,16 @@ const JOINT = "\u0000";
  * either failing, each string is masked alone.
  * @param strings the strings
  * @param forms the session's forms with their fakes
+ * @param mask what masks one text: {@link fakeSecretText}, or {@link fakeServedText}
  * @returns the strings masked, in order
  */
-export function fakeStrings(strings: readonly string[], forms: readonly FakedForm[]): string[] {
+export function fakeStrings(strings: readonly string[], forms: readonly FakedForm[], mask = fakeSecretText): string[] {
     if (!strings.length) return [];
     if (!forms.some((f) => f.find.includes(JOINT))) {
-        const parts = fakeSecretText(strings.join(JOINT), forms).split(JOINT);
+        const parts = mask(strings.join(JOINT), forms).split(JOINT);
         if (parts.length === strings.length) return parts;
     }
-    return strings.map((s) => fakeSecretText(s, forms));
+    return strings.map((s) => mask(s, forms));
 }
 
 /** Two keys of one object read the same once registered values are replaced, so the object cannot be served
@@ -260,7 +333,7 @@ const isPlain = (v: object): boolean => { const p = Object.getPrototypeOf(v); re
 
 /**
  * A value served to code with every registered value replaced by its session fake (ruling 133): each string in it, an
- * object's keys included, through {@link fakeStrings} in one call, and each byte view through {@link fakeSecretBytes},
+ * object's keys included, through {@link fakeStrings} and {@link fakeServedText} in one call, and each byte view through {@link fakeSecretBytes},
  * value by value. Arrays and plain objects are copied; numbers, booleans, null, bigints and any other object pass as
  * they are. With `wire`, `v` is in ML_WIRE form: a `{ $bytes }` tag's bytes are masked as bytes, except the object a
  * `{ "$": … }` wrap holds, which is data.
@@ -286,7 +359,7 @@ export function fakeValue<T>(v: T, forms: readonly FakedForm[], wire = false, la
         for (const k of keys) { if (!wrap) strings.push(k); collect(o[k], wrap); }
     };
     collect(v, false);
-    const faked = fakeStrings(strings, forms);
+    const faked = fakeStrings(strings, forms, fakeServedText);
     let i = 0;
     const build = (x: unknown, wrapped: boolean, path: string): unknown => {
         if (typeof x === "string") return faked[i++];

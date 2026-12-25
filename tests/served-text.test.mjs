@@ -1,0 +1,207 @@
+// served-text.test.mjs — JSON text served to code is masked per string literal (src/secret-fake.ts `fakeServedText`,
+// SECRET_HANDLES.md, "What the worker serves to code is faked"): the text parses to what masking the parsed value gives,
+// any text is read without a throw, a text holding nothing registered keeps every byte, and each place that serves text
+// uses it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+
+const NAME = "DB_PASS";
+const VALUE = "hunter2/correct-horse";
+const local = { ml_secret_registry: [{ name: NAME, value: VALUE }] };
+globalThis.indexedDB = new IDBFactory();
+globalThis.IDBKeyRange = IDBKeyRange;
+globalThis.chrome = {
+    runtime: { id: "ext-id", getURL: (p) => p, onMessage: { addListener() {} } },
+    storage: {
+        sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} },
+        local: {
+            get: async (k) => {
+                if (typeof k === "string") return k in local ? { [k]: local[k] } : {};
+                if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in local).map((x) => [x, local[x]]));
+                return Object.fromEntries(Object.entries(k ?? {}).map(([x, d]) => [x, x in local ? local[x] : d]));
+            },
+            set: async (o) => { Object.assign(local, o); }, remove: async () => {},
+        },
+        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        onChanged: { addListener() {} },
+    },
+    alarms: { create() {}, onAlarm: { addListener() {} } },
+};
+
+const { fakeServedText, fakeSecretText, fakeStrings, fakeValue, deriveFakes, sessionFakeKey, namedForms, findSlots, resolveSlots, applySplice } = await import("../src/secret-fake.ts");
+const { sessionFakeForms } = await import("../src/sw/sw-fake-key.ts");
+const { derefWhole, fakeToken } = await import("../src/sw/worker-readonly-ml.ts");
+const { wireFake } = await import("../src/sw/sw-ml-wire.ts");
+const { storeHeld } = await import("../src/sw/sw-values.ts");
+const { pipeStages } = await import("../src/pointers/token-pipe.ts");
+const { DerefText } = await import("../src/tools/deref-read.ts");
+
+const key = await sessionFakeKey(Uint8Array.from({ length: 32 }, (_, i) => i), "s1");
+/** The forms of `values`, as the registry gives them. */
+const formsOf = (...values) => deriveFakes(key, namedForms([], values.map((value, i) => ({ name: `V${i}`, value }))));
+/** Every UTF-16 unit of `s` as a JSON escape. */
+const escaped = (s) => Array.from({ length: s.length }, (_, i) => `\\u${s.charCodeAt(i).toString(16).padStart(4, "0")}`).join("");
+/** `s` as a JSON string literal holds it, without the quotes. */
+const literal = (s) => JSON.stringify(s).slice(1, -1);
+/** A parsed JSON value with each of its strings and keys masked alone: what the masked text must parse to. */
+const maskParsed = (v, forms) => typeof v === "string" ? fakeSecretText(v, forms)
+    : Array.isArray(v) ? v.map((x) => maskParsed(x, forms))
+        : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [fakeSecretText(k, forms), maskParsed(x, forms)])) : v;
+
+const VALUES = { "a slash": VALUE, "a quote and a backslash": "ma\"de\\up/Value 9", "a surrogate pair": "made😀up-Value-é9", "under 8 bytes": "ab/c" };
+
+// --- the text parses to what masking the parsed value gives ---
+
+for (const [what, value] of Object.entries(VALUES)) {
+    test(`a value with ${what}: every spelling of it parses to the mask of the parsed value`, async () => {
+        const forms = await formsOf(value), q = literal(value);
+        const first = value[0], last = value.at(-1);
+        const docs = {
+            plain: `{"a":"${q}"}`,
+            "a slash escaped": `{"a":"${q.replace("/", "\\/")}"}`,
+            "every character escaped": `{"a":"${escaped(value)}"}`,
+            "hex digits in capitals": `{"a":"${escaped(value).replace(/[a-f]/g, (c) => c.toUpperCase())}"}`,
+            "the first character escaped": `{"a":"${escaped(first)}${q.slice(1)}"}`,
+            "the last character escaped": `{"a":"x${q.slice(0, -1)}${escaped(last)}y"}`,
+            "in a key": `{"${escaped(value)}":1}`,
+            "after white space and a byte order mark": `\ufeff \n[{"a":"${escaped(value)}"}]`,
+            "a string alone": `"${escaped(value)}"`,
+            "nested, between other escapes": `[1,["\\n${escaped(value)}\\t"]]`,
+            "twice": `["${escaped(value)}${escaped(value)}","${q}"]`,
+        };
+        for (const [spelling, text] of Object.entries(docs)) {
+            const got = JSON.parse(fakeServedText(text, forms).trim());
+            assert.deepEqual(got, maskParsed(JSON.parse(text.trim()), forms), spelling);
+            assert.notDeepEqual(got, JSON.parse(text.trim()), `${spelling}: something was masked`);
+        }
+    });
+}
+
+test("values that overlap, contain or touch each other, in 5,000 generated documents: the same as the mask of the parsed value", async () => {
+    const values = ["abcdefgh/1", "gh/1-xyz\"9", "abcd", "é😀-value"];
+    const forms = await formsOf(...values);
+    const pieces = [...values, "abcdefgh/1-xyz\"9", "ab", "\\", "u0041", "é", "😀", "\n", " "];
+    let seed = 5;
+    const pick = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    let masked = 0;
+    for (let i = 0; i < 5000; i++) {
+        let value = "";
+        for (let k = pick(5) + 1; k--;) value += pieces[pick(pieces.length)];
+        const spelled = [...value].map((c) => pick(4) === 0 ? escaped(c) : c === "/" && pick(2) ? "\\/" : literal(c)).join("");
+        const text = `{"k":["${spelled}",${JSON.stringify(value)}]}`;
+        const want = fakeSecretText(value, forms);
+        assert.deepEqual(JSON.parse(fakeServedText(text, forms)), { k: [want, want] }, text);
+        if (want !== value) masked++;
+    }
+    assert.ok(masked > 2000, `${masked} documents held a value`);
+});
+
+test("one line of a longer text is masked as it is alone, after a line with a stray quote", async () => {
+    const forms = await formsOf(VALUE), line = `{"a":"${escaped(VALUE)}"}`;
+    const out = fakeServedText(`5" pipe\n${line}\n{"a":2}`, forms).split("\n");
+    assert.equal(out.length, 3);
+    assert.deepEqual(JSON.parse(out[1]), { a: forms[0].fake });
+});
+
+// --- any text is read, and one holding nothing registered keeps every byte ---
+
+test("a text cut anywhere, and one with half a surrogate pair, is masked without a throw", async () => {
+    const forms = await formsOf(VALUE), text = `{"p":"${literal(VALUE)}","a":"${escaped(VALUE)}"}`;
+    for (let i = 0; i <= text.length; i++) for (const tail of ["", "\\ud83d", "\\ude00\"}", "\\ud83dx"]) {
+        const cut = text.slice(0, i) + tail, out = fakeServedText(cut, forms);
+        assert.ok(!out.includes(VALUE), cut);
+        assert.ok(!out.includes(escaped(VALUE)), cut);
+    }
+});
+
+test("a whole value followed by text that is not JSON is masked", async () => {
+    const forms = await formsOf(VALUE);
+    assert.equal(fakeServedText(`{"a":"${escaped(VALUE)}", oops`, forms), `{"a":"${forms[0].fake}", oops`);
+});
+
+test("a text holding nothing registered keeps every byte: long numbers, repeated names, a script line, a path, a pattern", async () => {
+    const forms = await formsOf(VALUE);
+    for (const text of [
+        "{ \"n\": 12345678901234567890, \"d\":1, \"d\":2,  \"e\":\"a\\/b\\u00e9\\ud83d\\ude00\" }",
+        "const s = \"a\\u0062c\\n\", t = 'it\\'s \\x41';", "C:\\new\\users\\bob\\", "/\\\\\\d+\\.\\/b\\u{1F600}/u", "\\", "\\u", "\\u12", "\ufeff\"\\u0041\"",
+    ]) assert.equal(fakeServedText(text, forms), text);
+});
+
+test("only the characters of a match are rewritten: the escapes around it stay as they were written", async () => {
+    const forms = await formsOf(VALUE);
+    assert.equal(fakeServedText(`{"u":"\\u00e9\\/${escaped(VALUE)}\\u000a","n":1.50}`, forms), `{"u":"\\u00e9\\/${forms[0].fake}\\u000a","n":1.50}`);
+});
+
+test("an escaped backslash before u0041 is a backslash and five characters", async () => {
+    const forms = await formsOf("A-Value-99"), text = "{\"a\":\"\\\\u0041-Value-99\"}";
+    assert.equal(fakeServedText(text, forms), text);
+    assert.deepEqual(JSON.parse(fakeServedText("{\"a\":\"\\\\\\u0041-Value-99\"}", forms)), { a: `\\${forms[0].fake}` });
+});
+
+test("many strings are masked in one joined call as each is alone, an escape at a string's end included", async () => {
+    const forms = await formsOf(VALUE);
+    const strings = [`"${escaped(VALUE)}"`, "ends in \\", "u0041", "\\ud83d", "\\ude00", literal(VALUE), ""];
+    assert.deepEqual(fakeStrings(strings, forms, fakeServedText), strings.map((s) => fakeServedText(s, forms)));
+});
+
+test("the fake written for an escaped value is the session's own: a write of it restores the value", async () => {
+    const forms = await formsOf(VALUE);
+    const written = fakeServedText(`{"a":"${escaped(VALUE)}"}`, forms);
+    const bytes = new TextEncoder().encode(written), file = new TextEncoder().encode(`{"a":"${VALUE}"}`);
+    const { parts } = resolveSlots(findSlots(bytes, forms), file, forms);
+    assert.equal(new TextDecoder().decode(applySplice(bytes, file, parts)), `{"a":"${VALUE}"}`);
+});
+
+// --- each place that serves text ---
+
+const TEXT = `{"user":"a\\/b","pass":"${escaped(VALUE)}"}`;
+/** Asserts that `text` parses to the pair with the session's fake of the value. */
+const heldFaked = async (text, session) => {
+    const fake = (await sessionFakeForms(session)).find((f) => f.find === VALUE).fake;
+    assert.deepEqual(JSON.parse(text), { user: "a/b", pass: fake });
+};
+/** A resolver that answers one held value, masking as the run's does. */
+const resolver = (value, meta = {}) => (ref, pipe, limits, mask) => {
+    const v = mask ? mask(value) : value;
+    return { value: v.out, meta: { id: v.id, tool: v.tool, kind: v.kind, step: v.step, ...meta } };
+};
+
+test("a pointer's text, its parsed `json`, and a stored whole with and without a pipe", async () => {
+    const run = "served-1";
+    const value = { id: "abc1234", tool: "fetch_url", kind: "json", out: TEXT, t: 0, step: 1 };
+    const small = await derefWhole(run, resolver(value), "@tool:abc1234", []);
+    await heldFaked(small.value, run);
+    await heldFaked(JSON.stringify(new DerefText(small.value, small.meta, async () => null).json), run);
+    const row = await storeHeld(new Blob([`${TEXT}\n{"n":1}\n`]), "text", "https://data.example/w", run);
+    const stored = resolver({ ...value, out: "preview" }, { value: row.key });
+    await heldFaked((await derefWhole(run, stored, "@tool:abc1234", [])).value.split("\n")[0], run);
+    const fake = (await sessionFakeForms(run)).find((f) => f.find === VALUE).fake;
+    assert.equal((await derefWhole(run, stored, "@tool:abc1234", pipeStages("head -1 | .pass"))).value.trim(), fake, "a pipe parses one line of it");
+});
+
+test("an attached file's text", async () => {
+    const run = "served-2";
+    const row = await storeHeld(new Blob([`${TEXT}\n`]), "text", "a.json", run);
+    const deref = resolver({ id: "abc1234", tool: "attached", kind: "text", out: "a file", t: 0, step: 0 }, { value: row.key, file: { id: "f1", name: "a.json", lines: 2 } });
+    await heldFaked((await derefWhole(run, deref, "@file:f1", [])).value, run);
+});
+
+test("a fetch's `text` reads as its `json` does, over the wire and as a member", async () => {
+    const forms = await sessionFakeForms("served-3");
+    const result = { url: "https://data.example/u", type: "json", text: TEXT, json: JSON.parse(TEXT) };
+    for (const out of [wireFake(forms)(result), fakeValue(result, forms)]) {
+        await heldFaked(out.text, "served-3");
+        assert.deepEqual(JSON.parse(out.text), out.json);
+    }
+});
+
+// --- upgrade ---
+
+test("UPGRADE: a pointer an older build stored is masked when it is read, and stays as it was stored", async () => {
+    const forms = await sessionFakeForms("served-4");
+    const old = { id: "abc1234", tool: "fetch_url", kind: "json", out: TEXT, t: 1766600000000, step: 3, call: { url: "https://data.example/u" } };
+    const before = structuredClone(old);
+    await heldFaked(fakeToken(old, forms).out, "served-4");
+    assert.deepEqual(old, before);
+});

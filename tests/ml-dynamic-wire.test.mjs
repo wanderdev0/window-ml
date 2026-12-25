@@ -474,6 +474,20 @@ test("an answer holding a registered value reaches code as the session's fake th
     } finally { answer = () => ({ result: "R" }); delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
 });
 
+test("an answer that is JSON text is masked per string literal: it parses to the session's fake", async () => {
+    SYNC.functionSurface = true;
+    const r = run();
+    const c = fullClient(r.runId);
+    const spelled = Array.from(SECRET, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    answer = () => ({ result: `{"pass":"${spelled}"}` });
+    try {
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "creds" }]);
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.deepEqual(JSON.parse(a.value), { pass: fakeValue(SECRET, await sessionFakeForms(r.runId), true) });
+    } finally { answer = () => ({ result: "R" }); delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
 // --- a page tool's answer, to the caller of pageToolCall: what a covered tab gets, what is charged, what is told when it cannot be checked ---
 
 /**
