@@ -1,0 +1,795 @@
+// py-definitions.ts — where a Python name in one cell of a run may have been defined: cell, line and column, sure or may.
+
+// Pure: the cells' stored sources and their `names` records in, sites out. It reads Lezer's syntax tree and runs nothing.
+// The answer is DISPLAY ONLY. Wherever the source and the records cannot decide, it claims less: "may" rather than "sure",
+// `incomplete` rather than a whole list, no site rather than a guess. A missing record means unknown, never "no definition".
+
+import { pythonLanguage } from "@codemirror/lang-python";
+
+/** What a cell's run recorded about its namespace, the part the source cannot tell. */
+export interface CellNames {
+    /** Which namespace the cell ran in. Two cells are linked only when this is equal. */
+    ns: string | number;
+    /** The cell's place among the cells started in that namespace. May have gaps. */
+    order: number;
+    /** Names that are new, or hold another object than before the cell. */
+    set: readonly string[];
+    /** Names the cell removed. */
+    gone: readonly string[];
+    /** How many further names changed that do not occur in the cell's source. */
+    others?: number;
+    /** How many names the size limit left out. */
+    cut?: number;
+    /** Leftover code of an earlier cell was alive, so a change may not be this cell's. */
+    unsure?: boolean;
+}
+
+/** One cell of a run as the resolver reads it. */
+export interface DefinitionCell {
+    /** The source as the step stores it. */
+    source: string;
+    /** Absent when the cell's run recorded nothing. */
+    names?: CellNames;
+}
+
+/** A place in a cell's stored source: `line` from 1, `column` from 0 in UTF-16 code units (the editor's own). */
+export interface SourcePosition { cell: number; line: number; column: number; }
+
+/** One place the name may have been defined. */
+export interface DefinitionSite extends SourcePosition {
+    /** `sure`: the only site, it ran, and the list is complete. Anything less is `may`. */
+    certainty: "sure" | "may";
+}
+
+/** The answer for one name: its possible sites, the latest first. `name` is empty when the cell could not be read. */
+export interface Definitions {
+    name: string;
+    sites: DefinitionSite[];
+    /** There may be definitions the list does not hold. */
+    incomplete: boolean;
+}
+
+/** The bounds past which a cell is not read (no links), so a huge or deeply nested cell cannot hang the panel. */
+export const DEFINITION_LIMITS = {
+    cellChars: 100_000,
+    totalChars: 2_000_000,
+    nodes: 50_000,
+    depth: 500,
+};
+
+/** The longest name a record can hold, so a longer one is unknown to every record. */
+const MAX_RECORDED_NAME = 120;
+
+/** Names whose use means a cell can write names no syntax shows. */
+// state: fixed
+const DYNAMIC = new Set(["exec", "eval", "globals", "locals", "vars"]);
+
+type Node = ReturnType<typeof pythonLanguage.parser.parse>["topNode"];
+type Span = readonly [from: number, to: number];
+
+interface Scope {
+    kind: "module" | "function" | "class" | "comp";
+    parent: Scope | null;
+    from: number;
+    to: number;
+    /** A function, lambda or generator expression: its free names are read at some later time. */
+    deferred: boolean;
+    bindings: Map<string, Binding[]>;
+    locals: Set<string>;
+    globals: Set<string>;
+    nonlocals: Set<string>;
+    typeParams: Map<string, Binding>;
+}
+
+/** A binding or a `del` of a name. */
+interface Binding {
+    name: string;
+    del: boolean;
+    /** Where the name itself is written. */
+    at: number;
+    /** An immediate read at this offset or later sees it. */
+    after: number;
+    /** A read in a later target of the same assignment sees it too. */
+    alsoIn?: Span;
+    /** A deferred scope starting here or later is defined after it. */
+    defined: number;
+    /** The conditional blocks around it: it surely ran, for a reader, only if each holds the reader. */
+    regions: readonly Span[];
+    /** The loops around it: a reader in one of them may see it on a later pass. */
+    loops: readonly Span[];
+    /** Visible only here (`except … as e`). */
+    only?: Span;
+    /** Written through `global` or `nonlocal` from an inner scope: it runs when that scope does. */
+    remote: boolean;
+}
+
+interface Read { name: string; from: number; to: number; scope: Scope; }
+
+interface Analysis {
+    reads: Read[];
+    module: Scope;
+    /** The offsets at which names may be written that no syntax shows. */
+    dynamic: number[];
+    lineStarts: number[];
+}
+
+interface Ctx { scope: Scope; regions: readonly Span[]; loops: readonly Span[]; }
+
+const norm = (s: string): string => s.normalize("NFKC");
+
+const childrenOf = (node: Node): Node[] => {
+    const out: Node[] = [];
+    for (let c = node.firstChild; c; c = c.nextSibling) if (c.name !== "Comment") out.push(c);
+    return out;
+};
+
+const span = (n: Node): Span => [n.from, n.to];
+
+// Half open: a block's span ends after its newline, where the next statement starts.
+const within = (s: Span, at: number): boolean => at >= s[0] && at < s[1];
+
+const newScope = (kind: Scope["kind"], parent: Scope | null, node: Node, deferred: boolean): Scope => ({
+    kind, parent, from: node.from, to: node.to, deferred,
+    bindings: new Map(), locals: new Set(), globals: new Set(), nonlocals: new Set(), typeParams: new Map(),
+});
+
+/** Splits a node list at the commas. */
+const commaGroups = (nodes: Node[]): Node[][] => {
+    const groups: Node[][] = [[]];
+    for (const n of nodes) {
+        if (n.name === ",") groups.push([]);
+        else groups[groups.length - 1].push(n);
+    }
+    return groups.filter((g) => g.length);
+};
+
+/** Thrown on a statement whose shape the walk does not know. */
+class Unreadable extends Error {}
+
+/** Reads one cell into its scopes, bindings and name reads, or null when it cannot be read whole. */
+function analyse(source: string): Analysis | null {
+    if (source.length > DEFINITION_LIMITS.cellChars) return null;
+    const lineStarts = [0];
+    for (const m of source.matchAll(/\r\n|\r|\n/g)) lineStarts.push(m.index + m[0].length);
+    const tree = pythonLanguage.parser.parse(source);
+    // The whole tree first: a repaired tree anywhere, or one past a bound, and the cell is not read at all.
+    let nodes = 0;
+    let depth = 0;
+    let broken = false;
+    tree.iterate({
+        enter(n) {
+            if (n.type.isError || ++nodes > DEFINITION_LIMITS.nodes || ++depth > DEFINITION_LIMITS.depth) broken = true;
+            return !broken;
+        },
+        leave() { depth--; },
+    });
+    if (broken) return null;
+    const top = tree.topNode;
+    const module = newScope("module", null, top, false);
+    const scopes: Scope[] = [module];
+    const reads: Read[] = [];
+    const dynamic: number[] = [];
+    const written: { scope: Scope; binding: Binding }[] = [];
+
+    const text = (n: Node): string => norm(source.slice(n.from, n.to));
+
+    const bind = (
+        ctx: Ctx, node: Node, after: number,
+        more: Partial<Pick<Binding, "del" | "alsoIn" | "defined" | "only" | "regions">> = {},
+    ): void => {
+        const name = text(node);
+        const binding: Binding = {
+            name, del: false, at: node.from, after, defined: after, regions: ctx.regions, loops: ctx.loops, remote: false, ...more,
+        };
+        ctx.scope.locals.add(name);
+        written.push({ scope: ctx.scope, binding });
+    };
+
+    const read = (ctx: Ctx, node: Node): void => {
+        const name = text(node);
+        reads.push({ name, from: node.from, to: node.to, scope: ctx.scope });
+        if (DYNAMIC.has(name)) dynamic.push(node.from);
+    };
+
+    const under = (ctx: Ctx, region: Node | null, loop?: Span): Ctx => ({
+        ...ctx,
+        regions: region ? [...ctx.regions, span(region)] : ctx.regions,
+        loops: loop ? [...ctx.loops, loop] : ctx.loops,
+    });
+
+    const enter = (ctx: Ctx, scope: Scope): Ctx => {
+        scopes.push(scope);
+        return { ...ctx, scope, regions: [], loops: [] };
+    };
+
+    /** An assignment's, loop's or `del`'s target: names are bound, everything else is read. */
+    const target = (ctx: Ctx, node: Node, each: (name: Node) => void): void => {
+        if (node.name === "VariableName") { each(node); return; }
+        if (node.name === "TupleExpression" || node.name === "ArrayExpression" || node.name === "ParenthesizedExpression") {
+            for (const c of childrenOf(node)) target(ctx, c, each);
+            return;
+        }
+        visit(ctx, node);
+    };
+
+    const visitAll = (ctx: Ctx, list: readonly Node[]): void => { for (const n of list) visit(ctx, n); };
+
+    /** The parameters: names bound in `inner`, their annotations and defaults read outside. */
+    const params = (outer: Ctx, inner: Ctx, list: Node): void => {
+        const body = inner.scope.from;
+        for (const group of commaGroups(childrenOf(list).filter((c) => c.name !== "(" && c.name !== ")"))) {
+            const stars = group[0].name === "*" || group[0].name === "**" ? 1 : 0;
+            const name = group[stars];
+            if (name?.name === "VariableName") bind(inner, name, body, { defined: body });
+            visitAll(outer, group.slice(stars + 1));
+        }
+    };
+
+    const typeParams = (outer: Ctx, scope: Scope, list: Node): void => {
+        for (const p of childrenOf(list).filter((c) => c.name === "TypeParam")) {
+            const [name, ...rest] = childrenOf(p).filter((c) => c.name !== "*" && c.name !== "**");
+            if (name?.name === "VariableName") {
+                scope.typeParams.set(text(name), {
+                    name: text(name), del: false, at: name.from, after: name.to, defined: name.to,
+                    regions: [], loops: [], remote: false,
+                });
+            }
+            visitAll({ ...outer, scope }, rest);
+        }
+    };
+
+    /** `def f[T]`, `class C[T]`, `type A[T]`: a scope holding the parameters, around everything that may name them. */
+    const generic = (ctx: Ctx, node: Node, list: Node[]): Ctx => {
+        const declared = list.find((c) => c.name === "TypeParamList");
+        if (!declared) return ctx;
+        const holder = newScope("comp", ctx.scope, node, false);
+        const inside = { ...ctx, scope: holder };
+        scopes.push(holder);
+        typeParams(inside, holder, declared);
+        return inside;
+    };
+
+    /** Comprehension clauses: a scope of their own, the first iterable read outside it. */
+    const comprehension = (ctx: Ctx, node: Node, list: Node[], deferred: boolean): void => {
+        const first = list.findIndex((c) => c.name === "for");
+        const element = list.slice(0, first).filter((c) => c.name !== "async");
+        const inner = enter(ctx, newScope("comp", ctx.scope, node, deferred));
+        inner.loops = [span(node)];
+        let outerIterable = true;
+        let i = first;
+        while (i < list.length) {
+            const kind = list[i].name;
+            if (kind === "for") {
+                const inAt = list.findIndex((c, j) => j > i && c.name === "in");
+                if (inAt < 0) throw new Unreadable();
+                for (const t of list.slice(i + 1, inAt)) {
+                    target(inner, t, (name) => bind(inner, name, node.from, { defined: node.from }));
+                }
+                if (list[inAt + 1]) visit(outerIterable ? ctx : inner, list[inAt + 1]);
+                outerIterable = false;
+                i = inAt + 2;
+            } else {
+                if (kind !== "if" && kind !== "async") visit(inner, list[i]);
+                i++;
+            }
+        }
+        visitAll(inner, element);
+    };
+
+    const importStatement = (ctx: Ctx, node: Node): void => {
+        const list = childrenOf(node);
+        const keyword = list.findIndex((c) => c.name === "import");
+        if (keyword < 0) throw new Unreadable();
+        if (list.some((c) => c.name === "*")) { dynamic.push(node.from); return; }
+        for (const group of commaGroups(list.slice(keyword + 1).filter((c) => c.name !== "(" && c.name !== ")"))) {
+            const as = group.findIndex((c) => c.name === "as");
+            const name = as >= 0 ? group[as + 1] : group[0];
+            if (name?.name !== "VariableName") throw new Unreadable();
+            bind(ctx, name, node.to);
+        }
+    };
+
+    function visit(ctx: Ctx, node: Node): void {
+        const list = childrenOf(node);
+        switch (node.name) {
+            case "VariableName":
+                read(ctx, node);
+                return;
+            case "AssignStatement": {
+                const ops = list.filter((c) => c.name === "AssignOp");
+                if (!ops.length) {
+                    // An annotation alone binds nothing, but makes the name local to its scope.
+                    for (const c of list) {
+                        if (c.name === "VariableName") ctx.scope.locals.add(text(c));
+                        else visit(ctx, c);
+                    }
+                    return;
+                }
+                const last = ops[ops.length - 1];
+                visitAll(ctx, list.filter((c) => c.from >= last.to));
+                for (const t of list.filter((c) => c.to <= last.from && c.name !== "AssignOp" && c.name !== ",")) {
+                    if (t.name === "TypeDef") visit(ctx, t);
+                    else target(ctx, t, (name) => bind(ctx, name, node.to, { alsoIn: [name.to, last.from] }));
+                }
+                return;
+            }
+            case "UpdateStatement": {
+                const op = list.findIndex((c) => c.name === "UpdateOp");
+                for (const t of list.slice(0, op)) {
+                    target(ctx, t, (name) => { read(ctx, name); bind(ctx, name, node.to); });
+                }
+                visitAll(ctx, list.slice(op + 1));
+                return;
+            }
+            case "DeleteStatement":
+                for (const t of list.slice(1)) {
+                    if (t.name === ",") continue;
+                    target(ctx, t, (name) => { read(ctx, name); bind(ctx, name, node.to, { del: true }); });
+                }
+                return;
+            case "NamedExpression": {
+                const name = list[0];
+                visitAll(ctx, list.slice(1));
+                let scope = ctx.scope;
+                let regions = ctx.regions;
+                let loops = ctx.loops;
+                while (scope.kind === "comp" && scope.parent) {
+                    regions = [[scope.from, scope.to]];
+                    loops = [[scope.from, scope.to]];
+                    scope = scope.parent;
+                }
+                if (name?.name === "VariableName") bind({ ...ctx, scope, regions, loops }, name, node.to);
+                return;
+            }
+            case "TypeDefinition": {
+                const name = list.find((c) => c.name === "VariableName");
+                const after = name ? list.slice(list.indexOf(name) + 1) : [];
+                const outer = generic(ctx, node, list);
+                const inner = enter(outer, newScope("function", outer.scope, node, true));
+                for (const c of after) if (c.name !== "TypeParamList" && c.name !== "AssignOp") visit(inner, c);
+                if (name) bind(ctx, name, node.to);
+                return;
+            }
+            case "Decorator":
+                // Only the first name of `@a.b.c(…)` is read; the parser calls the attributes names too.
+                list.forEach((c, i) => { if (c.name === "ArgList" || (c.name === "VariableName" && list[i - 1]?.name === "At")) visit(ctx, c); });
+                return;
+            case "ImportStatement":
+                importStatement(ctx, node);
+                return;
+            case "ScopeStatement": {
+                const into = list[0]?.name === "global" ? ctx.scope.globals : ctx.scope.nonlocals;
+                for (const c of list) if (c.name === "VariableName") into.add(text(c));
+                return;
+            }
+            case "FunctionDefinition": {
+                const name = list.find((c) => c.name === "VariableName");
+                const outer = generic(ctx, node, list);
+                const inner = enter(outer, newScope("function", outer.scope, node, true));
+                for (const c of list) {
+                    if (c === name || c.name === "def" || c.name === "async" || c.name === "TypeParamList") continue;
+                    if (c.name === "ParamList") params(outer, inner, c);
+                    else if (c.name === "Body") visit(inner, c);
+                    else visit(outer, c);
+                }
+                if (name) bind(ctx, name, node.to, { defined: node.from });
+                return;
+            }
+            case "ClassDefinition": {
+                const name = list.find((c) => c.name === "VariableName");
+                const outer = generic(ctx, node, list);
+                const inner = enter(outer, newScope("class", outer.scope, node, false));
+                for (const c of list) {
+                    if (c === name || c.name === "class" || c.name === "TypeParamList") continue;
+                    visit(c.name === "Body" ? inner : outer, c);
+                }
+                if (name) bind(ctx, name, node.to, { defined: node.from });
+                return;
+            }
+            case "LambdaExpression": {
+                const inner = enter(ctx, newScope("function", ctx.scope, node, true));
+                for (const c of list) {
+                    if (c.name === "ParamList") params(ctx, inner, c);
+                    else if (c.name !== "lambda" && c.name !== ":") visit(inner, c);
+                }
+                return;
+            }
+            case "ArrayComprehensionExpression":
+            case "SetComprehensionExpression":
+            case "DictionaryComprehensionExpression":
+            case "ComprehensionExpression":
+                comprehension(ctx, node, list.slice(1, -1), node.name === "ComprehensionExpression");
+                return;
+            case "ArgList": {
+                if (list.some((c) => c.name === "for")) { comprehension(ctx, node, list.slice(1, -1), true); return; }
+                for (let i = 0; i < list.length; i++) {
+                    // `name=` is a keyword argument's name, not a read.
+                    if (list[i].name === "VariableName" && list[i + 1]?.name === "AssignOp") continue;
+                    visit(ctx, list[i]);
+                }
+                return;
+            }
+            case "IfStatement":
+                for (let i = 0; i < list.length; i++) {
+                    const c = list[i];
+                    if (c.name === "Body") visit(under(ctx, c), c);
+                    else visit(list[i - 1]?.name === "elif" ? under(ctx, c) : ctx, c);
+                }
+                return;
+            case "WhileStatement": {
+                const loop: Span = span(node);
+                let first = true;
+                for (const c of list) {
+                    if (c.name === "Body") {
+                        visit(first ? under(ctx, c, loop) : under(ctx, c), c);
+                        first = false;
+                    } else {
+                        visit(under(ctx, null, loop), c);
+                    }
+                }
+                return;
+            }
+            case "ForStatement": {
+                const forAt = list.findIndex((c) => c.name === "for");
+                const inAt = list.findIndex((c) => c.name === "in");
+                const bodyAt = list.findIndex((c) => c.name === "Body");
+                if (inAt < 0 || bodyAt < 0) throw new Unreadable();
+                const body = list[bodyAt];
+                visitAll(ctx, list.slice(inAt + 1, bodyAt));
+                const looped = under(ctx, body, span(body));
+                for (const t of list.slice(forAt + 1, inAt)) {
+                    if (t.name !== ",") target(ctx, t, (name) => bind(looped, name, body.from));
+                }
+                visit(looped, body);
+                for (const c of list.slice(bodyAt + 1)) if (c.name === "Body") visit(under(ctx, c), c);
+                return;
+            }
+            case "TryStatement":
+                for (let i = 0; i < list.length; i++) {
+                    const c = list[i];
+                    if (c.name === "Body") {
+                        const finallyBody = list[i - 1]?.name === "finally";
+                        visit(finallyBody ? ctx : under(ctx, c), c);
+                        continue;
+                    }
+                    if (c.name === "as") {
+                        const name = list[i + 1];
+                        const body = list[i + 2];
+                        if (name?.name !== "VariableName" || body?.name !== "Body") throw new Unreadable();
+                        bind(ctx, name, body.from, { only: span(body) });
+                        i++;
+                        continue;
+                    }
+                    if (c.name !== "*") visit(ctx, c);
+                }
+                return;
+            case "WithStatement": {
+                let item = ctx;
+                for (let i = 0; i < list.length; i++) {
+                    const c = list[i];
+                    // An earlier item's manager may swallow what a later item raises.
+                    if (list[i - 1]?.name === ",") item = { ...ctx, regions: [...ctx.regions, [c.from, node.to]] };
+                    if (c.name === "as") {
+                        const t = list[++i];
+                        if (t) target(item, t, (name) => bind(item, name, t.to));
+                        continue;
+                    }
+                    // A context manager may swallow an exception, so the body is not sure to have run whole.
+                    visit(c.name === "Body" ? under(ctx, c) : item, c);
+                }
+                return;
+            }
+            case "MatchClause": {
+                const clause = under(ctx, node);
+                for (const c of list) visit(clause, c);
+                return;
+            }
+            case "CapturePattern": {
+                const name = list[0];
+                if (name?.name === "VariableName" && text(name) !== "_") bind(ctx, name, node.to);
+                return;
+            }
+            case "AsPattern":
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i].name === "as") {
+                        const name = list[++i];
+                        if (name?.name === "VariableName") bind(ctx, name, node.to);
+                    } else {
+                        visit(ctx, list[i]);
+                    }
+                }
+                return;
+            case "KeywordPattern":
+                visitAll(ctx, list.filter((c, i) => !(i === 0 && c.name === "VariableName")));
+                return;
+            case "ConditionalExpression":
+                // `a if test else b`: the test always runs, each arm may not.
+                list.forEach((c, i) => visit(i === 2 ? ctx : under(ctx, c), c));
+                return;
+            case "BinaryExpression": {
+                const shortCircuit = list.some((c) => c.name === "and" || c.name === "or" || c.name === "CompareOp");
+                list.forEach((c, i) => visit(shortCircuit && i > 0 ? under(ctx, c) : ctx, c));
+                return;
+            }
+            case "AssertStatement":
+                visitAll(under(ctx, node), list);
+                return;
+            default:
+                visitAll(ctx, list);
+        }
+    }
+
+    try {
+        visit({ scope: module, regions: [], loops: [] }, top);
+    } catch (e) {
+        if (e instanceof Unreadable) return null;
+        throw e;
+    }
+
+    // Every scope's `global` and `nonlocal` are known now, so each binding goes to the scope that owns its name.
+    for (const { scope, binding } of written) {
+        let owner = scope;
+        if (scope.globals.has(binding.name)) owner = module;
+        else if (scope.nonlocals.has(binding.name)) {
+            let s = scope.parent;
+            while (s && !(s.kind === "function" && s.locals.has(binding.name) && !s.nonlocals.has(binding.name))) s = s.parent;
+            if (s) owner = s;
+        }
+        if (owner !== scope) binding.remote = true;
+        const held = owner.bindings.get(binding.name);
+        if (held) held.push(binding);
+        else owner.bindings.set(binding.name, [binding]);
+    }
+    for (const s of scopes) {
+        for (const name of s.globals) s.locals.delete(name);
+        for (const name of s.nonlocals) s.locals.delete(name);
+    }
+    return { reads, module, dynamic, lineStarts };
+}
+
+/** A candidate site inside one cell. */
+interface Found { at: number; firm: boolean; }
+
+interface Local {
+    found: Found[];
+    /** Nothing earlier than this cell's sites can reach the read. */
+    stops: boolean;
+    /** Some other value can reach the read that no site shows. */
+    open: boolean;
+    /** The read resolved to the module namespace, the one cells share. */
+    module: boolean;
+    /** Read at some later time than where it is written. */
+    deferred: boolean;
+}
+
+const surely = (b: Binding, at: number): boolean => !b.remote && b.regions.every((r) => within(r, at));
+
+const sees = (b: Binding, at: number): boolean =>
+    (!b.only || within(b.only, at)) && (at >= b.after || (!!b.alsoIn && at >= b.alsoIn[0] && at < b.alsoIn[1]));
+
+/** Sites in the scope a read runs in: what has run by the read. */
+function immediate(scope: Scope, name: string, at: number, module: boolean): Local {
+    const all = scope.bindings.get(name) ?? [];
+    const visible = all.filter((b) => !b.remote && sees(b, at));
+    let killer: Binding | null = null;
+    for (const b of visible) if (surely(b, at) && (!killer || b.after >= killer.after)) killer = b;
+    const floor = killer ? killer.after : 0;
+    const live = visible.filter((b) => b.after >= floor);
+    // Later passes of a loop, and writes through `global`/`nonlocal` by a function already defined.
+    const extra = all.filter((b) => !live.includes(b) && (b.remote
+        ? b.defined < at
+        : !b.only && !sees(b, at) && b.loops.some((l) => within(l, at))));
+    const found = [...live, ...extra].filter((b) => !b.del)
+        .map((b) => ({ at: b.at, firm: b === killer && !live.some((o) => o !== b && o.del) }));
+    // A `del` that may or may not have run leaves what an earlier cell set in doubt.
+    const open = (!killer && live.some((b) => b.del)) || extra.some((b) => b.del && b.remote);
+    return { found, stops: !!killer, open, module, deferred: false };
+}
+
+/** Sites for a read made at some later time, from a scope written at `defined`. */
+function later(scope: Scope, name: string, defined: number, module: boolean): Local {
+    const all = scope.bindings.get(name) ?? [];
+    const bound = all.filter((b) => !b.del && !b.only);
+    const only = all.length === 1 && bound.length === 1 ? bound[0] : null;
+    const stops = !!only && !only.remote && !only.regions.length && only.defined <= defined;
+    const open = all.some((b) => b.del);
+    return { found: bound.map((b) => ({ at: b.at, firm: stops })), stops, open, module, deferred: true };
+}
+
+/** Follows Python's scope rules from a read to the scope that owns the name. */
+function resolveIn(a: Analysis, read: Read): Local {
+    const { name, from: at } = read;
+    let scope: Scope | null = read.scope;
+    let deferredAt: number | null = null;
+    const nowhere: Local = { found: [], stops: true, open: false, module: false, deferred: false };
+    const site = (b: Binding): Local =>
+        ({ found: [{ at: b.at, firm: true }], stops: true, open: false, module: false, deferred: false });
+    while (scope) {
+        const param = scope.typeParams.get(name);
+        if (param) return site(param);
+        if (scope.kind === "module" || scope.globals.has(name)) break;
+        // A type parameter list's own scope sits between a generic class and what is annotated in it.
+        const own = scope === read.scope || (scope === read.scope.parent && read.scope.typeParams.size > 0 && read.scope.kind === "comp");
+        // A class's names are seen by its own body only.
+        if (scope.kind !== "class" || own) {
+            if (scope.locals.has(name)) {
+                if (scope.kind === "comp") {
+                    const found = (scope.bindings.get(name) ?? []).map((b) => ({ at: b.at, firm: true }));
+                    return { ...nowhere, found };
+                }
+                if (scope.kind === "class") {
+                    const local = immediate(scope, name, at, false);
+                    if (local.stops) return local;
+                    const outer = deferredAt === null ? immediate(a.module, name, at, true) : later(a.module, name, deferredAt, true);
+                    const shared = local.found.length ? outer.found.map((f) => ({ ...f, firm: false })) : outer.found;
+                    return { ...outer, open: outer.open || local.open, found: [...local.found, ...shared] };
+                }
+                const local = deferredAt === null ? immediate(scope, name, at, false) : later(scope, name, deferredAt, false);
+                // A function's own names never lead to another cell.
+                return { ...local, stops: true };
+            }
+        }
+        if (scope.deferred) deferredAt = scope.from;
+        scope = scope.parent;
+    }
+    return deferredAt === null ? immediate(a.module, name, at, true) : later(a.module, name, deferredAt, true);
+}
+
+const recordOf = (c: DefinitionCell): CellNames | null => {
+    const r = c.names;
+    return r && (typeof r.ns === "string" || typeof r.ns === "number") && Number.isFinite(r.order)
+        && Array.isArray(r.set) && Array.isArray(r.gone) ? r : null;
+};
+
+const has = (list: readonly string[], name: string): boolean => list.some((n) => norm(n) === name);
+
+const positionOf = (a: Analysis, offset: number): { line: number; column: number } => {
+    let lo = 0;
+    let hi = a.lineStarts.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (a.lineStarts[mid] <= offset) lo = mid;
+        else hi = mid - 1;
+    }
+    return { line: lo + 1, column: offset - a.lineStarts[lo] };
+};
+
+/**
+ * A resolver over a run's cells, in step order. It parses each cell at most once, so make one per run and ask it for every
+ * name. It answers null where the position holds no name that is read (a keyword, an attribute, the left of a plain
+ * assignment); past a bound, or on a source that does not parse, it answers with no sites and `incomplete`.
+ * @param cells the run's Python cells, each with its stored source and its record if it has one
+ */
+export function definitionResolver(cells: readonly DefinitionCell[]): (position: SourcePosition) => Definitions | null {
+    const analyses = new Map<number, Analysis | null>();
+    let parsed = 0;
+    const analysis = (i: number): Analysis | null => {
+        let a = analyses.get(i);
+        if (a === undefined) {
+            parsed += cells[i].source.length;
+            a = parsed > DEFINITION_LIMITS.totalChars ? null : analyse(cells[i].source);
+            analyses.set(i, a);
+        }
+        return a;
+    };
+
+    return (position) => {
+        const cell = cells[position.cell];
+        if (!cell) return null;
+        const a = analysis(position.cell);
+        if (!a) return { name: "", sites: [], incomplete: true };
+        const start = a.lineStarts[position.line - 1];
+        if (start === undefined || position.column < 0) return null;
+        const offset = start + position.column;
+        if (offset >= (a.lineStarts[position.line] ?? cell.source.length + 1)) return null;
+        const read = a.reads.find((r) => offset >= r.from && offset < r.to);
+        if (!read) return null;
+        const { name } = read;
+        const local = resolveIn(a, read);
+        const sites: (DefinitionSite & { firm: boolean })[] = [];
+        // A cell that writes names no syntax shows may have written this one.
+        let incomplete = local.open || a.dynamic.length > 0;
+
+        /** Adds one cell's sites, the latest in its text first. */
+        const add = (i: number, found: readonly Found[]): void => {
+            const analysed = analysis(i);
+            if (!analysed) return;
+            for (const f of [...found].sort((x, y) => y.at - x.at)) {
+                sites.push({ cell: i, ...positionOf(analysed, f.at), certainty: "may", firm: f.firm });
+            }
+        };
+        /** Every module-level site a cell's source holds for the name; null when the cell cannot be read. */
+        const moduleSites = (i: number): Binding[] | null => {
+            const other = analysis(i);
+            return other ? (other.module.bindings.get(name) ?? []).filter((b) => !b.del && !b.only) : null;
+        };
+
+        add(position.cell, local.found);
+        if (local.module) {
+            const record = recordOf(cell);
+            const tooLong = name.length > MAX_RECORDED_NAME;
+            if (record?.unsure) incomplete = true;
+            // The cell changed the name and no syntax here says how.
+            if (record && has(record.set, name) && !moduleSites(position.cell)?.length) incomplete = true;
+
+            const others = cells.map((c, i) => ({ i, record: recordOf(c) })).filter((o) => o.i !== position.cell);
+            const linked = record ? others.filter((o) => o.record?.ns === record.ns) : [];
+            const earlier = record ? linked.filter((o) => o.record!.order < record.order)
+                .sort((x, y) => y.record!.order - x.record!.order || y.i - x.i) : [];
+
+            /** A function that writes the name through `global` can be called at any later time. */
+            const helperWrites = (i: number): boolean => !!moduleSites(i)?.some((b) => b.remote);
+
+            if (!local.stops) {
+                let floor = -1;
+                const passed: { i: number; found: Found[] }[] = [];
+                if (!record) incomplete = true;
+                else {
+                    if (record.cut || tooLong) incomplete = true;
+                    if (linked.some((o) => o.record!.order === record.order)) incomplete = true;
+                    for (const { i, record: r } of earlier) {
+                        // Two cells with one order cannot be told apart in time.
+                        if (earlier.some((o) => o.i !== i && o.record!.order === r!.order)) incomplete = true;
+                        const found = moduleSites(i);
+                        const set = !tooLong && has(r!.set, name);
+                        const gone = !tooLong && has(r!.gone, name);
+                        const stop = !r!.unsure && set !== gone;
+                        if (r!.unsure || r!.cut || !found || (set && gone)) incomplete = true;
+                        // Names it changed that its source does not hold: a cell passed by may have set this one that way.
+                        if (r!.others && !stop) incomplete = true;
+                        if (stop && gone) { floor = i; break; }
+                        passed.push({ i, found: (found ?? []).map((b) => ({ at: b.at, firm: stop && !b.remote && !b.regions.length })) });
+                        if (stop) {
+                            floor = i;
+                            if (!found?.length || analysis(i)!.dynamic.length) incomplete = true;
+                            break;
+                        }
+                    }
+                }
+                // A cell with no record has no `order`: its place among the others is its step's.
+                let step = position.cell - 1;
+                const unrecorded = (down: number): void => {
+                    for (; step > down; step--) {
+                        if (recordOf(cells[step])) continue;
+                        incomplete = true;
+                        add(step, (moduleSites(step) ?? []).map((b) => ({ at: b.at, firm: false })));
+                    }
+                };
+                for (const p of passed) {
+                    unrecorded(Math.max(p.i, floor));
+                    add(p.i, p.found);
+                }
+                unrecorded(floor);
+                // A queued cell can start after a later step, so a later step with no record may have run first.
+                for (let i = position.cell + 1; i < cells.length; i++) {
+                    const found = recordOf(cells[i]) ? null : moduleSites(i);
+                    if (found?.length) incomplete = true;
+                }
+            }
+
+            if (earlier.some((o) => helperWrites(o.i))) incomplete = true;
+            for (let i = 0; i < position.cell; i++) if (!recordOf(cells[i]) && helperWrites(i)) incomplete = true;
+
+            if (local.deferred) {
+                // The body can run in a later cell, after the name has changed.
+                if (!record) incomplete = true;
+                const after = others.filter((o) => o.record
+                    ? !!record && o.record.ns === record.ns && o.record.order > record.order
+                    : o.i > position.cell);
+                for (const { i, record: r } of after) {
+                    const found = moduleSites(i);
+                    if (!r || r.unsure || r.cut || r.others || has(r.set, name) || has(r.gone, name) || !found || found.length) {
+                        incomplete = true;
+                    }
+                }
+            }
+        }
+
+        const sure = sites.length === 1 && !incomplete && sites[0].firm;
+        return {
+            name,
+            incomplete,
+            sites: sites.map(({ firm: _, ...s }) => ({ ...s, certainty: sure ? "sure" : "may" })),
+        };
+    };
+}
