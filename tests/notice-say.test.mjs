@@ -2,6 +2,7 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
 import { pageMayWrite, WORKER_ONLY_KINDS } from "../src/event-admission.ts";
@@ -71,7 +72,7 @@ test("the sidebar, the Markdown export and the JSON export each show the files l
     assert.ok(line, "no notice line in the transcript");
     assert.ok(line.textContent.includes("Files not saved"), "the heading is missing");
     assert.ok(line.textContent.includes(LINE), "the line the model read is not shown whole");
-    assert.equal(line.closest(".msg.user"), null, "the worker's line is drawn inside a bubble on the person's side");
+    sameNode(line.closest(".msg.user"), null, "the worker's line is drawn inside a bubble on the person's side");
     assert.equal(doc.querySelectorAll(".msg.user").length, 1, "only the person's own task is a bubble");
 
     const { md } = serializeSession(filesSession());
@@ -96,7 +97,7 @@ test("a source this build does not know is drawn as its plain text, with no head
     assert.ok(line, "an unknown source drew nothing");
     assert.equal(line.hasAttribute("data-notice"), false);
     assert.equal(line.textContent, LATER, "the text was changed or decorated");
-    assert.equal(line.querySelector("b"), null, "the text was parsed as markup");
+    sameNode(line.querySelector("b"), null, "the text was parsed as markup");
     assert.ok(!s.window.document.body.textContent.includes("Files not saved"), "an unknown source got the files heading");
 
     const { md } = serializeSession(laterSession());
@@ -118,7 +119,7 @@ test("a session saved before agent-notice-say existed draws and exports as it di
         { text: "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout empty; stderr empty]", ts: 4, atStep: 1, seen: true, task: "t1a2b3c" },
     ]);
     const s = await openRun("noticerun3", [{ kind: "agent-task-say", id: "noticerun3", ts: Date.now() + 1, save: false, session: { hash: "noticerun3", turn: 0 }, text: "[task t1a2b3c done]", task: "t1a2b3c", status: "done", ms: 47000, code: 0 }]);
-    assert.equal(s.window.document.querySelector(".notice-line"), null, "a notice line drawn with no notice event");
+    sameNode(s.window.document.querySelector(".notice-line"), null, "a notice line drawn with no notice event");
 
     const { md } = serializeSession(old);
     assert.ok(!md.includes("Files not saved"));

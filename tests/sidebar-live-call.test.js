@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 const { liveCallView } = require("../src/sidebar/transcript/live-call-view.ts");
@@ -51,7 +52,7 @@ test("python_exec being written shows its code so far with a caret, then grows, 
 
     await w.dispatch(agentStep("lc1", 1, { seq: 1, pending: true, tool: "python_exec", arguments: { code: "import math\nprint(math.pi)\nprint(2)" } }));
     await w.tick();
-    assert.equal(lc(), null, "the parsed call's step takes its place");
+    sameNodeLoose(lc(), null, "the parsed call's step takes its place");
     assert.ok(w.shadow.querySelector(".astep.tool"), "…which is drawn");
 });
 
@@ -67,7 +68,7 @@ test("a call that is not a code tool is the tree of its arguments so far; a whol
     assert.ok(lc.querySelector(".live-caret"), "with the caret after it");
     await w.dispatch(live("lc2", [call("fetch_url", '{"url": "https://example.com/a"}')]));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".live-call .live-caret"), null, "the call is complete: nothing is arriving");
+    sameNodeLoose(w.shadow.querySelector(".live-call .live-caret"), null, "the call is complete: nothing is arriving");
 });
 
 test("answer's Markdown streams as Markdown, its open formatting closed", async () => {
@@ -105,7 +106,7 @@ test("a call with nothing new for longer than the orb's stall says so, the caret
     await w.dispatch(live("lc5", [call("python_exec", '{"code": "for i in range(')]));
     await w.tick();
     const lc = () => w.shadow.querySelector(".live-call");
-    assert.equal(lc().querySelector(".live-call-stall"), null, "just arrived: not quiet");
+    sameNodeLoose(lc().querySelector(".live-call-stall"), null, "just arrived: not quiet");
     // The panel's clock moves 10 s on, as a stalled server would leave it; the 1 s beat re-renders.
     const realNow = w.window.Date.now;
     const skew = 10_000;
@@ -117,7 +118,7 @@ test("a call with nothing new for longer than the orb's stall says so, the caret
         assert.ok(lc().classList.contains("stalled"), "the caret stops blinking");
         await w.dispatch(live("lc5", [call("python_exec", '{"code": "for i in range(3):')]));
         await w.tick();
-        assert.equal(lc().querySelector(".live-call-stall"), null, "a fragment arrived: it is writing again");
+        sameNodeLoose(lc().querySelector(".live-call-stall"), null, "a fragment arrived: it is writing again");
         assert.ok(!lc().classList.contains("stalled"));
     } finally { w.window.Date.now = realNow; }
 });
@@ -135,13 +136,13 @@ test("a call the server never finished leaves no preview once the run ends, or o
     // The model is told the call was cut off and streams its next turn: text, no call.
     await w.dispatch(live("lc6", undefined, { step: 2, localStep: 2, session: { hash: "lc6", turn: 2 }, content: "Let me try that again" }));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".live-call"), null, "the next turn's stream replaces it");
+    sameNodeLoose(w.shadow.querySelector(".live-call"), null, "the next turn's stream replaces it");
     await w.dispatch(live("lc6", [call("python_exec", '{"code": "for i in')], { step: 2, localStep: 2, session: { hash: "lc6", turn: 2 } }));
     await w.tick();
     assert.ok(w.shadow.querySelector(".live-call"));
     await w.dispatch(agentResult("lc6", "", 2));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".live-call"), null, "the run ended: nothing is being written");
+    sameNodeLoose(w.shadow.querySelector(".live-call"), null, "the run ended: nothing is being written");
 });
 
 // --- typed out: an even pace, never ahead of what arrived, and never in the way of the step ---
@@ -189,11 +190,11 @@ test("the step lands mid-reveal: it replaces the call at once, and the reveal is
     assert.ok(mid.length < code.length, "the reveal is still behind");
     await w.dispatch(agentStep("lc8", 1, { seq: 1, pending: true, tool: "python_exec", arguments: { code } }));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".live-call"), null, "the step did not wait for the animation");
+    sameNodeLoose(w.shadow.querySelector(".live-call"), null, "the step did not wait for the animation");
     assert.ok(w.shadow.querySelector(".astep.tool"));
     await new Promise((r) => setTimeout(r, 120));
     await w.tick();
-    assert.equal(w.shadow.querySelector(".live-call"), null, "and nothing the reveal scheduled brings it back");
+    sameNodeLoose(w.shadow.querySelector(".live-call"), null, "and nothing the reveal scheduled brings it back");
 });
 
 test("a backlog too long to type out is shown at once", async () => {
