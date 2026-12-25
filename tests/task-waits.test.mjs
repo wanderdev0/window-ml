@@ -30,6 +30,14 @@ test("a cycle of two, three and ten cells is refused, and names the awaited task
     }
 });
 
+test("a cell with several waits open at once reaches the caller through any of them", () => {
+    const b = cell("b");
+    for (const waits of [[[b, "a"], [b, "p"]], [[b, "p"], [b, "a"]], [[b, "p"], [b, "a"], [b, "q"]]]) {
+        assert.equal(ask(cell("a"), "b", waits), WAITING("b"), waits.map(([, to]) => to).join(", "));
+    }
+    assert.equal(ask(cell("a"), "b", [[b, "p"], [b, "q"]]), null, "control: none of them is the caller");
+});
+
 test("the cell queued behind the caller is refused with the queue's sentence", () => {
     assert.equal(ask(cell("a"), "c", [], { c: "a" }), QUEUED("c"));
 });

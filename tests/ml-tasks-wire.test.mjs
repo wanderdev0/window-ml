@@ -107,6 +107,22 @@ test("a result whose whole was stored answers one pointer, which the run's store
     assert.equal(S.cellEnded(me, true), `collected task ${t.id}: done, ${a.value}`);
 });
 
+test("two cells already waiting when a task ends name its stored whole by one pointer", async () => {
+    const r = run(), t = task(r), [a, b] = [open(r), open(r)];
+    const waits = [call(r, a, "tasks.wait", t.id), call(r, b, "tasks.wait", t.id)];
+    await settle();
+    await t.end({ text: "cut…", value: "wml:whole", chars: 9000 });
+    const [x, y] = (await Promise.all(waits)).map((w) => w.value.value);
+    assert.match(x, /^@tool:\w+$/);
+    assert.equal(y, x);
+});
+
+test("a result that already has its pointer answers that one, and no other is made", async () => {
+    const r = run(), t = task(r), c = open(r);
+    await t.end({ result: "@tool:abc123" });
+    assert.equal((await call(r, c, "tasks.wait", t.id)).value.value, "@tool:abc123");
+});
+
 test("tail from code asks its executor for the lines the code chose, with nothing stored", async () => {
     const r = run(), seen = [], t = task(r, { exec: { tail: (...a) => { seen.push(a); return "x"; } } });
     await call(r, open(r), "tasks.tail", t.id, { lines: 150 });

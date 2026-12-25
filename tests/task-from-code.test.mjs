@@ -331,6 +331,14 @@ test("the worker restarts while a detached cell holds a result and still runs: t
 
 // --- the upgrade ---
 
+test("an ended task whose stored row has no text reads as an empty text, never null", async () => {
+    const [ended] = JSON.parse(readFileSync(new URL("./fixtures/task-rows-before-collectors.json", import.meta.url), "utf8"));
+    const r = run(), c = cell(r);
+    session[`ml_tasks:${r.runId}`] = [{ ...ended, text: null, startedMs: Date.now() - 1000 }];
+    assert.equal((await T.tailTask(c.me, ended.id)).text, "");
+    assert.equal((await T.awaitTask(c.me, ended.id)).text, "");
+});
+
 test("UPGRADE: rows the build before `collectors` stored are awaited, tailed and cancelled from code", async () => {
     const old = JSON.parse(readFileSync(new URL("./fixtures/task-rows-before-collectors.json", import.meta.url), "utf8"));
     const r = run(), [ended, running] = old;
