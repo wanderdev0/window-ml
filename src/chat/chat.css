@@ -2694,9 +2694,10 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
 .fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.fp-body li[aria-selected="true"] > [data-sel]:hover, .fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
+.fp-body li[aria-selected="true"] > .fp-row-wrap > [data-sel]:hover,
 .fp-body .fp-tilewrap[aria-selected="true"] [data-sel]:hover { background: transparent; }
-.fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* A row with no `⋮` has no wrap to carry the tint: it carries its own. */
+.fp-body li[aria-selected="true"] > .fp-row:hover, .fp-body .fp-lrow[aria-selected="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap { border-radius: 6px; }
 .fp-tilewrap { border-radius: 8px; }
 .fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }
