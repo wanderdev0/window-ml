@@ -257,8 +257,12 @@ context is valid is a check the harness runs, with no judgement in it. Unbuilt a
   frames is never deleted outright. It folds into one frame that links to its whole range of the log. A finished
   subtask folding that way is the stack's pop, and it is the one case where a frame goes without a stub of its own: the
   fold's link covers it.
+- **What was dropped can come back.** "It could probably be allowed to take actions out of the historical log (which
+  are readonly) and insert them back into its context if it wants them back". The log is read, never written: what
+  returns is a copy, as a frame of the type it had. Whether it returns to its old place or to the top of the stack is a
+  cache question, open below.
 
-What follows from those five, as a reading and not as his words:
+What follows from those six, as a reading and not as his words:
 
 - Every piece of text in the context is one of three things: a copy of the log, a deterministic rendering of a logged
   typed object, or the model's own words in a frame whose type says so. Who wrote a thing is carried by the frame's
@@ -284,3 +288,5 @@ What follows from those five, as a reading and not as his words:
   does not decide it (see the direction section); usefulness and the cache do.
 - What does the harness check of a model-made context before it is sent, beyond the budget?
 - What is the reward for the RL reading: task success under a token budget, lookups of dropped entries, cache cost?
+- A frame brought back from the log: to its old position (the prefix cache after it is lost) or to the top of the stack
+  (cheap, but out of order)?
