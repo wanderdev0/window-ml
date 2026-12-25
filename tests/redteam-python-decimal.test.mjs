@@ -558,7 +558,9 @@ test("Dec9: flags and traps are clean after a conversion error", { timeout: 1200
         assert.strictEqual(rr.after, CLEAN);
     });
 });
-test("Dec9: an approved cell's trap change governs the next cell and stays; the put-back leaves flags clean", { timeout: 120000 }, async (t) => {
+// An approved cell is full Python, so a trap it sets is expected to govern the cells after it and to remain in force;
+// what the dialect owes is that the trap and flags are exactly what the approved cell left.
+test("Dec9: an approved cell (full Python) sets a trap, so the next cells see it and it stays; the put-back leaves flags clean", { timeout: 120000 }, async (t) => {
     if (skip) return t.skip(skip);
     resetHost();
     try {
