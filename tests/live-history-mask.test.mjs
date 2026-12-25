@@ -308,6 +308,49 @@ test("a call stored in the older wire shape is masked in its name and its JSON-t
     register([]);
 });
 
+test("a message's field names are masked like its other strings, at every depth, and of two that mask to one the later stays", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const messages = [
+        { role: "assistant", content: "x", [`key_${VALUE}`]: `val ${VALUE}`, meta: { [`in_${VALUE}`]: [{ [VALUE]: 1 }] } },
+        { role: "tool", tool_call_id: "c1", content: "plain", [`only_the_name_${VALUE}`]: 1 },
+        { role: "tool", tool_call_id: "c2", content: "plain", [VALUE]: "first", [MARK]: "second", nested: { [VALUE]: "first", [MARK]: "second" } },
+    ];
+    register([SECRET]);
+    assert.equal(check(messages), true);
+    assert.deepEqual(messages, [
+        { role: "assistant", content: "x", [`key_${MARK}`]: `val ${MARK}`, meta: { [`in_${MARK}`]: [{ [MARK]: 1 }] } },
+        { role: "tool", tool_call_id: "c1", content: "plain", [`only_the_name_${MARK}`]: 1 },
+        { role: "tool", tool_call_id: "c2", content: "plain", [MARK]: "second", nested: { [MARK]: "second" } },
+    ]);
+    register([]);
+});
+
+test("a field whose name holds a value never takes the place of a field the code reads: a masked name always holds the marker", () => {
+    register([]);
+    const check = historyCheck(registryStateNow());
+    const messages = [{ role: "assistant", content: "said", [`${VALUE}content`]: "a", [`ro${VALUE}le`]: "b", tool_calls: [{ id: "c1", name: "exec", arguments: "{}", [`name${VALUE}`]: "c" }] }];
+    register([SECRET]);
+    check(messages);
+    assert.deepEqual(messages, [{ role: "assistant", content: "said", [`${MARK}content`]: "a", [`ro${MARK}le`]: "b", tool_calls: [{ id: "c1", name: "exec", arguments: "{}", [`name${MARK}`]: "c" }] }]);
+    register([]);
+});
+
+test("a field name the code reads, a message's or a call's, is never renamed, also when it is a registered value", () => {
+    const names = ["content", "images", "tool_calls", "tool_call_id", "reasoning", "sources", "arguments"];
+    const call = { role: "assistant", content: "said", reasoning: "thought", sources: [{ url: "u" }], tool_calls: [{ id: "c1", name: "exec", arguments: { code: "1" } }] };
+    const result = { role: "tool", tool_call_id: "c1", content: "result" }, shown = { role: "user", content: "picture", images: [PIXEL], by: "worker" };
+    for (const value of names) {
+        register([]);
+        const check = historyCheck(registryStateNow()), messages = [{ role: "assistant", content: `it is ${value}` }, call, result, shown].map((m) => structuredClone(m));
+        register([{ name: "WORD", value }]);
+        assert.equal(check(messages), true);
+        assert.equal(messages[0].content, "it is [REDACTED:WORD]", `control: "${value}" is masked as text`);
+        assert.deepEqual(messages.slice(1), [call, result, shown], value);
+    }
+    register([]);
+});
+
 test("a wait that ended hears of no later change", () => {
     store([]);
     let heard = 0;

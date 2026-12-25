@@ -251,9 +251,10 @@ on real captured output in its PR.
   - a live run's or worker chat's history, when the registry changes while it is live: right before EVERY request to the
     model, a retry included, the registry's list is compared with the one the history was last masked under, with nothing
     awaited between the comparison and the send. The same list sends the history as it is. Another list masks it first:
-    every string, at any depth, of every message but a turn a person or a page sent. Only a message's role and its
-    worker's mark are left out, and its images, which go unchanged and are not decoded. A removed registration changes
-    the list and restores nothing.
+    every string, at any depth, field names included, of every message but a turn a person or a page sent. Only a
+    message's role and its worker's mark are left out, and its images, which go unchanged and are not decoded. The field
+    names the code itself reads, a message's and its calls', are never renamed; when two names of one object mask to one
+    text, the later one's value is kept. A removed registration changes the list and restores nothing.
     - *In a tool call's name or id* a masked value reads `REDACTED_<NAME>`, since those fields take no brackets; a long
       one is cut and ends in a short code. The same text always reads the same, so a call keeps its result.
     - *Who wrote a message* decides, never its role. The worker marks the user-role messages it writes (`by: "worker"`: a

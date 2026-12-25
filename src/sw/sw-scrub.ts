@@ -1,6 +1,6 @@
 // sw-scrub.ts — the worker's crossings for text that leaves it: a page's answer (its error strings: the config's secrets, and each registered value as a bare `[REDACTED]`), a page-started model request (every message, bare `[REDACTED]`), a run's model input, a script's input, the run's stored renders and pointers (the config's secrets and each registered value as `[REDACTED:<NAME>]`), the live output and the run log's key (registered values only), and what a person or a page sends where it becomes a turn (`forTurn`: registered values and the extension's own key). `GET_CONFIG`'s data is not among them (SECRET_HANDLES.md, Known limits).
 
-import { isSentTurn } from "../agent/message-author";
+import { isSentTurn, type AuthoredMessage } from "../agent/message-author";
 import { getConfig } from "./sw-llm";
 import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
@@ -743,6 +743,10 @@ const UNMASKED_FIELDS = new Set(["role", "by", "images"]);
 /** Fields a server checks as an identifier (`[A-Za-z0-9_-]`, where the marker's brackets would have the request refused),
  *  and the most characters it takes there. */
 const IDENTIFIER_FIELDS = new Map([["id", 40], ["tool_call_id", 40], ["name", 64]]);
+/** The field names the code reads on a message and on one of its calls: these are never renamed, any other own name is
+ *  masked as text is. A `Record` over the types, so a field added to either does not compile until it is named here. */
+const MESSAGE_FIELDS: Record<keyof AuthoredMessage, true> = { role: true, content: true, images: true, tool_calls: true, tool_call_id: true, reasoning: true, sources: true, by: true };
+const CALL_FIELDS: Record<keyof ToolCall, true> = { id: true, name: true, arguments: true };
 
 /**
  * A masked identifier: the marker `[REDACTED:<NAME>]` as `REDACTED_<NAME>`, and past the field's limit (or its own length
@@ -763,35 +767,33 @@ function maskedIdentifier(was: string, masked: string, limit: number): string {
 }
 
 /**
- * One message with every registered value masked in every string it holds, at any depth, so a field added later is covered
- * without an edit here. A call's arguments are matched decoded ({@link scrubArgs}). The same text always
- * gives the same masked one, so a call still pairs with its result ({@link maskedIdentifier}).
+ * One message with every registered value masked in every string it holds, at any depth, field names included, so a field
+ * added later is covered without an edit here. The names the code reads are kept ({@link MESSAGE_FIELDS}); when two names of
+ * one object mask to one text, the later one's value is kept. A masked name holds the marker's brackets, which no kept name
+ * has, so no other field can take a kept one's place. A call's arguments are matched decoded ({@link scrubArgs}). The same text
+ * always gives the same masked one, so a call still pairs with its result ({@link maskedIdentifier}).
  * @param m the message
  * @param scrub the text scrub
  * @returns the message, the same one when nothing changed
  */
 function maskMessage(m: NeutralMessage, scrub: (t: string) => string): NeutralMessage {
-    const walk = (v: unknown, field: string): unknown => {
-        if (field === "arguments") return scrubArgs(v, scrub);
-        if (typeof v === "string") { const max = IDENTIFIER_FIELDS.get(field); return max ? maskedIdentifier(v, scrub(v), max) : scrub(v); }
-        if (Array.isArray(v)) { const out = v.map((x) => walk(x, field)); return out.some((x, i) => x !== v[i]) ? out : v; }
-        if (!v || typeof v !== "object") return v;
+    const fields = <T extends object>(o: T, kept: object | null, each: (k: string, v: unknown) => unknown): T => {
         let changed = false;
         const out: Record<string, unknown> = {};
-        for (const [k, x] of Object.entries(v)) {
-            const key = scrub(k), to = walk(x, k);
-            if (key !== k || to !== x) changed = true;
+        for (const [k, v] of Object.entries(o)) {
+            const key = kept && Object.hasOwn(kept, k) ? k : scrub(k), to = each(k, v);
+            if (key !== k || to !== v) changed = true;
             own(out, key, to);   // as scrubDecoded: an own `__proto__` key stays a key
         }
-        return changed ? out : v;
+        return changed ? out as T : o;
     };
-    let next: Record<string, unknown> | null = null;
-    for (const [k, v] of Object.entries(m)) {
-        if (UNMASKED_FIELDS.has(k)) continue;
-        const to = walk(v, k);
-        if (to !== v) (next ??= { ...m })[k] = to;
-    }
-    return (next as unknown as NeutralMessage) ?? m;
+    const walk = (v: unknown, field: string, kept: object | null): unknown => {
+        if (field === "arguments") return scrubArgs(v, scrub);
+        if (typeof v === "string") { const max = IDENTIFIER_FIELDS.get(field); return max ? maskedIdentifier(v, scrub(v), max) : scrub(v); }
+        if (Array.isArray(v)) { const out = v.map((x) => walk(x, field, kept)); return out.some((x, i) => x !== v[i]) ? out : v; }
+        return v && typeof v === "object" ? fields(v, kept, (k, x) => walk(x, k, null)) : v;
+    };
+    return fields(m, MESSAGE_FIELDS, (k, v) => UNMASKED_FIELDS.has(k) ? v : walk(v, k, k === "tool_calls" ? CALL_FIELDS : null));
 }
 
 /**
