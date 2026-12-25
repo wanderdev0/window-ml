@@ -311,9 +311,10 @@ test("a cell that catches the interrupt and goes on is ended anyway, and the mod
         await expectNothingRunning(tasksPage);
         await run.send("is kept still there?");
         await expect.poll(() => fake.calls().length, { timeout: 40_000, message: "a later cell ran" }).toBe(5);
+        expect(JSON.stringify(fake.calls()[3]), "the next message says who stopped it and what that cost")
+            .toMatch(/\[task t[0-9a-z]+ cancelled after [^\]]*: the person stopped it from the task list; this run's names are lost\.\]/);
         expect(lastTool(fake), "the name really is gone").toContain("HAS False");
-        // The person's stop line (above) says who stopped it; the loss itself is the line the run's next cell prints
-        // (async-calls.md, "`nsLoss`").
+        // The run's next cell says it too (async-calls.md, "`nsLoss`").
         expect(lastTool(fake), "and the model is told the namespace was reset").toMatch(/namespace reset at \S+: stopped/);
         expect(errors).toEqual([]);
     } finally { await run.end(); }
