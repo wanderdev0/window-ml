@@ -8,6 +8,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript, injectInputs } from "../src/python/python-runtime.ts";
 import { dialectSetup } from "../src/python/python-dialect-run.js";
+import { startPackages } from "../src/python/python-env.ts";
 import { buildPythonTool } from "../src/python/python-tool.ts";
 import { readPoints, mintPoints, POINTS_MAX_TOKENS, POINTS_MAX_VISITED, POINTS_DESCRIPTION, POINTS_CUT, POINTS_NOT_JSON, POINTS_WITH_IMAGE, POINT_TYPE_ERROR, BOX_TYPE_ERROR, BOX_ORDER_ERROR, POINT_RANGE_ERROR, BOX_RANGE_ERROR, POINT_DOC, BOX_DOC, pointsOverCount } from "../src/python/ml-points.ts";
 
@@ -25,7 +26,7 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    await startPackages(py);
     assert.equal(String(await py.runPythonAsync(dialectSetup(FILES))), "");
 }, { timeout: 240000 });
 
