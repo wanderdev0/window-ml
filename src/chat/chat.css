@@ -2707,6 +2707,13 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-crumb { background: none; border: none; border-radius: 4px; padding: 2px 4px; font: inherit; font-size: .92em; color: var(--fg-dim); cursor: pointer; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 .fp-crumb:hover, .fp-crumb[aria-current="location"] { color: var(--fg); }
 .fp-crumb:hover { background: var(--panel-2); }
+/* The root segment as a menu: the name, cut short when it must be, and a caret that stays. */
+.fp-root { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.fp-root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-root-caret { display: inline-flex; flex: 0 0 auto; transform: rotate(90deg); color: var(--fg-faint); }
+.fp-root-caret svg { width: 11px; height: 11px; }
+.fp-root-menu { max-width: min(280px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto; cursor: default; }
+.fp-root-menu .chat-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-path-edit { flex: 0 0 auto; min-width: 24px; min-height: 24px; }
 .fp-path-input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: none; color: var(--fg); font: inherit; font-size: .92em; padding: 6px 8px; }
 .fp-target, .fp-lrow.fp-target > td { background: var(--panel-2); }
