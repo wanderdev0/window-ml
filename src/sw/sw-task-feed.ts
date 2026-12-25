@@ -12,7 +12,7 @@ let localRuntimeId: () => string = () => "local";   // state: plumbing — this 
 let isLocal: (id: unknown) => boolean = (id) => id === "local";   // state: plumbing — whether a runtime id names this browser, bound with the server
 
 /** The task list's kind for a task's tool; a tool the list has no kind for passes through as it is (the UI draws "unknown tool"). */
-const KIND: Record<string, TaskRow["kind"]> = { "ml.sh": "sh", python_exec: "python", exec: "exec", fetch: "fetch" };
+const KIND: Record<string, TaskRow["kind"]> = { "ml.sh": "sh", python_exec: "python", exec: "exec", fetch_url: "fetch", fetch: "fetch" };
 
 /**
  * A session's title as the task list sends it: the session row's egress scrub (`forRowText`, ruling 61), then the task
