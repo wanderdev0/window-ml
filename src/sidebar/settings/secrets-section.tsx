@@ -54,7 +54,8 @@ function askSecrets(payload: Record<string, unknown>): Promise<{ view?: SecretsV
  */
 export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const [view, setView] = useState<SecretsView | null>(initial ?? null);
-    const [err, setErr] = useState("");
+    // A refused change: what the worker or the form's check said, and whether it was an add, which is told by the form.
+    const [err, setErr] = useState<{ text: string; adding: boolean } | null>(null);
     const [name, setName] = useState("");
     const [value, setValue] = useState("");
     const [failed, setFailed] = useState(false);
@@ -85,11 +86,11 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         row?.scrollIntoView?.({ block: "center" });
         row?.classList.add("set-marked");   // its outline fades out by itself (sidebar.css)
     }, [asked, view]);
-    if (!view) return failed ? <div class="set-err">The stored secrets could not be read. Reload the extension.</div> : <div class="set-hint">Reading…</div>;
+    if (!view) return failed ? <WarnCard tone="red" title="Problem: this page could not load" role="alert">The stored secrets could not be read. Reload the extension.</WarnCard> : <div class="set-hint">Reading…</div>;
     const bad = view.unreadable;
     const send = (payload: Record<string, unknown>): Promise<boolean> => askSecrets(payload).then((r) => {
-        if (r?.view) { setView(r.view); setErr(""); return true; }
-        setErr(r?.error ?? "The extension could not be reached.");
+        if (r?.view) { setView(r.view); setErr(null); return true; }
+        setErr({ text: r?.error ?? "The extension could not be reached.", adding: payload.op === "add" });
         return false;
     });
     const add = (): void => {
@@ -97,7 +98,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
         const known = [...new Set([...view.names, ...(bad?.names ?? [])])];
         const stored = Array.from({ length: Math.max(view.count, known.length) }, (_, i) => ({ name: known[i] ?? "", value: "" }));
         const why = entryRefusal(stored, { name, value });
-        if (why) { setErr(why); setValue(""); return; }
+        if (why) { setErr({ text: why, adding: true }); setValue(""); return; }
         const sentName = name;
         const sentValue = value;
         setValue("");
@@ -106,7 +107,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
     const enterAgain = (n: string): void => {
         setName(n);
         setValue("");   // a value typed for another name must not be saved under this one
-        setErr("");
+        setErr(null);
         formRef.current?.querySelector<HTMLInputElement>(".secrets-value")?.focus();
     };
     // Dropping what has no name asks once more, under the row: the button is gone while the question stands.
@@ -118,16 +119,18 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
             <button class="test-btn" onClick={() => setAsking(null)}>Cancel</button>
         </>}>Remove for good? {bad?.unnamed === 1 && !bad.whole ? "It" : "They"} cannot be brought back.</WarnCard>
     ) : null;
+    const refusal = err ? <WarnCard tone="red" title={err.adding ? "Problem: adding failed" : "Problem: removing failed"} class="secrets-err" role="alert">{err.text}</WarnCard> : null;
     return (
         <>
-            {bad ? <div class="set-warn secrets-unreadable" role="alert">{bad.whole ? "The" : "Some"} stored secrets cannot be read. Until you fix this, messages checked for secrets are refused and tool results are withheld.
+            {bad ? <WarnCard tone="red" title={bad.whole ? "Problem: no secret can be read" : "Problem: some secrets cannot be read"} class="secrets-unreadable" role="alert" note={view.plain && !bad.whole
+                ? <div class="secrets-why">Your other secrets are not encrypted yet. They will be once you enter again or remove each one that cannot be read.</div> : null}>
+                {bad.whole ? "The" : "Some"} stored secrets cannot be read. Until you fix this, messages checked for secrets are refused and tool results are withheld.
                 {(bad.why ?? []).map((w) => (WHY_UNREAD[w] ? <div key={w} class="secrets-why">{WHY_UNREAD[w]}</div> : null))}
-                {view.plain && !bad.whole ? <div class="secrets-why">Your other secrets are not encrypted yet. They will be once you enter again or remove each one that cannot be read.</div> : null}
-            </div> : null}
+            </WarnCard> : null}
             <div class="set-note">The secret registry: values registered here are replaced by <code>[REDACTED:NAME]</code> wherever they would reach a script or the model, so a password or token you register is not shown to either. Only the names are shown on this page. {view.encrypted
                 ? "The values are stored on this computer only, encrypted, never synced or backed up. A program that can read this browser's profile folder can still decrypt them."
                 : "The values are stored on this computer only, never synced or backed up."}</div>
-            {err ? <div class="set-err secrets-err">{err}</div> : null}
+            {err?.adding ? null : refusal}
             {gone ? <div class="set-hint secrets-gone">No secret is named <code>{gone}</code> now; it was removed after this run.</div> : null}
             {bad?.whole ? (
                 <div class="pol-row secrets-whole">
@@ -170,6 +173,7 @@ export function SecretsSectionBody({ initial }: { initial?: SecretsView }) {
                         <input type="text" class="secrets-name" aria-label="Secret name" placeholder="GITHUB_TOKEN" autocomplete="off" spellcheck={false} value={name} onInput={(e: any) => setName(e.target.value)} />
                         <SecretInput class="secrets-value" aria-label="Secret value" placeholder="value" autocomplete="off" spellcheck={false} value={value} onInput={(e: any) => setValue(e.target.value)} />
                         <button class="test-btn" onClick={add}>Add</button>
+                        {err?.adding ? refusal : null}
                     </div>
                 </>
             )}

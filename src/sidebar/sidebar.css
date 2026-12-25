@@ -897,8 +897,6 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-note code { background: var(--panel-2); border-radius: 3px; padding: 0 3px; font: 0.92em var(--mono); }
 .set-hint { color: var(--fg-faint); font-size: 0.83em; line-height: 1.35; margin: 4px; }
 .set-err { color: var(--err); font-size: 0.83em; }
-/* The secrets section's refusal stands between a warning and a hint, and lines up with both. */
-.set-err.secrets-err { line-height: 1.35; margin: 4px; }
 /* Soft (non-blocking) advisory under a field — amber, e.g. "model isn't in the server list" / "no models loaded". */
 .set-warn { color: var(--warn); font-size: 0.83em; line-height: 1.35; margin: 4px; }
 /* "Override ignored" badge — a small red pill flagging a moot setting (e.g. a vision override on an

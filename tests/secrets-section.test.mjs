@@ -135,7 +135,7 @@ test("a value holding half of a character is refused on the page with its reason
     await tick();
     addBtn(host).click();
     await tick();
-    assert.equal(host.querySelector(".secrets-err").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
+    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
     assert.equal(sent.length, before);
     assert.equal(host.querySelector(".secrets-value").value, "");
 });
@@ -182,7 +182,8 @@ const ops = () => sent.map((m) => m.payload).filter((p) => p.op);
 
 test("some unreadable: the warning, a row for each name with its two buttons, the nameless ones counted, the form kept", async (t) => {
     const host = await showView(t, mixed());
-    assert.equal(host.querySelector(".secrets-unreadable").textContent, WARNING);
+    assert.equal(host.querySelector(".secrets-unreadable .warn-body").textContent, WARNING);
+    assert.equal(host.querySelector(".secrets-unreadable .warn-title").textContent, "Problem: some secrets cannot be read");
     assert.equal(host.firstElementChild, host.querySelector(".secrets-unreadable"), "the warning is at the top");
     const row = host.querySelector('[data-secret-name="STRIPE_KEY"]');
     assert.equal(row.querySelector(".pol-label").textContent, "STRIPE_KEY");
@@ -234,7 +235,8 @@ test("one nameless entry and nothing else: the singular, and no claim that nothi
 
 test("the whole list unreadable: its text and Remove all, no form, no count, no 'No secret registered.'", async (t) => {
     const host = await showView(t, wholeList());
-    assert.equal(host.querySelector(".secrets-unreadable").textContent, `The ${HELD}`);
+    assert.equal(host.querySelector(".secrets-unreadable .warn-body").textContent, `The ${HELD}`);
+    assert.equal(host.querySelector(".secrets-unreadable .warn-title").textContent, "Problem: no secret can be read");
     assert.equal(host.querySelector(".secrets-whole .warn-body").textContent, WHOLE);
     assert.ok(button(host, "Remove all"));
     assert.equal(host.querySelector(".secrets-add"), null);
@@ -319,6 +321,21 @@ test("Enter again clears a standing error", async (t) => {
     assert.equal(host.querySelector(".secrets-err"), null);
 });
 
+test("a refused add is told in the form, a refused remove above the list, each in a red card that is an alert", async (t) => {
+    const host = await showAnswering(t, (p) => (p.op ? { error: "no room" } : { data: mixed() }));
+    const card = () => { const all = host.querySelectorAll(".secrets-err"); assert.equal(all.length, 1); return all[0]; };
+    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
+    await click(host, "Add");
+    assert.equal(card().parentElement, host.querySelector(".secrets-add"));
+    assert.equal(card().querySelector(".warn-title").textContent, "Problem: adding failed");
+    assert.equal(card().querySelector(".warn-body").textContent, "no room");
+    assert.ok(card().matches('.warn-card-red[role="alert"]'));
+    await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
+    assert.equal(card().parentElement, host);
+    assert.equal(card().querySelector(".warn-title").textContent, "Problem: removing failed");
+    assert.ok(card().matches('.warn-card-red[role="alert"]'));
+});
+
 test("the warning about an unreadable store is an alert", async (t) => {
     for (const view of [mixed(), wholeList()]) {
         const host = await showView(t, view);
@@ -355,7 +372,10 @@ test("a later click on a present name clears an earlier \"gone\" note", async (t
 for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer", () => undefined]]) {
     test(`a first read that ends in ${how} says the stored secrets could not be read`, async (t) => {
         const host = await showAnswering(t, reply);
-        assert.equal(host.textContent, "The stored secrets could not be read. Reload the extension.");
+        assert.equal(host.children.length, 1);
+        assert.ok(host.firstElementChild.matches('.warn-card-red[role="alert"]'));
+        assert.equal(host.querySelector(".warn-title").textContent, "Problem: this page could not load");
+        assert.equal(host.querySelector(".warn-body").textContent, "The stored secrets could not be read. Reload the extension.");
     });
 }
 

@@ -1905,6 +1905,11 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-settings-body .set-hint { margin: 0 2px; font-size: .86em; line-height: 1.45; }
 /* A note is a card like the Search page's foot: no outline, the panel's fill, the page's radius. */
 .chat-settings-body .set-note { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; line-height: 1.5; }
+/* A warning card is the note's shape in its own red or amber: the tint says it, with no outline. */
+.chat-settings-body .warn-card { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; font-size: .92em; line-height: 1.5; }
+.chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
+.chat-settings-body .warn-head { gap: 8px; }
+.chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
 .chat-settings-body .set-check { gap: 10px; margin: 0; }
 .chat-settings-body .set-check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
