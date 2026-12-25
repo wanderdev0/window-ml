@@ -20,13 +20,15 @@ const CLOSED = "the tab this session ran on is closed";
 
 /** One worker: its bundle, its session port, the rows it lists and a way to send it a command. */
 function worker({ idb, local, session, openTabs, config = {} }) {
+    const script = [];   // tool calls the model makes, one a request; empty, it answers "done"
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", taskNotifyOnly: true, ...config },
         indexedDB: idb, openTabs, alarms: true, ...(local ? { local } : {}), ...(session ? { session } : {}),
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
-            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            const next = script.shift();
+            return jsonResponse({ choices: [{ message: next ? { content: "", tool_calls: [{ id: `call-${call.url.length}-${script.length}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] } : { content: "done" } }] });
         },
         onTabMessage: async (t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
     });
@@ -53,7 +55,7 @@ function worker({ idb, local, session, openTabs, config = {} }) {
     };
     const turns = () => bg.calls.filter((c) => c.url.includes("/chat/completions"));
     const idle = (hash) => () => { const s = bg.context.__mlRunStateForTest(); return !s.controllers.includes(hash) && !s.starting.includes(hash); };
-    return { bg, rows, command, turns, idle };
+    return { bg, rows, command, turns, idle, script };
 }
 
 const sessionOf = (hash) => ({ runtime: "local", hash });
@@ -214,10 +216,23 @@ test("control: a run on a tab privacy mode covers takes no message after an evic
     assert.equal(w.turns().length, before, "no turn ran");
 });
 
-test("a run with no tab whose last page privacy mode covers is told of no page", T, async () => {
+const PRIVACY_REFUSAL = "Privacy mode is on: the person has paused your access to this. Do not retry it or reach it another way. Continue without it, or finish and say what you could not do.";
+const NEWS = "https://news.example/today";
+
+test("a run with no tab whose last page privacy mode covers takes a message before and after an eviction, is told of no page, and cannot navigate", T, async () => {
     const r = await ran({ start: "tab" });
     await r.closeTab();
-    r.w.bg.localStore.privacyMode = { all: true, tabs: [] };
+    r.w.bg.setLocal({
+        privacyMode: { all: true, tabs: [] },
+        // The navigate needs no card, so its answer is privacy mode's own.
+        ml_policies_global: [{ id: "allow-news", scope: "global", consumer: "fetch", effect: "allow", source: `(c) => c.host === "news.example"`, label: "allow news", origin: "person", created: 1760000000000 }],
+    });
+    const first = r.w.turns().length;
+    assert.deepEqual(await r.w.command({ type: "session.send", session: sessionOf(r.hash), text: "still there?" }), { ok: true, data: { mode: "turn" } }, "before the eviction");
+    assert.ok(await until(() => r.w.turns().length > first && r.w.idle(r.hash)()));
+    // Another result waits, so the new worker's row says noTab again.
+    r.w.bg.context.__mlDetachTaskForTest(r.hash, "python_exec").finish({ text: "ANOTHER-RESULT" });
+    assert.ok(await until(() => r.w.rows().get(r.hash)?.background?.waiting === 1), JSON.stringify(r.w.rows().get(r.hash)));
     const w = await r.evict();
     assert.deepEqual(await sendAsClient(w, r.hash, w.rows().get(r.hash)), { ok: true, data: { mode: "turn" } });
     assert.ok(await until(() => w.turns().length === 1 && w.idle(r.hash)()));
@@ -225,4 +240,12 @@ test("a run with no tab whose last page privacy mode covers is told of no page",
     const note = /\[this session was resumed with no tab[^\]]*\]/.exec(sentText)?.[0];
     assert.ok(note, sentText);
     assert.ok(!note.includes("site.example"), "the note names no page");
+    const turns = w.turns().length;
+    w.script.push({ name: "navigate", args: { url: NEWS } });
+    assert.deepEqual(await w.command({ type: "session.send", session: sessionOf(r.hash), text: "open the news" }), { ok: true, data: { mode: "turn" } });
+    assert.ok(await until(() => w.turns().length === turns + 2 && w.idle(r.hash)()), "the navigate was answered and the turn ended");
+    const read = w.turns().at(-1).body.messages.filter((m) => m.role === "tool").at(-1);
+    assert.equal(String(read?.content), PRIVACY_REFUSAL);
+    assert.equal(w.bg.tabsCreated.length, 0, "no tab was opened");
+    assert.equal(w.rows().get(r.hash).background?.noTab, true, "the run still has no tab");
 });

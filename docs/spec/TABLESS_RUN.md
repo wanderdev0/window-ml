@@ -340,8 +340,11 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   Row: `tests/no-tab-run.test.mjs`, "a run resumed with no tab and evicted before its next message is not held".
   With a result of a detached call waiting, the new worker's row keeps `background.noTab` (the run has no open tab, and the
   count puts the mark back), so a client sends with no resume first. `session.send` then does the resume's hold itself from
-  the stored history, with its divider, and takes the message.
-  Rows: `tests/no-tab-send.test.mjs`.
+  the stored history, with its divider, and takes the message. A run with no tab whose last page privacy mode covers is
+  sent to the same way before and after an eviction, the note names no page, and its navigate from no tab stays refused
+  ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)); a run on a covered tab is refused (RULED 2026-12-25).
+  Rows: `tests/no-tab-send.test.mjs`, for the covered page "a run with no tab whose last page privacy mode covers takes a
+  message before and after an eviction, is told of no page, and cannot navigate".
 - **The line is given once** (Shane, 2026-11-29, in the coordinator's session). A resume with no tab stores the note
   it gives on the run's payload (`noTabTold`, run state `run.noTabTold`) and gives none when the note it would write is
   string-equal to `noTabTold`, so an eviction after each turn does not repeat it. Every way onto a tab removes it (`offNoTab`: a move
