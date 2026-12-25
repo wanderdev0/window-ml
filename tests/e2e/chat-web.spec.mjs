@@ -7619,3 +7619,47 @@ for (const [width, vp] of [[390, PHONE], [1100, { width: 1100, height: 800 }]]) 
         await page.close();
     });
 }
+
+// --- the switch and the box stand still while the tray comes, goes and grows ---
+
+for (const [name, vp] of [["390px", PHONE], ["1100px", { width: 1100, height: 800 }], ["390px with the keyboard up", { width: 390, height: 480 }]]) {
+    test(`the start page at ${name}: the switch and the box stay put between Agent and Chat, and as the tray grows @mobile`, async () => {
+        const phone = vp.width < 600;
+        const { page, errors } = await open(vp, "", null, phone);
+        if (phone) await page.locator(".chat-start").first().click();
+        await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+        await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+        const tops = () => page.evaluate(() => [".chat-start-kind", ".chat-start-box"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+        const same = async (was, what) => {
+            const now = await tops();
+            now.forEach((t, i) => expect(Math.abs(t - was[i]), `${what}: switch and box were at ${was}, now ${now}`).toBeLessThanOrEqual(1));
+        };
+        // Nothing is out of reach: the last thing under the box can be brought wholly into the window.
+        const onScreen = async (sel) => {
+            await page.locator(sel).scrollIntoViewIfNeeded();
+            const b = await page.locator(sel).boundingBox();
+            expect(b.y, `${sel} top`).toBeGreaterThanOrEqual(0);
+            expect(b.y + b.height, `${sel} bottom`).toBeLessThanOrEqual(vp.height);
+        };
+        const agent = await tops();
+        await pickKind(page, "Chat");
+        await expect(page.locator(".chat-start-tray")).toHaveCount(0);
+        await same(agent, "Chat");
+        await pickKind(page, "Agent");
+        await expect(page.locator(".chat-start-tray")).toBeVisible();
+        await same(agent, "Agent again");
+        await page.getByRole("button", { name: /^Where it runs/ }).click();
+        await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+        await expect(page.locator(".chat-pick-url")).toBeVisible();
+        await same(agent, "the URL field");
+        await onScreen(".chat-pick-url");
+        await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
+            capabilities: { chat: true, agent: true, tabs: true, detached: true, blankStart: { url: "https://pages.example/start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
+        }));
+        await expect(page.getByRole("button", { name: /New tab needs permission/ })).toBeVisible();
+        await same(agent, "the permission notice");
+        await onScreen(".chat-start-blocked");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}

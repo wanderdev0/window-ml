@@ -2033,8 +2033,16 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
    What the page is with nothing open: one pill to start the next session in, a little above the middle, and nothing
    else — no greeting, because this is a place to put a thought down, not a product saying hello. */
 .chat-home { position: relative; }
-.chat-start-page { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; overflow: auto; }
-.chat-start-col { position: relative; z-index: 1; display: flex; flex-direction: column; width: 100%; max-width: var(--read, 42rem); margin-bottom: 12vh; }
+.chat-start-page { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; padding: 16px; min-height: 0; overflow: auto; }
+/* The free height is shared 2 above the switch and 3 below the box, and what is under the box takes its share of the
+   lower part. So the switch and the box stand still whatever the tray holds, or with no tray at all; only where the
+   lower share is too small for it does the space above give way, and past that the page scrolls. */
+.chat-start-col { position: relative; z-index: 1; flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: var(--read, 42rem); }
+.chat-start-col::before { content: ""; flex: 2 1 0; }
+/* The tray and the key hint, under the box. */
+.chat-start-under { flex: 3 1 0; display: flex; flex-direction: column; }
+/* A short window (a phone with its keyboard up) starts at the top: every pixel under the box is the tray's. */
+@media (max-height: 560px) { .chat-start-col::before { flex-grow: 0; } }
 /* The dot field behind the start page (start-field.ts), which sets its own ink and opacity per theme. FIXED over the whole window rather than the start pane, so opening or closing the list slides
    the list over it instead of resizing it (which rebuilt the grid and stilled the water). It takes no pointer events;
    a press on the page's open ground stirs it. */

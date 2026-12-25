@@ -285,13 +285,15 @@ export function StartPage({ store, onStarted, initialKind, initialRuntime, extra
                         {sendButton}
                     </div>
                 </div>
-                {tray}
-                {askingPage && blocked.kind !== "ok" ? (
-                    <BlankStartDialog state={blocked} onClose={() => setAskingPage(false)}
-                        onUrl={(u) => pick.useUrl(u)} onTabs={() => { pick.useTabs(); setAskingPage(false); }}
-                        {...(canGrant && grantOrigin ? { grant: (o: string) => (grantOrigin(rt.id, o) ?? (async () => false))() } : {})} />
-                ) : null}
-                {hintDrawn ? <div class={`chat-start-hint${learned ? " retired" : ""}`} aria-hidden={learned ? true : undefined}>Enter to start · Shift+Enter for a new line</div> : null}
+                <div class="chat-start-under">
+                    {tray}
+                    {askingPage && blocked.kind !== "ok" ? (
+                        <BlankStartDialog state={blocked} onClose={() => setAskingPage(false)}
+                            onUrl={(u) => pick.useUrl(u)} onTabs={() => { pick.useTabs(); setAskingPage(false); }}
+                            {...(canGrant && grantOrigin ? { grant: (o: string) => (grantOrigin(rt.id, o) ?? (async () => false))() } : {})} />
+                    ) : null}
+                    {hintDrawn ? <div class={`chat-start-hint${learned ? " retired" : ""}`} aria-hidden={learned ? true : undefined}>Enter to start · Shift+Enter for a new line</div> : null}
+                </div>
             </div>
         </div>
         </>
