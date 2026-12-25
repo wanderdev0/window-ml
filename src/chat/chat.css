@@ -438,9 +438,11 @@ html, body, #root { height: 100%; }
 .chat.calm .msg.user .utext { line-height: 1.55; }
 /* Your images line up under your bubble, on your side, at its width, and under the line the bubble's time is drawn in:
    what follows a bubble directly takes back the gap, down to that line's height. */
-.chat.calm .sent-tiles, .chat.calm .sent-ctx { justify-content: flex-end; margin: 6px 0 var(--msg-gap) auto; max-width: min(84%, 34rem); }
-.chat.calm .msg.user + .sent-tiles, .chat.calm .msg.user + .sent-ctx { margin-top: calc(var(--msg-row) - var(--msg-gap)); }
-.chat.calm .sent-tiles + .sent-ctx { margin-top: calc(6px - var(--msg-gap)); }
+.chat.calm .sent-group { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; position: relative; width: fit-content; max-width: min(84%, 34rem); margin: 4px 0 var(--msg-gap) auto; }
+/* The bubble gives up being the row's anchor, so the row hangs under the LAST thing in the group. */
+.chat.calm .sent-group > .msg.user { position: static; margin: 0; max-width: 100%; }
+.chat.calm .sent-group > .msg.user.no-text { margin-bottom: -8px; }
+.chat.calm .sent-group > .sent-tiles, .chat.calm .sent-group > .sent-ctx { justify-content: flex-end; margin: 0; max-width: 100%; }
 
 /* THE REPLY'S HEADER ROW — a dot, a collapse chevron, a copy button, a timestamp — is provenance, and provenance is
    what you go looking for rather than what you read. Where there is a pointer it fades in under it (see the
@@ -659,13 +661,14 @@ html, body, #root { height: 100%; }
     /* sidebar.css gives a bubble's actions their clicks back by name, above the rule just stated. */
     .chat.calm .msg.user:not(:hover, :has(:focus-visible)) > .mrow > .umsg-acts { pointer-events: none; }
     .chat.calm .msg:is(:hover, :has(:focus-visible)) > .mrow > *,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg > .mrow > *,
     .chat.calm .aturn-prose:is(:hover, :has(:focus-visible)) > .prose-meta > * { opacity: 1; pointer-events: auto; }
     .chat.calm .aturn-prose:is(:hover, :has(:focus-visible)) > .prose-meta { opacity: 1; }
     /* A block (a run's options, its raw request) is a thing you OPEN, so it stays findable at calm's faint .6 and only
        brightens under the pointer: at 0 it was a control nobody could see until they happened to cross it. */
     .chat.calm .block { transition: opacity .15s ease; }
     /* On your own bubble copy and edit are quieter than the time until the pointer is on their row. */
-    .chat.calm .msg.user:hover .mrow .umsg-acts, .chat.calm .msg.user:has(:focus-visible) .mrow .umsg-acts { opacity: .75; }
+    .chat.calm .msg.user:hover .mrow .umsg-acts, .chat.calm .sent-group:hover .mrow .umsg-acts, .chat.calm .msg.user:has(:focus-visible) .mrow .umsg-acts { opacity: .75; }
     .chat.calm .msg.user .mrow:hover { opacity: 1; }
     .chat.calm .msg.user .mrow:hover .umsg-acts { opacity: 1; }
     .chat.calm .msg.asst > .mrow { opacity: 1; }
@@ -1175,8 +1178,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat.calm .msg-arrive.growing { display: flow-root; overflow: clip; animation: chat-msg-room .3s cubic-bezier(.2, .8, .2, 1); }
     @keyframes chat-msg-room { from { height: 0; } }
     .chat.calm .msg-arrive.growing > .msg.user { margin-top: 0; }
+    .chat.calm .msg-arrive.growing > .sent-group { margin-top: 0; }
     .chat.calm .msg-arrive.growing + *, .chat.calm .msg-arrive.growing + .msg.asst { margin-top: 0; }
-    .chat.calm .msg-arrive.growing > .msg.user { transform-origin: 100% 100%; animation: chat-msg-pop .3s cubic-bezier(.2, .8, .2, 1); }
+    .chat.calm .msg-arrive.growing > .sent-group > .msg.user, .chat.calm .msg-arrive.growing > .msg.user { transform-origin: 100% 100%; animation: chat-msg-pop .3s cubic-bezier(.2, .8, .2, 1); }
     @keyframes chat-msg-pop { from { opacity: 0; transform: scale(.9); } }
 }
 /* A TOOL CALL ARRIVES ON ITS OWN CLOCK. A turn's drift carries a batch that landed together, but a call added to

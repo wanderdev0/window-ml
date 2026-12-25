@@ -1023,9 +1023,12 @@ reply's and a between-step remark's row is shown while the pointer is on the mes
 while something in the message has `:focus-visible` (a click's focus does not keep it). What is IN the row is hidden by
 opacity and takes no pointer events; the row itself keeps both its space and its hit area, so nothing moves and reaching
 for a button brings it back. A bubble's row starts at the bubble's bottom edge and is at least its width, so no path from
-the words to a button leaves the message. What says something other than when stays drawn: the status dot and its words
+the words to a button leaves the message. Images and file chips sent with a message sit 8px under its bubble and the
+row hangs under the last of them: `SentGroup` (user-text.tsx) wraps the three, has no box outside Calm view
+(`display: contents`), and in Calm view is what the row is positioned against and what hovering counts. What says something other than when stays drawn: the status dot and its words
 on a stopped or failed reply, a live dot, a mid-run message not yet picked up. Without hover every row stays drawn,
-quietly. Both times end on the message column's right edge. `--msg-gap` (40px) is what is seen between messages at rest,
+quietly. A bubble's time ends on the message column's right edge; a reply's row and a remark's start under the words
+(the status where there is one, the time, then the buttons, so the time stays put when a button is absent). `--msg-gap` (40px) is what is seen between messages at rest,
 from a bubble to its reply and from a reply to the next bubble; `--msg-row` is the line a row takes. Measured in
 `tests/e2e/chat-msg-times.spec.mjs`.
 
