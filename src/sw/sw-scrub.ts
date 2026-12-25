@@ -5,7 +5,7 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { registryIsReady, registryNeedsRepair, registryReady, registrySubsNow } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -285,6 +285,40 @@ export async function clipSnapshot(): Promise<(raw: string, n: number, side: "he
         const m = scrubClip(raw, n, side, secrets, subs, true);
         return { text: m.text, changed: m.text !== raw.slice(m.from, m.to), counts: m.counts, cuts: m.cuts, from: m.from, to: m.to, whole: m.whole, key };
     };
+}
+
+/** The secrets as one read of a task's output for the person uses them ({@link personSnapshot}). */
+export interface PersonSnapshot {
+    /** opaque; another one whenever the secrets are not what they were at the last snapshot, or could not be read */
+    gen: string;
+    /** the characters never shown at the start of an output whose front is gone (`missingFront`) */
+    hidden: number;
+    /** the text to answer instead when the secrets could not be read */
+    failed?: string;
+    /** the last `cap` characters of `raw`, masked as {@link forModel} masks, and where they start in it */
+    clip: (raw: string, cap: number, dropped: boolean) => { text: string; from: number; changed: boolean };
+}
+
+/** The secrets {@link personSnapshot} last read and the name it gave them, compared by value and never sent. */
+let personSecrets: { gen: string; subs: readonly RegistrySub[]; secrets: readonly SecretSub[] } | null = null;   // state: cache
+
+/**
+ * The secrets read once for the person's read of a running task's output (task-person-read.ts).
+ * @returns the snapshot; when they cannot be read, one that shows nothing of any text
+ */
+export async function personSnapshot(): Promise<PersonSnapshot> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); }
+    catch { personSecrets = null; return { gen: crypto.randomUUID(), hidden: REGISTRY_FORM_MAX, failed: UNCHECKED, clip: () => ({ text: UNCHECKED, from: 0, changed: true }) }; }
+    const subs = registrySubsNow(), was = personSecrets;
+    const alike = (a: readonly { find: string; put: string }[], b: readonly { find: string; put: string }[]): boolean => a.length === b.length && a.every((x, i) => x.find === b[i].find && x.put === b[i].put);
+    const gen = was && alike(was.subs, subs) && alike(was.secrets, secrets) ? was.gen : crypto.randomUUID();
+    personSecrets = { gen, subs, secrets };
+    const hidden = missingFront(subs, secrets);
+    return { gen, hidden, clip: (raw, cap, dropped) => {
+        const m = scrubClip(raw, dropped ? Math.max(0, Math.min(cap, raw.length - hidden)) : cap, "tail", secrets, subs);
+        return { text: m.text, from: m.from, changed: m.text !== raw.slice(m.from, m.to) };
+    } };
 }
 
 /**

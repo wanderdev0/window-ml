@@ -11,10 +11,11 @@
 import { moveStepAsks } from "./sw-asks";
 import { onAskOf, onAskSentence } from "./sw-on-ask";
 import { detachTask, firstLine, levelLossMark, notRunText, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_STARTED, taskStarted, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
-import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
+import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, keptPyCell, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
 import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
+import { PERSON_TAIL_CHARS } from "./task-person-read";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
@@ -176,6 +177,17 @@ function pyTail(cell: string): TaskExecutor["tail"] {
     };
 }
 
+/**
+ * A cell's output for the person's detail: all the offscreen document keeps of it, with its line times.
+ * @param cell the cell's id
+ */
+function pyKept(cell: string): TaskExecutor["kept"] {
+    return async () => {
+        const k = await keptPyCell(cell);
+        return k && { rev: String(k.total), parts: [{ ...k, label: "stdout", cap: PERSON_TAIL_CHARS }] };
+    };
+}
+
 // A stored running row of a cell, read back by a worker started since it detached (sw-tasks.ts `hydrateTasks`, which imports this when it needs it): attached to
 // the same cell by its id, the kernel locked again, and settled by the cell's own end message (sw-python.ts `pythonDone`).
 export const rehydratePyTask: TaskRehydrator = (runId, row) => {
@@ -191,7 +203,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
         cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return cancelDone(answer); },
-        tail: pyTail(cell), tailAbsent: "", settled,
+        tail: pyTail(cell), kept: pyKept(cell), tailAbsent: "", settled,
     } };
 };
 

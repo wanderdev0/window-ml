@@ -29,8 +29,9 @@ import { readStoredBytes, storeText } from "./sw-values";
 import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
-import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
+import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, PEEK_MAX_BYTES, peekBytesFor, peekDetail, peekParts } from "../shell/sh-tail";
 import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
+import { PERSON_STREAM_CHARS, type KeptRead } from "./task-person-read";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { holdOutput, shellHost, ShellUnavailable, withShell, type ShellHost } from "./sw-shell";
@@ -303,7 +304,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                             : { confirmed: true, text: "it had already ended." },
                         (e) => e instanceof HostError && e.code === "UnknownId" ? { confirmed: true, text: "it had already ended." }
                             : { confirmed: false, text: `the cancel did not reach the host (${(e as Error)?.message || String(e)}).` }),
-                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked === true) : null, tailAbsent: SH_TAIL_ABSENT, settled,
+                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked === true) : null, kept: (hidden) => h.hello.peek === true ? peekKept(h, id, hidden) : null, tailAbsent: SH_TAIL_ABSENT, settled,
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
@@ -340,12 +341,29 @@ async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean)
         const value = await storeText(whole, `task tail ${id}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
     }
-    catch (e) {
-        if (e instanceof HostError && e.code === "UnknownId") return "It has just ended; its result arrives on its own.";
-        // Scrubbed BEFORE it is cut, so the cut cannot leave the front of a key that the scrub then fails to recognise.
-        const why = (await forModel(String((e as Error)?.message || e))).text.slice(0, 120);
-        return `The host could not read its output (${why}).`;
-    }
+    catch (e) { return peekFailed(e); }
+}
+
+/** Why a running call's output could not be read, in one sentence. */
+async function peekFailed(e: unknown): Promise<string> {
+    if (e instanceof HostError && e.code === "UnknownId") return "It has just ended; its result arrives on its own.";
+    // Scrubbed BEFORE it is cut, so the cut cannot leave the front of a key that the scrub then fails to recognise.
+    const why = (await forModel(String((e as Error)?.message || e))).text.slice(0, 120);
+    return `The host could not read its output (${why}).`;
+}
+
+/**
+ * A running call's output for the person's detail: each stream's last {@link PERSON_STREAM_CHARS} characters and the
+ * ones before them the scrub reads and nobody is shown, four bytes to a character at most.
+ * @param h the connected host
+ * @param id the call's id
+ * @param hidden how many characters are never shown at the start of a stream whose front is missing
+ */
+async function peekKept(h: ShellHost, id: string, hidden: number): Promise<KeptRead> {
+    try {
+        const p = await h.client.peek(id, Math.min(PEEK_MAX_BYTES, (PERSON_STREAM_CHARS + hidden) * 4));
+        return { rev: `${p.stdout?.size ?? "-"},${p.stderr.size}`, parts: peekParts(p, PERSON_STREAM_CHARS) };
+    } catch (e) { const notice = await peekFailed(e); return { rev: notice, parts: [{ notice }] }; }
 }
 
 /** What a detached call's `tail` says while the host cannot read a running call's output. */

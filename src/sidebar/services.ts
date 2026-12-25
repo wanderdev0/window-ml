@@ -182,7 +182,7 @@ export interface SidebarServices {
     cancelTask?: ((session: string, run: string, id: string, o?: { ifQueued?: boolean }) => Promise<import("../contract/contract-debug").TaskStopAnswer>) | null;
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
-    taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    taskTail?: ((session: string, run: string, id: string, rev?: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
     /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
     tasksRuntime?: string | null;
     /** persist a display preference (the bench's state, and the like) */

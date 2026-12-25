@@ -379,9 +379,9 @@ test("task tail on a host that answers peek returns the latest lines of each str
     await endTasks("run-peek");
 });
 
-// --- the person's TASK_TAIL read is the tail nobody asked for ---
+// --- the person's TASK_TAIL read is its own ---
 
-test("the person's task output (taskOutputOf) reads a running call as the tail nobody asked for: the host's default byte ask, and no stored whole however long the output", T, async () => {
+test("the person's task output (taskOutputOf) reads a running call with its own larger ask, and no stored whole however long the output", T, async () => {
     const { IDBFactory } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
     globalThis.indexedDB = new IDBFactory();
     try {
@@ -397,7 +397,7 @@ test("the person's task output (taskOutputOf) reads a running call as the tail n
         assert.equal(r.status, "running");
         assert.ok(typeof r.text === "string" && r.text.length > 0, "the output is read");
         assert.equal(seen.length, 1);
-        assert.equal(seen[0].bytes, 4096, "the host's default read, not the asked tail's size");
+        assert.equal(seen[0].bytes, (24_576 + 6_144) * 4, "what is shown and what is never shown, at four bytes a character");
         assert.equal("textValue" in r, false, "no stored whole is named");
         host.finish();
         await endTasks("run-peek-person");

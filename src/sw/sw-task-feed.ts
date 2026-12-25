@@ -120,11 +120,11 @@ export async function personCancel(payload: unknown): Promise<TaskStopAnswer & {
  * split as Stop splits it: a session of another runtime, a run that is not the session's or an id the run does not hold
  * answers as UnknownTask, so another session's task is not readable by naming its id. A run privacy mode covers has no
  * output sent: its status stands, its text is withheld, as its summary is.
- * @param payload `{ session, run, id }` as the list sent it
+ * @param payload `{ session, run, id, rev? }` as the list sent it
  * @returns the answer, or why there is none
  */
 export async function personTail(payload: unknown): Promise<TaskTailAnswer | { error: string }> {
-    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
+    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown; rev?: unknown };
     if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { error: "session, run and id must be strings" };
     const at = p.session.lastIndexOf(":");
     const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
@@ -133,7 +133,7 @@ export async function personTail(payload: unknown): Promise<TaskTailAnswer | { e
     const row = taskRowsOf(hash).find((r) => r.id === p.id);
     if (!row) return { error: UNKNOWN_TASK };
     if (await covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page)) return { status: row.status, text: null };
-    return (await taskOutputOf(hash, p.id)) ?? { error: UNKNOWN_TASK };
+    return (await taskOutputOf(hash, p.id, p.rev)) ?? { error: UNKNOWN_TASK };
 }
 
 /**
