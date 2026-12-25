@@ -3,6 +3,7 @@
 // count resolves, what a click does, where the form stays text, and that exports and old replies keep it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";   // export.ts imports a bundled .css (hljs theme)
@@ -248,7 +249,7 @@ test("click: an answer outside the drawn window is revealed (the window grows), 
     const m = mount("cw");
     try {
         assert.ok(await until(() => m.root.querySelector("span.md-msg")), "the button is drawn: the target is held");
-        assert.equal(m.root.querySelector('[data-final="cw/tcw-5"]'), null, "turn 5 is outside the drawn window");
+        sameNode(m.root.querySelector('[data-final="cw/tcw-5"]'), null, "turn 5 is outside the drawn window");
         m.root.querySelector("span.md-msg").click();
         assert.ok(await until(() => pulsed().includes("cw/tcw-5")), "the transcript scrolled to turn 5");
         assert.ok(m.root.querySelector('[data-final="cw/tcw-5"]'), "and it is drawn now");
@@ -340,7 +341,7 @@ test("a reply bubble given no linker draws the form as written, and a click on i
     const root = document.createElement("div");
     document.body.appendChild(root);
     render(h(ReplyBubble, { content: "see [x](msg:-1) there", status: "ok", model: "m", profile: null, ts: T0 }), root);
-    assert.equal(root.querySelector("span.md-msg"), null);
+    sameNode(root.querySelector("span.md-msg"), null);
     assert.match(root.textContent, /see \[x\]\(msg:-1\) there/);
     scrolled.length = 0;
     root.querySelector(".md").click();
@@ -365,10 +366,10 @@ test("outside the body: the collapsed preview, the HUD card's answer, an agent's
     try {
         sessionMap.set("hq", { hash: "hq", kind: "agent", steps: [], turns: [], answers: [{ text: "a", ts: 1, atStep: 0, status: "ok" }, { text, ts: 2, atStep: 0, status: "ok" }], status: "ok", createdTs: 1, lastTs: 2, config: {} });
         render(h(AnswerBody, { text, run: sessionMap.get("hq") }), root);
-        assert.equal(root.querySelector("span.md-msg"), null, "the HUD card");
+        sameNode(root.querySelector("span.md-msg"), null, "the HUD card");
         assert.match(root.textContent, /\[the table\]\(msg:-1\)/);
         render(h(TurnProse, { text }), root);
-        assert.equal(root.querySelector("span.md-msg"), null, "an agent's prose");
+        sameNode(root.querySelector("span.md-msg"), null, "an agent's prose");
         assert.match(root.textContent, /\[the table\]\(msg:-1\)/);
         assert.equal(mdInline(text), "Earlier: [the table](msg:-1) done.", "a tooltip or note");
     } finally { render(null, root); root.remove(); sessionMap.delete("hq"); }
@@ -381,10 +382,10 @@ test("outside the body: a search snippet and a session row's title draw it as wr
     document.body.appendChild(root);
     try {
         render(h(Snippet, { text: "before «[x](msg:-1)» after" }), root);
-        assert.equal(root.querySelector("button, [role=button], a"), null);
+        sameNode(root.querySelector("button, [role=button], a"), null);
         assert.equal(root.textContent, "before [x](msg:-1) after");
         render(h(SessionRow, { s: { hash: "r1", title: "[x](msg:-1)", turns: [], lastTs: T0, createdTs: T0, status: "ok", config: {}, tag: "session" }, profile: null }), root);
-        assert.equal(root.querySelector(".row-title button, .row-title [role=button], .row-title a"), null);
+        sameNode(root.querySelector(".row-title button, .row-title [role=button], .row-title a"), null);
         assert.match(root.querySelector(".row-title").textContent, /\[x\]\(msg:-1\)/);
     } finally { render(null, root); root.remove(); }
 });
@@ -400,7 +401,7 @@ test("a click on a msg button scrolls and nothing else: no navigation, no window
         assert.ok(await until(() => m.root.querySelector("span.md-msg")));
         const btn = m.root.querySelector("span.md-msg");
         assert.equal(btn.hasAttribute("href"), false);
-        assert.equal(btn.closest("a"), null);
+        sameNode(btn.closest("a"), null);
         const at = dom.window.location.href;
         const seen = [];
         document.addEventListener("click", (e) => seen.push(e.defaultPrevented), { once: true });
@@ -451,7 +452,7 @@ test("mid-run prose: the form in an agent's streaming bubble is a button whose c
         feed([{ kind: "agent-step", id: "ap", ts: T0 + 40, save: false, session, step: 1, seq: 1, thought: prose, tool: "read_page", arguments: {}, result: "ok" }]);
         assert.ok(await until(() => m.root.querySelector(".aturn-prose")), "the step settled");
         assert.match(m.root.querySelector(".aturn-prose").textContent, /\[the first\]\(msg:-1\)/);
-        assert.equal(m.root.querySelector("span.md-msg"), null, "and nothing draws it as a link");
+        sameNode(m.root.querySelector("span.md-msg"), null, "and nothing draws it as a link");
     } finally { m.stop(); }
 });
 

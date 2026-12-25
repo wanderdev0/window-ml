@@ -35,6 +35,9 @@ export type AnswerItem =
 export const answerItemFromString = (s: string, note?: string): AnswerItem =>
     s.startsWith(TOOL_TOKEN_PREFIX) ? { kind: "token", ref: s, ...(note ? { preview: note } : {}) } : { kind: "text", text: s };
 
+/** Whether a name in a citation stands for one of `renders`: the tool that made it, or an id not of the minted shape. */
+const ranIn = (renders: readonly TokenRender[]) => (name: string): boolean => resolveToken(name, renders, (r) => r.id, (r) => r.tool) !== null;
+
 /** The id inside a `@tool:<id>[:in|:out]` ref — a minted token OR a tool-name alias — or null if it isn't one. */
 const idOfRef = (ref: string): string | null => ref.match(new RegExp(`^@tool:(${TOKEN_HEX_SRC}|${TOOL_NAME_SRC})`))?.[1] ?? null;
 
@@ -48,9 +51,11 @@ const idOfRef = (ref: string): string | null => ref.match(new RegExp(`^@tool:(${
  * "Result". A `python_exec` scratchpad calc, or any uncited citable step, stays in the transcript — not under the
  * answer. The model has three explicit ways to surface a result (inline `![](@tool:…)`, the `answer` tool,
  * `ml.answer.add`); if it used none, the prose IS the answer, and we don't guess one for it.
+ *
+ * `renders` are the turn's citable outputs: a tool NAME in the prose is a citation only when one of them is that tool's.
  */
-export function finalizeAnswer(set: AnswerSet, summary: string): string {
-    const inline = tokenIdsIn(summary);
+export function finalizeAnswer(set: AnswerSet, summary: string, renders: readonly TokenRender[] = []): string {
+    const inline = tokenIdsIn(summary, ranIn(renders));
     // Keep every item EXCEPT a token the prose already expands inline.
     const items = set.items.filter(it => !(it.kind === "token" && (() => { const id = idOfRef(it.ref); return id != null && inline.has(id); })()));
     return itemsToMarkdown(items);
@@ -100,9 +105,9 @@ function toOutput(r: TokenRender): AgentOutput {
  * skipped (a hallucinated token → nothing to hand back).
  */
 export function resolveOutputs(answerMd: string, summary: string, renders: TokenRender[]): AgentOutput[] {
-    const ids: string[] = [];
-    for (const id of tokenIdsIn(summary)) if (!ids.includes(id)) ids.push(id);
-    for (const id of tokenIdsIn(answerMd)) if (!ids.includes(id)) ids.push(id);
+    const ids: string[] = [], ran = ranIn(renders);
+    for (const id of tokenIdsIn(summary, ran)) if (!ids.includes(id)) ids.push(id);
+    for (const id of tokenIdsIn(answerMd, ran)) if (!ids.includes(id)) ids.push(id);
     const out: AgentOutput[] = [];
     // Resolve each cited id to its render — exact minted id first, else a tool-name alias → the tool's LAST render.
     for (const id of ids) { const r = resolveToken(id, renders, x => x.id, x => x.tool); if (r) out.push(toOutput(r)); }

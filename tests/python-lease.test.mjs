@@ -51,7 +51,7 @@ globalThis.chrome = {
 };
 const { leaseCell, pyKernelBusy, pyDetachedText, pyTailText, pyCancelText } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonDone, runPython } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
 const { capMinutes } = await import("../src/python/py-lease.ts");
 const { dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
 const { resetStateRegistry } = await import("../src/state-registry.ts");
@@ -221,7 +221,7 @@ test("a python_exec Detached text leads with ending the turn where its finish st
     for (const t of [wake, quiet]) {
         assert.ok(t.includes(` An await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), `the await's cap, read from its constant: ${t}`);
         assert.ok(t.includes(" It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at 60 min. "), t);
-        assert.ok(t.includes(" Until it is done or cancelled, another python_exec in this run is refused. "), t);
+        assert.ok(t.includes(" Until it ends, one more python_exec in this run can wait behind it; any after that is refused. "), t);
         assert.ok(t.includes(" You expected ~45 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
     }
     assert.equal(pyDetachedText("tabc123", 15_000, 45_000, ""), quiet, "no wake argument: the text promises none");
@@ -457,6 +457,56 @@ test("each why the sandbox reports reaches the model as its own sentence: an int
     assert.match(none, /no way to interrupt/);
     assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
     for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
+});
+
+// --- what a stop that is not the model's says of the run's names ---
+
+const LOST = "; this run's names are lost.";
+
+for (const [who, stop, words] of [
+    ["the person's Stop", (c) => stopTaskByPerson(c.runId, c.r.id), "the person stopped it from the task list"],
+    ["a site's lost agent level", (c) => cancelLevelLostTasks(c.runId), "this site may no longer start agents"],
+]) {
+    test(`${who} that ended the sandbox says the names are lost, whatever the sandbox reported as why`, T, async () => {
+        for (const why of ["unread", "kept-running", "no-channel", null]) {
+            const c = await detached();
+            cancelHow = "killed"; cancelWhy = why;
+            await stop(c);
+            cancelHow = "interrupted"; cancelWhy = null;
+            assert.equal(c.inbox().length, 1);
+            assert.match(c.inbox()[0].text, new RegExp(`^\\[task ${c.r.id} cancelled: ${words}${LOST.replace(".", "\\.")}\\]$`), String(why));
+            c.reject(new Error("worker terminated"));
+            await done(c);
+        }
+    });
+
+    test(`${who} whose interrupt landed, or that found the cell ended, says nothing is lost`, T, async () => {
+        for (const how of ["interrupted", "ended"]) {
+            const c = await detached();
+            cancelHow = how;
+            await stop(c);
+            cancelHow = "interrupted";
+            assert.equal(c.inbox().length, 1);
+            assert.ok(c.inbox()[0].text.includes(words), "control: the stop's own words are there");
+            assert.doesNotMatch(c.inbox()[0].text, /lost\./, how);
+            c.resolve({ out: "x" });
+            await done(c);
+        }
+    });
+}
+
+test("an await waiting on a cell the person stopped reads that the names are lost, once", T, async () => {
+    const c = await detached();
+    const waiting = taskAction(c.runId, { op: "await", id: c.r.id, timeout_ms: 5000 });
+    await sleep(20);
+    cancelHow = "killed"; cancelWhy = "unread";
+    await stopTaskByPerson(c.runId, c.r.id);
+    cancelHow = "interrupted"; cancelWhy = null;
+    const got = await waiting;
+    assert.match(String(got?.content ?? got), new RegExp(`^task ${c.r.id} cancelled after \\d+ s: the person stopped it from the task list${LOST.replace(".", "\\.")}$`));
+    assert.deepEqual(c.inbox(), [], "an awaited end is not also queued");
+    c.reject(new Error("worker terminated"));
+    await done(c);
 });
 
 test("task cancel answered 'ended' does not mark the task cancelled: a result that follows is a done task", T, async () => {
@@ -1405,4 +1455,94 @@ test("a gone run's stored title, and a live session's withheld title beside an o
         list = [];
         assert.equal((await row()).owner.title, null, "a gone run's kept title is shown before the registry is read");
     } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
+});
+
+// --- a cell's approval is its own: judged on the call it came from, and gone when the cell ends ---
+
+const SHEET_A = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", sheetUrl = (id) => `https://docs.google.com/spreadsheets/d/${id}/edit`;
+/** One held python_exec cell of a worker run, granted `sheets` for its code: its wire client and `ml.table`, its end, and the Sheets it fetched. */
+async function heldCell(runId, sheets, code = "1") {
+    const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+    const { wireClient } = await import("../src/sw/ml-wire-serve.ts");
+    const { tableMemberFor } = await import("../src/sw/sw-ml-table.ts");
+    const { workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+    workerRunsStarting.add(runId);
+    runControllers.set(runId, new AbortController());
+    if (!runInboxes.has(runId)) { runInboxes.set(runId, { tabId: 7, queue: [] }); openTasks(runId, () => {}); }
+    const tool = buildWorkerTools(runId, 7, () => "https://x.example/", ["python_exec"]).find((t) => t.name === "python_exec");
+    let release;
+    pyRunHold = new Promise((r) => { release = r; });
+    grantRunPython(runId, { sheets, code });
+    const b = sent.length;
+    const called = tool.run({ code, expect_ms: 30 });
+    await until(() => sent.slice(b).some((m) => m.type === "PY_RUN"));
+    const m = sent.slice(b).find((x) => x.type === "PY_RUN");
+    pyRunHold = null;
+    pythonStarted({ type: "PY_STARTED", cell: m.cell }, OFFSCREEN);
+    assert.match(String(await called), /detached/i, "the call detached");
+    const client = () => wireClient(m.wire.client);
+    return { client, grant: (g) => grantRunPython(runId, g), table: (src) => tableMemberFor(client()).run(src),
+        end: async () => { release({ ok: true, stdout: "" }); await until(() => client() === undefined); workerRunsStarting.delete(runId); } };
+}
+/** Run `f` with every Sheet export answered by a small CSV, and give it the list of URLs fetched. */
+async function withSheets(f) {
+    const real = globalThis.fetch, urls = [];
+    globalThis.fetch = async (u) => { urls.push(String(u)); return new Response("a,b\n1,2\n", { headers: { "content-type": "text/csv" } }); };
+    try { await f(urls); } finally { globalThis.fetch = real; }
+}
+
+test("a running cell is not covered by a Sheet a later call of its run was approved for", T, () => withSheets(async (urls) => {
+    const runId = "run-grant-later", c = await heldCell(runId, []);
+    try {
+        c.grant({ sheets: [SHEET_A], code: "2" });
+        await assert.rejects(c.table(sheetUrl(SHEET_A)), /no step to ask on/);
+        assert.deepEqual(urls, [], "the Sheet was fetched");
+    } finally { await c.end(); await done({ runId }); }
+}));
+
+test("a detached cell keeps the Sheet its own card approved after its call has answered, and only that one", T, () => withSheets(async (urls) => {
+    const runId = "run-grant-own", c = await heldCell(runId, [SHEET_A]);
+    try {
+        c.grant(null);
+        assert.equal((await c.table(sheetUrl(SHEET_A))).data.rows.length, 1);
+        assert.equal(urls.length, 1);
+        await assert.rejects(c.table(sheetUrl(`${SHEET_A}x`)), /no step to ask on/);
+        assert.equal(urls.length, 1, "another Sheet was fetched");
+    } finally { await c.end(); await done({ runId }); }
+}));
+
+test("a table a detached cell reads is listed with that cell, not with the call the run is making now", T, () => withSheets(async () => {
+    const { tableCtxOf } = await import("../src/sw/worker-tools.ts");
+    const runId = "run-grant-list", c = await heldCell(runId, [SHEET_A]);
+    try {
+        const later = { sheets: [SHEET_A], code: "2" };
+        c.grant(later);
+        await c.table(sheetUrl(SHEET_A));
+        assert.deepEqual(c.client().grant.read.map((r) => r.src), [sheetUrl(SHEET_A)]);
+        assert.equal(tableCtxOf(runId, undefined).pyCall, undefined, "a read with no grant finds the run's current one");
+    } finally { await c.end(); await done({ runId }); }
+}));
+
+test("an approval ends with its cell: its client is gone, and the run's next cell is not covered by it", T, () => withSheets(async (urls) => {
+    const runId = "run-grant-ends", first = await heldCell(runId, [SHEET_A]);
+    await first.end();
+    assert.equal(first.client(), undefined);
+    await until(() => pyKernelBusy(runId) === null);
+    const next = await heldCell(runId, []);
+    try {
+        await assert.rejects(next.table(sheetUrl(SHEET_A)), /no step to ask on/);
+        assert.deepEqual(urls, []);
+    } finally { await next.end(); await done({ runId }); }
+}));
+
+test("a cell whose code is not the code its card showed is not run on that approval", T, async () => {
+    const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+    const runId = "run-grant-code";
+    const tool = buildWorkerTools(runId, 7, () => "https://x.example/", ["python_exec"]).find((t) => t.name === "python_exec");
+    const b = sent.length;
+    grantRunPython(runId, { sheets: [], code: "1" });
+    await tool.run({ code: "2" }).catch(() => {});
+    assert.equal(sent.slice(b).filter((m) => m.type === "PY_RUN").length, 0, "other code was sent on the approval");
+    await tool.run({ code: "1" });
+    assert.equal(sent.slice(b).filter((m) => m.type === "PY_RUN").length, 1, "positive control: the approved code is sent");
 });

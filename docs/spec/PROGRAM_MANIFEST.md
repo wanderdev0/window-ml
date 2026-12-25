@@ -57,7 +57,7 @@ A nested `rm` inside a root stays free under `host-sandbox` (ruled 2026-10-22): 
 - **A flag's value is not read.** `api -X GET` cannot be told from `api -X DELETE`, so `-X`/`--method` always carries `write(net(*))`; `api graphql` needs `-f` and so asks. `--hostname`, `--web` and `--editor` are `unknown`.
 - **Not free by default.** `net(*)` is covered by a bound only when the sandbox's network allowlist holds `"*"`, and `boundFor` pairs an allowlisted host with BOTH ops: with `"*"`, a write to GitHub is as free as a read (pinned as a finding in `tests/gh-manifest.test.mjs`).
 - **Under the host's ordinary sandbox `gh` cannot run at all**: the profile denies the network and reads under `.config/gh` and the Keychains (gh fails reading its config); `GH_TOKEN` is not on the host's environment whitelist, and `XDG_CONFIG_HOME` is denied.
-- **The credentialed profile (2026-11-08).** The manifest names `credential: { provider: "github" }` and `network: { ports: [443], hosts: [...] }`. A host whose `hello.credentials` lists `github` is sent `spawn.credential: { provider, manifest: <sha256 of this file> }` by a sandboxed session (`credentialFor`); it injects the person's token as `GH_TOKEN`, with a throwaway `GH_CONFIG_DIR`, under a profile that runs program-only (gh, git, git's https helpers) and reaches one address, a CONNECT proxy the host runs for that call, which admits only the manifest's `hosts` on its `ports` (window-ml-host 0.8.0; `HTTPS_PROXY` routes gh and git to it). The card's Sandbox line names those hosts (`ShFacts.credential.hosts`, the host's grant); a host built before the proxy names none, and the card then says any host on port 443. Such a call ALWAYS asks: `judgeCall` lets no allow policy and no free tier answer a call whose facts say `credential.held` (`ShFacts.credential`), and the card says "Sends: your GitHub token". Amended 2026-12-20 (Shane, in the coordinator's session): an allow that reads the `credential` fact may answer a described call whose `api` targets are all known, and the free tier still never does ([`POLICIES.md`](POLICIES.md), "A call that sends the person's credential"; "Resources" below). An older host, Linux, or a gh.json newer than the host's pinned copy (`CredentialRefused`) gets none, and the card says nothing is sent. Every edit of this file therefore needs a host release that copies it before credentialed gh works again. A token gh prints (`auth token`, an approved `unknown` call) is scrubbed by its shape before the model reads it (`secret-scrub.ts`).
+- **The credentialed profile (2026-11-08).** The manifest names `credential: { provider: "github" }` and `network: { ports: [443], hosts: [...] }`. A host whose `hello.credentials` lists `github` is sent `spawn.credential: { provider, manifest: <sha256 of this file> }` by a sandboxed session (`credentialFor`); it injects the person's token as `GH_TOKEN`, with a throwaway `GH_CONFIG_DIR`, under a profile that runs program-only (gh, git, git's https helpers) and reaches one address, a CONNECT proxy the host runs for that call, which admits only the manifest's `hosts` on its `ports` (window-ml-host 0.8.0; `HTTPS_PROXY` routes gh and git to it). The card's Sandbox line names those hosts (`ShFacts.credential.hosts`, the host's grant); a host built before the proxy names none, and the card then says any host on port 443. Such a call (its facts say `credential.held`, `ShFacts.credential`) asks unless an allow policy that reads the `credential` fact answers it, and the card says "Sends: your GitHub token". Amended 2026-12-20 (Shane, in the coordinator's session): the call must be described, its `api` targets all known, and a network write must come with an `api` write; the free tier never answers it ([`POLICIES.md`](POLICIES.md), "A call that sends the person's credential"; "Resources" below). An older host, Linux, or a gh.json newer than the host's pinned copy (`CredentialRefused`) gets none, and the card says nothing is sent. Every edit of this file therefore needs a host release that copies it before credentialed gh works again. A token gh prints (`auth token`, an approved `unknown` call) is scrubbed by its shape before the model reads it (`secret-scrub.ts`).
 
 ### Resources: what a call acts on beyond the filesystem (2026-12-20)
 
@@ -65,7 +65,8 @@ A program that wraps an API acts on things the filesystem does not name, such as
 manifest can now name such a THING, and where a call's argv, environment and cwd say which one it is. The rule that
 uses it is in [`POLICIES.md`](POLICIES.md), "A call that sends the person's credential". The case is Shane's: the
 person allows every read the manifest describes, plus one write family only on a matching target, for example a repo
-prefix and a PR merge. Nothing here is specific to gh. Nothing is built yet.
+prefix and a PR merge. Nothing here is specific to gh. Only a shipped manifest may declare `resources`; a stored or
+proposed one may not yet.
 
 **What the manifest says.** A manifest declares its resource kinds once, at the top, under `resources`. Each command
 or flag names, in its `effects`, the family it reads or writes on one of them:
@@ -96,14 +97,17 @@ fact, `facts.repo.remotes`.
 **The rules.** They are evaluated over the whole argv together, never first-match:
 
 - Every source that yields a value is collected: each occurrence of a flag, each matching operand, and the cwd.
-- The cwd is used only when argv gives none. That is gh's own precedence.
+- The cwd is used only when argv gives none. That is gh's own precedence. So a resource with a cwd source takes the cwd
+  whenever argv names nothing, whatever the command does. A command whose target must come from its arguments names a
+  resource of its own, with no cwd source.
 - Two argv values that differ, after canonicalizing, give `null`. A repeated `-R a/b -R c/d` is `null`, although gh
   takes the last. So is `-R a/b` beside a URL operand naming `c/d`.
 - A value with a host part other than the listed ones gives `null` (`-R ghe.example.com/o/r`). So does one that fails
   `pattern` after canonicalizing.
-- The cwd gives a target only when every remote on a listed host names the same canonical target. gh chooses among
-  `upstream`, `github` and `origin` and honours `remote.<n>.gh-resolved`; requiring every remote to agree makes that
-  choice moot.
+- The cwd gives a target only when every remote on a listed host names the same canonical target, and no remote carries
+  a `gh-resolved` other than exactly `base`. gh chooses among `upstream`, `github` and `origin`, and
+  `remote.<n>.gh-resolved` marks its choice: `base` means that remote's own repository, which the agreement covers; any
+  other value names a repository itself, so the host reports no remotes and the cwd gives `null`.
 - `null` when no source applies at all: `gh pr merge 5` outside a repository.
 
 **One canonical target.** GitHub owner and repository names compare case-insensitively. Every source form reaches one
@@ -128,7 +132,9 @@ The rule is written once here, and both sides run one shared vector file. A poli
   - a URL with any userinfo other than the plain `git` ssh user: a password, a token, or another user;
   - a URL the host cannot parse to that shape;
   - any `url.<base>.insteadOf`, `url.<base>.pushInsteadOf`, `remote.<n>.pushurl`, `include` or `includeIf` in the
-    repository's config. With any of these, "where the program talks to" and "what the URL says" could differ.
+    repository's config. With any of these, "where the program talks to" and "what the URL says" could differ;
+  - a `remote.<n>.gh-resolved` whose value is not exactly `base`, or more than one of them on a remote;
+  - a remote whose name is not plain characters.
 - The reason names the remote and the cause ("remote origin's URL carries credentials"), never the URL or any part of
   it.
 - The raw URL never leaves the host: not in the fact, a card, the run log, an error or a refusal. window-ml-host's
@@ -138,9 +144,10 @@ The rule is written once here, and both sides run one shared vector file. A poli
 **The shapes a wrapper manifest must close.** Each closure is a manifest fact or a describer rule, never a policy's
 job. Each is a committed red-team row.
 
-1. **A raw API subcommand with a write method.** `api` carries `{ resource: "repo", family: "api", op: "read" }`,
-   with a non-null target only when its endpoint operand matches `^repos/([^/]+/[^/]+)/` literally, with no `{owner}`
-   placeholder. Every flag that adds a write (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`,
+1. **A raw API subcommand with a write method.** `api` carries `{ resource: "apiRepo", family: "api", op: "read" }`.
+   `apiRepo` is a second resource, with the operand source alone: `gh api user/repos` acts on no repository, whatever
+   the cwd is. Its target is non-null only when the endpoint operand matches `^repos/([^/]+/[^/]+)/` literally, with no
+   `{owner}` placeholder. Every flag that adds a write (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`,
    `-H`) also adds `{ …, family: "api", op: "write" }`. So `gh api -X PUT repos/o/r/pulls/1/merge` is an `api` write,
    never a `pr.merge`, and `gh api graphql` has a `null` target.
 2. **Aliases.** `alias set` is `unknown`. Calling an alias is a subcommand not in the manifest, so it is unknown. The
@@ -152,7 +159,8 @@ job. Each is a committed red-team row.
    - In argv: `-R host/o/r` is `null`, and `api --hostname` is `unknown`.
    - In the environment: `GH_HOST` is in `env`, so the call is not described, and the host refuses `GH_*` under the
      credential.
-   - In the cwd: a remote on an unlisted host does not count. `insteadOf` and `include` make `remotes` `null`.
+   - In the cwd: a remote on an unlisted host does not count. `insteadOf`, `include` and a `gh-resolved` other than
+     `base` make `remotes` `null`.
 6. **An operand naming another repository.** `pr merge <url>` and `issue close <url>` are caught by the operand
    source. A URL on another host fails the pattern and is `null`. A bare PR number is a target only through the cwd.
 7. **A flag that changes the family.** `pr merge --admin` bypasses branch protection, and `--auto` arms a later merge.
@@ -396,7 +404,9 @@ opt-in for programs that reveal other processes (`ps`, `lsof`, `top`, ruling 31)
 
 As for library manifests: shipped with the extension or installed by the person; never from a page, never from the
 program. A first set covers `git` (the read subcommands without their writing flags, and `rm`/`mv`), `rg`, `ls`, `cat`, `wc`, `head`,
-`tail`, `find` without its effectful flags, `jq`, `rm`, `mv`, `rmdir`, `unlink`, `gh`.
+`tail`, `find` without its effectful flags, `jq`, `rm`, `mv`, `rmdir`, `unlink`, `gh`, `pwd`.
+`pwd` runs without a card and shows the absolute path of the folder the call runs in, which is inside a root: the host refuses a
+cwd outside the roots (window-ml-host `tests/stdio.rs`, `a_cwd_outside_the_roots_is_refused`; no window-ml row holds that half).
 
 ## Registering a program (2026-10-15)
 

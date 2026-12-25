@@ -11,7 +11,7 @@
 // image, and display math with no closing delimiter. Each is at most a line, and it appears the moment it is decided.
 // An unclosed single `$` needs nothing: `markdown()` draws an unmatched `$` as text.
 
-import { openFenceAt } from "../md-fence";
+import { blocksSoFar } from "../md-fence";
 
 /** The inline markers closed for a streaming reply, longest first so `**` is never read as two `*`. */
 const INLINE = ["**", "~~", "*"] as const;
@@ -21,11 +21,12 @@ const INLINE = ["**", "~~", "*"] as const;
  * held back. A finished reply is drawn from its own text, never through this.
  */
 export function closeStreaming(src: string): string {
-    const lines = src.split("\n");
     // A fence open at the end: everything after it is code, and closing the fence is all it needs.
-    const open = openFenceAt(lines);
-    if (open) return `${lines.slice(0, open.at).join("\n")}${open.at ? "\n" : ""}${closeFenced(lines.slice(open.at), open.ch.repeat(open.n))}`;
-    return closeProse(holdTail(lines).join("\n"));
+    const { open, closed } = blocksSoFar(src);
+    if (open) return src.slice(0, open.at) + closeFenced(src.slice(open.at).split("\n"), open.ch.repeat(open.n));
+    // A block closed already is drawn as it is: only the text after the last one can still have something open.
+    const end = Math.max(0, ...closed.map(([, b]) => b));
+    return src.slice(0, end) + closeProse(holdTail(src.slice(end).split("\n")).join("\n"));
 }
 
 /** An open fence and its code so far, closed. A fence line still being typed (` `` `) is not a fence yet. An open
@@ -61,7 +62,7 @@ function holdTail(lines: string[]): string[] {
 
 /** Close the inline Markdown left open in the last paragraph: code spans, then emphasis, in reverse order of opening. */
 function closeProse(text: string): string {
-    const para = text.lastIndexOf("\n\n") + 1;
+    const para = Math.max(text.lastIndexOf("\n\n"), text.lastIndexOf("\n\r\n")) + 1;
     const head = text.slice(0, para);
     let tail = text.slice(para);
     // A half-written image draws nothing useful; a half-written link draws its text, which is what it will look like.

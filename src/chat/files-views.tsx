@@ -16,8 +16,11 @@ import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
 import { RowNotes, canPreview, dragProps, join, rowLabel, rowOf, truncated, type RowExtra, type RowExtras, IconFolderMove } from "./files-rows";
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 import { rowKeys } from "./files-selection";
+import { visibleControlsLine } from "../agent/security";
+import { Name, VisibleText } from "../sidebar/visible-text";
+import { TileName } from "./files-tile-name";
 import { opensWith } from "./files-pointer";
-import { IconClose, IconTrash } from "../sidebar/icons";
+import { IconClose, IconTrash, IconSave } from "../sidebar/icons";
 
 /** How the panel draws the folder it is in. */
 export type FilesMode = "tree" | "list" | "grid";
@@ -69,7 +72,7 @@ function itemsOf(d: DirState, path: string, readonly: boolean): Item[] {
 function Status({ d, path, onMore }: { d: DirState; path: string; onMore: (p: string) => void }) {
     return <>
         {d.loading ? <div class="fp-status" role="presentation">Loading…</div> : null}
-        {!d.loading && d.error ? <div class="fp-status fp-error" role="alert">{d.error}</div> : null}
+        {!d.loading && d.error ? <div class="fp-status fp-error" role="alert"><VisibleText text={d.error} line /></div> : null}
         {!d.loading && !d.error && d.entries.length === 0 ? <div class="fp-status" role="presentation">Nothing here yet</div> : null}
         {!d.loading && d.next ? <button class="fp-more" onClick={() => onMore(path)}>More…</button> : null}
     </>;
@@ -143,8 +146,8 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor, t
                                 {...opensWith(open)}>
                                 <td><div class="fp-lname">
                                     <span class="fp-kind" aria-hidden="true"><KindIcon kind={fileKindOf(it.entry)} /></span>
-                                    {x?.field ?? <span class="fp-name" {...cursorTipPlain(label, { delayMs: 500, onlyIf: truncated })}>{label}</span>}
-                                    {it.handle != null ? <span class="fp-handle" {...cursorTipPlain(`In attached/${it.handle}/`)}>{it.handle}</span> : null}
+                                    {x?.field ?? <span class="fp-name" {...cursorTipPlain(visibleControlsLine(label), { delayMs: 500, onlyIf: truncated })}><Name text={label} /></span>}
+                                    {it.handle != null ? <span class="fp-handle" {...cursorTipPlain(visibleControlsLine(`In attached/${it.handle}/`))}><Name text={it.handle} /></span> : null}
                                     <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
                                 </div></td>
                                 <td class="fp-size">{it.dir ? "" : formatBytes(it.entry.size)}</td>
@@ -241,7 +244,7 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
         <span class="fp-tile-icon" aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
             {drawn ? <img class="fp-thumb" src={pic!.image} alt="" decoding="async" draggable={false} /> : <KindIcon kind={fileKindOf(it.entry)} size={40} />}
         </span>
-        {extra?.field ?? <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>}
+        {extra?.field ?? <TileName key={label} text={label} tip={tipText} />}
         <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
     </>;
     const menu = menuFor?.(it.entry, it.stored, detail, it.sel);
@@ -271,13 +274,19 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
  *
  * @group chat
  * @gallery three {"n": 3}
+ * @gallery one {"n": 1, "download": true, "move": true, "remove": true}
  */
-export function SelectionBar({ n, onClear, onMove, onDelete }: { n: number; onClear?: () => void; onMove?: () => void; onDelete?: () => void }) {
+export function SelectionBar({ n, onClear, onMove, onDelete, onDownload, move = !!onMove, download = !!onDownload, remove = !!onDelete }: {
+    n: number; onClear?: () => void; onMove?: () => void; onDelete?: () => void; onDownload?: () => void;
+    /** draw the button with nothing behind it (the gallery's) */
+    move?: boolean; download?: boolean; remove?: boolean;
+}) {
     return (
         <div class="fp-selbar">
             <span class="fp-selcount" role="status">{n} selected</span>
-            {onMove ? <button class="hbtn fp-selbtn fp-selmove" aria-label="Move to…" {...cursorTipOn("Move to…")} onClick={onMove}><IconFolderMove /></button> : null}
-            {onDelete ? <button class="hbtn fp-selbtn fp-seldelete" aria-label="Delete…" {...cursorTipOn("Delete…")} onClick={onDelete}><IconTrash /></button> : null}
+            {move ? <button class="hbtn fp-selbtn fp-selmove" aria-label="Move to…" {...cursorTipOn("Move to…")} onClick={onMove}><IconFolderMove /></button> : null}
+            {download ? <button class="hbtn fp-selbtn fp-seldownload" aria-label="Download" {...cursorTipOn("Download")} onClick={onDownload}><IconSave /></button> : null}
+            {remove ? <button class="hbtn fp-selbtn fp-seldelete" aria-label="Delete…" {...cursorTipOn("Delete…")} onClick={onDelete}><IconTrash /></button> : null}
             <button class="hbtn fp-selbtn fp-selclear" aria-label="Clear selection" {...cursorTipOn("Clear selection")} onClick={onClear}><IconClose /></button>
         </div>
     );

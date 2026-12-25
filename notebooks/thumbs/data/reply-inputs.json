@@ -1,0 +1,119 @@
+[
+  {
+    "name": "text-1024x768.png",
+    "kind": "text",
+    "width": 1024,
+    "height": 768,
+    "frames": 1,
+    "bytes": 410868,
+    "sha256": "2e63e71e57d8d0e41e5d6093ffbfd6e190f6705c98f59e8fb0db071ec5d27120"
+  },
+  {
+    "name": "text-2880x1800.png",
+    "kind": "text",
+    "width": 2880,
+    "height": 1800,
+    "frames": 1,
+    "bytes": 1408650,
+    "sha256": "fd9c1f88de54133673a0821cf71e006917868171ec6a7582736e9bb6b3827770"
+  },
+  {
+    "name": "noise-rgb-1024.png",
+    "kind": "noise",
+    "width": 1024,
+    "height": 1024,
+    "frames": 1,
+    "bytes": 3151039,
+    "sha256": "c2b824d48cdb08723f42ce06e4265b5072cfea5d268973256e972ffc65012a49"
+  },
+  {
+    "name": "noise-rgba-1024.png",
+    "kind": "noise",
+    "width": 1024,
+    "height": 1024,
+    "frames": 1,
+    "bytes": 4201335,
+    "sha256": "f0fefad3c2bbfdff6497b8ba025513b92062c41b0c0fff1b651ea1c9f235ee9a"
+  },
+  {
+    "name": "png-photo-20mib.png",
+    "kind": "png-photo",
+    "width": 3744,
+    "height": 5593,
+    "frames": 1,
+    "bytes": 19745497,
+    "sha256": "fd0ae71b1abd6b59f643c3be97830387a957ff88ceb55294974e6fefbc9a5033"
+  },
+  {
+    "name": "png-gray-40mp.png",
+    "kind": "png-photo-grey",
+    "width": 7744,
+    "height": 5164,
+    "frames": 1,
+    "bytes": 20299001,
+    "sha256": "29a97082976b061b9938d3dbe0c5f2de7ac5f1c2b01cf3e783b4c9e1785f9e69"
+  },
+  {
+    "name": "png-flat-40mp.png",
+    "kind": "png-flat",
+    "width": 7744,
+    "height": 5164,
+    "frames": 1,
+    "bytes": 280862,
+    "sha256": "b345929651a334c6097112ac6eef44a84332203b1eb7647e8d8370f56f77c055"
+  },
+  {
+    "name": "gif-frames-001.gif",
+    "kind": "gif-frames",
+    "width": 2000,
+    "height": 1500,
+    "frames": 1,
+    "bytes": 61918,
+    "sha256": "5c72dab33c2e8a773764a1ef15211d670a9e18b0b66c687ab0e522658c58ba92"
+  },
+  {
+    "name": "gif-frames-010.gif",
+    "kind": "gif-frames",
+    "width": 2000,
+    "height": 1500,
+    "frames": 10,
+    "bytes": 604968,
+    "sha256": "655a8389dd557b2fd14b1a86c2b42c714caf35eb809f1b255e7d5ea3fb8be26e"
+  },
+  {
+    "name": "gif-frames-050.gif",
+    "kind": "gif-frames",
+    "width": 2000,
+    "height": 1500,
+    "frames": 50,
+    "bytes": 3030005,
+    "sha256": "bb4f3adbf47cf4e3de76f105ba6407566d304091021000399f15f2fc81cdb640"
+  },
+  {
+    "name": "gif-frames-200.gif",
+    "kind": "gif-frames",
+    "width": 2000,
+    "height": 1500,
+    "frames": 200,
+    "bytes": 12120124,
+    "sha256": "57da2d3f5246dd07e69aa948a2049555b227b9ce46bc366eb8086719cc4e4b00"
+  },
+  {
+    "name": "gif-flat-40mp.gif",
+    "kind": "gif-flat",
+    "width": 7744,
+    "height": 5164,
+    "frames": 5,
+    "bytes": 892601,
+    "sha256": "baff878635507ddd283ab935da6105a3f4e5288bad11729d7ea8ec9675b577bf"
+  },
+  {
+    "name": "gif-photo-20mib.gif",
+    "kind": "gif-photo",
+    "width": 1600,
+    "height": 2390,
+    "frames": 13,
+    "bytes": 18260738,
+    "sha256": "c8362288482a66ad35b3fa3ec82ca6e0f7f2199019f57a42c927cbb8979a4a2e"
+  }
+]

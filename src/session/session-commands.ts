@@ -29,7 +29,7 @@ import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
 import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
-import { isPreviewMax, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
+import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
 import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
@@ -174,7 +174,7 @@ export interface CommandDeps {
     /** the start of one file of a session's `/files/`, at most `max` bytes (already clamped to `FILE_PREVIEW_MAX`), read
      *  in the offscreen document through the model's reader (files-preview-serve.ts); the preview, or the command's own
      *  failure with its fixed sentence */
-    previewFile?(hash: string, path: string, max: number): Promise<FilesPreviewAnswer>;
+    previewFile?(hash: string, path: string, max: number, sheet?: number): Promise<FilesPreviewAnswer>;
     /** delete one file or folder under a session's `agent/` in one transaction, for the person (files-manage.ts) */
     deleteFile?(hash: string, path: string): Promise<ManageAnswer<FilesDeleted>>;
     /** rename or move one file or folder under a session's `agent/`, never onto an existing one, for the person */
@@ -412,6 +412,18 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { error: fail("invalid", "a run needs a target: a tab, or a blank tab") };
     };
 
+    /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
+     *  target does, and what `session.send` does first for a run this worker no longer holds. */
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+        // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
+        // page it STARTED on, and a resume of a saved session onto a tab does not move it.
+        const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
+        if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
+        noteResume(id.hash, summary, undefined, undefined, python);
+        return null;
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
@@ -687,13 +699,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
-                // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
-                if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
-                if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary, undefined, undefined, python);
+                const refused = await holdNoTab(s.id, summary, resumed);
+                if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -797,6 +804,17 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             const status = deps.index.get(s.id.hash)!.status;
             const running = status === "running" || status === "waiting";
+            // A ROW THAT SAYS `noTab` TAKES THE MESSAGE, so a client sends it with no resume first. The worker's memory
+            // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
+            // is then filled from the stored history, as a pageless chat's is.
+            const row = deps.index.get(s.id.hash)!;
+            if (!running && row.kind === "agent" && row.saved && row.background?.noTab && deps.resumeDetached && deps.workerTab?.(s.id.hash) == null) {
+                const history = await deps.history(s.id.hash);
+                if (history?.kind === "agent" && history.payload) {
+                    const refused = await holdNoTab(s.id, row, history);
+                    if (refused) return refused;
+                }
+            }
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {
@@ -1056,6 +1074,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (from.via !== "this browser") return fail("unsupported", PREVIEW_SENTENCE.hub);
             const s = session(c);
             if (s.error) return s.error;
+            if (!isPreviewSheet(c.sheet)) return fail("invalid", PREVIEW_SENTENCE.sheet);
             if (c.mount !== undefined) {
                 // A root's file, by the token a person's roots listing gave (files-mounts.ts); `files` is the shelf by
                 // name only, which this command reads without `mount`.
@@ -1063,6 +1082,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (!personOf(from) || !deps.panelMounts || typeof c.mount !== "string") return fail("invalid", MOUNT_SENTENCE.unknown);
                 if (!isFilePath(c.path)) return fail("invalid", PREVIEW_SENTENCE.path);
                 if (!isPreviewMax(c.max)) return fail("invalid", PREVIEW_SENTENCE.max);
+                // a workbook in a folder on disk is not read as one, so no file there has a sheet to name
+                if (c.sheet !== undefined) return fail("invalid", PREVIEW_SENTENCE.sheet);
                 let m;
                 try { m = await deps.panelMounts.preview(s.id.hash, c.mount, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
                 catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
@@ -1075,7 +1096,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // PRIVACY MODE does not cover a preview, and there is no gate (ruled 2026-12-21): it is the person viewing their
             // own session's files, with no run and no tab, as `files.list` and `files.thumbnail` are.
             let r: FilesPreviewAnswer;
-            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX)); }
+            try { r = await deps.previewFile(s.id.hash, c.path, Math.min(c.max ?? FILE_PREVIEW_MAX, FILE_PREVIEW_MAX), ...(c.sheet === undefined ? [] as const : [c.sheet] as const)); }
             catch { return fail("unavailable", PREVIEW_SENTENCE.unavailable); }
             if (!r || typeof r !== "object") return fail("unavailable", PREVIEW_SENTENCE.unavailable);
             if ("ok" in r) return ok(r.ok);

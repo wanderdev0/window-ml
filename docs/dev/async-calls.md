@@ -116,8 +116,13 @@ offscreen document:
   does not depend on the reply (below). The cap is the `detachedTaskMaxMin` setting (1 to 60 min, default 60), sent on
   the cell's `PY_RUN` as `detachedMaxMs`, read at the call, and clamped by the offscreen document to the 60 min ceiling;
   it is honoured only on the worker's own leased cell, as `cell` is.
-- **The kernel is locked while a cell is detached.** A second `python_exec` of the run is REFUSED (`pyKernelBusy`), not
-  queued: queued behind the worker's chain, its 120 s start bound would kill the worker and the detached cell with it.
+- **The kernel is locked while a cell is detached, and one more cell waits for it** (`takeKernel`, `waitingCells`). The wait
+  is in the service worker and no `PY_RUN` is sent during it: queued behind the offscreen document's chain, its 120 s start
+  bound would kill the worker and the detached cell with it. It waits attached for `PY_LEASE_MS`; past that `waitAsTask`
+  makes it a task row with `queuedBehind`, which `taskStarted` removes in the step before the send, so a stored row that
+  still has it never ran (`mergeStored` ends it "Not run"). `holdKernel` hands the lock over in the step it frees, told by
+  `blocksNext` whether the next cell may follow. The send's own `stopped` callback is the last check: a cancel or a lost
+  agent level keeps the cell from being sent. A further cell is refused (`pyQueueFull`), before any card.
 - **The result goes through the tool's own formatter** (`format` in `python-tool.ts`): the output cap and the hints, then
   `finish`'s scrub. A whole longer than the text is stored, and its key, length and figure travel with it, so the loop
   mints a `@tool:` pointer with the step's cut line and the figure reaches the model as an image (#1730). `verify` is
@@ -138,7 +143,7 @@ offscreen document:
 - **Stop reaches an attached cell.** The run's abort interrupts it by the same `interruptCell`. Before this, nothing on
   the Python path read the abort and a runaway cell ran to its 15 s kill. Once detached, neither a Stop nor the
   turn's end touches the cell: the model cancels it with `task cancel`, and `endTasks` does at session release. The
-  kernel lock (`detachedCells`) holds into the next turn, whose `python_exec` is refused with `pyKernelBusy`. The turn's
+  kernel lock (`detachedCells`) holds into the next turn, whose `python_exec` waits behind it. The turn's
   end (`PY_END_TURN`) arms the idle reap, which never fires on a worker with a running message (`armReap` and
   `reapWorker` both check `pending`).
 - **The tail is kept in the offscreen document**, beside the worker: the last `PY_TAIL_RING_CHARS` of the cell's
@@ -173,6 +178,9 @@ rules and the measurements behind them: docs/spec/ASYNC_CALLS.md, "Mode 1 on `ex
 - Only the isolated routes are leased; a page's-world exec gets `EXEC_EXPECT_IGNORED_NOTE` when it was given an estimate,
   and `withoutWorld` drops `expect_ms` with `world` before anything goes to the page. `withExecLease` adds the parameter
   and the description's sentence beside `withExecWorld`, so only a run the worker drives is told of either.
+- `on_ask` (`src/sw/sw-on-ask.ts`): `withOnAsk` adds it to `exec` and `python_exec` where they offer `expect_ms`, right after it, so one
+  place decides who is offered it; an unattended run is not. `onAskOf` is its one reading (only the exact string "refuse"
+  refuses), `onAskSentence` the detach texts' sentence, and `withoutWorld` drops it before anything goes to the page.
 - The lease gives the run its controls (`ExecLeaseCtl`): the console tap, present only while the run streams tool output
   (the tail ring, and the step's sink only while attached; `redteam-isolated` pins that a call opens no messaging or
   binding it would not otherwise, so with streaming off `task tail` answers `EXEC_TAIL_ABSENT`), `guard` over the call's server (every served call refused once a cancel began), `inner` around each `ml.sh`
@@ -287,6 +295,8 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
 - `TASK_LIST` answers `{ rows: TaskRow[], at }` (`TaskRow` in `contract-debug.ts`): every run with a task table,
   in memory or only in session storage (`taskRunIds` reads every `ml_tasks:*` key back first), sorted by session, then
   newest start first. A row says what runs, never what it said: no text, result, tail, value or image.
+  A cell waiting for the kernel is a `running` row with `queuedBehind`; the list draws it as queued, and learns that it
+  started at its next poll.
 - Where each field comes from. `summary`: the executor's `what` at detach (`ml.sh` its argv joined; `python_exec` the
   cell's first non-blank line; an `exec` its script's, or "exec" when it has none, passed by the run host), through `summaryText`
   (`sw-tasks.ts`): whitespace collapsed, `forModel` (registered values; a command line can hold one), `forPage` (the
@@ -303,10 +313,16 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
   end is dropped. It ends `cancelled`, or `orphaned` when the cancel is not confirmed (`PERSON_STOPPED`,
   `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
   list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
-  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". It
+  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". When
+  the cancel ended the Python sandbox its answer carries `names` (`cancelDone`, sw-python-task.ts), and `stopClaimed` ends
+  the line with it: "; this run's names are lost.". A site's lost agent level reads the same way. It
   starts NO turn: a turn running now reads it at its next step, an await waiting on it is
   answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
   task's own end won the race. A second Stop gets the first one's answer.
+- The worker decides at the click whether the Python confirm is owed, since the list polls and a row shown queued may
+  have started: a client that skipped the confirm for that reason sends `ifQueued: true`, and a running task with no
+  `queuedBehind` is then left untouched and answers `{ confirmed: false, owed: "may-reset-python" }`, for the client to
+  ask and send an ordinary Stop.
 - The stored row gains three optional fields (`summary`, `step`, `title`) and `stopCost`; `v` stays 1. A row stored before
   them lists with an empty summary, a null step and title, and a field this build does not know is ignored.
 

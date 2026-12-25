@@ -5,6 +5,7 @@
 // energy alone (and a warning) for a run that had no price.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -334,7 +335,7 @@ test("a cost with a dynamically priced part carries the spot prices' attribution
     await new Promise((r) => w.setTimeout(r, 10));
     const tip = w.document.querySelector(".badge.spend .tt").getAttribute("data-tip");
     assert.ok(tip.endsWith(`Hourly spot prices: ${license}`), "the page's tip: the line, as text");
-    assert.equal(w.document.querySelector("img[src=x]"), null, "the markup drew no element");
+    sameNode(w.document.querySelector("img[src=x]"), null, "the markup drew no element");
     assert.equal(w.pwned, undefined);
     const fallback = statusText({ ...SWEEP, energy: { ...energy, total: { ...dyn, license: null } } }, 1_760_000_001_000);
     assert.match(fallback, /Hourly spot prices from the day-ahead feed your box serves; the feed stated no licence\./);

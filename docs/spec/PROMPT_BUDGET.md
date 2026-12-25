@@ -781,9 +781,8 @@ a task's 64 is counted apart from its step's. Each is paid only by a call refuse
 (the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
 every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
 
-`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
-parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
-entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+`OPTION_REFUSED` is reachable only where `on_ask` is offered on the detaching call; the parameter and the detach
+sentence have their own entry (2026-12-24, `on_ask`). What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
 reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
 
 ## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
@@ -893,6 +892,23 @@ after the parameter.
 - The parameter's schema and its one-line description are the whole cost, paid on every request of a run that offers
   `compile_view`. How to embed by name is in the tool's details, served only when the model asks `agent_api_docs`.
 
+## 2026-12-24: `on_ask` on `exec` and `python_exec` (docs/spec/ASYNC_CALLS.md, "The option: `on_ask`")
+
+The same request measured the same way: the `person` request of `tests/fixtures/handover-offer-golden.json`, before and
+after the parameter.
+
+| | before | after | added |
+| --- | --- | --- | --- |
+| `exec`'s definition | 3,066 chars, ~767 tokens | 3,457 chars, ~864 tokens | 391 chars, ~98 tokens |
+| `python_exec`'s definition | 4,622 chars, ~1,156 tokens | 5,013 chars, ~1,253 tokens | 391 chars, ~98 tokens |
+| tool definitions | 32,749 chars | 33,531 chars | 782 chars, ~196 tokens |
+
+- Paid on every request of an attended run the worker drives. An unattended run, and a page-built run the worker does not
+  drive, are not offered it and pay nothing.
+- The description is 319 characters; the rest is its schema. It is the same on both tools.
+- The detach text gains one sentence, paid once per detach: 89 characters for "ask", 80 for "refuse", 75 in a run with
+  nobody to ask.
+
 ## 2026-12-24: heavy computation goes to a program (`HEAVY_COMPUTE_CLAUSE`, `src/agent/prompts.ts`)
 
 One paragraph in the system prompt, straight after the shell clause: 552 characters, ~138 tokens, on every request of a
@@ -906,3 +922,19 @@ run that has `python_exec` and was offered `ml.sh`. Every other run's prompt is 
   program is the work that default would stop. It takes the text past 500 characters, so the bound in
   `tests/agent-start.test.mjs` is 600.
 - It names no GPU: nothing tells the model whether the machine has one or the sandbox lets a program use it.
+
+## 2026-12-24: the cell queue (docs/spec/ASYNC_CALLS.md, "The cell queue")
+
+Nothing is added to a request: no tool, parameter or description changes, except the `status` values of `ml.current.tasks`
+in its JSDoc. The texts below are paid once, by the call they answer.
+
+- The detach text's sentence on a further `python_exec` says one more can wait: 20 characters longer.
+- A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
+  the `on_ask` sentence a detached cell's text also has.
+- A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
+only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).

@@ -34,6 +34,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
+import { shownNameNow, warmShownNames } from "./sw-scrub";
 import { browserSession, sessionToken, sessionTokenNow } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
@@ -776,21 +777,22 @@ defineState({
     },
 });
 
-/** The files a run the worker built holds, from its payload (a page's payload never carries them, `pageStartPayload`). */
-function workerFiles(runId: string): FilePointer[] {
-    const p = bgRuns.get(runId)?.p;
-    return p?.builtBy === "worker" && Array.isArray(p.files) ? p.files : [];
-}
+/** The attached files a payload names, when the worker built its run (a page's payload never carries them, `pageStartPayload`). */
+export const payloadFiles = (p: StartRunPayload | undefined): FilePointer[] =>
+    (p?.builtBy === "worker" && Array.isArray(p.files) ? p.files : []);
+
+/** The files a run the worker built holds, from its payload. */
+const workerFiles = (runId: string): FilePointer[] => payloadFiles(bgRuns.get(runId)?.p);
 
 /**
  * The files attached to a session, read without making a pointer store for it: its live store's shelf, else the run's
- * payload (a worker evicted since). Empty for a session this worker does not know.
+ * payload (a worker evicted since).
  * @param runId the session's run id
- * @returns its attached files
+ * @returns its attached files, or undefined for a run this worker does not hold: only its saved session names them then
  */
-export function attachedFilesOf(runId: string): FilePointer[] {
+export function attachedFilesOf(runId: string): FilePointer[] | undefined {
     const live = tokensByRun.get(runId);
-    return live ? live.files.all() : workerFiles(runId);
+    return live ? live.files.all() : bgRuns.has(runId) ? workerFiles(runId) : undefined;
 }
 
 /** This run's pointer store, created on the first turn and REUSED by every later turn of the same session. A store
@@ -800,6 +802,9 @@ export const sessionTokens = (runId: string): TokenStore => {
     if (existing) { tokensByRun.delete(runId); tokensByRun.set(runId, existing); return existing; }   // keep it fresh
     const fresh = new TokenStore();
     for (const f of workerFiles(runId)) fresh.files.note(f);
+    // A file's name is said as the model is shown it; its forms are read ahead, since the shelf cannot wait.
+    fresh.files.nameShown = shownNameNow;
+    void warmShownNames();
     tokensByRun.set(runId, fresh);
     while (tokensByRun.size > MAX_TOKEN_SESSIONS) dropTokenStore(tokensByRun.keys().next().value as string);
     return fresh;

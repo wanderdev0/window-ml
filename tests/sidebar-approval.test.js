@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, openSettings, sidebarCss } = require("./sidebar-helpers");
 
@@ -73,8 +74,8 @@ test("button #3 (sidebar step): a gate with NO grants shows no remember button",
     w.shadow.querySelector(".row").click();
     await w.tick();
     assert.ok(w.shadow.querySelector(".astep-approve"), "the approval bar rendered");
-    assert.equal(w.shadow.querySelector(".astep-approve .appr-btn.remember"), null, "no Keep button without grants");
-    assert.equal(w.shadow.querySelector(".astep-approve .appr-grant"), null, "and no grant card");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve .appr-btn.remember"), null, "no Keep button without grants");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve .appr-grant"), null, "and no grant card");
 });
 
 test("button #3 (HUD card): 'Approve + remember' renders in the card foot and posts persist:true", async () => {
@@ -150,7 +151,7 @@ test("HUD card: the template's box opens the model's source, and Enter or Escape
     key(body, "Enter");
     key(body, "Escape");
     await w.tick();
-    assert.equal(w.shadow.querySelector(".tpl-pop"), null);
+    sameNodeLoose(w.shadow.querySelector(".tpl-pop"), null);
     assert.equal(approvals().length, 0);
     key(box, "Escape");
     assert.equal(approvals()[0]?.decision, false, "with the preview closed, Escape is the card's deny again");
@@ -220,7 +221,7 @@ test("HUD card: with the note field open, Enter in it approves nothing and Esc g
     field.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await w.flush();
     assert.equal(approvals().length, 0, "Esc in the field closes it; it is not the card's Esc-denies");
-    assert.equal(w.shadow.querySelector(".card-deny-note"), null, "the field is gone");
+    sameNodeLoose(w.shadow.querySelector(".card-deny-note"), null, "the field is gone");
     assert.ok(w.shadow.querySelector(".card-foot .appr-deny-more"), "the buttons are back");
     w.window.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     const [msg] = approvals();
@@ -307,7 +308,7 @@ test("host access (fetch_url): an ALREADY-granted origin shows no note", async (
     }));
     w.shadow.querySelector(".row").click();
     await w.flush();
-    assert.equal(w.shadow.querySelector(".action-host"), null, "no note when the host is already granted");
+    sameNodeLoose(w.shadow.querySelector(".action-host"), null, "no note when the host is already granted");
 });
 
 test("host access (fetch_url): the user clicks NO on Chrome's host prompt → the approval still posts (fetch runs, then fails gracefully)", async () => {
@@ -435,7 +436,7 @@ test("Settings → Site access: 'On all sites' (<all_urls>) shows the note inste
     const sect = [...w.shadow.querySelectorAll(".set-section")].find(s => /Site access/.test(s.querySelector(".set-group")?.textContent || ""));
     assert.ok(sect, "the Site access section rendered");
     assert.match(sect.textContent, /all sites/i, "explains that all-sites access is granted");
-    assert.equal(sect.querySelector(".perm-add"), null, "no add form when everything is already allowed");
+    sameNodeLoose(sect.querySelector(".perm-add"), null, "no add form when everything is already allowed");
 });
 
 test("Settings CDP toggle: on by default; switching it just flips the `cdp` flag (no fragile runtime permission request)", async () => {
@@ -701,7 +702,7 @@ test("output-cap raise: an UNRAISED exec approval shows no raise note", async ()
     }));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".action-raise"), null, "no note when the cap isn't raised");
+    sameNodeLoose(w.shadow.querySelector(".action-raise"), null, "no note when the cap isn't raised");
 });
 
 // The python_exec card line for the browser's JavaScript bridges (bridge-names.ts `JS_BRIDGE_LINE`): a person approving a cell
@@ -749,7 +750,7 @@ test("JS bridge line: no line for a python_exec cell that names no bridge, nor f
     }));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".js-bridge"), null, "a cell with no bridge");
+    sameNodeLoose(w.shadow.querySelector(".js-bridge"), null, "a cell with no bridge");
 
     const v = await loadSidebarWorld();
     await v.dispatch(agentStart("jb4", "other tool"));
@@ -760,7 +761,7 @@ test("JS bridge line: no line for a python_exec cell that names no bridge, nor f
     }));
     v.shadow.querySelector(".row").click();
     await v.tick();
-    assert.equal(v.shadow.querySelector(".js-bridge"), null, "an exec call, though its text says `import js`");
+    sameNodeLoose(v.shadow.querySelector(".js-bridge"), null, "an exec call, though its text says `import js`");
 });
 
 test("approval card: a fetch_url gate styles the URL like navigate/submit (action-link: warm + dotted), not 'the element'", async () => {
@@ -967,13 +968,13 @@ test("focus mode: a decided code step's card stays while its fold runs, past any
     settle(fold);
     await w.tick();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".astep-approve"), null, "the card goes once its fold has run");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve"), null, "the card goes once its fold has run");
 });
 
 test("focus mode: a decided card with nothing animating (reduced motion, a surface that does not fold it) leaves at once", async () => {
     const w = await foldWorld([]);
     await w.flush();   // past the frame Preact runs effects after: well inside main's 220 ms hold
-    assert.equal(w.shadow.querySelector(".astep-approve"), null, "no fold to wait for, so no card held");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve"), null, "no fold to wait for, so no card held");
 });
 
 test("focus mode: a decided step with no code collapses on close()'s beat, and its card stays until the card's own fold has run", async () => {
@@ -986,12 +987,12 @@ test("focus mode: a decided step with no code collapses on close()'s beat, and i
     assert.ok(w.shadow.querySelector(".astep-approve.closing"), "the card folds");
     await new Promise((r) => setTimeout(r, 450));   // past close()'s 400 ms
     await w.tick();
-    assert.equal(w.shadow.querySelector(".astep.tool .astep-body"), null, "the step collapsed on its own beat");
+    sameNodeLoose(w.shadow.querySelector(".astep.tool .astep-body"), null, "the step collapsed on its own beat");
     assert.ok(w.shadow.querySelector(".astep-approve.closing"), "the card is still folding: the body's beat does not end it");
     settle(fold);
     await w.tick();
     await w.tick();
-    assert.equal(w.shadow.querySelector(".astep-approve"), null, "the card goes once its fold has run");
+    sameNodeLoose(w.shadow.querySelector(".astep-approve"), null, "the card goes once its fold has run");
 });
 
 test("reused-grant step: a readonly exec that re-read a cached URL shows a collapsed 'reused a grant' note", async () => {
@@ -1172,7 +1173,7 @@ for (const surface of ["sidebar step", "HUD card"]) {
         assert.ok(root.querySelector(".pkg-card.pkg-refused"), "the refusal is drawn");
         assert.equal(root.querySelector(".pkg-refused .pkg-reason").textContent, "not-on-index");
         assert.equal(root.querySelectorAll(".pkg-row").length, 0, "and no file rows");
-        assert.equal(root.querySelector(`${footSel} .appr-btn.yes`), null, "no approving control at all");
+        sameNodeLoose(root.querySelector(`${footSel} .appr-btn.yes`), null, "no approving control at all");
         const buttons = [...root.querySelectorAll(`${footSel} .appr-btn`)];
         assert.deepEqual(buttons.map((b) => b.getAttribute("aria-label")), ["Dismiss"], "Dismiss is the only button");
         buttons[0].click();

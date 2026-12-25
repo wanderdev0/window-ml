@@ -13,10 +13,11 @@ import type { AskSite } from "../contract";
 import type { SiteOfCall } from "../ask-site";
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { derefByRun, isWorkerRun, runOffersTool, sessionTokens } from "./sw-runs";
-import { valueHolders } from "./sw-values";
-import { raiseAsk } from "./sw-asks";
+import { readStoredText, valueHolders } from "./sw-values";
+import { raiseAsk, unapprovedWords } from "./sw-asks";
 import { clientTurnStopped } from "./sw-call-dispatch";
 import { tableCtxOf, workerTableRead } from "./worker-tools";
+import { logRead } from "../table/table-preview";
 import { hoistKey, tableOpts, UNHOISTED_TABLE, type TableAnswer } from "../python/table-answer";
 
 /** An answer as it crosses: what is for the log (preview, row count, whether it was cut) stays here. */
@@ -33,18 +34,21 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
     const run = client.run;
     if (run && isWorkerRun(run)) {
         const read = async (site: AskSite | undefined, src: unknown, opts?: unknown) => {
-            const ctx = tableCtxOf(run);
+            const ctx = tableCtxOf(run, client.grant);
             if (!ctx) throw new WireError("Absent", "ml.table is not available here: this run has no tab to read for");
             const o = tableOpts(opts);
             const answer = await workerTableRead(ctx, src, o, {
                 deref: derefByRun.get(run),
                 file: (ref) => sessionTokens(run).files.resolve(ref),
                 holds: async (key) => (await valueHolders(key))?.includes(run) ?? false,
+                stored: (key) => readStoredText(key, run),
+                lang: client.lang ?? "python",
+                approved: client.realm === "full",
                 sheet: (id, url) => sheetAsk(client, run, id, url, site && { ...site, call: "ml.table" }, task),
                 stopped: () => clientTurnStopped(client),
                 offersFilesRule: runOffersTool(run, "propose_files_rule"),
             });
-            ctx.pyCall?.read?.push({ src: String(src), answer });
+            ctx.pyCall?.read?.push({ src: String(src), answer: logRead(answer) });
             return crossing(answer);
         };
         return { run: (src: unknown, opts?: unknown) => read(undefined, src, opts), at: (site, src: unknown, opts?: unknown) => read(site, src, opts) };
@@ -78,5 +82,5 @@ export async function sheetAsk(client: WireClient, run: string, id: string, url:
     if (client.realm !== "full") throw new WireError("Asks", `it reads the Google Sheet ${id} with the person's login, which needs their approval`);
     if (!client.step) throw new WireError("Denied", `ml.table reads the Google Sheet ${id} with the person's login, and this cell has no step to ask on`);
     const o = await raiseAsk(run, client.step.seq, { kind: "sheet", facts: { sheet: url, id }, ...(client.deadline ? { deadline: client.deadline } : {}), ...(site ? { site } : {}), ...(task ? { task } : {}) });
-    if (!o.allowed) throw new WireError("Denied", `ml.table: reading the Google Sheet ${id} was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
+    if (!o.allowed) throw new WireError("Denied", `ml.table: reading the Google Sheet ${id} was ${unapprovedWords(o)}`);
 }

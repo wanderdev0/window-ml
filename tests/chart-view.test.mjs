@@ -3,6 +3,7 @@
 // uses `panelView` (its own global signals); a second chart makes one with `createChartView`, and neither may reach the other.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -83,7 +84,7 @@ test("the window chip names its own view's zoom, and its undo clears only that v
     assert.ok(chip, "a pinned local view shows its chip");
     assert.match(chip.textContent, /1m 30s/);
     mount(h(SCRUB.WindowChip, {}));
-    assert.equal(doc.querySelector("button.vram-zoom"), null, "the panel's chip is untouched by it");
+    sameNode(doc.querySelector("button.vram-zoom"), null, "the panel's chip is untouched by it");
     STORE.zoomRange.value = { from: 0, to: 5_000 };
     try {
         mount(h(SCRUB.WindowChip, { view: v }));

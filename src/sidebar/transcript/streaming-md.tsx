@@ -88,10 +88,11 @@ export function fadeWords(root: Element, starts: number[], now: number, fadeMs: 
  *  place. The citations are resolved only once the answer settles (`AnswerBody`); until then an EMBED is its label,
  *  quiet, where the value will be, and a LINK is its label as text. Inline, both: a short value settles inline in the
  *  sentence (`42`), and which values are short is not known until they are resolved. Without this the plain renderer drew
- *  the literal `![label](@tool:…)` for the whole stream and then swapped it for the embed. */
-export function setAsideTokens(md: string, isAlias?: (name: string) => boolean): { md: string; restore: (html: string) => string } {
+ *  the literal `![label](@tool:…)` for the whole stream and then swapped it for the embed. `live`: `src` is still arriving, so its open
+ *  Markdown is closed first, and a citation is set aside only if `src` as it stands draws it too: never one the settled reply shows as text. */
+export function setAsideTokens(src: string, isAlias?: (name: string) => boolean, live = false): { md: string; restore: (html: string) => string } {
     const kept: string[] = [];
-    const text = splitAnswer(md, isAlias).map((seg) => {
+    const text = splitAnswer(live ? closeStreaming(src) : src, isAlias, live ? src : undefined).map((seg) => {
         if (seg.kind === "prose") return seg.text;
         const label = escapeHtml(seg.label || (seg.bare ? `@view:${seg.view}` : `@tool:${seg.id}`));
         kept.push(`<span class="${seg.embed ? "tok-streaming" : "tok-streaming-link"}">${label}</span>`);
@@ -124,7 +125,7 @@ export function StreamingMd({ content, live, msg }: { content: string; live: boo
     const ref = useRef<HTMLDivElement>(null);
     // state: ui (which word of THIS bubble appeared when; dies with the bubble, and a redraw then shows it at once)
     const starts = useRef<number[]>([]);
-    const { md, restore } = setAsideTokens(live ? closeStreaming(content) : content);
+    const { md, restore } = setAsideTokens(content, undefined, live);
     const html = restore(markdown(md, { math: true, addr: linkTipFor, msg: msgOpt(msg), file: fileOpt(msg) }));
     useLayoutEffect(() => {
         const el = ref.current;

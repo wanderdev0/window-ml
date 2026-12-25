@@ -3,6 +3,7 @@
 
 import { test, before } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import { placePreview } from "../src/sidebar/code/code-preview-place.ts";
@@ -51,7 +52,7 @@ test("a long string is cut with the count to show all; a short one is not", asyn
     assert.ok(leaf().textContent.length < JT_STR_CUT + 10, "and short");
     assert.match(more().textContent, new RegExp(`^show all ${LONG.length.toLocaleString()} chars$`));
     await mountTree({ k: "short" });
-    assert.equal(more(), null, "a short string has nothing to expand");
+    sameNodeLoose(more(), null, "a short string has nothing to expand");
     assert.equal(leaf().textContent, '"short"');
 });
 
@@ -73,7 +74,7 @@ test("folding the container a string is in, and opening it again, starts the str
     more().click(); await wait();
     assert.equal(leaf().textContent, JSON.stringify(LONG), "expanded");
     inner().click(); await wait();                                // fold the object holding it
-    assert.equal(host.querySelector(".jt-val"), null, "folded: the string is not drawn");
+    sameNodeLoose(host.querySelector(".jt-val"), null, "folded: the string is not drawn");
     inner().click(); await wait();                                // open it again
     assert.ok(leaf().textContent.endsWith("…"), "opened again: cut");
     assert.match(more().textContent, /^show all/);
@@ -82,7 +83,7 @@ test("folding the container a string is in, and opening it again, starts the str
 test("allOpen (the raw In view, which Ctrl+F reads) never cuts a string", async () => {
     await mountTree({ k: LONG }, { allOpen: true });
     assert.equal(leaf().textContent, JSON.stringify(LONG));
-    assert.equal(more(), null);
+    sameNodeLoose(more(), null);
 });
 
 test("a cut string keeps its comma after the ellipsis, and a click on the button does not fold the row", async () => {
@@ -130,7 +131,7 @@ test("the card waits for the pointer to rest, and a pass across the trigger open
     const t = await mountCard();
     fire(t, "pointerenter"); await wait(10); fire(t, "pointerleave");
     await wait(80);
-    assert.equal(card(t), null, "left before the delay: never opened");
+    sameNodeLoose(card(t), null, "left before the delay: never opened");
     assert.ok(!t.classList.contains("hc-on"));
     fire(t, "pointerenter"); await wait(70);
     assert.ok(card(t), "rested: opened");
@@ -146,7 +147,7 @@ test("the card stays while the pointer is in it, and closes a moment after it le
     fire(t, "pointerenter"); await wait(100);                     // into the card (a descendant: the trigger is entered again)
     assert.ok(card(t), "kept open: the pointer came back within the delay");
     fire(t, "pointerleave"); await wait(120);
-    assert.equal(card(t), null, "closed after the delay");
+    sameNodeLoose(card(t), null, "closed after the delay");
     assert.ok(!t.classList.contains("hc-on"));
 });
 
@@ -155,10 +156,10 @@ test("Escape closes the card at once, and a touch pointer never opens it", async
     fire(t, "pointerenter"); await wait(70);
     assert.ok(card(t));
     doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(10);
-    assert.equal(card(t), null);
+    sameNodeLoose(card(t), null);
     const touch = new win.Event("pointerenter"); touch.pointerType = "touch";
     t.dispatchEvent(touch); await wait(80);
-    assert.equal(card(t), null, "no hover on a touch screen");
+    sameNodeLoose(card(t), null, "no hover on a touch screen");
 });
 
 // --- where the card goes ---
@@ -197,13 +198,13 @@ const rows = () => [...host.querySelectorAll(".jt-row")].map(r => r.textContent.
 test("an empty root array is one line, `[]`, with no chevron", async () => {
     await mountTree([]);
     assert.deepEqual(rows(), ["[]"]);
-    assert.equal(host.querySelector(".tri.open, .jt-clickable, [role=button]"), null, "nothing to open");
+    sameNodeLoose(host.querySelector(".tri.open, .jt-clickable, [role=button]"), null, "nothing to open");
 });
 
 test("an empty root object is one line, `{}`, with no chevron", async () => {
     await mountTree({});
     assert.deepEqual(rows(), ["{}"]);
-    assert.equal(host.querySelector(".jt-clickable, [role=button]"), null);
+    sameNodeLoose(host.querySelector(".jt-clickable, [role=button]"), null);
 });
 
 test("an empty nested array or object is `[]` / `{}` after its key, with the comma a leaf draws, and no toggle of its own", async () => {

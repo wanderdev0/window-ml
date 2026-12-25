@@ -269,10 +269,12 @@ export interface MlApi {
     pythonExec(code: string, opts?: { image?: string | Element | null; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void }): Promise<{ ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; render?: "latex" | "img" | "figure"; inputImage?: string; inputTables?: TablePreview[]; imageBox?: ShotBox; resultTable?: { columns: string[]; rows: (string | number | null)[][] }; bootMs?: number; runMs?: number }>;
     /** Read a whole table you own: a CSS selector or `"current"` (a page table, or the Google Sheet you are on), an
      *  http(s) URL this page already fetched (read from the fetch cache, never fetched), a fetch result (by its URL),
-     *  a Google Sheets URL, `"@tool:<id>"`, or a table value. `raw` keeps every cell a string; `delimiter` and
+     *  a Google Sheets URL, `"@tool:<id>"`, a table value, or a list of flat records (`[{ name, n }, …]`; a fetched
+     *  JSON body or a pointer holding one reads the same way). `raw` keeps every cell a string; `delimiter` and
      *  `header` override discovery for a CSV or a Sheet. Nothing is copied: a pointer's or a fetched URL's table is
      *  read-only, and `.copy()` gives one you can edit; a page table, a Sheet or a parse with options is yours to edit. A
-     *  second read never returns an edit. In a read-only survey a Sheet, or a URL not yet fetched, needs approval. */
+     *  second read never returns an edit. In a read-only survey a Sheet, a URL not yet fetched, or a list the
+     *  script did not build needs approval. */
     table(src: string | Element | FetchResult | Table | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<Table>;
     /** Resolve `src` once for the read-only dialect: `asks` (null, or why reading it needs the person) and `read`,
      *  which reads exactly the source `asks` judged, so a source the page shapes cannot change between the two. */
@@ -448,8 +450,8 @@ export interface MlApi {
     _imageToDataUrl(image: string | HTMLImageElement): Promise<string>;
     _fetchImageBase64(url: string): Promise<string>;
     _stitchFullPage(capture: () => Promise<string>): Promise<string>;
-    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][]; truncated?: true } | { kind: "html"; html: string };
-    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; truncated?: true; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
+    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
+    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
     _resolveVisionModel(agentModel: string | null, vision: boolean | string | null): Promise<string | null>;
     _modelSees(model: string | null): Promise<boolean>;
     _modelVision(model: string | null): Promise<import("./image-gate").VisionAnswer>;

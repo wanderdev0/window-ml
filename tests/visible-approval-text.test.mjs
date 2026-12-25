@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
-let h, render, doc, win, D, ui, ApprovalBody, AskList, FactList, LiveCall, PageAskFacts, ApprovalRow, approval, handle;
+let h, render, doc, win, D, ui, CodeRender, ApprovalBody, AskList, FactList, LiveCall, PageAskFacts, ApprovalRow, approval, handle;
 
 /** The channels opened by what is imported here (src/page-channel.ts opens one on import): left open, one keeps this file's process alive. */
 const channels = [];
@@ -25,6 +25,7 @@ before(async () => {
     ({ h, render } = require_("preact"));
     ui = await import("../src/sidebar/ui-kit.tsx");
     D = await import("../src/sidebar/transcript/agent-detail.tsx");
+    ({ CodeRender } = await import("../src/sidebar/transcript/render-panel.tsx"));
     ({ ApprovalBody } = await import("../src/sidebar/card/card-approval.tsx"));
     ({ AskList, FactList } = await import("../src/sidebar/transcript/ask-card.tsx"));
     ({ LiveCall } = await import("../src/sidebar/transcript/live-call.tsx"));
@@ -131,6 +132,18 @@ test("a setting's, a package's and a files rule's card leave nothing of the clas
         { type: "packages", request: { name: v }, verdict: { ok: false, at: v, reason: "no-build" } },
     ];
     for (const d of cards) drawn(inBlock(d), (root) => assert.deepEqual(all.filter((c) => root.textContent.includes(c)).map(hex), [], d.type));
+});
+
+test("a rule card marks the model's own text of the rule itself, with no approval surface round it", async () => {
+    const card = { effect: "allow", title: "T", under: [], rows: [], matches: "M", label: { title: "L", text: "x" }, sentence: "s", sentenceOpen: false, written: 0 };
+    const d = { type: "code", text: "(c) => true", lang: "javascript", note: "", card };
+    await drawnLater(h(CodeRender, { d, args: { rules: [{ when: bad("own") }] } }), async (root) => {
+        root.querySelector(".rulec-switch").click();
+        await settled();
+        root.querySelector(".rulec-which .tt:last-child button").click();
+        await settled();
+        shows(root.querySelector(".rulec-written"), "own");
+    });
 });
 
 // --- the step's own words: name, title, schema notes, why, grants ---

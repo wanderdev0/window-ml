@@ -29,6 +29,7 @@ import type { MlTool } from "../contract/contract-agent";
 import type { RenderDescriptor } from "../contract/contract-render";
 import type { LiveOutput } from "../agent/agent-loop";
 import { surveyWhere } from "../tools/exec-trace";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 
 /** What the worker holds for one run, handed in by the host so this module stays testable without one. */
 export interface WorkerReadonlyDeps {
@@ -147,7 +148,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
         // A trip is answered here as an error, and what the run printed before it is taken back with the rest of the attempt.
         if (e instanceof ResourceStop) out?.drop(); else out?.settle();
         // A runtime error in the script is the model's to fix, reported with its line, exactly as the page path does.
-        const { at, where } = surveyWhere(e);
+        const { at, where } = surveyWhere(e, fetchFieldHint(errText(e), args.js as string));
         const error = `${errText(e)}${where}`;
         const { in: renderIn } = descriptorFor(deps.tool, { result: `Error: ${error}`, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);
         return { kind: "answered", result: `Error: ${error}`, renderIn, renderOut: { type: "exec-out", error, ...(at ? { errorLine: at } : {}) }, cell: noteOf(meter, e instanceof ResourceStop ? e : undefined) };
