@@ -70,7 +70,7 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { cellDetached, cellEnded, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
-import { noteDispatch, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
+import { noteDispatch, refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
@@ -1138,7 +1138,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             tabId: () => tabId,
             page: () => ({ title: p.pageTitle, url: tabUrlNow() }),
             rebuild: () => (p.crossPage === false ? undefined : runRebuilds.get(runId) ?? p.rebuild),
-            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged) consentedOrigins.add(origin); },
+            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged && origin) consentedOrigins.add(origin); },
+            stopped: turnStopped,
             // The tab a navigate from no tab opened: its named page passes, any other is judged as an arrival (`judgeHere`).
             arrived: (url, named) => { namedNav = named; judgeHere(url); return !!arrivalHold(runId); },
         };
@@ -1824,6 +1825,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // of the previous step has answered and this request has not gone out, so nothing in flight points at the
                     // old tab. The model is told as a move between turns tells it, with the new page's context as an arrival's.
                     const liveMove = await applyLiveMove(runId, liveTurn);
+                    refuseIfStopped(turnStopped);   // stopped while the tab took the tools: no request goes out
                     if (liveMove) {
                         const info = liveMove.pageInfo ? `\n\nYou are now on the new page:\n${capPageContext(liveMove.pageInfo, byWorker(), await cutSnapshot() ?? undefined)}` : "";
                         (messages as { role: string; content: string }[]).push({ role: "system", content: liveMove.note + info });

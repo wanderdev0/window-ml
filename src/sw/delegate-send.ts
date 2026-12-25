@@ -86,13 +86,18 @@ const runOf = (msg: unknown): string | undefined => {
     return typeof id === "string" && id ? id : undefined;
 };
 
+/** The document a delegated send is pinned to: its id, or how to ask for it at each send; undefined for whichever the tab holds. */
+export type DocumentPin = string | (() => string | undefined) | undefined;
+
 /** Send a message into a run's tab and wait for the page's answer, the way every delegated tool call is sent: held
  *  while the tab navigates, and watched while it waits, so a discarded tab is rebuilt and a frozen one is bounded
  *  (see above). Also how the worker pushes a run's toolset into a tab (sw-run-start.ts `adoptOnTab`). `beforeSend`, if
  *  given, runs just before each send, after every wait, and refuses it by throwing or rejecting. `stopped` is the check of
  *  the turn the send belongs to, read in the send's own synchronous step: a call does not start once its turn is stopped.
- *  Null only for a send a Stop must not hold back (a turn's finish, an adopt, putting the page back). */
-export const delegateSend = (tabId: number, msg: unknown, documentId: string | undefined, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
+ *  Null only for a send a Stop must not hold back (a turn's finish, an adopt, putting the page back).
+ *  `documentId` pins the send to that document; a function is asked in the send's own step, after `beforeSend`, for a
+ *  caller that reads the tab again before each send (adopt-run.ts: a discarded tab rebuilt here is another document). */
+export const delegateSend = (tabId: number, msg: unknown, documentId: DocumentPin, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
     // A crash under a turn's page call ends that turn after its step (crash-latch.ts), however the caller surfaces the
     // error: recorded here, at the one place every crash of a delegated call leaves by, for the turn the send began in.
     const turn = sendTurn(msg);
@@ -102,7 +107,7 @@ export const delegateSend = (tabId: number, msg: unknown, documentId: string | u
     });
 };
 
-const sendWatched = async (tabId: number, msg: unknown, documentId: string | undefined, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
+const sendWatched = async (tabId: number, msg: unknown, documentId: DocumentPin, beforeSend: (() => void | Promise<void>) | undefined, stopped: StopCheck | null): Promise<any> => {
     // A run with no tab (no-tab.ts): its page tools are answered before they get here, and anything else has no page.
     if (isNoTab(tabId)) throw new Error("the run has no tab");
     // THE RUN'S LOG, not the transcript: a step already shows how long a tool took. What it cannot show is that
@@ -141,7 +146,8 @@ const sendWatched = async (tabId: number, msg: unknown, documentId: string | und
         await guard();
         await beforeSend?.();
         refuseIfStopped(stopped);   // the last word before the send: no await may come between them
-        const answer = await (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg));
+        const pin = typeof documentId === "function" ? documentId() : documentId;
+        const answer = await (pin ? chrome.tabs.sendMessage(tabId, msg, { documentId: pin }) : chrome.tabs.sendMessage(tabId, msg));
         await guard();
         return answer;
     };
