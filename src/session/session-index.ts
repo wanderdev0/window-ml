@@ -165,6 +165,10 @@ export class SessionIndex {
     private cursor = 0;
     private totalBytes = 0;
 
+    /** Could the saved rows not be read when the worker started? The index then holds only what it has seen since, and a
+     *  session it does not hold may still be saved. */
+    savedUnread = false;
+
     constructor(opts: SessionIndexOptions) {
         this.runtime = opts.runtime;
         this.spawn = opts.spawn;

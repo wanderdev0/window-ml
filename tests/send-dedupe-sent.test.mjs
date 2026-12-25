@@ -84,7 +84,7 @@ const DEDUPED_UNAVAILABLE = [
       setup: (w) => w.index.ingest(ev("cccc0003", "agent", { task: "t", model: "m", maxSteps: 3, config: null }), { tabId: TAB, trusted: true }),
       over: { steer: async () => { throw new TurnUnreadable(true); } } },
     { name: "session.send: the saved sessions could not be read, and this worker does not hold the session", handedOn: false, src: "SESSIONS_UNREAD",
-      command: { ...SEND, session: { runtime: "local", hash: "dddd0004" } }, over: { rowsUnread: () => true } },
+      command: { ...SEND, session: { runtime: "local", hash: "dddd0004" } }, setup: (w) => { w.index.savedUnread = true; } },
     { name: "agent.start on a tab: the page did not answer", handedOn: true, src: `"the page did not answer; it may still be loading, or the extension cannot run there"`,
       command: AGENT_TAB, over: { startAgent: async () => ({ outcome: "no-answer" }) } },
     { name: "agent.start with no tab: no answer", handedOn: true, src: `"the page did not answer; it may still be loading, or the extension cannot run there"`,

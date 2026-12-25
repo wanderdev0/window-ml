@@ -32,37 +32,34 @@ export const WAITS_FOR_READBACK: { readonly [C in CommandType]: boolean } = {
     "device.list": false, "device.renew": false, "device.revoke": false, "device.scopes": false,
 };
 
-/** How the read-back stands: `failed`, the saved rows could not be read; `late`, not settled within the bound. */
-export type ReadbackState = "ready" | "failed" | "late";
+/** How a wait ended: the read-back settled (read or not), or the bound passed first. */
+export type ReadbackState = "settled" | "late";
 
 /** The read-back of one worker's start. */
 export interface Readback {
-    /** null once it has settled (nothing to wait for), else a promise of how it stands when it settles or the bound passes */
+    /** null once it has settled (nothing to wait for), else a promise of how the wait ended */
     wait(): Promise<ReadbackState> | null;
     /** the same without the bound, for a caller with no answer to give meanwhile (a subscription) */
     settling(): Promise<ReadbackState> | null;
-    /** did the saved rows fail to load? False until that is known. */
-    failed(): boolean;
 }
 
 /**
  * Follow one start's read-back.
- * @param done settles when the rows and the runs are read back: false (or a rejection) when the rows could not be
+ * @param done settles when the rows and the runs are read back, or could not be
  * @param ms the bound of one wait
- * @returns the wait, and whether the load failed
+ * @returns the wait
  */
-export function createReadback(done: Promise<boolean>, ms = READBACK_WAIT_MS): Readback {
-    let state: "ready" | "failed" | null = null;   // state: plumbing — this worker's start, once
-    const settled = done.catch(() => false).then((ok): ReadbackState => (state = ok ? "ready" : "failed"));
+export function createReadback(done: Promise<unknown>, ms = READBACK_WAIT_MS): Readback {
+    let over = false;   // state: plumbing — this worker's start, once
+    const settled = done.catch(() => undefined).then((): ReadbackState => { over = true; return "settled"; });
     return {
         wait() {
-            if (state) return null;
+            if (over) return null;
             return new Promise((answer) => {
                 const timer = setTimeout(() => answer("late"), ms);
                 void settled.then((s) => { clearTimeout(timer); answer(s); });
             });
         },
-        settling: () => (state ? null : settled),
-        failed: () => state === "failed",
+        settling: () => (over ? null : settled),
     };
 }

@@ -413,7 +413,6 @@ export function configureSessionCommands(run: RunDeps): void {
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });
     handler = createCommandHandler({
-        rowsUnread: () => readback.failed(),
         runtime: localRuntimeId(),
         // A PDF a hub client sent ahead in chunks (sw-file-chunks.ts), put back in the message that names it.
         heldFile: (sha256) => fileChunks.get(sha256),
@@ -996,10 +995,10 @@ if (sessionStore) {
             imageCompaction?.kick();
             return true;
         })
-        .catch(() => false);   // no storage: the list is whatever this worker sees from now on
+        .catch(() => { sessionServer.index.savedUnread = true; return false; });   // no storage: the list is whatever this worker sees from now on
 }
 /** This start's rows and runs, which a command or a subscription waits for (`runCommand`, the session server). */
-const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]).then(([loaded]) => loaded));
+const readback = createReadback(Promise.all([sessionsLoaded, hydrationDone]));
 
 /**
  * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
