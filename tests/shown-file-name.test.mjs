@@ -76,3 +76,77 @@ test("secrets that cannot be read leave no name, and a later read that works bri
     await scrub.warmShownNames();
     assert.equal(scrub.shownNameNow("report.pdf"), "report.pdf");
 });
+
+// --- reads of the secrets that overlap a change, or start by themselves ---
+
+const KEY = "sk-abcdef0123456789", KEYED = `${KEY}.pdf`;
+/** The worker is told that a secret setting changed. */
+const settingChanged = () => { for (const fn of listeners) fn({ apiKey: {} }, "sync"); };
+/** Wait until `holds()` is true, at most 10 s. */
+const until = async (what, holds) => {
+    for (const end = Date.now() + 10_000; !holds();) {
+        assert.ok(Date.now() < end, `never: ${what}`);
+        await new Promise((r) => setTimeout(r, 1));
+    }
+};
+
+test("a key saved while the settings are being read is masked once that read ends, though the read itself saw the old one", async () => {
+    registry._setRegistryForTest([]);
+    delete sync.apiKey;
+    settingChanged();
+    const get = chrome.storage.sync.get;
+    let release, held = false;
+    const gate = new Promise((r) => { release = r; });
+    // The first read takes its values now, and hands them over only when released.
+    chrome.storage.sync.get = async (keys) => { const got = await get(keys); if (!held) { held = true; await gate; } return got; };
+    try {
+        const warm = scrub.warmShownNames();
+        await until("the settings read is under way", () => held);
+        sync.apiKey = KEY;
+        settingChanged();
+        release();
+        await warm;
+        const shown = scrub.shownNameNow(KEYED);
+        assert.ok(shown && !shown.includes(KEY), String(shown));
+    } finally { release(); chrome.storage.sync.get = get; delete sync.apiKey; settingChanged(); }
+});
+
+test("asking for a name after a change starts the read that brings it back", async () => {
+    registry._setRegistryForTest([]);
+    await scrub.warmShownNames();
+    settingChanged();
+    const get = chrome.storage.sync.get;
+    let reads = 0;
+    chrome.storage.sync.get = (keys) => { reads++; return get(keys); };
+    try {
+        assert.equal(scrub.shownNameNow("report.pdf"), undefined);
+        // Asking again would start a read too, so the read is seen first and the name asked for after.
+        await until("the ask started a read", () => reads > 0);
+        await until("the name is back", () => scrub.shownNameNow("report.pdf") === "report.pdf");
+    } finally { chrome.storage.sync.get = get; }
+});
+
+test("reading ahead twice leaves a later change able to be read", async () => {
+    registry._setRegistryForTest([]);
+    await scrub.warmShownNames();
+    await scrub.warmShownNames();
+    settingChanged();
+    await scrub.warmShownNames();
+    assert.equal(scrub.shownNameNow("report.pdf"), "report.pdf");
+});
+
+test("a new run's shelf reads the secrets ahead: its first name is there with nothing asked before", async () => {
+    await runs.hydrationDone;
+    registry._setRegistryForTest([]);
+    await scrub.warmShownNames();
+    settingChanged();
+    const get = chrome.storage.sync.get;
+    let reads = 0;
+    chrome.storage.sync.get = (keys) => { reads++; return get(keys); };
+    try {
+        runs.bgRuns.set("ahead", { p: { runId: "ahead", task: "t", systemPrompt: "S", builtBy: "worker", crossPage: false, tools: [], files: [file] }, tabId: 1, messages: [] });
+        const shelf = runs.sessionTokens("ahead").files;
+        await until("the shelf started a read", () => reads > 0);
+        await until("the name is there", () => shelf.nameShown("report.pdf") === "report.pdf");
+    } finally { chrome.storage.sync.get = get; runs.bgRuns.delete("ahead"); }
+});
