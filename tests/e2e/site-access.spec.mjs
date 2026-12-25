@@ -2372,3 +2372,69 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
         } finally { await close(); }
     });
 });
+
+// --- the toolbar popup's own layout: what jsdom cannot measure ---
+
+/** popup.html as a 340x600 window, with `models` resident. */
+async function popupWindow(ext, fake, models) {
+    const GIB = 1024 ** 3;
+    fake.setResident(models.map(([name, spill]) => ({ name, model: name, size: (spill ? 16 : 11) * GIB, size_vram: 11 * GIB, context_length: 8192 })));
+    const popup = await ext.context.newPage();
+    await popup.setViewportSize({ width: 340, height: 600 });
+    await popup.goto(`chrome-extension://${ext.extensionId}/popup.html`);
+    await expect(popup.locator(".vr-row")).toHaveCount(models.length);
+    return popup;
+}
+
+test("the popup's model rows never cut a name: a row that does not fit puts its chips and size under the name, one that fits stays one line", async () => {
+    const { fake, ext, close } = await setup();
+    try {
+        const SHORT = "qwen3:14b", LONG = "llama3.3:70b-instruct-q4_K_M";
+        for (const spill of [false, true]) {
+            const popup = await popupWindow(ext, fake, [[SHORT, spill], [LONG, spill]]);
+            const rows = await popup.$$eval(".vr-row", (els) => els.map((row) => {
+                const name = row.querySelector(".vr-name"), n = name.getBoundingClientRect();
+                const rest = [...row.querySelectorAll(".vr-chip, .vr-size")].map((e) => e.getBoundingClientRect());
+                return { text: name.textContent, cut: name.scrollWidth > name.clientWidth, under: rest.every((r) => r.top >= n.bottom - 1), beside: rest.every((r) => r.top < n.bottom - 1), inside: rest.every((r) => r.right <= 340) };
+            }));
+            expect(rows, spill ? "with the CPU chip" : "without it").toEqual([
+                { text: SHORT, cut: false, under: false, beside: true, inside: true },
+                { text: LONG, cut: false, under: true, beside: false, inside: true },
+            ]);
+            await popup.close();
+        }
+    } finally { await close(); }
+});
+
+test("the popup's self-approval confirmation dims the whole window when the popup is taller than it, and its box stays in view for the keyboard", async () => {
+    const { fake, site, ext, close } = await setup({ siteRequests: true });
+    try {
+        const origin = site.origin("approved.test");
+        await approveOrigin(ext.sw, origin, { agents: "ask" });
+        const page = await open(ext, site.url("approved.test"), { approve: false });
+        await page.click("#secret");
+        await page.evaluate(() => window.ml.requestAccess({ level: "self-approve", reason: "My own tool." }));
+        const news = await open(ext, site.url("news.test"));
+        await news.click("#secret");
+        await news.evaluate(() => window.ml.requestAccess({ agents: true, reason: "I summarise pages with your local model, and there is a second line of it." }));
+        const popup = await popupWindow(ext, fake, [["qwen3:14b", true], ["llama3.3:70b-instruct-q4_K_M", true], ["gemma3:27b-it-qat", true]]);
+        await expect(popup.locator("#waitingList .req-row")).toHaveCount(2);
+        const scrollToEnd = () => popup.evaluate(() => { window.scrollTo(0, 1e6); return window.scrollY; });
+        // Polled: the popup's height eases to what it shows.
+        await expect.poll(scrollToEnd, { message: "the popup is taller than the window" }).toBeGreaterThan(0);
+        // Clicked from script, so nothing scrolls the Review button into view first.
+        await popup.evaluate(() => document.querySelector("[data-review]").click());
+        const allow = popup.locator("#selfApproveAllow");
+        await expect(allow).toBeEnabled();
+        const state = () => popup.evaluate(() => {
+            const dialog = document.getElementById("selfApproveDialog"), box = document.querySelector(".md-box").getBoundingClientRect();
+            const points = [[2, 2], [338, 2], [2, 598], [338, 598], [170, 598]];
+            return { dimmed: points.every(([x, y]) => dialog.contains(document.elementFromPoint(x, y))), boxInView: box.top >= 0 && box.bottom <= 600, focus: document.activeElement?.id };
+        });
+        expect(await state(), "as it opens").toEqual({ dimmed: true, boxInView: true, focus: "selfApproveDeny" });
+        await scrollToEnd();
+        expect(await state(), "scrolled to the end").toEqual({ dimmed: true, boxInView: true, focus: "selfApproveDeny" });
+        await popup.keyboard.press("Tab");
+        expect(await state(), "Tab reaches Allow").toEqual({ dimmed: true, boxInView: true, focus: "selfApproveAllow" });
+    } finally { await close(); }
+});

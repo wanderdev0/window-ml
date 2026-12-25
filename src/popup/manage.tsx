@@ -63,13 +63,18 @@ function ModelRow({ m, color }: { m: LoadedModel; color: string }) {
     const spilt = m.sizeBytes != null && m.vramBytes != null && m.sizeBytes > m.vramBytes ? m.sizeBytes - m.vramBytes : 0;
     return (
         <div class="vr-row">
-            <span class="vr-sw" style={{ background: color }} />
-            <span class="vr-name" {...cursorTipPlain(m.model)}>{m.model}</span>
-            {m.contextLength ? <span class="vr-chip">{fmtCtx(m.contextLength)} ctx</span> : null}
-            {spilt ? <span class="vr-chip warn" {...cursorTipOn(`${formatBytes(spilt)} of it is in system RAM, so it runs slower`)}>{Math.round((spilt / m.sizeBytes!) * 100)}% CPU</span> : null}
-            <span class="vr-end">
-                <span class="vr-size">{formatBytes(m.vramBytes)}</span>
-                <button type="button" class="icon-btn vr-x" aria-label={`Unload ${m.model}`} {...cursorTipOn("Unload")} onClick={() => void unload(m.model)}><IconClose /></button>
+            {/* The name and the rest are two items: a name that does not fit beside its chips keeps its line, whole, and the rest goes under it. */}
+            <span class="vr-id">
+                <span class="vr-sw" style={{ background: color }} />
+                <span class="vr-name" {...cursorTipPlain(m.model)}>{m.model}</span>
+            </span>
+            <span class="vr-meta">
+                {m.contextLength ? <span class="vr-chip">{fmtCtx(m.contextLength)} ctx</span> : null}
+                {spilt ? <span class="vr-chip warn" {...cursorTipOn(`${formatBytes(spilt)} of it is in system RAM, so it runs slower`)}>{Math.round((spilt / m.sizeBytes!) * 100)}% CPU</span> : null}
+                <span class="vr-end">
+                    <span class="vr-size">{formatBytes(m.vramBytes)}</span>
+                    <button type="button" class="icon-btn vr-x" aria-label={`Unload ${m.model}`} {...cursorTipOn("Unload")} onClick={() => void unload(m.model)}><IconClose /></button>
+                </span>
             </span>
         </div>
     );

@@ -8,6 +8,7 @@ import { IconBack, IconChevron, IconClose } from "../sidebar/icons";
 import { SecretInput } from "../sidebar/secret-input";
 import { Seg } from "../sidebar/seg";
 import { Switch } from "../sidebar/switch";
+import { WarnCard } from "../sidebar/settings/settings-row";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { browserInfo, extensionDetailsUrl } from "../util";
 import { Collapse, IconOpens, StatusLine, say } from "./common";
@@ -105,6 +106,15 @@ async function readHosts(): Promise<void> {
     } catch { origins.value = null; }
 }
 
+const LOCAL_TITLE = "Warning: a local address";
+
+/** While a host is typed: the warning Add would answer with, when the host it would ask for is not a public address. */
+function TypedHostWarning() {
+    const host = normDomain(hostInput.value);
+    const notice = host ? localNotice(host) : null;
+    return notice ? <div class="pm-status carded" role="status" data-local-preview><WarnCard tone="amber" title={LOCAL_TITLE}><span class="pm-msg">{notice}</span></WarnCard></div> : null;
+}
+
 /** Ask the browser for the typed host. */
 async function addHost(): Promise<void> {
     const host = normDomain(hostInput.value);
@@ -112,7 +122,7 @@ async function addHost(): Promise<void> {
     try {
         const granted = await chrome.permissions.request({ origins: [`https://${host}/*`] });
         const notice = granted ? localNotice(host) : null;
-        if (notice) say("perms", "warn", notice, { title: "Warning: a local address" });
+        if (notice) say("perms", "warn", notice, { title: LOCAL_TITLE });
         else say(granted ? "perms" : "host", granted ? "ok" : "err", granted ? `Granted ${host}.` : "Not granted.");
         if (granted) hostInput.value = "";
         await readHosts();
@@ -186,6 +196,7 @@ function Permissions() {
                             onInput={(e) => { hostInput.value = e.currentTarget.value; }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addHost(); } }} />
                         <button type="button" id="hostAdd" class="pm-btn" onClick={() => void addHost()}>Add</button>
                     </div>
+                    <TypedHostWarning />
                     <StatusLine at="host" />
                     <div id="hostList"><HostList list={list} /></div>
                 </div>

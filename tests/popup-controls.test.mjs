@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId as el, chosen, click, loadedModel, loadedModel2, loadPopup, pickModel, presets, radio, siteShows, statusLine as status, tipOf } from "./helpers-popup-fixture.mjs";
+import { byId as el, chosen, click, loadedModel, loadedModel2, loadPopup, pickModel, presets, radio, siteShows, statusLine as status, tipOf, type } from "./helpers-popup-fixture.mjs";
 import { sameNode } from "./same-node.mjs";
 
 const ORIGIN = "https://site.example";
@@ -92,6 +92,134 @@ for (const [name, values, start, last, wanted] of [
         });
     }
 }
+
+/** Every key a segmented choice that grants acts on: what each does, from "off"/the middle option. */
+const SEG_KEYS = { ArrowRight: "moves", ArrowDown: "moves", ArrowLeft: "moves", ArrowUp: "moves", Home: "moves", End: "moves", Enter: "chooses", " ": "chooses" };
+/** Keys a control could come to handle: every printable ASCII one and the named ones a keyboard has. */
+const ANY_KEY = [...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)), ..."Enter Tab Escape Backspace Delete Insert Home End PageUp PageDown ArrowUp ArrowDown ArrowLeft ArrowRight Shift Control Alt Meta AltGraph CapsLock NumLock ScrollLock ContextMenu Pause PrintScreen Clear Select Accept Again Cancel Execute Find Help Props Undo Redo Copy Cut Paste Process Unidentified Dead Compose Convert NonConvert GoBack GoForward BrowserBack BrowserForward MediaPlayPause F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12".split(" ")];
+
+test("popup: on Access and Agents, the keys of SEG_KEYS are the only ones the choice acts on, each as listed", async () => {
+    assert.ok(Object.keys(SEG_KEYS).every((k) => ANY_KEY.includes(k)));
+    for (const [name, values] of [["access", ["unknown", "session", "always"]], ["agents", ["off", "ask", "always"]]]) {
+        const p = await grantingSite(name === "access" ? "session" : "always", name === "agents" ? "ask" : "off");
+        const middle = radio(p, name, values[1]);
+        for (const key of ANY_KEY) {
+            middle.focus();
+            // Focus another option, so a key that chooses has something to change.
+            const from = SEG_KEYS[key] === "chooses" ? radio(p, name, values[2]) : middle;
+            from.focus();
+            const sent = siteEdits(p).length;
+            const e = new p.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+            from.dispatchEvent(e);
+            await p.flush(2);
+            const did = siteEdits(p).length > sent ? "chooses" : p.doc.activeElement !== from ? "moves" : e.defaultPrevented ? "swallows" : undefined;
+            assert.equal(did, SEG_KEYS[key], `${name}: ${JSON.stringify(key)}`);
+            if (did === "chooses") await click(p, radio(p, name, values[1]), 3);
+        }
+    }
+});
+
+test("popup: agents from Off to Always is one click that sends exactly one edit", async () => {
+    const p = await grantingSite("always", "off");
+    await click(p, radio(p, "agents", "always"), 5);
+    assert.deepEqual(siteEdits(p).map((e) => e.edit), [{ op: "agents", origin: ORIGIN, level: "always" }]);
+});
+
+// --- "This site": which sentence each state draws ---
+
+/** Each sentence of the card, as [its words, the links in it]. */
+const SENTENCES = {
+    hidden: ["Its calls are refused, and it sees nothing of window.ml. Let it ask · Deny", ["Let it ask", "Deny"]],
+    mayAsk: ["It can see window.ml and ask you for access. Deny", ["Deny"]],
+    marked: ["It can see window.ml and ask you for access. Hide it · Deny", ["Hide it", "Deny"]],
+    session: ["Until the browser restarts.", []],
+    denied: ["Refused, and it can't ask again. Stop denying", ["Stop denying"]],
+    agentsAsk: ["Each start asks you first.", []],
+    agentsAlways: ["Starts agents without asking.", []],
+    agentsDenied: ["Denied: it can't ask. Stop denying", ["Stop denying"]],
+    selfApprove: ["Approves its own actions. Set in DevTools Settings → Permissions.", []],
+};
+
+test("popup: each Access and Agents state draws its own sentence, with its links, and none of the others", async () => {
+    const origin = ORIGIN;
+    const site = (decision, { agents = "off", selfApprove = false, presence, marked = false } = {}) => ({ decision, ...(presence ? { presence } : {}), levels: { use: decision, agents, selfApprove }, lists: { always: [], session: [], denied: [], agents: {}, selfApprove: [], visible: marked ? [origin] : [] } });
+    for (const [label, state, access, agents] of [
+        ["off and hidden", site("unknown"), "hidden", null],
+        ["off and may ask", site("unknown", { presence: "ask" }), "mayAsk", null],
+        ["off, marked by the person", site("unknown", { presence: "ask", marked: true }), "marked", null],
+        ["session", site("session"), "session", ""],
+        ["always", site("always"), null, ""],
+        ["denied", site("denied"), "denied", null],
+        ["agents ask", site("always", { agents: "ask" }), null, "agentsAsk"],
+        ["agents always", site("always", { agents: "always" }), null, "agentsAlways"],
+        ["agents denied", site("always", { agents: "denied" }), null, "agentsDenied"],
+        ["self-approval on", site("always", { agents: "always", selfApprove: true }), null, "selfApprove"],
+    ]) {
+        const p = await loadPopup({ preset: presets.connected(), site: state });
+        const card = el(p, "siteAccess");
+        const lines = { access: card.querySelector(":scope > .st-line"), agents: card.querySelector("#siteAgents .st-line") };
+        const drawn = (line) => line?.querySelector('[data-note], .st-fixed') ?? null;
+        for (const [name, want] of [["access", access], ["agents", agents]]) {
+            const at = drawn(lines[name]);
+            const [words, links] = SENTENCES[want] ?? ["", []];
+            assert.equal(at?.textContent ?? "", words, `${label}: ${name}`);
+            assert.deepEqual([...(at?.querySelectorAll("button") ?? [])].map((b) => b.textContent), links, `${label}: ${name} links`);
+        }
+        const all = card.textContent;
+        for (const [key, [words]] of Object.entries(SENTENCES)) if (key !== access && key !== agents) assert.equal(all.includes(words), false, `${label}: says ${key}`);
+        assert.equal(!!el(p, "siteHide"), access === "marked", `${label}: Hide it`);
+    }
+});
+
+// --- the fetch hosts: a local address is named as it is typed ---
+
+/** The words for a typed host that is this machine or a local network. */
+const localWords = (host) => `This reaches your machine or local network: ${host} is not a public address.`;
+/** The warning under the Add field, or null. */
+const typedWarning = (p) => p.doc.querySelector("[data-local-preview]");
+
+test("popup: a local host is warned of while it is typed, before any click, and in Add's answer; a public one is not", async () => {
+    for (const [typed, host] of [["localhost", "localhost"], ["127.0.0.1", "127.0.0.1"], ["printer.local", "printer.local"], ["192.168.1.20", "192.168.1.20"], ["  HTTP://Localhost:8080/x ", "localhost"]]) {
+        const p = await loadPopup({ preset: presets.connected(), grant: true });
+        type(p, el(p, "hostDomain"), typed);
+        await p.flush(1);
+        assert.equal(typedWarning(p)?.querySelector(".warn-title").textContent, "Warning: a local address", typed);
+        assert.equal(typedWarning(p).textContent.includes(localWords(host)), true, typed);
+        assert.ok(el(p, "hostDomain").closest(".fh-add").nextElementSibling === typedWarning(p), "under the field");
+        assert.deepEqual(p.calls.permRequested, [], "nothing asked for yet");
+        el(p, "hostAdd").click();
+        assert.equal(p.calls.permRequested.length, 1, "asked within the click itself: nothing is awaited first");
+        await p.flush(5);
+        assert.equal(status(p)[0], localWords(host), typed);
+        sameNode(typedWarning(p), null, "the field is empty again");
+    }
+    const p = await loadPopup({ preset: presets.connected(), grant: true });
+    for (const typed of ["example.com", "raw.githubusercontent.com", "8.8.8.8", "localhost.example.com"]) {
+        type(p, el(p, "hostDomain"), typed);
+        await p.flush(1);
+        sameNode(typedWarning(p), null, typed);
+    }
+    type(p, el(p, "hostDomain"), "localhost");
+    await p.flush(1);
+    assert.ok(typedWarning(p));
+    type(p, el(p, "hostDomain"), "");
+    await p.flush(1);
+    sameNode(typedWarning(p), null, "cleared");
+});
+
+test("popup: a hostile typed value makes no element and puts none of its characters on the page", async () => {
+    const p = await loadPopup({ preset: presets.connected(), grant: true });
+    const images = () => p.doc.querySelectorAll("img").length;
+    const before = images();
+    for (const typed of ["<img src=x onerror=alert(1)>", "localhost/<img src=x onerror=alert(1)>", "local\u202ehost", "local\u200bhost", "\u2066localhost\u2069", "http://localhost/\u202e<img src=x>", "http://local\u200bhost/"]) {
+        type(p, el(p, "hostDomain"), typed);
+        await p.flush(1);
+        assert.equal(images(), before, JSON.stringify(typed));
+        const said = typedWarning(p)?.textContent ?? "";
+        assert.equal(/[<>\p{Cf}]/u.test(said), false, JSON.stringify(typed));
+        if (said) assert.ok(said.includes(localWords("localhost")), JSON.stringify(typed));
+    }
+});
 
 // --- the self-approval confirmation ---
 
@@ -206,9 +334,13 @@ test("popup: with the box's capacity the use is named against it and a bar is sp
     const p = await loadPopup({ preset: presets.connected({ loaded: [loadedModel(), loadedModel2()] }), answers: { OLLAMA_INFO: () => ({ data: info }) } });
     assert.equal(p.doc.querySelector(".vr-use").textContent, "14.50 GiB of 48.00 GiB");
     assert.deepEqual([...p.doc.querySelectorAll(".vr-bar span")].map((s) => Math.round(parseFloat(s.style.width))), [23, 7]);
-    const q = await loadPopup({ preset: presets.connected(), answers: { OLLAMA_INFO: () => ({ data: null }) } });
-    assert.equal(q.doc.querySelector(".vr-use").textContent, "11.00 GiB in use");
-    sameNode(q.doc.querySelector(".vr-bar"), null);
+    // Absent is not zero: an answer with nothing in it, and a read that failed, name no capacity and draw no bar.
+    const none = [{ data: null }, {}, { data: {} }, { error: "HTTP 500" }, { lastError: "no answer" }, { data: { compute: { supported_gpus: [] } } }, { data: { compute: { supported_gpus: [{ gpu_id: "0", name: "A", runner: "cuda", total_memory: 0, free_memory: 0 }] } } }];
+    for (const answer of none) {
+        const q = await loadPopup({ preset: presets.connected(), answers: { OLLAMA_INFO: () => answer } });
+        assert.equal(q.doc.querySelector(".vr-use").textContent, "11.00 GiB in use", JSON.stringify(answer));
+        sameNode(q.doc.querySelector(".vr-bar"), null);
+    }
 });
 
 test("popup: a model partly in system RAM says how much of it, and its Unload unloads that model alone", async () => {
