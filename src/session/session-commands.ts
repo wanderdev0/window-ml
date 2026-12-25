@@ -424,6 +424,13 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         noteResume(id.hash, summary, undefined, undefined, python);
         return null;
     };
+    /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
+     *  hold it (an eviction drops a settled run). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
+     *  refusal, or of null once it is held. */
+    const heldAgain = (id: SessionId, row: SessionSummary): Promise<CommandResult<any> | null> | null => {
+        if (row.kind !== "agent" || !row.saved || !row.background?.noTab || !deps.resumeDetached || deps.workerTab?.(id.hash) != null) return null;
+        return deps.history(id.hash).then((history) => (history?.kind === "agent" && history.payload ? holdNoTab(id, row, history) : null));
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
@@ -808,13 +815,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
             // is then filled from the stored history, as a pageless chat's is.
             const row = deps.index.get(s.id.hash)!;
-            if (!running && row.kind === "agent" && row.saved && row.background?.noTab && deps.resumeDetached && deps.workerTab?.(s.id.hash) == null) {
-                const history = await deps.history(s.id.hash);
-                if (history?.kind === "agent" && history.payload) {
-                    const refused = await holdNoTab(s.id, row, history);
-                    if (refused) return refused;
-                }
-            }
+            const holding = running ? null : heldAgain(s.id, row);
+            const refused = holding && await holding;
+            if (refused) return refused;
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {
@@ -882,6 +885,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
                 return fail("invalid", `maxSteps must be a whole number of steps, 1 to ${MAX_CONTINUE_STEPS}`);
+            const holding = heldAgain(s.id, deps.index.get(s.id.hash)!);
+            const refused = holding && await holding;
+            if (refused) return refused;
             const r = await viaPage(s.id.hash, "continue", c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
             if (typeof r !== "string") return r;
             if (r === "continued") return ok(c.maxSteps != null ? { maxSteps: c.maxSteps } : {});

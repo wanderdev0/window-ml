@@ -136,7 +136,8 @@ events, so a client holding only the newest window still lists a pin on an older
 ignores it.
 
 `status` is one of `running`, `waiting` (on an approval), `done`, `error`, `cancelled`, `capped` (continuable), and
-`interrupted` (the runtime restarted under it).
+`interrupted` (the runtime restarted under it). A session that had ended keeps how it ended across a restart of the
+runtime.
 
 A `snapshot` replaces everything the client holds for that runtime, and is sent again after a reconnect, so a client
 never has to reconcile a missed `remove`.
