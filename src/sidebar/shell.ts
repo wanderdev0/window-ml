@@ -23,6 +23,7 @@ import { resolveContextContainer, domToContext, queryAll, viewportRect, setClose
 import type { ElementContext } from "../contract/contract-run";
 import type { DebugMode } from "../contract/contract-config";
 import { eventSession, pageMayWrite, withoutPageCuts, type WorkerClaim } from "../event-admission";
+import { cardFocusGate } from "./card-focus-gate";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
 import { setHostHidden } from "../dom/host-hide";
 import { topLayerKeeper, browserTopLayerDoc, browserClock } from "./shell-top-layer";
@@ -893,6 +894,9 @@ const pageShotSurface = {
 const shot = pageShotGate(pageShotSurface);
 /** The worker's hide around each trusted click (sw-cdp.ts `cdpClick`), one bounded hold per click. */
 const clickShot = clickHideGate(heldBy);
+/** The worker's hold on the card's own ask for the focus, while it sends a trusted click or type. */
+const cardFocus = cardFocusGate(() => toApp({ __mlCardFocusFree: true }));
+chrome.runtime.onConnect?.addListener((port) => cardFocus.onConnect(port));
 
 function onWindowMessage(e: ChannelMessage): void {
     const d = e.data;
@@ -1239,7 +1243,9 @@ function fromApp(d: any): void {
     // The card app asks us to focus its iframe (an approval appeared) so Enter/Esc work without a click.
     // Moving focus is harmless — the page still can't inject a trusted keypress into this cross-origin
     // extension frame — so the keyboard gate stays unforgeable.
+    // "approval" is the card's own ask, put off while the worker types or clicks; `true` is a person's press (Steer).
     if (d.__mlSidebarCardFocus && frame) {
+        if (d.__mlSidebarCardFocus === "approval" && cardFocus.putOff()) return;
         // REMEMBER the page element that had focus before we borrow it for the approval, so the approval
         // handler can hand it back. Skip the card's own elements (don't "restore" focus to the card) and the
         // bare body/root (nothing worth restoring). Only capture the first grab of an approval cycle.

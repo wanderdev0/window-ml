@@ -4803,6 +4803,52 @@ test("files panel, grid: every tile's icon box is the same height and every name
     await page.close();
 });
 
+for (const [where, size] of [["desktop", DESKTOP], ["phone", PHONE]]) test(`files panel, grid, ${where} width: a name takes up to two lines, and one too long for two shows its start and its ending`, async () => {
+    const { page, errors } = await open(size, `#/s/${encodeURIComponent(CHAT)}`);
+    const LONG = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx", MARKED = "my-invoice\u202E.js", MIDDLE = "quarterly_\u202Erevenue_by_region_and_product.xlsx", MIDDLE_SHOWN = "quarterly_\u27e8U+202E\u27e9revenue", TURNED = "annual_results_and_summary\u202Excod.exe", HEBREW = "\u05d3\u05d5\u05d7 \u05e8\u05d1\u05e2\u05d5\u05e0\u05d9 \u05e2\u05dc \u05d4\u05d4\u05db\u05e0\u05e1\u05d5\u05ea \u05dc\u05e4\u05d9 \u05d0\u05d6\u05d5\u05e8 \u05d5\u05de\u05d5\u05e6\u05e8.pdf";
+    const children = ["a.md", MARKED, LONG, MIDDLE, HEBREW, TURNED].map((name, i) => ({ name, size: 900 + i, mtimeMs: 1795100000000 }));
+    await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
+    await openFilesPanel(page);
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await page.locator(".fp-tile", { hasText: "agent" }).first().dblclick();
+    const name = (text) => page.locator(".fp-tile .fp-name", { hasText: text });
+    await expect(name(LONG)).toHaveAttribute("data-fit", "cut");
+    const lines = (l) => l.evaluate((n) => Math.round(n.clientHeight / parseFloat(getComputedStyle(n).lineHeight)));
+    expect(await lines(name("a.md"))).toBe(1);
+    // Whole on two lines, broken before its marker. The name is short enough for a system font wider than macOS's.
+    await expect(name("invoice")).toHaveAttribute("data-fit", "words");
+    await expect(name("invoice")).toHaveText("my-invoice\u27e8U+202E\u27e9.js");
+    expect(await lines(name("invoice"))).toBe(2);
+    expect(await name("invoice").evaluate((n) => n.scrollHeight <= n.clientHeight && n.scrollWidth <= n.clientWidth)).toBe(true);
+    // Every marker is one box inside its tile's name: in a name that fits, and in the middle of one that is cut.
+    await expect(name(MIDDLE_SHOWN)).toHaveAttribute("data-fit", "cut");
+    for (const who of [name("invoice"), name(MIDDLE_SHOWN)]) expect(await who.evaluate((n) => {
+        const box = n.getBoundingClientRect(), rs = [...n.querySelector("[aria-hidden] .ctl-mark, :scope > bdi .ctl-mark").getClientRects()];
+        return rs.length === 1 && rs[0].left >= box.left - 1 && rs[0].right <= box.right + 1;
+    })).toBe(true);
+    expect(await lines(name(LONG))).toBe(2);
+    const end = name(LONG).locator(".fp-name-end");
+    expect((await end.textContent()).endsWith("_v3.xlsx")).toBe(true);
+    expect(await end.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+    // Drawn as written this one would read `...summaryexe.docx`. Its ending is drawn in stored order, left to right, `.exe` last.
+    const turned = await page.locator(".fp-name-end", { hasText: "xcod.exe" }).evaluate((n) => {
+        const xs = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let t = w.nextNode(); t; t = w.nextNode()) for (let i = 0; i < t.length; i++) { r.setStart(t, i); r.setEnd(t, i + 1); xs.push(r.getBoundingClientRect().left); }
+        return { text: n.textContent, inOrder: xs.every((x, i) => i === 0 || x > xs[i - 1]) };
+    });
+    expect(turned.text.endsWith("xcod.exe")).toBe(true);
+    expect(turned.inOrder).toBe(true);
+    // A right-to-left name starts at the right: its first letter is inside the line, its last is cut.
+    const seen = await page.locator(".fp-name-start", { hasText: "\u05d3\u05d5\u05d7" }).evaluate((n) => {
+        const box = n.getBoundingClientRect(), t = document.createTreeWalker(n, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange();
+        const inside = (i) => { r.setStart(t, i); r.setEnd(t, i + 1); const b = r.getBoundingClientRect(); return b.left >= box.left - 1 && b.right <= box.right + 1; };
+        return [inside(0), inside(t.length - 1)];
+    });
+    expect(seen).toEqual([true, false]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
 
 test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
@@ -5398,6 +5444,53 @@ test("files panel preview: previous and next step through the folder by button a
     await expect(small.dialog).toHaveCount(0);
     expect(phone.errors).toEqual([]);
     await phone.page.context().close();
+});
+
+test("files panel preview: a long name wraps and is shown whole with every marker in one piece, and no button moves or changes size", async ({}, testInfo) => {
+    const marked = "b in\u202Evoice\u200B for\u2066 the\u0007 north\u2069 office\u00AD and\u200F more\uFEFF.txt", LONG = `c${"x".repeat(200)}.txt`;
+    const tree = [{ name: "agent", children: ["a.txt", marked, LONG, `d${"\u202E".repeat(240)}.txt`].map((name) => ({ name, size: 10, mtimeMs: 1795100000000, preview: { text: "body\n" } })) }];
+    for (const [size, touch] of [[DESKTOP, false], [PHONE, true]]) {
+        const { page, errors } = await open(size, `#/s/${encodeURIComponent(CHAT)}`, touch ? { "view.files": true } : undefined, touch);
+        await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, tree]);
+        if (!touch) await openFilesPanel(page);
+        await page.locator(".fp-row", { hasText: "agent" }).locator(".tri")[touch ? "tap" : "click"]();
+        await page.locator(".fp-row", { hasText: "a.txt" })[touch ? "tap" : "dblclick"]();
+        const bar = page.locator(".chat-overlay-bar"), pos = bar.locator(".chat-preview-pos");
+        const look = () => bar.evaluate((el) => {
+            const name = el.querySelector(".chat-overlay-name"), box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+            const marks = [...name.querySelectorAll(".ctl-mark")];
+            return {
+                lines: Math.round((name.getBoundingClientRect().height - parseFloat(getComputedStyle(name).paddingTop) * 2) / parseFloat(getComputedStyle(name).lineHeight)),
+                whole: name.scrollWidth <= name.clientWidth && name.scrollHeight <= name.clientHeight,
+                scrolls: name.scrollHeight > name.clientHeight && getComputedStyle(name).overflowY === "auto",
+                marks: marks.length, broken: marks.filter((m) => m.getClientRects().length !== 1).length,
+                buttons: [...el.querySelectorAll(".chat-preview-steps button, .chat-overlay-ctl > button")].map((b) => [b.getAttribute("aria-label"), ...box(b)]),
+                body: Math.round(document.querySelector(".chat-overlay-body").getBoundingClientRect().height),
+            };
+        });
+        const next = async (n) => { await bar.getByRole("button", { name: "Next file" })[touch ? "tap" : "click"](); await expect(pos).toHaveText(`${n} of 4`); };
+        await expect(pos).toHaveText("1 of 4");
+        const one = await look();
+        expect(one).toMatchObject({ lines: 1, whole: true });
+        expect(one.buttons.map((b) => b[0])).toEqual(["Previous file", "Next file", "Close"]);
+        await next(2);
+        const two = await look();
+        expect(two).toMatchObject({ whole: true, marks: 8, broken: 0, buttons: one.buttons });
+        if (touch) expect(two.lines).toBeGreaterThan(1);
+        await page.screenshot({ path: testInfo.outputPath(`preview-name-${size.width}.png`) });
+        await next(3);
+        const three = await look();
+        expect(three).toMatchObject({ whole: true, buttons: one.buttons });
+        expect(three.lines).toBeGreaterThan(1);
+        await next(4);
+        // A name that would fill the screen scrolls in the bar, and the file's body stays on screen.
+        const four = await look();
+        expect(four).toMatchObject({ scrolls: true, marks: 240, broken: 0, buttons: one.buttons });
+        expect(four.body).toBeGreaterThan(0);
+        expect(await bar.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(size.height * .6);
+        expect(errors).toEqual([]);
+        await page.context().close();
+    }
 });
 
 // --- narrow width (a desktop browser's split view, ~460px): header buttons are round, a full-screen panel closes with a button, a submenu does not move the page ---
@@ -7281,10 +7374,6 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
     const link = reply.locator("span.md-file"), opened = page.getByRole("dialog", { name: "File out.json" });
     // A new reply holds the transcript at its end, where no key can scroll it further: wheel up to let go of the end first.
     const body = page.locator(".chat-transcript"), room = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-    await body.hover();
-    await page.mouse.wheel(0, -10_000);
-    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
-    await link.scrollIntoViewIfNeeded();
     /** Where the link is once it has not moved for 15 frames running; rejects if it is still moving after 600. A scroll a
      *  key starts is under way by the next frame. */
     const settled = () => link.evaluate((el) => new Promise((done, fail) => {
@@ -7299,6 +7388,12 @@ test("file link: Space opens it when the key comes up, and does not scroll the p
         };
         look();
     }));
+    // The page glides down to a new reply. A wheel turned during the glide stops short of the top by the glide's last step.
+    await settled();
+    await body.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await link.scrollIntoViewIfNeeded();
     // control: with the focus on plain text of the same reply, Space does scroll, and `settled` sees it
     let was = await settled();
     await reply.locator("p").first().evaluate((el) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });

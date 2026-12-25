@@ -47,6 +47,7 @@ import { sealedRefused } from "../tools/builtin-tools";
 import { misplacedAsk, misplacedRefusal } from "./reply-asks";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
+import { holdCardFocus } from "./card-focus-hold";   // our card leaves the keyboard alone while a trusted click or type is sent
 import { clickOwnTarget } from "./trusted-click";   // where a trusted click at an @pt or on a canvas lands
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
@@ -69,7 +70,7 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
-import { noteDispatch, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
+import { noteDispatch, refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
@@ -1144,7 +1145,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             tabId: () => tabId,
             page: () => ({ title: p.pageTitle, url: tabUrlNow() }),
             rebuild: () => (p.crossPage === false ? undefined : runRebuilds.get(runId) ?? p.rebuild),
-            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged) consentedOrigins.add(origin); },
+            onPage: ({ origin, url, title }, judged) => { p = { ...offNoTab(p), pageOrigin: origin, pageUrl: url, pageTitle: title }; if (!judged && origin) consentedOrigins.add(origin); },
+            stopped: turnStopped,
             // The tab a navigate from no tab opened: its named page passes, any other is judged as an arrival (`judgeHere`).
             arrived: (url, named) => { namedNav = named; judgeHere(url); return !!arrivalHold(runId); },
         };
@@ -1828,6 +1830,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // of the previous step has answered and this request has not gone out, so nothing in flight points at the
                     // old tab. The model is told as a move between turns tells it, with the new page's context as an arrival's.
                     const liveMove = await applyLiveMove(runId, liveTurn);
+                    refuseIfStopped(turnStopped);   // stopped while the tab took the tools: no request goes out
                     if (liveMove) {
                         const info = liveMove.pageInfo ? `\n\nYou are now on the new page:\n${capPageContext(liveMove.pageInfo, byWorker(), await cutSnapshot() ?? undefined)}` : "";
                         (messages as { role: string; content: string }[]).push({ role: "system", content: liveMove.note + info });
@@ -2262,7 +2265,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const cfg = await getConfig();
                             if (!cfg.cdp) return { result: `${env.result || ""}\n\nThis needs a debugger (CDP) click, which is OFF — enable "Debugger-based actions (CDP)" in window.ml Settings → Advanced (cross-origin iframes / sealed shadow roots).`, renderIn: env.renderIn, renderOut: env.renderOut };
                             // Where it lands is the worker's to say: the reply's own point is never read (trusted-click.ts).
-                            const r = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                            const release = await holdCardFocus(tabId);
+                            const r = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped).finally(release);
                             if ("error" in r) return { result: r.error, renderIn: env.renderIn, renderOut: env.renderOut };
                             // The click succeeded. If `verify` was asked, ring the PAGE back to capture the area at
                             // the click point NOW (it couldn't run inline — the click was deferred to us). Merge its
@@ -2288,7 +2292,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
                             const m = resolved.matches[ownIndex];
                             if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match). Check the selector, or fall back to locate/@pt.`, renderIn: env.renderIn, renderOut: env.renderOut };
-                            const r = await cdpClick(tabId, m.cx, m.cy, turnStopped);
+                            const release = await holdCardFocus(tabId);
+                            const r = await cdpClick(tabId, m.cx, m.cy, turnStopped).finally(release);
                             if (!("ok" in r)) return { result: (r as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!env.cdpShadowClick.verify;
                             const { vres = "", vimg, vimgLabel, vfeedback } = wantVerify
@@ -2314,22 +2319,25 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             let fx: number | undefined, fy: number | undefined, where = "the page's current focus", note = "";
                             // The frame of another origin the call's own click went into, and whether the run may be sent to an @pt.
                             const into = { frame: null as number | null, points: byWorker() && offersLocate };
-                            if (asksSealed(env, "cdpType")) {
-                                const resolved = await cdpShadowResolve(tabId, ownPath, turnStopped);
-                                if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
-                                const m = resolved.matches[ownIndex];
-                                if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
-                                fx = m.cx; fy = m.cy; where = `${m.line} (sealed shadow root)`;
-                                const c = await cdpClick(tabId, fx, fy, turnStopped);   // a TRUSTED click establishes the focus
-                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
-                            } else if (ownSelector !== "" && ownSelector !== "@focus") {
-                                // An @pt or a canvas: found and clicked by the worker, as the click tool's is.
-                                const c = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
-                                if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
-                                fx = c.x; fy = c.y; into.frame = c.frame; note = c.note; where = `the target at (${fx}, ${fy})`;
-                            }
-                            const typed = await cdpKeyType(tabId, text, submit, into, turnStopped);
-                            if (!("ok" in typed)) return { result: (typed as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            const release = await holdCardFocus(tabId);   // one hold: the click that gives the focus, and the keys
+                            try {
+                                if (asksSealed(env, "cdpType")) {
+                                    const resolved = await cdpShadowResolve(tabId, ownPath, turnStopped);
+                                    if ("error" in resolved) return { result: `${env.result || ""}\n\n${resolved.error}`, renderIn: env.renderIn, renderOut: env.renderOut };
+                                    const m = resolved.matches[ownIndex];
+                                    if (!m) return { result: `${env.result || ""}\n\nThe debugger couldn't reach "${ownPath}" inside the sealed shadow root (no match).`, renderIn: env.renderIn, renderOut: env.renderOut };
+                                    fx = m.cx; fy = m.cy; where = `${m.line} (sealed shadow root)`;
+                                    const c = await cdpClick(tabId, fx, fy, turnStopped);   // a TRUSTED click establishes the focus
+                                    if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                } else if (ownSelector !== "" && ownSelector !== "@focus") {
+                                    // An @pt or a canvas: found and clicked by the worker, as the click tool's is.
+                                    const c = await clickOwnTarget({ runId, tabId, selector: ownSelector, index: ownIndex, byWorker: byWorker(), locate: offersLocate }, turnStopped);
+                                    if ("error" in c) return { result: c.error, renderIn: env.renderIn, renderOut: env.renderOut };
+                                    fx = c.x; fy = c.y; into.frame = c.frame; note = c.note; where = `the target at (${fx}, ${fy})`;
+                                }
+                                const typed = await cdpKeyType(tabId, text, submit, into, turnStopped);
+                                if (!("ok" in typed)) return { result: (typed as { error: string }).error, renderIn: env.renderIn, renderOut: env.renderOut };
+                            } finally { release(); }
                             const wantVerify = workerVision() ? verifyAsked(name, args as Record<string, unknown>) : !!t.verify;
                             let verified: { vres: string; vimg?: string; vimgLabel?: string; vfeedback?: import("../contract").ToolFeedback } = { vres: "" };
                             if (wantVerify) {

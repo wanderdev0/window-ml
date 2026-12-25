@@ -81,6 +81,7 @@ A source is judged exactly as a source in `python_exec`'s `tables` was:
 | `current` on a Google Sheet page, or a Sheets URL | the Sheet is in the run's approved store (`approvedSheets`) | asks |
 | an `@tool:` table pointer | always: the run's own stored value | none |
 | an http(s) URL | it is in the run's fetch cache (the person approved that fetch) | asks; it never fetches unasked (ruling 37) |
+| a list of records in hand (JavaScript) | the script built the list, its records and any object in them | asks, with nothing of the list read |
 | a fetch result | as its `url` above: it is read by its URL alone, never by its `.text` or `.table` | as its URL |
 | a path under `/files/` | the path is readable to the model ([`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md)) | refused, with that spec's errno |
 | an `@file:` pointer (ruling 107) | as the `/files/attached/` path of the file it names | as that path; a name two files share is refused as [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) refuses it |
@@ -97,8 +98,9 @@ A source is judged exactly as a source in `python_exec`'s `tables` was:
     not readable from here yet". The errno refusal from `FILE_ATTACHMENTS.md` is not built yet.
   - A URL never fetches: a URL not in the fetch cache asks in the dialect, and throws on a direct call. A URL that was
     fetched with credentials or rendered is never cached, so it throws too. A body clipped at the fetch cap throws,
-    pointing at the fetch's `@tool:<id>`; only a CSV/TSV reads as a table.
-  - A pointer is live only inside an `ml.agent` run, and its output must be a table.
+    pointing at the fetch's `@tool:<id>`; only a CSV/TSV or a JSON list of records ("A JSON list of records") reads as a
+    table.
+  - A pointer is live only inside an `ml.agent` run, and its output must be a table or a JSON list of records.
   - A page table with merged or nested cells throws; `delimiter` and `header` apply only to delimited text (a fetched
     CSV, a Sheet) and throw for a page table, a pointer or a table value.
 - **An `@file:` pointer is a source (ruling 107; Shane, 2026-11-23; not built).** The attachment's outline hands the
@@ -175,6 +177,7 @@ its rows have no other read to name, so their refusals end at the reason.
 | A page table | `PAGE_TABLE_CAPS`, `PAGE_TABLE_WIRE_MAX` and `PAGE_WALK_MS` (`src/table/page-table-caps.ts`) | refused naming the limit passed |
 | A fetched URL whose cached parse is a prefix | the stored body, which this run must still hold | Python reads the stored body. JavaScript refuses and names the fetch's `@tool:` pointer, which reads every row through `await t.records()` or `await t.col(name)` |
 | A fetched URL whose body was cut at the fetch's own read cap, or was not kept | nothing: only a prefix exists | refused, with the reason that applies |
+| A JSON list of records | what a fetch reads of a JSON body, then `PAGE_TABLE_CAPS`, `PAGE_TABLE_WIRE_MAX` and `PAGE_WALK_MS` | refused: a cut body for being cut, a larger table naming the limit passed |
 | A Google Sheet | 200,000 rows (`MAX_TABLE_ROWS`) | refused with the sheet's row count |
 
 - **One exception: `.rows` of a stored table in JavaScript.** `await ml.table("@tool:<id>")` over a stored table answers
@@ -200,6 +203,43 @@ its rows have no other read to name, so their refusals end at the reason.
   rows of a stored table are read for the log as the call asked (its delimiter, header and raw); under another delimiter
   no count is given, since quotes can then join lines.
 
+## A JSON list of records
+
+`recordsTable` (`src/table/records-table.ts`) reads one shape for every source: a fetched JSON body, a file under
+`/files/`, an `@tool:` pointer that holds JSON and, in JavaScript, a list in hand.
+
+- **The shape.** A list that is not empty, whose every element is a plain object, each field null, true or false, text or
+  a finite number. The columns are every field name in the order first seen. A record without a field, or with it
+  undefined, has null there, so a missing field and a null one look the same. Nothing is cast: `"007"` stays text.
+- **What is read of a list in hand.** A getter on a list slot or an enumerable record field is refused and not run; a
+  record whose prototype has a prototype of its own (an instance of an ordinary class), and a sparse list, are refused.
+  Symbol-keyed fields, fields that are not enumerable and a list's own extra keys are not columns. A Proxy is read
+  through its prototype, own keys and descriptors only, so its get trap does not run.
+- **Anything else is refused and no cell of it is used; a refusal prints field names and places, never a value:** a
+  field holding an object or a list, an element that is not a record, an empty list, and an object around the list. An
+  object is not unwrapped, since a list inside one is often one page of many; the refusal names the lists it holds.
+- **A whole number of 2^53 or more, either sign, is refused.** `JSON.parse` may have rounded it, and nothing can tell a
+  rounded one from an exact one, so exact values such as 2^53 and 6.02e23 are refused too. A decimal with more digits
+  than a double holds is rounded, as every reader of JSON numbers does.
+- **A repeated field name in one record keeps its last value,** in the source or because a mask made two names equal.
+- **`raw`, `delimiter` and `header` are refused,** except a file's `delimiter`, which says the file is delimited text.
+- **A file is told by its content, in this order:** Parquet or Arrow by its first bytes; binary, refused; delimited text
+  when `delimiter` is given; JSON when the whole text parses as a list or an object; delimited text when a delimiter is
+  found; refused. The text is the one the hide rule and the secret mask let through. A JSON file's values and field names
+  are masked again after parsing. A file that is both a CSV and one JSON list was read as a CSV before; `delimiter=","`
+  still reads it so.
+- **A refusal gives code that reads the same source,** where there is some: in the caller's language, with every name from
+  outside as a string literal. A name longer than 64 characters, or with characters that do not show, is given by its
+  place. The reason stands alone where no such code would run: a cell a page started; the JavaScript sandbox, whose
+  `ml.table` takes no list; a file named by an `@file:` pointer or read inside the Python dialect; and an `@tool:` pointer
+  whose text carries a note or is past the wire's cap. The Python it gives is outside the read-only dialect, so a cell
+  that was read without asking then asks.
+- **In the read-only dialect** a list in hand is read without asking only when the script built the list, each record and
+  each object in a record. This is decided by provenance, before anything reads a property. `ml.table` itself
+  reads no property of a list or record the script did not build before the person is asked; a member read the script
+  writes itself runs the page's code, as [`readonly-exec.md`](../dev/readonly-exec.md) says. A list from `JSON.parse` or
+  from a fetch result asks; the fetch result itself, its URL and its pointer do not.
+
 ## Ownership (ruling 57, amended by ruling 89)
 
 The JS `Table` that `ml.table` returns is read-only exactly when something else still holds the same arrays, and it is
@@ -211,6 +251,7 @@ never copied: `.copy()` always returns an editable table the caller owns.
 | A fetched URL, or a fetch result by its URL | the fetch cache, and the `ml.fetch` result it was cached from | read-only, frozen at cache time |
 | A fetched URL read with `raw`, `delimiter` or `header` | nobody: a parse of the cached text for this call | editable, no copy |
 | A CSS selector or `current` page table | nobody: read from the DOM for this call | editable, no copy |
+| A JSON list of records, from any source | nobody: its values are read into new arrays | editable |
 | A Google Sheet | nobody: a parse of the CSV the worker answered for this call | editable, no copy |
 | A table value the caller passes | the caller | handed back over the caller's rows; read-only if they came from a read-only table |
 

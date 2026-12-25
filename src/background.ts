@@ -25,6 +25,7 @@ import { modelFilterAllows, publicConfig } from "./contract/contract-config";
 import { googleSheetId } from "./dom/dom";
 import { browserInfo, cropDataUrl } from "./util";   // the fork's settings scheme (page-context Browser line); cropDataUrl for the test-only __mlWorkerCropForTest
 import { workerRaster } from "./raster";
+import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
 import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
@@ -69,7 +70,7 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
-import { endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
+import { endsKnown, endsReady, isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, isArriving, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, senderHostsRunBetweenTurns, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, personTail, taskFeed } from "./sw/sw-task-feed";
 import { cancelLevelLostTasks, cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, hasOpenTasks, onTaskCounts, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
@@ -667,7 +668,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const toTabId = sender.tab?.id;
         if (!isExtensionSender(sender) || toTabId == null || typeof runId !== "string") { sendResponse({ error: "Refused: a session is moved only from the extension's own surface in the tab it moves to." }); return; }
         // A run with a turn running is not moved yet: the answer says it moves when its current step ends (move-run.ts).
-        void bringHere(runId, toTabId).then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        // The site the person asked for it on is the sender's, fixed now: the tab may go elsewhere before the move is made.
+        void bringHere(runId, toTabId, originOf(sender.tab?.url) ?? "").then((r) => sendResponse("refused" in r ? { error: r.refused } : "queued" in r ? { data: { queued: r.queued } } : { data: true }), (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
         return true;
     }
     // "Detach from this tab" from the HUD (TABLESS_RUN.md, "As built, part 5"): the run on the card's OWN tab goes on with no
@@ -740,10 +742,13 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const resumeIds: string[] = [];
             const seen = new Set<string>();
             const live = new Set<string>();   // still going: running here, or resumed from storage just now
-            let held = false;   // a run here is held on this page by its arrival judgement: nothing of it is sent to the page
+            let held = false;   // a run here is held on this page, by its arrival judgement or while it is being placed: nothing of it is sent to the page
             const addAdopt = (runId: string, rebuild: import("./contract").RebuildConfig): void => {
                 if (seen.has(runId)) return;
                 seen.add(runId);
+                // Being placed here, and this document not yet known to be the one asked for: it is told nothing of the run.
+                // Nothing re-adopts here, so the barrier is let go below: the placement reads the document again and judges it.
+                if (tabId != null && isArriving(tabId, runId)) { held = true; return; }
                 if (arrivalHold(runId)) { held = true; return; }
                 const resume = hydratedRuns.has(runId) && !runControllers.has(runId);   // evicted & not running → re-drive
                 if (resume) {
@@ -803,8 +808,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const doc = typeof sender.documentId === "string" ? sender.documentId : undefined;
         void hydrationDone.then(async () => {
             const ids = activeRuns.get(tabId);
-            const hasActive = !!(ids && ids.size);
-            const hasDone = [...bgRuns.values()].some((snap) => snap.tabId === tabId && !!snap.p.rebuild);
+            const hasActive = [...(ids ?? [])].some((id) => !isArriving(tabId, id));
+            const hasDone = [...bgRuns].some(([id, snap]) => snap.tabId === tabId && !!snap.p.rebuild && !isArriving(tabId, id));
             if (!hasActive && !(hasDone && await isVisible(sender.url ?? sender.tab?.url).catch(() => false))) return;
             if (doc !== undefined && replayedTo.get(tabId) === doc) return;
             const history = runReplayBuffer.get(tabId) || [];
@@ -892,7 +897,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const p = (message.payload || {}) as { x?: number; y?: number; tabId?: number };
             const tabId = sender.tab?.id ?? p.tabId;   // a page → its own tab; a trusted surface → the payload's
             if (typeof tabId !== "number" || typeof p.x !== "number" || typeof p.y !== "number") { sendResponse({ error: "CDP_CLICK needs a tab and numeric x/y." }); return; }
-            const r = await cdpClick(tabId, p.x, p.y, null);
+            const release = await holdCardFocus(tabId);
+            const r = await cdpClick(tabId, p.x, p.y, null).finally(release);
             sendResponse("ok" in r ? { ok: true } : r);
         })();
         return true;   // async

@@ -651,6 +651,16 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
   exception is the frame under the `@pt` the call clicked. A frame of the page's own origin reads as the page.
 - **The extension's own UI** is never the target: a click at a point of it, and a character while it holds the focus, are
   not sent. It is told by the id of its host or, since the page can rename that, by the stylesheet inside its closed root.
+- **An approval card that appears while a run types or clicks** leaves the focus where it is. The card of a person's run
+  asks for the focus, so that Enter answers it, and that ask is not made by a person's press. Before the first event of
+  a call the worker opens a port to the tab's shell (`src/sw/card-focus-hold.ts`), and while it is open the shell does
+  not follow the ask (`src/sidebar/card-focus-gate.ts`). When it closes, after the last event or with the worker, the
+  card is told that it may ask, and does if its approval still waits. The hold is no permission: typing stops when the
+  extension's own UI holds the focus, held or not, and a person's own press in the card or its menus moves the focus as
+  always. A shell that does not answer within `CLICK_HIDE_ACK_MS` does not stop the call: it goes on under the check of
+  the focus alone, so a card that takes the focus stops the typing. The run's log then has `input` `card-focus-hold`,
+  with `no-shell` for a tab that has none and `no-answer` for one that was late. The shell takes the port from the
+  worker only (`fromWorker`), and nothing about a hold is sent to the page.
 - **A canvas in a closed shadow root** is not clicked or typed into by selector: the call says so, and names `locate` and
   the `@pt` it returns when the run has it. A run saved before this rule reads the same line when it resumes.
 - **A `type` at an `@pt`** clicks the point first, which gives the field there the focus.
