@@ -932,3 +932,9 @@ in its JSDoc. The texts below are paid once, by the call they answer.
 - A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 27 or 28 characters longer (about 7 tokens). Before, the model learned of the loss only from its next cell. The
+texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
