@@ -1115,7 +1115,7 @@ function closeSidebarWorlds() {
 // document (sidebar.html): renders into #root, no shadow root. In the real
 // extension the content-script shell relays __mlDebug in from the parent window;
 // in jsdom window.parent === window, so dispatch posts with source: win.
-async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaModels = null, fetchLlm = () => ({ data: "OK" }), sessionTitle = () => ({ data: null }), vram = [], info = null, holdInfo = null, invocation = null, psError = null, caps = null, pythonExec = null, listModels = null, embed = null, serverTools = null, housekeeping = [], indexedDB = null, priceCalls = null, siteLists = null, siteAccess = null, accessRequests = null, sessionStore = null, holdSessionRead = null } = {}) {
+async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaModels = null, fetchLlm = () => ({ data: "OK" }), sessionTitle = () => ({ data: null }), vram = [], info = null, holdInfo = null, invocation = null, psError = null, caps = null, pythonExec = null, listModels = null, embed = null, serverTools = null, housekeeping = [], indexedDB = null, priceCalls = null, siteLists = null, siteAccess = null, accessRequests = null, sessionStore = null, holdSessionRead = null, holdSync = null } = {}) {
     const unloadCalls = [];
     const pyCalls = [];   // PYTHON_EXEC payloads the app sent (the bench)
     const hkCalls = [];   // DUMP_HOUSEKEEPING payloads (the Settings → Housekeeping log)
@@ -1211,7 +1211,8 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
             },
         },
         storage: {
-            sync: { get: (defaults, cb) => cb({ ...defaults, ...syncStore }), set: syncSet },
+            // `holdSync` is a promise every sync read waits on, so a test can draw a view before the config has loaded.
+            sync: { get: (defaults, cb) => { const read = { ...defaults, ...syncStore }; if (holdSync) holdSync.then(() => cb(read)); else cb(read); }, set: syncSet },
             local: {
                 get: (defaults, cb) => cb({ ...defaults, ...localStore }),
                 set: (obj) => Object.assign(localStore, obj)
