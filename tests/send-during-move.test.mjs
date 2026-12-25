@@ -233,6 +233,20 @@ test("a Continue refused because the run left its tab answers conflict with its 
     assert.deepEqual(seen, { ok: false, code: "conflict", said: "This session changed tabs before it could go on. Press Continue again.", requests: 0 });
 });
 
+test("upgrade: a send an older version answered as not reachable is still answered from its record, and a new send is delivered", T, async () => {
+    const { w, hash } = await settled();
+    // What the older version left in session storage for a message refused because the run changed tabs.
+    const old = { ok: false, error: { code: "unavailable", message: "the page this session ran on is not reachable (reloaded, or the extension cannot run there)" } };
+    w.bg.sessionStore.ml_send_dedupe = { "this browser": [{ key: "old-send", type: "session.send", session: hash, at: Date.now(), result: old }] };
+    const before = w.turns().length;
+    const send = (key) => w.command({ type: "session.send", session: sessionOf(hash), text: TEXT, idempotencyKey: key });
+    const repeat = await send("old-send");
+    await ticks(100);
+    assert.deepEqual({ answer: JSON.stringify(repeat), requests: w.turns().length - before }, { answer: JSON.stringify(old), requests: 0 }, "the old record cannot say whether it arrived, so it is not run again");
+    const fresh = await answered(w, hash, send("new-send"));
+    assert.deepEqual({ ok: fresh.ok, requests: w.turns().slice(before).filter((b) => userCount(b, TEXT)).length }, { ok: true, requests: 1 });
+});
+
 // --- a send that fails leaves the run movable ---
 
 const movable = async (w, hash) => { const r = await move(w, hash); assert.equal(r.data, true, JSON.stringify(r)); };
