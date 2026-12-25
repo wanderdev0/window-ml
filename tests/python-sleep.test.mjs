@@ -30,7 +30,7 @@ const BEACON = "SLEEP-BEACON";
 const flag = new Int32Array(new SharedArrayBuffer(8));
 const beacon = new Int32Array(new SharedArrayBuffer(4));
 const posted = [];
-let handler = null, shim = null, nextId = 1, stopAt = 0;
+let handler = null, shim = null, nextId = 1, stopAt = 0, onStart = false;
 
 before(async () => {
     if (skip) return;
@@ -46,7 +46,7 @@ before(async () => {
             location: { href: pathToFileURL(shim + "/").href },
             postMessage: (m) => {
                 posted.push(m);
-                if (m.partial && String(m.chunk).includes(BEACON)) { stopAt = Date.now(); Atomics.store(beacon, 0, 1); Atomics.notify(beacon, 0); }
+                if (m.partial ? String(m.chunk).includes(BEACON) : m.started && onStart) { stopAt = Date.now(); Atomics.store(beacon, 0, 1); Atomics.notify(beacon, 0); }
             },
             addEventListener: (type, fn) => { if (type === "message") handler = fn; },
         });
@@ -71,9 +71,10 @@ async function cell(code, { run = "r1", inside = false } = {}) {
     } finally { disarm(); }
 }
 
-/** A cell stopped `afterMs` after it printed the beacon: its answer, and how long after the stop it came. */
+/** A cell stopped `afterMs` after it printed the beacon, or, run inside, after it started (its output is posted only once it is kept): its answer, and how long after the stop it came. */
 async function stopped(code, o = {}, afterMs = 200) {
     Atomics.store(beacon, 0, 0);
+    onStart = o.inside === true;
     const w = new Worker("const { flag, beacon, ms } = require('node:worker_threads').workerData; Atomics.wait(beacon, 0, 0, 50000); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); if (Atomics.load(beacon, 0)) Atomics.store(flag, 0, 2);",
         { eval: true, workerData: { flag, beacon, ms: afterMs } });
     await new Promise((r) => w.once("online", r));
@@ -116,7 +117,7 @@ test("a sleep bound to another name, and one a library bound, is the same sleep"
 test("a Stop on a cell run unasked leaves the run's earlier names and none of the cell's own, and the sentence says so", T, async () => {
     const first = await cell("earlier = 1", { run: "in", inside: true });
     assert.strictEqual(first.notInDialect, undefined, first.notInDialect);
-    const { r } = await stopped(`mine = 2\nprint('${BEACON}')\nn = 0\nfor i in range(1000000):\n    for j in range(1000):\n        n = n + j`, { run: "in", inside: true }, 20);
+    const { r } = await stopped(`mine = 2\nn = 0\nfor i in range(1000000):\n    for j in range(1000):\n        n = n + j`, { run: "in", inside: true });
     assert.strictEqual(r.notInDialect, undefined, "control: the stop landed before any refusal");
     assert.match(r.error ?? "", /KeyboardInterrupt\s*$/);
     assert.deepStrictEqual(await names("in", ["earlier", "mine", "n"]), ["earlier"]);
