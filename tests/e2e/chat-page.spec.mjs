@@ -170,13 +170,15 @@ test("the files panel renames and deletes a run's files in the extension's own s
         }, { timeout: 60000 }).toBe(2);
 
         const frame = await openRunInSidebar(page, { task: "write two files" });
+        // As in the row above: a click while the answer still streams can land on a line that re-renders under it.
+        await expect(frame.locator(".msg.asst:not(.streaming)")).toContainText("done", { timeout: FIRST_DELIVERY_MS });
         const edits = frame.locator(".stedits");
         if (!await edits.count()) await frame.locator(".astep.tool").first().click();
         await edits.getByText(/2 files/).click();
         const base = `chrome-extension://${ext.extensionId}/chat.html`;
         await frame.locator(".stedits-path", { hasText: "agent/one.txt" }).click({ modifiers: ["ControlOrMeta"] });
         const chats = () => ext.context.pages().filter((p) => p.url().startsWith(base));
-        await expect.poll(() => chats().length).toBe(1);
+        await expect.poll(() => chats().length, { timeout: FIRST_DELIVERY_MS }).toBe(1);
         const chat = chats()[0];
         await chat.bringToFront();
         const row = (key) => chat.locator(`[data-sel="${key}"]`);
@@ -1270,16 +1272,65 @@ test("a run with no tab, its detached cell finished and the worker stopped: a me
         await expect(chat.locator(".chat-transcript")).toContainText("The cell is running.", { timeout: 60_000 });
         await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting", { timeout: 30_000 });
         // The browser stops an idle worker after ~30 s: the settled run leaves its memory, the row and the result stay.
+        // What the new worker answers the page's own client when it subscribes again.
+        await chat.evaluate(() => {
+            const connect = chrome.runtime.connect;
+            chrome.runtime.connect = (...args) => {
+                const port = connect.apply(chrome.runtime, args);
+                port.onMessage.addListener((m) => { if (m.type === "stream" && m.message.type === "backfilled") globalThis.readAgain = m.message; });
+                return port;
+            };
+        });
         const cdp = await ext.context.newCDPSession(chat);
         await cdp.send("ServiceWorker.enable");
         await cdp.send("ServiceWorker.stopAllWorkers");
-        // The page is back on the new worker, its row and its events read again.
-        await expect(chat.locator(".chat-transcript")).toContainText("Older events no longer exist", { timeout: 15_000 });
+        // The page is back on the new worker, its row and all of its saved events read again.
+        await expect.poll(() => chat.evaluate(() => globalThis.readAgain?.truncated), { timeout: 15_000 }).toBe(false);
+        await expect(chat.locator(".chat-transcript")).toContainText("The cell is running.");
+        await expect(chat.locator(".chat-transcript")).not.toContainText("Older events no longer exist");
         await expect(chat.locator(".chat-notab-what")).toContainText("1 result waiting");
         await chat.locator(".composer .cinput").fill("what came back?");
         await chat.locator(".composer .cinput").press("Enter");
         await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
         expect(JSON.stringify(fake.calls()[2].messages).split("THE-CELL RESULT").length - 1).toBe(1);
+        expect(errors).toEqual([]);
+    } finally { await ext.context.close(); await fake.stop(); }
+});
+
+test("a message that is the first thing a new worker is sent starts the run's next turn", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "off" });
+        fake.setScript([{ content: "the first answer" }, { content: "the second answer" }]);
+        const { page: chat, errors } = await openChatPage(ext);
+        await chat.getByRole("button", { name: /^Where it runs:/ }).click();
+        await chat.getByRole("option", { name: /^No tab/ }).click();
+        await chat.locator(".chat-start-box textarea").fill("count the widgets");
+        await chat.locator(".chat-start-box textarea").press("Enter");
+        await expect(chat.locator(".chat-transcript")).toContainText("the first answer", { timeout: 30_000 });
+        const hash = decodeURIComponent(await chat.evaluate(() => location.hash)).split(":").pop();
+        const cdp = await ext.context.newCDPSession(chat);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        // As the page's own client sends a message to a run the worker let go, on a port of its own: the client's port
+        // takes 250 ms to come back, and the commands here are in the new worker's hands as it starts.
+        const answers = await chat.evaluate((hash) => new Promise((resolve) => {
+            const port = chrome.runtime.connect({ name: "ml-sessions" });
+            const session = { runtime: "local", hash }, got = [];
+            port.onDisconnect.addListener(() => resolve([...got, "the port closed"]));
+            port.onMessage.addListener((m) => {
+                if (m.type !== "result") return;
+                got.push(m.result);
+                if (m.id === 1 && m.result.ok) port.postMessage({ type: "cmd", id: 2, command: { type: "session.send", session, text: "and now the gadgets" } });
+                else resolve(got);
+            });
+            port.postMessage({ type: "cmd", id: 1, command: { type: "session.resume", session, target: { kind: "detached" } } });
+        }), hash);
+        expect(answers.map((r) => r.ok || r), JSON.stringify(answers)).toEqual([true, true]);
+        await expect(chat.locator(".chat-transcript")).toContainText("the second answer", { timeout: 30_000 });
+        expect(fake.calls().length).toBe(2);
+        expect(JSON.stringify(fake.calls()[1].messages)).toContain("and now the gadgets");
         expect(errors).toEqual([]);
     } finally { await ext.context.close(); await fake.stop(); }
 });

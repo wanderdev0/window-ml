@@ -520,7 +520,7 @@ test("RED TEAM: a page's START_RUN listing python_install gets no card, whatever
     let bg;
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Tab" }], siteGate: true, local: { ml_site_always: ["https://site.example"] },
+        openTabs: [{ id: 7, documentId: "doc-1", windowId: 3, active: true, url: SITE_URL, title: "Tab" }], siteGate: true, local: { ml_site_always: ["https://site.example"] },
         onFetch: (c) => {
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             bodies.push(JSON.parse(JSON.stringify(c.body)));
