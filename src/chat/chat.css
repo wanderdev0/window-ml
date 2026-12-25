@@ -1088,6 +1088,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat.calm .astep.handed:not(.closing) .astep-body { animation: none; }
 /* A held live call whose step does not open folds away (live-hold.tsx) on the step body's own close keyframes, rather than vanishing. */
 .chat.calm .live-hold.live-leaving { overflow: hidden; pointer-events: none; animation: chat-step-close calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
+/* A FINISHED THINKING BLOCK that was on screen live folds away when its turn settles (thinking-quiet.tsx), gap and all.
+   `.joined`: the rest of its turn is drawn right under it, so it has no turn's gap of its own to give up. */
+.chat.calm .thought-leaving { margin-bottom: 16px; overflow: hidden; pointer-events: none; animation: chat-thought-leave calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
+.chat.calm .thought-leaving.joined { margin-bottom: 0; }
+@keyframes chat-thought-leave { from { height: auto; opacity: 1; } to { height: 0; margin-bottom: 0; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .chat.calm .thought-leaving { animation: none; } }
 /* One cell of several folding away while the others stay (its step is a row, not a body): the same keyframes, on the cell. */
 .chat.calm .live-call.live-leaving { overflow: hidden; pointer-events: none; animation: chat-step-close calc(var(--calm-flow-ms) * 2ms) cubic-bezier(.4, 0, .2, 1) forwards; }
 /* A call WRITTEN IN FULL sends its "writing… 155 chars" readout away, to the left and out: there is no more arriving to count. */

@@ -37,6 +37,7 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
+import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
@@ -1172,6 +1173,12 @@ export function AgentRunView({ s }: { s: Session }) {
     if (s.liveStream?.calls?.length) noteStreamed(s.hash, s.liveStream.step);
     const foldWait = foldPauseOwed();
     const settleIn = noteSteps(s.hash, s.steps || []);
+    // THE READING VIEW'S FINISHED LOG LEAVES THINKING OUT (thinking-quiet.tsx), unless its setting says to draw it. Taken
+    // off the turns before anything folds them, so a group neither holds nor counts a turn that is not there.
+    const quiet = thinkingQuiet()
+        ? quietThinking(groups, { live: s.status === "pending" && runLive, ends: answers.map(a => ({ atStep: a.atStep, read: continuedPast(a) || (!a.hitCap && !a.cancelled && !a.error && !!a.text?.trim()) })) })
+        : { drawn: groups, hidden: [] };
+    const turns = quiet.drawn;
     useEffect(() => { const ms = Math.min(settleIn || Infinity, foldWait || Infinity); if (ms === Infinity) return; const t = setTimeout(() => { rev.value++; }, ms + 20); return () => clearTimeout(t); });
     const items: { pos: number; ts: number; el: preact.JSX.Element; weight?: number }[] = [
         { pos: -1, ts: s.createdTs, el: <UserBubble key="task" pin="task" text={s.task || ""} ts={s.createdTs} images={s.taskImages} display={s.taskDisplay} site={s.site} /> },
@@ -1183,14 +1190,18 @@ export function AgentRunView({ s }: { s: Session }) {
         // reader's own messages. A fold that spans one leaves that item rendering below the whole block, which is
         // how a "stopped at its step cap" seam ended up under the seven steps it sat in the middle of.
         ...((runGoing => focusMode.value
-            ? foldStreaks(groups, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
-            : groups)(s.status === "pending" && runLive)).map(g =>
+            ? foldStreaks(turns, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
+            : turns)(s.status === "pending" && runLive)).map(g =>
             "kind" in g
                 // `live` is the same answer `foldStreaks` is given, and it is what lets the streak tell a fold
                 // happening IN VIEW (collapse the rows you were reading) from one drawn into a transcript you just
                 // opened (already folded, no animation).
                 ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
                 : { pos: g.step, ts: 0, el: <AgentTurn key={`t${g.step}${g.half ?? ""}`} turn={g} max={s.maxSteps} hash={s.hash} /> }),
+        // A thinking line that was on screen live folds away from where it was, above what its turn did, rather than
+        // vanishing when the turn settles. It weighs nothing in the window: it is gone in half a second.
+        ...quiet.hidden.filter(t => thoughtJustLeft(s.hash, t.step) && !(s.liveStream?.step === t.step && s.liveStream.reasoning))
+            .map(t => ({ pos: t.step - 0.01, ts: 0, weight: 0, el: <ThoughtAway key={`ta${t.step}`} joined={turns.some(d => d.step === t.step)}><ThoughtBlock thought={t.reasoning!} tokens={t.reasoningTokens} /></ThoughtAway> })),
         // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
         ...(s.steps || []).filter(st => st.tool === "navigate" && st.approval !== "denied" && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
@@ -1265,7 +1276,7 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
             {ls.reasoning || ls.calls?.length
                 ? <div class="aturn">
                     {rest ? null : <div class="aturn-head"><StepPill step={ls.localStep ?? ls.step} max={s.maxSteps} /></div>}
-                    {ls.reasoning && !rest ? <ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /> : null}
+                    {ls.reasoning && !rest ? <LiveThought session={s.hash} step={ls.step}><ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /></LiveThought> : null}
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}

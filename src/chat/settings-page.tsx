@@ -17,8 +17,8 @@ import { mainView, useEscapeCloses } from "./nav";
 import type { ChatStore } from "./chat-store";
 import { RuntimeSheet } from "./runtime-sheet";
 import { ThemeSeg } from "./theme-pick";
-import { PANEL_SIZES, calm, codeSize, panelSize, setCodeSize, setGroupAll, setPanelSize } from "./view-mode";
-import { groupAllTools } from "../sidebar/store";
+import { PANEL_SIZES, calm, codeSize, panelSize, setCodeSize, setGroupAll, setPanelSize, setShowThinking } from "./view-mode";
+import { groupAllTools, showThinking } from "../sidebar/store";
 import { CODE_SIZES } from "../native/text-size";
 import { askNotify, notifyAllowed, notifyState, type NotifyState } from "./notify";
 import { NOTIFY_WHAT, notifyDeniedNote } from "./reminders";
@@ -102,6 +102,14 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                                 </div>
                                 <Switch aria-label="Group all tool calls" checked={groupAllTools.value} disabled={!calm.value}
                                     onChange={(e: any) => setGroupAll(e.currentTarget.checked)} />
+                            </label>
+                            <label class="chat-set-row">
+                                <div class="chat-set-label">
+                                    <span>Show thinking in finished replies</span>
+                                    <span class="chat-set-hint">{calm.value ? "While a reply is being written, its thinking always shows." : "Only in Calm view: the detailed view always shows it."}</span>
+                                </div>
+                                <Switch aria-label="Show thinking in finished replies" checked={showThinking.value} disabled={!calm.value}
+                                    onChange={(e: any) => setShowThinking(e.currentTarget.checked)} />
                             </label>
                             <div class="chat-set-row">
                                 <div class="chat-set-label">
