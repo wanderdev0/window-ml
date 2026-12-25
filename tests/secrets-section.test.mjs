@@ -22,6 +22,7 @@ before(async () => {
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;   // a dialog asks what kind of root it was opened in
     globalThis.chrome = {
         runtime: { lastError: undefined, sendMessage: (msg, cb) => { sent.push(structuredClone(msg)); cb(answer(msg.payload)); } },
         storage: { onChanged: { addListener() {}, removeListener() {} } },

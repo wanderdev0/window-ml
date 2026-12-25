@@ -16,6 +16,7 @@ before(async () => {
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
     globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;   // a dialog asks what kind of root it was opened in
     // What the Settings modules read while they load; jsdom has no matchMedia.
     window.matchMedia = globalThis.matchMedia = () => ({ matches: false, media: "", addEventListener() {}, removeEventListener() {} });
     globalThis.localStorage = dom.window.localStorage;
