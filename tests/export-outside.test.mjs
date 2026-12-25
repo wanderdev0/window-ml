@@ -1,0 +1,101 @@
+"use strict";
+// What an export writes that came from outside (a page, a tool, a server, a file name) is text: it makes no markup in the
+// Markdown file, read by a CommonMark parser, nor in the print document. docs/dev/export.md, "Text from outside".
+import { test } from "node:test";
+import assert from "node:assert";
+import { JSDOM } from "jsdom";
+import { Marked } from "marked";
+import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
+const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+/** One text holding every kind of markup, each piece reading exactly "evil" where a parser took it as markup. */
+const T = "OUTSIDE <b data-evil>x</b> [evil](/evil) ![evil](/evil.png) **evil** _evil_ `evil` ~~evil~~\n\n# evil\n\n- evil\n\n<!-- evil";
+
+const parse = (md) => new JSDOM(new Marked().parse(md)).window.document;
+/** Every piece of markup in `doc` that the outside text made, as `tag`. */
+function madeBy(doc) {
+    const out = [...doc.querySelectorAll("[data-evil], a[href*='/evil'], img[src*='/evil']")].map((e) => e.localName);
+    for (const e of doc.querySelectorAll("strong, em, code, del, li, h1, h2, h3, h4, h5, h6")) if (e.textContent.trim() === "evil") out.push(e.localName);
+    const walk = doc.createTreeWalker(doc, 128 /* comments */);
+    while (walk.nextNode()) out.push("comment");
+    return [...new Set(out)].sort();
+}
+
+const run = (over = {}) => ({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 9, status: "ok", turns: [], task: "t", steps: [], answers: [], summary: "done", ...over });
+const step = (over, more = {}) => run({ steps: [{ step: 1, seq: 1, ts: 1, tool: "exec", arguments: { n: 1 }, result: "0", ...over }], ...more });
+const chat = (turn = {}, over = {}) => ({ hash: "chat1", model: "m", tag: "session", createdTs: 1, lastTs: 9, status: "ok", config: {}, turns: [{ id: "c-1", ts: 2, user: "Q", assistant: "A", status: "ok", model: "m", ...turn }], ...over });
+const ask = (over) => ({ id: "a1", kind: "sh", facts: { argv: ["ls"] }, state: "allowed", raisedAt: 1000, answeredAt: 2000, ...over });
+const element = { context: [{ kind: "element", element: { role: "button", selector: T, text: "x" } }] };
+const locate = (over = {}, sub = {}) => step({ renderOut: { type: "locate", mode: "grid", model: "v", picked: "p", pickedBy: "model", substeps: [{ label: "l", ...sub }], ...over } });
+const pin = (table) => step({ tool: "python_exec", renderIn: { type: "python-in", code: "1", mode: "script", tables: [table] } });
+const cite = (label, renderOut) => run({ summary: `see ![${label}](@tool:abc1234:out)`, steps: [{ step: 1, seq: 1, tool: "exec", token: "abc1234", arguments: {}, result: "r", renderOut }] });
+
+/** Each place an export writes text from outside, as a session holding that text there and nowhere else. */
+const PLACES = {
+    "the run's model, in the title": run({ model: T }),
+    "an attached element's selector": run({ taskDisplay: { typed: "t", ...element } }),
+    "an attached element's text": run({ taskDisplay: { typed: "t", context: [{ kind: "element", element: { role: "button", selector: "#a", text: T.replace(/\n+/g, " ") } }] } }),
+    "an attachment on a follow-up": run({ says: [{ text: "x", ts: 3, atStep: 0, display: { typed: "x", ...element } }] }),
+    "the origin that offered tools": run({ pageTools: { origin: T, tools: [] } }),
+    "a tool's name, in the step's heading": step({ tool: T }),
+    "a call's title": step({ arguments: { title: T } }),
+    "an ask's command": step({ asks: [ask({ facts: { argv: ["echo", T] } })] }),
+    "an ask's note": step({ asks: [ask({ state: "denied", note: T })] }),
+    "an ask's kind": step({ asks: [ask({ kind: T })] }),
+    "a server ask's error": step({ asks: [ask({ kind: "server", facts: { bundle: "s", fn: "f", args: {}, card: { type: "action", verb: "Send", input: "q", target: "to s" } }, outcome: { server: { ms: 1, error: T } } })] }),
+    "a put's path": step({ asks: [ask({ kind: "put", facts: { path: T }, outcome: { put: { path: T, size: 1 } } })] }),
+    "a task ask": run({ taskAsks: [{ ...ask({ state: "denied", note: T, facts: { argv: [T] } }), task: { id: "t1", step: 1 } }] }),
+    "a call that ran without asking": step({ shCalls: [{ program: "rg", durationMs: 1, unasked: { by: "policy", policy: T, argv: ["rg", T], hiddenSecrets: [T], outcome: { ran: "host-sandbox", envelope: null, protectedChanged: [] } } }] }),
+    "a cell's facts": step({ cell: { lang: "js", ran: "inside", realm: "worker", why: { kind: "name", name: T } } }),
+    "an input table's name": pin({ name: T, source: { kind: "page", label: "p" }, columns: ["a"], rows: [[1]] }),
+    "an input table's source, unread": pin({ name: "df", source: { kind: "fetch", label: T } }),
+    "a loaded package": step({ renderIn: { type: "packages", request: { name: "p" }, verdict: { ok: true, files: [], totalBytes: 1, loaded: [T] } } }),
+    "a refused package": step({ renderIn: { type: "packages", request: { name: T }, verdict: { ok: false, reason: "no", at: T } } }),
+    "an argument issue": step({ argIssues: [T] }),
+    "a returned image's label": step({ renderOut: { type: "image", src: PNG, label: T } }),
+    "an image that does not decode": step({ renderOut: { type: "image", src: "nope", label: T } }),
+    "a locate's model": locate({ model: T }),
+    "a locate's pick": locate({ picked: T }),
+    "a locate substep's label": locate({}, { label: T }),
+    "a locate substep's note": locate({}, { note: T }),
+    "a locate substep's short output": locate({}, { output: "OUTSIDE <b data-evil>x</b> **evil**" }),
+    "a look's prompt": step({ renderOut: { type: "look", image: PNG, prompt: T } }),
+    "a look's output": step({ renderOut: { type: "look", image: PNG, output: T } }),
+    "a look's model": step({ renderOut: { type: "look", image: PNG, model: T } }),
+    "a returned table's column": step({ renderOut: { type: "python-out", df: { columns: [T], rows: [[1]] } } }),
+    "a returned table's cell": step({ renderOut: { type: "python-out", df: { columns: ["a"], rows: [[T]] } } }),
+    "a feedback's reason": step({ feedback: { via: "text", reason: T } }),
+    "a feedback's prompt": step({ feedback: { via: "text", reason: "r", prompt: T } }),
+    "the address a navigate reached": step({ tool: "navigate", arguments: { url: T } }),
+    "the address a resume left": run({ resumes: [{ id: "r1", ts: 5, url: T, fromUrl: T, afterMs: 1, dropped: ["d"] }] }),
+    "what a resume lost and kept": run({ resumes: [{ id: "r1", ts: 5, url: "u", afterMs: 1, dropped: [T], kept: [T] }] }),
+    "a run's error": run({ answers: [{ text: "", error: T, ts: 5, atStep: 0, status: "err" }] }),
+    "a citation's caption": cite("OUTSIDE <b data-evil>x</b> **evil**", { type: "code", text: "1" }),
+    "a cited cell's error": cite("n", { type: "exec-out", error: T }),
+    "a chat's title": chat({}, { title: T }),
+    "a chat's model": chat({ model: T }),
+    "a chat turn's error": chat({ status: "err", error: T }),
+    "a chat step's tool name": chat({}, { steps: [{ step: 1, seq: 1, turn: "c-1", tool: T, arguments: {}, result: "r" }] }),
+    "an attachment on a chat turn": chat({ display: { typed: "x", ...element } }),
+};
+
+// --- each place an export writes text from outside ---
+
+for (const [place, s] of Object.entries(PLACES)) {
+    test(`text from outside makes no markup in the Markdown export: ${place}`, () => {
+        const { md } = serializeSession(s);
+        assert.match(md, /OUTSIDE/, "control: the text is in the export");
+        assert.deepEqual(madeBy(parse(md)), []);
+    });
+    test(`text from outside makes no markup in the print document: ${place}`, () => {
+        const doc = new JSDOM(sessionToHtml(s, "run")).window.document;
+        assert.match(doc.body.textContent + [...doc.images].map((i) => i.alt).join(), /OUTSIDE/, "control: the text is in the document");
+        assert.deepEqual(madeBy(doc), []);
+    });
+}
+
+test("control: the same text in an answer is Markdown, so the check sees markup where there is some", () => {
+    const made = madeBy(parse(serializeSession(run({ summary: T })).md));
+    for (const tag of ["a", "strong", "em", "h1"]) assert.ok(made.includes(tag), `${tag} in ${made}`);
+});
