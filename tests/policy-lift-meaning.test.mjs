@@ -285,6 +285,15 @@ test("a regex prefix of an argument matches a call without it exactly when it is
     }
 });
 
+test("a regex with an end stays code, also where it would match the text undefined: no tree holds a suffix or a whole-word regex", () => {
+    for (const [re, why] of [["/ed$/", "an unanchored regex"], ["/fined$/", "an unanchored regex"], ["/$/", "an unanchored regex"], ["/^undefined$/", "a regex that is not literal text"], ["/^un$/", "a regex that is not literal text"], ["/^$/", "a regex that is not literal text"],
+        ["/^(?:un|undefined$)/", "a regex that is not literal text"], ["/^(?:un|undefined)$/", "a regex that is not literal text"]]) {
+        for (const body of [`${re}.test(c.argv[1])`, `!${re}.test(c.argv[1])`, `c.argv.some((x) => ${re}.test(x))`, `c.effects.writes.some((r) => ${re}.test(r.path))`]) assert.deepEqual(liftPolicy(`(c) => ${body}`, "sh"), { why }, body);
+        assert.equal(checkShRule(`(c) => c.argv[0] === "git" && ${re}.test(c.argv[1])`, "deny").source, undefined, re);
+    }
+    assert.ok(liftPolicy("(c) => /^undefined/.test(c.argv[1])", "sh").tree, "control: the same regex without its end");
+});
+
 test("the rule in words says a missing argument matches such a regex, and that any argument does where the prefix is empty", () => {
     const words = (body) => renderSentence(liftPolicy(`(c) => ${body}`, "sh").tree, "sh"), GIT = 'c.argv[0] === "git" && ';
     for (const p of PREFIXES) {

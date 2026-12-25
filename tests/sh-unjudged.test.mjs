@@ -2,6 +2,10 @@
 // probe breaks the rule, left out only where the rule shows the value is there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const { ts } = createRequire(import.meta.url)("@ts-morph/common");
 
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => p },
@@ -14,7 +18,7 @@ const { checkShRule } = await import("../src/sw/sh-proposal.ts");
 const { shProbes, deniedByBreadth } = await import("../src/sw/sh-probes.ts");
 const { shCardNote, shRuleCard } = await import("../src/sw/sh-card.ts");
 const { unjudgedOn } = await import("../src/sw/sh-unjudged.ts");
-const { effectSet } = await import("../src/effects.ts");
+const { effectSet, RESOURCE_KINDS } = await import("../src/effects.ts");
 const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
 
 const RECORD = { calls: [], whole: true, dropped: false };
@@ -28,6 +32,7 @@ const W = (test) => `c.effects.writes.some((r) => ${test})`, IN = 'r.path.starts
 // --- what shows a value to be there, and what nearly does ---
 
 /** A rule's body, and what it may be judged without: `args`, `fields`. Each proof is followed by its near misses. */
+// Not a row: that what `some` or `every` shows of its element is dropped after it. Every list starts with nothing shown, so keeping it would change no answer.
 const TABLE = [
     ["no proof", `${GIT} && ${DASH}`, [1]],
     ["no proof, negated", `${GIT} && !${DASH}`, [1]],
@@ -55,6 +60,8 @@ const TABLE = [
     ["a regex that is true", `${GIT} && /^-/.test(c.argv[1]) && ${DASH}`],
     ["  a regex that is true without it", `${GIT} && /^un/.test(c.argv[1]) && ${DASH}`, [1]],
     ["  a regex that is false", `${GIT} && !/^x/.test(c.argv[1]) && ${DASH}`, [1]],
+    ["  the test's own regex, false", `${GIT} && !/^-/.test(c.argv[1]) && c.argv[1].startsWith("x")`, [1]],
+    ["  the test, where the regex is false", `${GIT} && (/^-/.test(c.argv[1]) || c.argv[1].startsWith("x"))`, [1]],
     ["the form that cannot fail", `${GIT} && /^-/.test(c.argv[1])`],
     ["a word of argv", `${GIT} && c.argv.some((x) => x.startsWith("-"))`],
     ["the program after its name", `${GIT} && c.argv[0].startsWith("g")`],
@@ -83,6 +90,22 @@ test("the line names what a rule tests as text without showing it is there, and 
         assert.deepEqual(unjudgedOn(r.tree), { args, fields }, name);
         for (const effect of ["deny", "ask"]) assert.equal(line(r, effect) !== undefined, args.length + fields.length > 0, `${effect}: ${name}`);
     }
+});
+
+test("a resource's kind shows a field only where every resource of that kind has it, and a kind the analysis does not list shows nothing", () => {
+    // The union itself, read from where it is declared: each member's kind, and the fields it always has.
+    const file = ts.createSourceFile("effects.ts", readFileSync(new URL("../src/effects.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+    const union = file.statements.find((s) => ts.isTypeAliasDeclaration(s) && s.name.text === "Resource").type;
+    const members = union.types.map((m) => ({ kind: m.members.find((f) => f.name.text === "kind").type.literal.text, always: m.members.filter((f) => !f.questionToken && f.type.kind === ts.SyntaxKind.StringKeyword).map((f) => f.name.text) }));
+    assert.deepEqual([...new Set(members.map((m) => m.kind))].sort(), [...RESOURCE_KINDS].sort());
+    const shown = [];
+    for (const kind of RESOURCE_KINDS) for (const [field, t] of [["path", IN], ["host", HOST]]) {
+        const { fields } = unjudgedOn(rule(`${GIT} && ${W(`r.kind === "${kind}" && ${t}`)}`).tree);
+        if (fields.length) { assert.deepEqual(fields, [field]); continue; }
+        shown.push(`${kind} ${field}`);
+        for (const m of members.filter((x) => x.kind === kind)) assert.ok(m.always.includes(field), `every ${kind} resource has a ${field}`);
+    }
+    assert.deepEqual(shown, ["fs path", "net host"]);
 });
 
 // --- the probes hold the line to its word ---
