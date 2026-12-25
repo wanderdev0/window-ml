@@ -4805,8 +4805,8 @@ test("files panel, grid: every tile's icon box is the same height and every name
 
 for (const [where, size] of [["desktop", DESKTOP], ["phone", PHONE]]) test(`files panel, grid, ${where} width: a name takes up to two lines, and one too long for two shows its start and its ending`, async () => {
     const { page, errors } = await open(size, `#/s/${encodeURIComponent(CHAT)}`);
-    const LONG = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx", MARKED = "invoice\u202Etxt.exe", MIDDLE = "quarterly_\u202Erevenue_by_region_and_product.xlsx", MIDDLE_SHOWN = "quarterly_\u27e8U+202E\u27e9revenue", HEBREW = "\u05d3\u05d5\u05d7 \u05e8\u05d1\u05e2\u05d5\u05e0\u05d9 \u05e2\u05dc \u05d4\u05d4\u05db\u05e0\u05e1\u05d5\u05ea \u05dc\u05e4\u05d9 \u05d0\u05d6\u05d5\u05e8 \u05d5\u05de\u05d5\u05e6\u05e8.pdf";
-    const children = ["a.md", MARKED, LONG, MIDDLE, HEBREW].map((name, i) => ({ name, size: 900 + i, mtimeMs: 1795100000000 }));
+    const LONG = "quarterly_revenue_by_region_and_product_2026_final_v3.xlsx", MARKED = "invoice\u202Etxt.exe", MIDDLE = "quarterly_\u202Erevenue_by_region_and_product.xlsx", MIDDLE_SHOWN = "quarterly_\u27e8U+202E\u27e9revenue", TURNED = "annual_results_and_summary\u202Excod.exe", HEBREW = "\u05d3\u05d5\u05d7 \u05e8\u05d1\u05e2\u05d5\u05e0\u05d9 \u05e2\u05dc \u05d4\u05d4\u05db\u05e0\u05e1\u05d5\u05ea \u05dc\u05e4\u05d9 \u05d0\u05d6\u05d5\u05e8 \u05d5\u05de\u05d5\u05e6\u05e8.pdf";
+    const children = ["a.md", MARKED, LONG, MIDDLE, HEBREW, TURNED].map((name, i) => ({ name, size: 900 + i, mtimeMs: 1795100000000 }));
     await page.evaluate(([k, t]) => { globalThis.__chatFake.setFiles(k, t); globalThis.__chatFake.filesChanged(k); }, [CHAT, [{ name: "agent", children }]]);
     await openFilesPanel(page);
     await page.getByRole("radio", { name: "Grid view" }).click();
@@ -4830,6 +4830,14 @@ for (const [where, size] of [["desktop", DESKTOP], ["phone", PHONE]]) test(`file
     const end = name(LONG).locator(".fp-name-end");
     expect((await end.textContent()).endsWith("_v3.xlsx")).toBe(true);
     expect(await end.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+    // Drawn as written this one would read `...summaryexe.docx`. Its ending is drawn in stored order, left to right, `.exe` last.
+    const turned = await page.locator(".fp-name-end", { hasText: "xcod.exe" }).evaluate((n) => {
+        const xs = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), r = document.createRange();
+        for (let t = w.nextNode(); t; t = w.nextNode()) for (let i = 0; i < t.length; i++) { r.setStart(t, i); r.setEnd(t, i + 1); xs.push(r.getBoundingClientRect().left); }
+        return { text: n.textContent, inOrder: xs.every((x, i) => i === 0 || x > xs[i - 1]) };
+    });
+    expect(turned.text.endsWith("xcod.exe")).toBe(true);
+    expect(turned.inOrder).toBe(true);
     // A right-to-left name starts at the right: its first letter is inside the line, its last is cut.
     const seen = await page.locator(".fp-name-start", { hasText: "\u05d3\u05d5\u05d7" }).evaluate((n) => {
         const box = n.getBoundingClientRect(), t = document.createTreeWalker(n, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange();

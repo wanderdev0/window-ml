@@ -99,6 +99,15 @@ test("a marker right before the ending is followed by no ellipsis", async () => 
     assert.equal(lines(n).end.textContent, "txt.exe");
 });
 
+test("the ending is the end of the stored name, so a name that would read as another type shows its true extension last", async () => {
+    // Drawn as written, the override turns this one into `..._summaryexe.docx`.
+    const n = await draw("quarterly_results_and_summary\u202excod.exe", tile(9));
+    const { start, end } = lines(n);
+    assert.equal(end.textContent, "xcod.exe");
+    assert.equal(start.textContent, "quarterly_results_and_summary⟨U+202E⟩", "and the character that would turn it is shown");
+    assert.ok(!n.textContent.includes("\u202e"), "never drawn as itself");
+});
+
 test("the first line of a cut name takes its direction from the name, so a right-to-left one shows its start", async () => {
     const n = await draw("דוח רבעוני על ההכנסות לפי אזור ומוצר.pdf", tile(12));
     const { start } = lines(n);
