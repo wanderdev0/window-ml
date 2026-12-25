@@ -38,6 +38,7 @@ import { toHost } from "../parent-channel";
 import { imagesRefusal, promptLine } from "../../contract/contract-run";
 import { TaskMark } from "./task-mark";
 import { cardContentHeight, watchCardContent } from "./card-fit";
+import { approvalKey } from "../../approval-key";
 import { isRefusedPkgCard } from "./pkg-card-view";
 import { filesRuleAnswers } from "./files-rule-card-view";
 import { withMade } from "../made";
@@ -410,16 +411,19 @@ export function CardApp() {
     // When the approval is over, however it ended, the shell may hand the focus back to the page. Not to a person who is
     // at the card: a key or the pointer in it since the approval appeared says that one is. Going from one approval to
     // another that waits too ends neither: the card says nothing, and the person is still at it.
-    const shown = run?.person && pendingStep && gateKey ? { hash: run.hash, seq: pendingStep.seq, ask: pendingAsk?.id } : null;
-    const shownKey = shown ? `${gateKey}:${shown.ask ?? ""}` : "";
+    // An answer given here is said to be the card's own: the message that carries it may wait for Chrome's permission prompt
+    // first (`decideGate`).
+    const shown = run && pendingStep && gateKey ? { hash: run.hash, seq: pendingStep.seq!, ask: pendingAsk?.id, person: !!run.person } : null;
+    const shownKey = shown ? `${gateKey}:${shown.ask ?? ""}:${shown.person}` : "";
     const atCard = useRef({ was: null as typeof shown, used: false });
     useEffect(() => {
         const at = atCard.current, was = at.was;
         at.was = shown;
         const step = was && cardRuns().find(r => r.hash === was.hash)?.steps?.find(st => st.seq === was.seq);
         const waits = !!was && !!step && isPendingGate(was.hash, step) && (step.awaitingApproval ? undefined : pendingAskOf(was.hash, step)?.id) === was.ask;
-        if (was && !(shown && waits)) { toHost({ __mlSidebarCardDone: { used: at.used } }); at.used = false; }
-        if (!shown) return;
+        const own = !!was && decidedSteps.has(was.ask === undefined ? stepKey(was.hash, was.seq) : askKey(was.hash, was.seq, was.ask));
+        if (was && (was.person || own) && !(shown?.person && waits)) { toHost({ __mlSidebarCardDone: { used: at.used, own } }); at.used = false; }
+        if (!shown?.person) return;
         const signs = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
         const seen = () => { at.used = true; };
         for (const t of signs) window.addEventListener(t, seen, { capture: true, passive: true });
@@ -435,7 +439,7 @@ export function CardApp() {
         const canKeep = hasPersistGrants(pendingStep.grants);
         // Not for a run a SITE started (Q15): the page decides when its gates appear, and could raise one as the person
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
-        if (run.person) toHost({ __mlSidebarCardFocus: "approval" });
+        if (run.person) toHost({ __mlSidebarCardFocus: "approval", of: approvalKey(h, seq, pendingAsk?.id) });
         const decideKey = (ok: boolean, persist = false) => {
             if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }

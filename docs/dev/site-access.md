@@ -662,7 +662,8 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
   with `no-shell` for a tab that has none and `no-answer` for one that was late. The shell takes the port from the
   worker only (`fromWorker`), and nothing about a hold is sent to the page.
 - **The focus a card took goes back once**, when the approval it was taken for ends (`giveFocusBack`,
-  `src/sidebar/shell.ts`), and only while the card still has it. After the card's own answer that is all. When the
+  `src/sidebar/shell.ts`), and only while the card still has it. After the card's own answer that is all: the card
+  says that it was its own, over the app's private port, without waiting for Chrome's permission prompt. When the
   approval ended another way (answered in the panel, the chat page or on a phone, or the run was stopped), it goes back
   only if the card saw no key and no pointer event while the approval waited, since a person at the card means their next
   key for it. While a run types or clicks in the tab nothing is focused. In every other case the page's element is

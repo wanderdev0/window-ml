@@ -27,7 +27,7 @@ import { cardFocusGate } from "./card-focus-gate";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
 import { setHostHidden } from "../dom/host-hide";
 import { topLayerKeeper, browserTopLayerDoc, browserClock } from "./shell-top-layer";
-import { approvalPayload } from "../approval-key";
+import { approvalKey, approvalPayload } from "../approval-key";
 import { gateOpen, whenOpen, whenEverOpen, whenVisible } from "../page-gate";
 import { markOwnHost } from "../page-gesture";
 import { toPage, onPage, offPage, type ChannelMessage } from "../page-channel";
@@ -368,7 +368,8 @@ let cardDrag: { left: number; top: number } | null = null;   // live grab-drag p
 // Without this, a HUD-driven run's card keeps focus after you approve, so the agent's next `@focus` type / precheck
 // reads `#ml-sb-card` instead of the canvas/field it was working on (observed: two wasted "isn't a text field or
 // canvas" retries). `person`: they went to the card themselves (Steer), the card did not ask for an approval.
-let cardBorrowedFocus: { el: HTMLElement; person: boolean } | null = null;
+// `of`: the approval that asked last, as the card names it; none after Steer alone.
+let cardBorrowedFocus: { el: HTMLElement; person: boolean; of?: string } | null = null;
 
 /** Whether the card's frame has the page's focus. Asked of the root the frame is in: the document names only its host. */
 const cardHasFocus = (): boolean => !!frame && (frame.getRootNode() as Document | ShadowRoot).activeElement === frame;
@@ -1072,10 +1073,12 @@ function fromApp(d: any): void {
             void chrome.runtime.sendMessage({ type: "SET_APPROVAL", payload: approvalPayload(d), made })
                 .then((r: { refused?: string } | undefined) => { if (r?.refused) toApp({ __mlNotTaken: { hash: d.hash, seq: d.seq, text: r.refused } }); }, () => {});
         } catch { /* extension context gone */ }
-        // The approval is resolved (approve OR deny) — hand focus back to the page element the card borrowed it
-        // from, so the run's next `@focus`/type + its precheck target that element (the canvas/field), not the
-        // card. Runs BEFORE the tool executes (async in the background), so a click that re-focuses wins anyway.
-        giveFocusBack(false);
+        // The approval is answered (approve OR deny): the focus goes back to the page's element at once, before the tool
+        // runs, so the run's next `@focus`/type + its precheck target it (the canvas/field), not the card. Only for the
+        // approval the card asked for last: an answer may wait for Chrome's permission prompt, and the card may show the
+        // next approval by then.
+        const answered = approvalKey(d.hash, d.seq, d.ask);
+        if (cardBorrowedFocus && (cardBorrowedFocus.of ?? answered) === answered) giveFocusBack(false);
         return;
     }
     // A start card's answer (docs/spec/SITE_ACCESS_SLICE3.md 1.1): forwarded as SET_START_APPROVAL only because it came
@@ -1270,13 +1273,16 @@ function fromApp(d: any): void {
                 && !(typeof active.closest === "function" && active.closest("#ml-sb-card"))
                 ? { el: active, person: d.__mlSidebarCardFocus !== "approval" } : null;
         }
+        if (cardBorrowedFocus && typeof d.of === "string") cardBorrowedFocus.of = d.of;
         try { frame.focus(); } catch { /* ignore */ }
         return;
     }
-    // The card's approval ended, or the card shows another: answered here, elsewhere, or stopped. After its own answer the
-    // focus has gone back already. `used`: the card saw a key or the pointer while the approval waited.
+    // The card's approval ended. `own`: it was answered on the card, which it says without waiting for Chrome's permission
+    // prompt; an answer that waits for none has given the focus back already. Any other end is one from elsewhere, or the card went to a run whose approval it does not ask the focus for. `used`: the card saw
+    // a key or the pointer while the approval waited.
     if (d.__mlSidebarCardDone && frame) {
-        giveFocusBack(d.__mlSidebarCardDone.used !== false || !!cardBorrowedFocus?.person);
+        const { own, used } = d.__mlSidebarCardDone;
+        giveFocusBack(own !== true && (used !== false || !!cardBorrowedFocus?.person));
         return;
     }
     // Right-clicked the card/pill → draw the "move to corner" menu here (the iframe would clip it). The
