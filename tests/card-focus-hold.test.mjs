@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import tsMorphCommon from "@ts-morph/common";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
-import { T, ui, STEP, GRANTS, gated, approval, keydown, turns, until } from "./trusted-window-ui-harness.mjs";
+import { T, ui, STEP, GRANTS, gated, shAsk, approval, keydown, turns, until } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, FakeMessageChannel, FakeMessageEvent, loadBackground } = require("./helpers");
@@ -565,6 +565,32 @@ for (const [what, seqs] of [["at the same step number", [0, 0]], ["at different 
         }
     });
 }
+
+test("the card says that an approval ended although another waits: answered elsewhere, and on the card", T, async () => {
+    for (const used of [false, true]) {
+        const { u, over } = await twoWaiting([0, 0], { pick: false });
+        const first = [...u.doc.querySelectorAll(".card-tabs .card-tab")].findIndex((t) => t.classList.contains("on"));
+        if (used) { keydown(u.win, u.doc.body, "Enter"); await until(() => approval(u), "the answer"); await u.w.flush(); }
+        else await over(["g1", "g2"][first], 0);
+        assert.deepEqual(dones(u), [{ used }]);
+        u.win.close();
+    }
+});
+
+test("each ask inside one step is an approval of its own: the card says that the first is over when the second waits", T, async () => {
+    const u = await ui({ card: true }), ask = (n, state) => shAsk({ id: `a${String(n).repeat(24)}`, state });
+    const step = async (...asks) => { await u.w.dispatch(agentStep("n1", 1, { seq: 1, tool: "exec", arguments: { js: "x" }, pending: true, asks })); await u.w.flush(); };
+    await u.w.dispatch(agentStart("n1", "do it"));
+    await u.w.dispatch({ kind: "agent-person", id: "n1", ts: Date.now(), save: false, session: { hash: "n1", turn: 0 } });
+    await step(ask(1, "pending"));
+    assert.deepEqual(dones(u), [], "control: the first waits");
+    await step(ask(1, "approved"), ask(2, "pending"));
+    assert.deepEqual(dones(u), [{ used: false }]);
+    keydown(u.win, u.doc.body, "Enter");
+    await until(() => approval(u), "the answer");
+    assert.deepEqual(u.toHost("approval").map((m) => m.ask), [`a${"2".repeat(24)}`]);
+    u.win.close();
+});
 
 test("the card says that an approval is over when it goes to a run a site started, whose approval takes no focus", T, async () => {
     const { u, show } = await twoWaiting([0, 0], { person2: false });
