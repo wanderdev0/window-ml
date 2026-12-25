@@ -317,7 +317,9 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
   end is dropped. It ends `cancelled`, or `orphaned` when the cancel is not confirmed (`PERSON_STOPPED`,
   `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
   list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
-  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". It
+  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". When
+  the cancel ended the Python sandbox its answer carries `names` (`cancelDone`, sw-python-task.ts), and `stopClaimed` ends
+  the line with it: "; this run's names are lost.". A site's lost agent level reads the same way. It
   starts NO turn: a turn running now reads it at its next step, an await waiting on it is
   answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
   task's own end won the race. A second Stop gets the first one's answer.

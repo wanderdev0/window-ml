@@ -944,3 +944,9 @@ only by a call that returns it. Characters, and tokens at four characters each.
 
 - It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
 - A refused wait or cancel costs one sentence, paid by the call it answers.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
+only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).
