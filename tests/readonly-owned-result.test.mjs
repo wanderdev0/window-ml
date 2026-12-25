@@ -171,8 +171,8 @@ async function survey(js, props) {
     try { await evalReadonly(js, d, ml({})); return "ran"; } catch (e) { return asks(e) ? "asked" : "threw"; }
 }
 
-const USES_REGEX = ["document.re.test('baa')", "document.re.exec('baa')", "'baa'.match(document.re)", "[...'baa'.matchAll(document.re)]", "'baa'.replace(document.re, 'z')",
-    "'baa'.replace(document.re, () => 'z')", "'baa'.replaceAll(document.re, 'z')", "'baa'.search(document.re)", "'baa'.split(document.re)", "new String('baa').match(document.re)",
+const USES_REGEX = ["document.re.test('baa')", "document.re.exec('baa')", "'baa'.match(document.re)", "'baa'.replace(document.re, 'z')",
+    "'baa'.replace(document.re, () => 'z')", "'baa'.replaceAll(document.re, 'z')", "new String('baa').match(document.re)",
     "[document.re].at(0).test('baa')", "document.re?.test('baa')", "['baa'].map((t) => document.re.test(t))"];
 
 for (const js of USES_REGEX) test(`a page's regex with the g or y flag asks, and keeps its lastIndex: ${js}`, async () => {
@@ -188,8 +188,26 @@ for (const js of USES_REGEX) test(`a page's regex with the g or y flag asks, and
     assert.equal(lies.lastIndex, 2);
 });
 
+// `matchAll` and `split` work on a copy and `search` puts `lastIndex` back, so the page's regex is as it was: free with any flags.
+for (const [js, flags] of [
+    ["return 'baa'.search(document.re)", ["", "g", "y", "gy"]], ["return 'baa'.split(document.re)", ["", "g", "y", "gy"]],
+    ["return [...'baa'.matchAll(document.re)].length", ["g", "gy"]], ["for (const m of 'baa'.matchAll(document.re)) { m.index; }", ["g", "gy"]],
+]) test(`a page's regex is free as the pattern of a method that leaves its lastIndex as it was: ${js}`, async () => {
+    for (const f of flags) for (const at of [0, 1, 2]) {
+        const re = new RegExp("a", f); re.lastIndex = at;
+        assert.equal(await survey(js, { re }), "ran", `${f} at ${at}`);
+        assert.equal(re.lastIndex, at, `${f} at ${at}`);
+    }
+});
+
+test("matchAll over a page's y regex without g is the script's own error, and leaves its lastIndex as it was", async () => {
+    const re = /a/y; re.lastIndex = 2;
+    assert.equal(await survey("return [...'baa'.matchAll(document.re)]", { re }), "threw");
+    assert.equal(re.lastIndex, 2);
+});
+
 test("a page's regex with neither flag is free, and is not changed", async () => {
-    for (const js of USES_REGEX.filter((f) => !/matchAll|replaceAll/.test(f))) {
+    for (const js of USES_REGEX.filter((f) => !/replaceAll/.test(f))) {
         const re = /a/i; re.lastIndex = 2;
         assert.equal(await survey(js, { re }), "ran", js);
         assert.equal(re.lastIndex, 2, js);

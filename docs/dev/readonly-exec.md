@@ -314,15 +314,18 @@ calls. Found by the red-team pass on the policy realm.
 
 **What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
 was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
-of `test`/`exec`, or as the pattern of `match`, `matchAll`, `replace`, `replaceAll`, `search` or `split`, one the script
-did not build asks. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is
-free. The flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a
-spread, `for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did
-not make (`Array.from` and the collection constructors take none at all), and a call that hands an iterator back
-unchanged no longer has it drained into an array. An array, a Set, a Map, a string or a DOM list starts an iterator of
-its own at each walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign`
-its target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
-compares them after (`tests/readonly-owned-result.test.mjs`).
+of `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`, one the script did not build asks. As the
+pattern of `matchAll`, `split` or `search` it is free, because the first two work on a copy and `search` puts `lastIndex`
+back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
+flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
+`for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
+(`Array.from` and the collection constructors take none at all), and a call that hands back an iterator it did not build
+returns it as it is, never walked. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each
+walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its
+target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
+compares them after (`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included,
+updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's
+promise, or calling `then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
 
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound

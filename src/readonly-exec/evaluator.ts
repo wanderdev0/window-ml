@@ -47,6 +47,9 @@ const FIXED_SLICE_STRING = new Set(["charAt", "charCodeAt", "codePointAt", "at",
 /** String methods that run a regex when handed one (regex-cost.ts prices the search). */
 const REGEX_STRING = new Set(["match", "matchAll", "search", "replace", "replaceAll", "split"]);
 
+/** The String methods that move the `lastIndex` of a `g` or `y` pattern. The other three leave it as it was. */
+const MOVES_PATTERN = new Set(["match", "replace", "replaceAll"]);
+
 /** The String methods that also COMPILE a pattern handed as anything other than a RegExp. */
 const COMPILES_PATTERN = new Set(["match", "matchAll", "search"]);
 
@@ -586,9 +589,10 @@ export class Evaluator {
     // it (`lastIndex`, the position), which is the script's to do only here; no property of either may be written.
     private made = new WeakSet<object>();
     /** Refuse a call that would move the `lastIndex` of a regex the script did not build: a `g` or `y` regex as the receiver of
-     *  `test`/`exec`, or as the pattern of a String method. The flags are read by the intrinsic accessors, never the object's own. */
+     *  `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`. `matchAll` and `split` work on a copy and `search`
+     *  puts `lastIndex` back, so those are free. The flags are read by the intrinsic accessors, never the object's own. */
     private regexIsOurs(kind: ReturnType<typeof kindOf>, obj: unknown, key: string, args: unknown[]): void {
-        const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && REGEX_STRING.has(key) ? args[0] : null;
+        const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && MOVES_PATTERN.has(key) ? args[0] : null;
         if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
         throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });
     }
