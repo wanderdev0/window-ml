@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
 import { deletedSaid, fileId } from "../src/pointers/file-pointer.ts";
+import { createBackup } from "../src/backup/backup-run.ts";
+import { resetStateRegistry } from "../src/state-registry.ts";
 
 // The CommonJS build's factory and key range together (tests/session-store-upgrade.test.mjs).
 const { IDBFactory, IDBKeyRange } = createRequire(import.meta.url)("fake-indexeddb");
@@ -359,4 +361,57 @@ test("finishOpenFileDeletes records one files/delete-resumed event per entry, wi
     assert.equal(said.includes("secret-"), false);
     assert.deepEqual(journal.openFileDeletes().map((e) => e.session), ["stuck"]);
     manage.setFileDeleteStore(null);
+});
+
+// --- the journal write and the copies in memory ---
+
+test("the copies in memory follow a landed journal write before any other reader runs", async () => {
+    await journal.fileDeletesReady();
+    const area = chrome.storage.local, set = area.set, written = gate(), called = gate();
+    area.set = (o) => { Object.assign(local, structuredClone(o)); called.open(); return written.p; };
+    const e = entry("ordered", A), seen = [];
+    let landed = false;
+    try {
+        const done = journal.openFileDelete(e, () => { landed = true; });
+        await called.p;
+        // Registered after the journal's own wait on the write, so it runs straight after the journal's continuation.
+        const observed = written.p.then(() => seen.push([landed, journal.openFileDeletes().some((x) => x.session === "ordered")]));
+        written.open();
+        await Promise.all([observed, done]);
+    } finally { area.set = set; }
+    assert.deepEqual(seen, [[true, true]]);
+    await journal.closeFileDelete(e);
+});
+
+// --- a backup taken while a delete is open ---
+
+test("a backup taken while a delete is open carries the deletion record and not the file, and is not made when the journal cannot be read", async () => {
+    resetStateRegistry();   // it refuses the second copy of the module: a journal no worker has read yet
+    const fresh = await import("../src/sw/sw-file-deletes.ts?backup");
+    // As sw-sessions.ts gives the store its `payloadRead`.
+    const payloadRead = async (hash, p) => {
+        if (!(await fresh.fileDeletesReady())) throw new Error("the unfinished file deletes could not be read");
+        return fresh.withDeletes(hash, p);
+    };
+    const { store } = await saved("backup", { payloadRead });
+    const calls = [], puts = [];
+    const deps = {
+        call: async (op, args) => { calls.push(op); if (op === "backupPut") puts.push(args.input); return op === "backupFinish" ? { size: 1, sessions: puts.length, form: "plain" } : true; },
+        liveRows: () => store.open(), readEvents: (hash) => store.read(hash), readHistory: (hash) => store.history(hash),
+        storage: async () => ({ sync: {}, local: {}, session: {} }), writer: { set: async () => {} },
+    };
+    const before = local.ml_file_deletes;
+    local.ml_file_deletes = [entry("backup", A)];
+    try {
+        ctl.getGate = (keys) => ([keys].flat().includes("ml_file_deletes") ? Promise.reject(new Error("storage")) : null);
+        await assert.rejects(createBackup(deps, { form: "plain" }), /unfinished file deletes could not be read/);
+        assert.deepEqual([puts, calls], [[], ["backupBegin", "backupAbort"]]);
+
+        ctl.getGate = null;
+        await createBackup(deps, { form: "plain" });
+        assert.equal(puts.length, 1);
+        assert.deepEqual(names(puts[0].history.payload), WITHOUT);
+        assert.deepEqual(puts[0].history.payload.deletedFiles, [rec(A)]);
+        assert.deepEqual(puts[0].history.messages, messages);
+    } finally { ctl.getGate = null; local.ml_file_deletes = before; }
 });

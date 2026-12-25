@@ -381,3 +381,54 @@ test("FILES_QUOTA and FILES_LOST are not a page's messages: the relay has no ent
         assert.ok(!Object.values(HANDLE_MAP).some((e) => e.type === t || e.responseType === t), t);
     }
 });
+
+// --- the person's delete, told to a client ---
+
+const DEADLINE_MS = 30_000;
+/** Poll until `probe` answers something truthy. */
+async function until(probe, what) {
+    const end = Date.now() + DEADLINE_MS;
+    for (;;) {
+        const got = await probe();
+        if (got) return got;
+        assert.ok(Date.now() < end, `timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 5));
+    }
+}
+
+test("a client is told a session's files changed when an attached file is deleted, and not when the delete is refused", { timeout: 60000 }, async () => {
+    const idb = new IDBFactory();
+    const { session, listed: [file] } = await settledRun(idb);
+    const bg = laterWorker(idb);
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "sessions" });
+    await until(() => JSON.stringify(plain(port.messages)).includes(session), "the session in the index");
+    port.send({ type: "events", sub: 1, hash: session });
+    const told = () => plain(port.messages).filter((m) => m.type === "stream" && m.message.type === "files-changed").map((m) => m.message.session.hash);
+    const command = async (id, name) => {
+        port.send({ type: "cmd", id, command: { type: "files.delete", session: { runtime: "local", hash: session }, path: `attached/${file.handle}/${name}` } });
+        return plain(await until(() => port.messages.find((m) => m.type === "result" && m.id === id), "the answer")).result;
+    };
+    assert.equal((await command(1, "nobody.txt")).error.code, "not-found");
+    assert.deepEqual(told(), []);
+    assert.deepEqual(await command(2, file.name), { ok: true, data: { files: 1, folders: 0, hidden: 0 } });
+    // Posted before the command's answer, so it is here already.
+    assert.deepEqual(told(), [session]);
+});
+
+// --- a delete the last worker did not finish ---
+
+test("a worker that starts with an unfinished delete in storage finishes it", { timeout: 60000 }, async () => {
+    const run = "abcd1235";
+    const file = (id) => ({ id, name: `${id}.txt`, type: "text/plain", data: `v${id}`, doc: `v${id}`, bytes: 3, sha256: "aa", lines: 1, pages: 0, turn: 1 });
+    const record = { id: "abc1234", name: "abc1234.txt", size: 3, turn: 1, at: 5, by: "person" };
+    const p = { runId: run, task: "t", systemPrompt: "S", builtBy: "worker", crossPage: false, tools: [], files: [file("abc1234"), file("def5678")] };
+    const bg = loadBackground({ openTabs: [SITE], local: {
+        ml_file_deletes: [{ session: run, record, keys: ["vabc1234"] }],
+        [`ml_bgrun_${run}`]: { p, tabId: SITE.id, messages: [{ role: "user", content: "hi" }], version: "9.9.9", ts: Date.now() },
+    } });
+    await until(() => bg.localStore.ml_file_deletes.length === 0, "the journal entry to close");
+    const stored = plain(bg.localStore[`ml_bgrun_${run}`].p);
+    assert.deepEqual(stored.files.map((f) => f.id), ["def5678"]);
+    assert.deepEqual(stored.deletedFiles, [record]);
+});

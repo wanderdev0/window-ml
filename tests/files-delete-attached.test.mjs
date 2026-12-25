@@ -284,3 +284,35 @@ test("FILES_ATTACHED carries the records of the deleted files, for a held run an
     }
     assert.deepEqual(await ask(held, { id: "x", tab: { id: 1 }, url: "https://a.example/" }), { files: [] });
 });
+
+// --- a live run's copy in memory ---
+
+test("from the moment the delete is recorded, a live run's copy in memory lists the file no more", T, async () => {
+    const hash = "aa00aa17", a = await attach(hash, 1, "a.txt"), b = await attach(hash, 2, "b.txt");
+    const p = hold(hash, [a, b]);
+    const { files: shelf } = runs.sessionTokens(hash);
+    const ids = () => ({ run: runs.attachedFilesOf(hash).map((f) => f.id), payload: p.files.map((f) => f.id), shelf: shelf.all().map((f) => f.id), gone: (runs.deletedFilesOf(hash) ?? []).map((d) => d.id), recorded: (p.deletedFiles ?? []).map((d) => d.id) });
+    assert.deepEqual(ids(), { run: [a.id, b.id], payload: [a.id, b.id], shelf: [a.id, b.id], gone: [], recorded: [] });
+    const area = chrome.storage.local, set = area.set;
+    let landWrite, journalAsked, release;
+    const written = new Promise((r) => { landWrite = r; }), asked = new Promise((r) => { journalAsked = r; }), later = new Promise((r) => { release = r; });
+    let writes = 0;
+    // The first write is the journal's, landed when the test says; every later one is held until the end.
+    area.set = (o) => {
+        if (!writes++) { assert.ok("ml_file_deletes" in o); Object.assign(local, structuredClone(o)); journalAsked(); return written; }
+        return later.then(() => set(o));
+    };
+    try {
+        const done = del(hash, a);
+        await asked;
+        assert.deepEqual(ids().run, [a.id, b.id], "nothing changes before the write lands");
+        let at;
+        // Registered after the journal's own wait on the write, so it runs straight after the journal's continuation.
+        const observed = written.then(() => { at = ids(); });
+        landWrite();
+        await observed;
+        assert.deepEqual(at, { run: [b.id], payload: [b.id], shelf: [b.id], gone: [a.id], recorded: [a.id] });
+        release();
+        assert.deepEqual(await done, OK);
+    } finally { release(); area.set = set; }
+});
