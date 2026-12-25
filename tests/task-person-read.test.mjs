@@ -6,13 +6,15 @@ import assert from "node:assert/strict";
 
 const sync = { chatUrl: "http://host.example/api/chat/completions", apiKey: "sk-config-key-0123456789" };
 let syncFails = false;
+const local = {};
+const localListeners = [];
 globalThis.chrome = {
     runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
     storage: {
-        local: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {}, remove: async () => {} },
+        local: { get: async (d) => ({ ...(d && typeof d === "object" && !Array.isArray(d) ? d : {}), ...structuredClone(local) }), set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => { if (syncFails) throw new Error("no storage"); return { ...(d ?? {}), ...sync }; }, set: async () => {} },
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
-        onChanged: { addListener() {} },
+        onChanged: { addListener: (l) => { localListeners.push(l); } },
     },
 };
 const { KeptOutput, KEPT_MARKS_MAX, readMarks, shiftMarks } = await import("../src/agent/kept-output.ts");
@@ -22,6 +24,8 @@ const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
 const { ExecTail } = await import("../src/sw/sw-exec-task.ts");
 const { personRead, PERSON_TAIL_CHARS, PERSON_STREAM_CHARS } = await import("../src/sw/task-person-read.ts");
 const { peekParts } = await import("../src/shell/sh-tail.ts");
+const { bindTaskFeed, personTail } = await import("../src/sw/sw-task-feed.ts");
+const { detachTask, endTasks, taskAction, withTasks } = await import("../src/sw/sw-tasks.ts");
 
 /** The characters every value below is made of, and nothing else in an output is: any of them in an answer is a fragment. */
 const ALPHABET = "§¶¤¦©®°±µ";
@@ -233,4 +237,69 @@ test("an executor with nothing to read answers null, and one that says why is sh
     assert.equal(await personRead(() => null, "run:t3"), null);
     assert.equal((await personRead(() => ({ rev: "x", parts: [{ notice: "It has just ended." }] }), "run:t3")).text, "It has just ended.");
     assert.equal((await ask({ text: "" })).text, "stdout: nothing printed yet");
+});
+
+// --- through TASK_TAIL: what the detail is sent, and what the model's own reads are not ---
+
+/** Turn privacy mode on for these tabs, as the switch stores it. */
+const coverTabs = (tabs) => {
+    const newValue = { all: false, tabs, urls: {}, pending: [] };
+    local.privacyMode = newValue;
+    for (const l of localListeners) l({ privacyMode: { newValue } }, "local");
+};
+/** A running task of run `hash` on tab 7, whose kept output is `out` and whose model tail is `small`. */
+function feedTask(hash, out, small = "console (1 line so far):\nsmall") {
+    bindTaskFeed({ index: { list: () => [{ id: { runtime: "laptop", hash }, title: "t", page: { tabId: 7, url: "https://a.example/" } }], recordedUrls: () => [] } }, () => "laptop", (id) => id === "laptop");
+    const asks = { kept: 0, tail: [] };
+    const id = detachTask(hash, { tool: "exec", startedMs: Date.now(), leaseMs: 1000, expectMs: null, exec: {
+        cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: (...a) => { asks.tail.push(a); return small; }, tailAbsent: "no tail", settled: new Promise(() => {}),
+        kept: () => { asks.kept++; const k = out.read(); return { rev: String(k.total), parts: [{ ...k, label: "console", cap: PERSON_TAIL_CHARS }] }; },
+    } });
+    return { id, asks, read: (rev) => personTail({ session: `laptop:${hash}`, run: hash, id, ...(rev === undefined ? {} : { rev }) }) };
+}
+
+test("TASK_TAIL sends a running task's lines, times and revision; the same revision back is answered with the status and `same` alone, and new output in full", async () => {
+    const out = new ExecTail(1000);
+    out.push("one\n", 5);
+    const t = feedTask("feed-rev", out);
+    const a = await t.read();
+    assert.deepEqual(Object.keys(a).sort(), ["marks", "rev", "status", "text"]);
+    assert.equal(a.text, "console (1 lines so far):\none");
+    assert.deepEqual(await t.read(a.rev), { status: "running", same: true });
+    for (const wrong of ["", null, 1, {}, [a.rev], a.rev + "x"]) assert.equal((await t.read(wrong)).text, a.text, "anything but the held revision is answered in full");
+    out.push("two\n", 6);
+    const b = await t.read(a.rev);
+    assert.equal(b.text, "console (2 lines so far):\none\ntwo");
+    assert.notEqual(b.rev, a.rev);
+    await endTasks("feed-rev");
+});
+
+test("a run privacy mode covers is answered its status and no text: no times, no revision, no `same`, and its output is not read", async () => {
+    const out = new ExecTail(1000);
+    out.push("private\n", 5);
+    const t = feedTask("feed-covered", out);
+    const open = await t.read();
+    assert.ok(open.marks && open.rev, "control: uncovered, both are sent");
+    const n = t.asks.kept;
+    try {
+        coverTabs([7]);
+        assert.deepEqual(await t.read(), { status: "running", text: null });
+        assert.deepEqual(await t.read(open.rev), { status: "running", text: null }, "the revision held from before the switch");
+        assert.equal(t.asks.kept, n, "the executor was asked nothing");
+    } finally { coverTabs([]); }
+    assert.equal((await t.read()).text, open.text, "control: uncovered again");
+    await endTasks("feed-covered");
+});
+
+test("`task tail` and `ml.current.tasks` are made from the executor's `tail` alone, word for word, and never from what the person is shown", async () => {
+    const out = new ExecTail(1000);
+    out.push("only the person reads this\n", 5);
+    const t = feedTask("feed-model", out);
+    assert.match(await taskAction("feed-model", { op: "tail", id: t.id, lines: 3 }), /console \(1 line so far\):\nsmall$/);
+    const cur = await withTasks({ messages: [], meta: [], log: [] }, "feed-model");
+    const row = cur.tasks.rows[0], col = cur.tasks.columns.findIndex((c) => (c.name ?? c) === "tail");
+    assert.equal(row[col], "console (1 line so far):\nsmall");
+    assert.deepEqual(t.asks.tail, [[3, true], [20]]);
+    assert.equal(t.asks.kept, 0);
+    await endTasks("feed-model");
 });
