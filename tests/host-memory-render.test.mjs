@@ -227,6 +227,20 @@ test("legend, spill capture: the mapped line carries the true mapped and in-RAM 
     assert.equal(head.getAttribute("tabindex"), "0", "and the keyboard reaches it");
 });
 
+test("legend: a touch tap on the model's entry opens the mapped figures", async () => {
+    const { installTooltipLayer } = await import("../src/sidebar/tooltip-layer.ts");
+    const head = track(PS_SPILL).querySelector(".rc-key-resv-head");
+    const stop = installTooltipLayer(doc, doc);
+    try {
+        const ev = new doc.defaultView.Event("pointerdown", { bubbles: true });
+        Object.defineProperty(ev, "pointerType", { value: "touch" });
+        head.dispatchEvent(ev);
+        const layer = doc.querySelector(".tt-layer");
+        assert.equal(layer.hidden, false);
+        assert.ok(squash(layer.textContent).includes(`+ ${M.formatBytes(PS_SPILL.host_memory.mapped)} mapped`), layer.textContent);
+    } finally { stop(); }
+});
+
 test("legend, a reservation over the room left (16 GiB box): the mapped line is the true mapped, not the clamp", () => {
     const hm = PS_SPILL.host_memory;
     const room = 16 * GiB - 12 * GiB;   // free on the small box
