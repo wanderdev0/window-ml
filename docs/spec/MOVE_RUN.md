@@ -168,6 +168,24 @@ the bookkeeping below. A resume of a held run on the tab it is already on stays 
 6. **The run log records the move** (a `tab` record naming both tab ids and the run), so the person sees where the run
    went and when.
 
+## A message on its way, and a move
+
+A person's message to a settled run waits on reads (its files, the session's record) before its turn is hosted. For
+that time the send HOLDS the run (`holdForSend`, `sw-runs.ts`), so a message is read by the model once or is refused,
+and is never sent to a tab the run has left.
+
+- A move or detach asked while the run is held is refused, as during a starting turn. One queued earlier, by a turn that
+  ended, waits: the turn the message starts makes it at its first step boundary, before its first model call, or the end
+  of the last hold makes it (`makeWaiting`). It meets the checks of a move when it is made, not only when it was asked.
+- A newer move or detach of the person's replaces the one that waits, or the one being made.
+- It waits at most 60 s from the first time it was held back; later messages do not extend that. Then it is dropped,
+  recorded (`tab/move-dropped`, reason `held`) and said on the run's tab. A move the run's own navigate queued has no
+  such limit, since the model was told of it. The limit never runs against a turn.
+- The send asks again where the run is before it starts and before it hosts (`stillHere`, `sw-run-start.ts`). A tab the
+  browser replaced under a new id is followed; any other change refuses the message with its reason.
+- The hold and the queue are worker memory. The call that took the hold ends with the worker, so no run comes back held.
+- "Stop all" does not reach a message that is still on its way (#2852).
+
 ## `onReplaced` during a live turn (the tab cell's first flow)
 
 A `chrome.tabs.onReplaced` while a turn runs left the turn sending to the removed tab id, since `hostRun` closed over

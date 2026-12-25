@@ -45,6 +45,9 @@ export class RunMoved extends PageGone {
  *  the message was on its way. */
 export const RUN_CHANGED_TABS = "This session changed tabs while your message was being sent, so the message was not sent. Send it again.";
 
+/** The same for the chat page's Continue, which carries no message. */
+export const RUN_CHANGED_TABS_CONTINUE = "This session changed tabs before it could go on. Press Continue again.";
+
 /** A person's message refused because the run left its tab while the message was on its way: said as {@link RunMoved}
  *  says it on the tab it was typed on, and as {@link RUN_CHANGED_TABS} on the chat page. */
 export class MovedDuringSend extends RunMoved {

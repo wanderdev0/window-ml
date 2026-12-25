@@ -408,14 +408,28 @@ async function tellLeftTab(from: number, runId: string): Promise<void> {
 /**
  * Queue the move onto the tab a running turn with no tab opened with `navigate` (no-tab-nav.ts): applied, as a person's
  * move is, at the turn's next step boundary, or after the turn when it ended first. A later move the person asks for
- * replaces it.
+ * replaces it; it never replaces one the person asked for ({@link personMoveWaits}).
  * @param runId the run
  * @param toTabId the tab the navigate opened
  * @param named the page the navigate's gate passed
+ * @returns false when a move the person asked for waits, and this one was not queued
  */
-export function queueNavMove(runId: string, toTabId: number, named: string): void {
+export function queueNavMove(runId: string, toTabId: number, named: string): boolean {
+    if (personMoveWaits(runId)) return false;
     queuedMoves.set(runId, { tab: toTabId, nav: { named: unfragmented(named) ?? named } });
     recordRunLog(runId, { subsystem: "tab", kind: "move-queued", reason: "navigate", detail: { to: toTabId } });
+    return true;
+}
+
+/**
+ * Whether a move to a tab the PERSON asked for waits in the run's queue: the run's own navigate leaves it there. Asked of a
+ * run with no tab, so a detach still queued (its tab closed in the same step) has nothing left to do and does not count.
+ * @param runId the run
+ * @returns true when one waits
+ */
+export function personMoveWaits(runId: string): boolean {
+    const waiting = queuedMoves.get(runId);
+    return !!waiting && !waiting.nav && !isNoTab(waiting.tab);
 }
 
 /** What a running turn lends {@link applyLiveMove}: the tab it is on, the page it shows, and how to re-point the turn's own

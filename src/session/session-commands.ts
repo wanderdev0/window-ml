@@ -14,6 +14,7 @@ import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/con
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
 import { PlacementRefused } from "../privacy-placement";
+import { TurnRefused } from "./turn-refused";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
@@ -473,6 +474,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
+            // Refused before a turn was hosted: it did not arrive, so it is not marked `handedOn` and can be sent again.
+            if (e instanceof TurnRefused) return fail("conflict", e.message);
             // Anything else threw while it was being handed on: it may have arrived (send-dedupe.ts `handedOn`).
             return handedOn(fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)"));
         }
