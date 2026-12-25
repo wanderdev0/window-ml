@@ -22,7 +22,7 @@ time then queued twelve sessions' suites behind a single 3-worker run.
 
 ```bash
 node scripts/test-slot.mjs submit [--kind unit|e2e|batch] [--workers N] [--max-time MIN] -- <command…>   # queue a DETACHED job; prints its ticket, returns at once
-node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code
+node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code (124: stopped at its time cap; 3: the run moved to the box, not a failure)
 node scripts/test-slot.mjs status                                   # what runs, what waits, the last finished jobs
 node scripts/test-slot.mjs cancel <ticket>                          # take a queued job out, or stop a running one
 node scripts/test-slot.mjs raise-floor                              # owner only, from a clone at main: write this copy's SCRIPT_VERSION as the queue's floor
