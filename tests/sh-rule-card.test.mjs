@@ -29,6 +29,9 @@ const STATED = [
 ];
 /** Rules with a condition no row states: a negation, a choice between rules, a fact with no row, two conditions on one position. */
 const UNSTATED = [
+    // A folder a write must be below, and a missing argument that matches: no row says either.
+    'c.argv[0] === "git" && c.effects.writes.some((r) => r.path.startsWith("/w/papers/"))',
+    'c.argv[0] === "git" && /^un/.test(c.argv[1])',
     '["git","rg"].includes(c.argv[0]) && !(c.argv[1] === "push")',
     '(c.argv[0] === "git" && c.argv[1] === "log") || (c.argv[0] === "rg" && c.cwd.inRoot)',
     'c.argv[0] === "git" && c.argv[1] === "log" && !c.cwd.inRoot',
