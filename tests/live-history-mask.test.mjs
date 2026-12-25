@@ -307,6 +307,7 @@ test("a chat's turns after a registration send masked replies, the stored chat s
     for (let i = 0; i < 400 && !events.some((e) => e.kind === "chat-error"); i++) await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(events.filter((e) => e.kind === "chat-error").map((e) => e.error), [TURN_HELD]);
     assert.equal(requests.length, 4, "nothing was sent");
+    assert.equal(events.filter((e) => e.kind === "chat").at(-1).request.messages.at(-1).content, "held", "the message stays in the transcript, to send again");
     store([SECRET]);
     await chat.sendBackgroundChat(hash, "after");
     await settled(5);
