@@ -218,7 +218,7 @@ test("a list row with the hover card in place still opens its session on click, 
     store.stop?.();
 });
 
-// --- the resources tab: usage totals, the chart's geometry, the scope override, and the tab drawn with and without a panel ---
+// --- the resources and usage tabs: usage totals, the chart's geometry, the scope override, and the tab drawn with and without a panel ---
 
 const use = (p, c, over = {}) => ({ promptTokens: p, completionTokens: c, totalTokens: p + c, ...over });
 
@@ -297,7 +297,7 @@ test("scopedHash() answers the override first, and releasing it gives back the v
     } finally { view.value = was; scopeOverride.value = null; }
 });
 
-test("the resources tab: with a panel it mounts it for this session key; without one it says why; usage draws from sessionMap or says to open the session", async () => {
+test("the resources tab mounts the panel for this session key or says why; the usage tab draws from sessionMap or says to open the session", async () => {
     const { JSDOM } = await import("jsdom");
     const { createRequire } = await import("node:module");
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
@@ -305,7 +305,7 @@ test("the resources tab: with a panel it mounts it for this session key; without
         Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
     }
     const { h, render } = createRequire(import.meta.url)("preact");
-    const { ResourcesTab } = await import("../src/chat/session-resources.tsx");
+    const { ResourcesTab, SessionUsage } = await import("../src/chat/session-resources.tsx");
     const { sessionMap, rev } = await import("../src/sidebar/store.ts");
     const host = dom.window.document.getElementById("root");
     const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -319,6 +319,9 @@ test("the resources tab: with a panel it mounts it for this session key; without
     await tick();
     assert.ok(host.querySelector(".fake-panel"));
     assert.deepEqual(asked[0], ["local", "local:a1b2c3d4"]);
+    assert.doesNotMatch(host.textContent, /usage/, "the resources tab is the panel alone");
+    render(h(SessionUsage, { mapKey: "local:a1b2c3d4" }), host);
+    await tick();
     assert.match(host.textContent, /usage shows once the session is opened/);
 
     // Opened, no panel (web build): one line why, the usage still drawn, and no energy line.
@@ -329,6 +332,9 @@ test("the resources tab: with a panel it mounts it for this session key; without
     await tick();
     assert.equal(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /This runtime does not report its machine's memory and GPU\./);
+    assert.equal(host.querySelectorAll(".sum-chart").length, 0, "no chart under it, opened session or not");
+    render(h(SessionUsage, { mapKey: "local:a1b2c3d4" }), host);
+    await tick();
     assert.equal(host.querySelectorAll(".sum-chart circle").length, 2, "one prompt mark per call");
     assert.equal(host.querySelectorAll(".sum-chart path.sum-m-completion").length, 2);
     const fields = [...host.querySelectorAll(".sum-totals .sum-line")].map((e) => e.dataset.field);
@@ -341,9 +347,43 @@ test("the resources tab: with a panel it mounts it for this session key; without
     await tick();
     assert.equal(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /sidebar's own resource panel/);
+    render(h(SessionUsage, { mapKey: "a1b2c3d4" }), host);
+    await tick();
     assert.ok(host.querySelector(".sum-chart"));
     render(null, host);
     sessionMap.delete("local:a1b2c3d4"); sessionMap.delete("a1b2c3d4");
+});
+
+test("the page's tabs: the usage address opens Usage without the panel, the older resources address opens Resources alone, an unknown tab the summary", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRequire } = await import("node:module");
+    const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
+    for (const k of ["localStorage", "window", "document", "Node", "FileReader", "Event", "HTMLElement"]) {
+        Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+    }
+    const { h, render } = createRequire(import.meta.url)("preact");
+    const { SessionSummaryPage } = await import("../src/chat/session-summary.tsx");
+    const { parseRoute } = await import("../src/chat/route.ts");
+    const host = dom.window.document.getElementById("root");
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const asked = [];
+    const extras = { resourcePanel: (runtime, hash) => { asked.push([runtime, hash]); return h("div", { class: "fake-panel" }, "panel"); } };
+    const open = async (hash) => {
+        render(null, host);
+        render(h(SessionSummaryPage, { s: row(), rt: rt({ capabilities: { resourcePanel: true } }), title: "t", extras, tab: parseRoute(hash).summary }), host);
+        await tick();
+        return host.querySelector('[role="tab"][aria-selected="true"]').textContent;
+    };
+    assert.equal(await open("#/s/local%3Aa1b2c3d4/summary/usage"), "Usage");
+    assert.deepEqual([...host.querySelectorAll('[role="tab"]')].map((b) => b.textContent), ["Summary", "Usage", "Resources", "Files", "Access", "Tasks"]);
+    assert.match(host.querySelector("#sum-panel").textContent, /usage shows once the session is opened/);
+    assert.equal(asked.length, 0, "the usage tab does not mount the resource panel");
+    // A link stored or shared before the split.
+    assert.equal(await open("#/s/local%3Aa1b2c3d4/summary/resources"), "Resources");
+    assert.equal(host.querySelectorAll(".fake-panel").length, 1);
+    assert.doesNotMatch(host.querySelector("#sum-panel").textContent, /usage/);
+    assert.equal(await open("#/s/local%3Aa1b2c3d4/summary/nope"), "Summary");
+    render(null, host);
 });
 
 // --- the usage chart's reading: the shared time readout's snapping, keys, and clean-up ---

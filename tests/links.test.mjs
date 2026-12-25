@@ -100,7 +100,7 @@ test("red-team (views): no address a link can name carries a verb — it names a
     const { parseViewAddress } = await import("../src/link-address.js");
     const k = "laptop:3f9a0c21";
     const good = ["tasks", ...["running", "done", "failed", "cancelled", "orphaned"].map((s) => `tasks/${s}`),
-        `s/${k}`, `s/${k}/summary`, ...["resources", "files", "access", "tasks"].map((t) => `s/${k}/summary/${t}`)];
+        `s/${k}`, `s/${k}/summary`, ...["usage", "resources", "files", "access", "tasks"].map((t) => `s/${k}/summary/${t}`)];
     for (const a of good) {
         const r = parseViewAddress(a);
         assert.ok(r, a);

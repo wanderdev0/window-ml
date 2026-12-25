@@ -82,7 +82,7 @@ is told apart from an `@tool:` pointer by shape, as the pointer forms are from e
 | Address | Opens | Today |
 | --- | --- | --- |
 | `s/<runtime:hash>` | the session's view | the chat page's `#/s/…` |
-| `s/<runtime:hash>/summary[/<tab>]` | the session's view with its summary page open on a tab (`resources`, `files`, `access`, `tasks`; none is the summary tab) | the chat page's `#/s/…/summary/…`; `parseViewAddress` (`src/link-address.ts`), where an unknown tab is no link; no click resolves it yet |
+| `s/<runtime:hash>/summary[/<tab>]` | the session's view with its summary page open on a tab (`usage`, `resources`, `files`, `access`, `tasks`; none is the summary tab). A stored or shared `…/summary/resources` from before the usage tab was split out still opens Resources, the machine's panel; the usage chart it also held is at `…/summary/usage` | the chat page's `#/s/…/summary/…`; `parseViewAddress` (`src/link-address.ts`), where an unknown tab is no link; no click resolves it yet |
 | `s/<runtime:hash>/tab` | switches to the browser tab that session is on now (slice 2) | not parsed yet |
 | `search`, `attention` | the search page, the attention list | the chat page's routes |
 | `tasks[/<status>]` | the background-task page (CHAT_PAGE.md, "Background tasks"), with one status filter preset (`running`, `done`, `failed`, `cancelled`, `orphaned`) | `#/tasks`; `parseViewAddress`, where an unknown status is no link; no click resolves it yet |

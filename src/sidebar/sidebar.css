@@ -5229,10 +5229,10 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-go { all: unset; cursor: pointer; overflow-wrap: anywhere; text-decoration: underline dotted; text-underline-offset: 3px; }
 .sum-go:hover { text-decoration-style: solid; }
 .sum-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-/* `.sum-tabs`: the summary page's tab strip (summary, resources, files, access). */
-.sum-tabs { display: flex; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
+/* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. */
+.sum-tabs { display: flex; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
-.sum-tab { padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
+.sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
@@ -5247,7 +5247,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-resources { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 /* `.sum-box`: the frame the resources tab holds the device's resource panel in. */
 .sum-box { min-width: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-/* `.sum-usage`: the resources tab's usage part: the chart over its totals. */
+/* `.sum-usage`: the usage tab's body: the chart over its totals. */
 .sum-usage { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 /* `.sum-chart`: the usage chart's figure: the SVG and its legend. */
 .sum-chart { margin: 0; }
