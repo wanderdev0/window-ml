@@ -54,6 +54,25 @@ def _ml_not_inert(_roots, _cap=2000000):
     _lib = _rs._ml_lib
     _scalar, _seq, _map = _lib["scalars"], _lib["seqs"], _lib["maps"]
     _frame, _series, _indexes = _lib.get("DataFrame"), _lib.get("Series"), _lib["indexes"]
+    # ml.Point and ml.Box (ml-points.ts), matched on the exact type by identity, and only while every field holds a plain
+    # finite number: read here through the slot itself, so a field or a slot an approved cell changed is refused and runs nothing.
+    import sys as _sys
+    _pts = _sys.modules.get("_ml_point_types")
+    _pts = vars(_pts) if type(_pts) is _t.ModuleType else {}
+    _ptf = ((_pts.get("Point"), ("x", "y")), (_pts.get("Box"), ("left", "top", "right", "bottom")))
+    def _pt_sound(_o, _k):
+        _fs = [_f for _c, _names in _ptf if _c is _k for _f in _names]
+        for _f in (*_fs, "_image") if _fs else ():
+            _s = type.__getattribute__(_k, "__dict__").get(_f)
+            if type(_s) is not _t.MemberDescriptorType or _s.__objclass__ is not _k or _s.__name__ != _f:
+                return False
+            try:
+                _v = _s.__get__(_o)
+            except AttributeError:
+                return False
+            if not (_v is None if _f == "_image" else type(_v) in (int, float) and float("-inf") < _v < float("inf")):
+                return False
+        return bool(_fs)
     for _name, _root in _roots:
         # _seen keeps what it saw: the id of a freed list would let a later one through unread.
         _stack, _seen, _n = [_root], {}, 0
@@ -67,6 +86,8 @@ def _ml_not_inert(_roots, _cap=2000000):
                 return "it leaves " + _ml_what(_name) + " too large to check for anything but data"
             _ty = type(_x)
             if id(_ty) in _scalar:
+                continue
+            if _pt_sound(_x, _ty):
                 continue
             if id(_ty) in _seq:
                 _stack.extend(_x)
