@@ -2710,6 +2710,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-target, .fp-lrow.fp-target > td { background: var(--panel-2); }
 .fp-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 .fp-path-err { color: var(--fg-dim); font-size: .88em; padding: 4px 4px 0; }
+/* A note a person closes: the sentence wraps beside its x, which sits at the middle of it. */
+/* A finished save's note is a card in the panel's flow, with the path bar's side insets. `SavedNote` animates the height of
+   its box, which clips: the card's margin is inside the box and goes with it. */
+.fp-saved { flex: 0 0 auto; }
+.fp-card-slot { overflow: hidden; }
+.fp-act-info { display: flex; align-items: center; gap: 6px; margin: 6px 8px 0; padding: 6px 6px 6px 10px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.fp-act-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.fp-note-x svg { width: 14px; height: 14px; }
 /* The folders a typed path completes to, under the field. */
 .fp-path-list { position: absolute; left: 8px; right: 8px; top: calc(100% - 2px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 14em; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 14%, transparent); }
 .fp-path-opt { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; cursor: pointer; font-size: .92em; }

@@ -570,6 +570,18 @@ export class ChatStore {
         return () => { this.filesListeners.delete(fn); };
     }
 
+    private goneListeners = new Set<(key: SessionKey) => void>();
+
+    /** Be told of each session this client learns is gone: deleted, or moved to the archive. */
+    onSessionGone(fn: (key: SessionKey) => void): Unsubscribe {
+        this.goneListeners.add(fn);
+        return () => { this.goneListeners.delete(fn); };
+    }
+
+    private sessionGone(key: SessionKey): void {
+        for (const fn of [...this.goneListeners]) fn(key);
+    }
+
     /** Stop following the open session. What it showed stays reduced, for a quick return. */
     close(): void {
         this.eventsOff?.();
@@ -647,6 +659,7 @@ export class ChatStore {
         this.applied.delete(key);
         this.setEarlier(key, null);
         this.forgetReduced(key);
+        this.sessionGone(key);
         const v = view.value;
         if (v.name === "detail" && v.hash === key) view.value = { name: "list" };
         if (announce && had) this.notify("That session was deleted.");

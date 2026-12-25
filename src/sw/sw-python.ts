@@ -12,6 +12,7 @@ import { maskName } from "../secret-mask";
 import { fakeValue, type FakedForm } from "../secret-fake";
 import { sessionFakeForms } from "./sw-fake-key";
 import { activeRuns, attachedFilesOf, execReads, isWorkerRun, onSessionRelease, pageValueSession, runControllers, type ReleaseReason } from "./sw-runs";
+import { TABLE_NOT_HELD } from "../pointers/value-store";
 import { valueHolders, budgetBytes as valueBudgetBytes, claimValue } from "./sw-values";
 import { PY_PACKAGE_LOADS } from "../python/python-env";
 import { defineJob } from "../job-registry";
@@ -294,8 +295,9 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     // `hoistTables`), answered by the cell's `ml.table` (sw-ml-table.ts). A run the worker built reads at call time, so it
     // carries none. A STORED table is read only for a caller entitled to it. The key reaches the page (the loop hands the
     // table down through the delegated tool), so a page may pass one, but only while a run hosted on its own tab holds that
-    // value (or it was disclosed to this tab: a page-hosted run, whose loop we cannot vouch for). A key no longer stored is
-    // let through, so the offscreen read fails with the store's own reason. Our own surfaces are trusted.
+    // value (or it was disclosed to this tab: a page-hosted run, whose loop we cannot vouch for). Any other
+    // key is refused here with one text, a key no longer stored included: the store's own reason names the value's source.
+    // Our own surfaces are trusted, and read that reason.
     const hoisted = caller.wireRun ? undefined : hoistedTables(payload?.hoisted);
     if (typeof hoisted === "string") return { error: hoisted };
     const stored = hoisted ? [...hoisted.values()].flatMap((a) => "data" in a && a.data.kind === "value" ? [a.data.key] : []) : [];
@@ -308,7 +310,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         const ok = caller.valueOk ?? ((holders: string[], key: string) => holders.some((h) => (running?.has(h) && (!isWorkerRun(h) || named(h, key))) || (tid != null && h === pageValueSession(tid))));
         for (const key of stored) {
             const holders = await valueHolders(key);
-            if (holders && !ok(holders, key)) return { error: "Refused: that stored table belongs to a run that is not running on this page." };
+            if (!holders || !ok(holders, key)) return { error: TABLE_NOT_HELD };
         }
     }
     const persist = !!payload?.persist && ownSurface;
