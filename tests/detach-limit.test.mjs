@@ -144,8 +144,9 @@ const figures = () => [...root().querySelectorAll(".astep-elapsed")].map((e) => 
 
 test("the figure is there on the first draw, before any time has passed, with its tooltip", () => {
     show(step());
-    assert.deepEqual(figures(), ["(0s / 20s)", "(0s / 20s)"], "the preview's, and the reading view's");
-    assert.equal(root().querySelector(".astep-preview .astep-elapsed").textContent.trim(), "(0s / 20s)");
+    assert.deepEqual(figures(), ["(0s / 20s)"], "once");
+    assert.equal(root().querySelector(".astep-preview .astep-elapsed") === null, true, "outside the preview, which a narrow row cuts off");
+    assert.equal(root().querySelector(".astep-time.always .astep-elapsed").textContent.trim(), "(0s / 20s)");
 });
 
 test("a step with no limit keeps today's delay and today's format", async () => {

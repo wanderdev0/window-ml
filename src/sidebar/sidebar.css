@@ -1339,12 +1339,13 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 .astep-head:hover .tri { color: var(--fg); }
 .astep-head .dot { flex: 0 0 auto; }
 .astep-head .tt { flex: 0 0 auto; }   /* the badge/dot tooltip wrappers must not shrink (they'd clip under the preview) */
-/* A dot that opens the Tasks tab: a button BESIDE the head (a button cannot hold one), left out of flow so it sits on
-   the head's own line, over the space the head keeps for it. `.tri` is given its width so both know where that is. */
-.astep.tool > .dot-btn { position: absolute; width: .67em; height: 1lh; margin: 3px 0 0 18px; padding: 0; border: 0; background: none; font: inherit; justify-content: center; cursor: pointer; }
+/* A dot that opens the Tasks tab: a button AFTER the head (a button cannot hold one), drawn back up over the space the
+   head keeps for it. Pulled up from below, not placed from the step's top: a floated step counter pushes the head down
+   on a narrow page. `.tri` is given its width so both know where the space is. */
+.astep.tool > .dot-btn { position: relative; width: .67em; height: calc(1lh + 6px); margin: calc(-1lh - 6px) 0 0 18px; padding: 0; border: 0; background: none; font: inherit; justify-content: center; align-items: center; cursor: pointer; display: flex; }
 .astep.tool > .dot-btn::before { content: ""; position: absolute; inset: 0 -5px; }
 .astep.tool > .dot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-.astep.tool > .dot-btn + .astep-head > .tri { flex: 0 0 12px; }
+.astep.tool > .astep-head:has(+ .dot-btn) > .tri { flex: 0 0 12px; }
 .astep-head > .dot-space { width: .67em; flex: 0 0 auto; }
 /* Mid-run steer "seen" indicator — did the letterboxed message reach the agent yet? A small badge beside
    the "you" label: WAIT = a pulsing amber dot (queued, not picked up); ON = a green check (drained → seen). */

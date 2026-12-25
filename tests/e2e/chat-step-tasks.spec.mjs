@@ -49,6 +49,16 @@ test("a detached step's dot pulses, opens the Tasks tab without folding the step
         expect(await height()).toBe(folded);
     }
 
+    // The button is pulled back over the head's own line, at both widths: a narrow page pushes the head under the step counter.
+    const offCentre = () => step.evaluate((el) => {
+        const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+        return Math.abs(mid(el.querySelector("button.dot-btn .dot")) - mid(el.querySelector(".tool-name")));
+    });
+    for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect.poll(offCentre, { message: `dot on the name's line at ${width}px` }).toBeLessThan(4);
+    }
+
     await page.evaluate((session) => {
         const row = globalThis.__chatTasks.rows.find((r) => r.id === "t41");
         row.status = "failed";
