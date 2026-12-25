@@ -491,7 +491,8 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
 **A sleep is made of slices** (`SLEEP_INSTALL`, sleep.ts). An interrupt is seen between bytecodes, and one `time.sleep(30)`
 has none, so a Stop used to outlast the grace and cost the run its names. At boot, before the packages load, the worker
 replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
-deadline. `asyncio.sleep` is untouched: it yields already.
+deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench script's `time.sleep(12)` showed as stopped
+82 ms after the click (one sample, 2026-12-25).
 - **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
   worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
   unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
