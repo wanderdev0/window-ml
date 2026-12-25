@@ -670,3 +670,48 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- layout, measured: the note that opens an approval card ---
+
+/** Wait out the finite animations in `sel`'s subtree, so a box is measured where it rests. */
+const settled = (page, sel) => page.locator(sel).first().evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
+    .filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+
+test("approval card: a note that opens it has equal room above and below its text, its icon on the first line", async () => {
+    const WHY = "Outside the read-only Python dialect: import 'time' (line 1)";
+    const LONG = `${WHY}, and a second clause long enough that the sentence wraps onto another line at any width this page is drawn at, narrow or wide`;
+    for (const width of [390, 1280]) for (const why of [WHY, LONG]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}`, { width, height: 900 });
+        await page.locator(".astep-approve").first().waitFor();
+        await page.evaluate(([key, line]) => globalThis.__chatFake.emit(key, {
+            kind: "agent-step", id: `${key}-note`, ts: Date.now(), save: true, session: { hash: key.split(":")[1], turn: 0 },
+            step: 3, seq: 90, tool: "python_exec", arguments: { code: "import time" }, pending: true, awaitingApproval: true,
+            askWhy: { line, detail: line, cause: "outside-dialect" },
+        }), [WAITING, why]);
+        const card = ".astep-approve:has(> .appr-askwhy:first-child)";
+        await page.locator(card).waitFor();
+        // Both views, on the one card: the calm chat's, and the dev panel's rules (the same sheet, without `data-calm`).
+        for (const calm of [true, false]) {
+            await page.evaluate((on) => document.documentElement.toggleAttribute("data-calm", on), calm);
+            await settled(page, card);
+            const m = await page.locator(card).evaluate((el) => {
+                const note = el.querySelector(".appr-note"), range = document.createRange();
+                range.selectNodeContents(note.querySelector("span"));
+                const lines = [...range.getClientRects()], icon = note.querySelector("svg").getBoundingClientRect();
+                const n = note.getBoundingClientRect(), rule = parseFloat(getComputedStyle(note).borderBottomWidth);
+                return {
+                    above: lines[0].top - el.getBoundingClientRect().top,
+                    below: n.bottom - rule - lines.at(-1).bottom,
+                    icon: (icon.top + icon.height / 2) - (lines[0].top + lines[0].height / 2),
+                    wrapped: lines.at(-1).top > lines[0].bottom - 1,
+                };
+            });
+            const label = `${calm ? "calm" : "dev"} ${width}px ${why === WHY ? "short" : "long"}: ${JSON.stringify(m)}`;
+            if (why === LONG) expect(m.wrapped, label).toBe(true);
+            expect(Math.abs(m.above - m.below), label).toBeLessThanOrEqual(1);
+            expect(Math.abs(m.icon), label).toBeLessThanOrEqual(1);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});

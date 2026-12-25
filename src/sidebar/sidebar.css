@@ -1458,7 +1458,7 @@ html[data-calm] .live-call-quiet { display: inline-flex; align-self: center; mar
 .astep.tool.awaiting { border-left-color: var(--notice); }
 /* THE CONSENT SURFACE inside a step: what the agent wants to do, and the two answers. Drawn twice over — the busy
    view's alert card, matching the instrumentation around it, and the reading view's quiet one below. */
-.astep-approve { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; padding: 6px 8px; border-radius: 6px;
+.astep-approve { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; --appr-pad-y: 6px; padding: var(--appr-pad-y) 8px; border-radius: 6px;
     background: color-mix(in srgb, var(--notice) 14%, transparent); border: 1px solid color-mix(in srgb, var(--notice) 45%, transparent); }
 /* IN THE READING VIEW, one container rather than three. The step already carries a rail saying it is unfinished, and
    this had a tinted background AND a hard border of the same colour inside it — one decision wrapped three times,
@@ -1476,7 +1476,7 @@ html[data-calm] .live-call-quiet { display: inline-flex; align-self: center; mar
    with, which is a different decision wearing the same switch.
 
    In `em` all the same, because `data-calm` is also what the phone-shaped embed sets, where the base differs. */
-html[data-calm] .astep-approve { gap: .55em; margin: 6px 0; padding: .82em .95em; border-radius: 10px;
+html[data-calm] .astep-approve { gap: .55em; margin: 6px 0; --appr-pad-y: .82em; padding: var(--appr-pad-y) .95em; border-radius: 10px;
     background: var(--panel); border: none; }
 .astep-approve .appr-row { display: flex; align-items: center; gap: 8px; }
 /* The info control sits at the FAR end from the buttons, which is what keeps it out of the way of the decision:
@@ -1541,9 +1541,13 @@ html[data-calm] .appr-deny-wrap { border-radius: 999px; color: var(--fg-dim); }
 /* A NOTE ON AN APPROVAL: what the person should know before saying yes (why it asks, what approving grants), a warning
    icon then a sentence, over a rule that sets it off from the question below. Not scoped to the card, so the gallery draws it as
    it is drawn there. */
-.appr-note { display: flex; align-items: flex-start; gap: 6px; font-size: 0.82em; color: var(--fg);
+.appr-note { --appr-note-em: .82; display: flex; align-items: flex-start; gap: 6px; font-size: calc(var(--appr-note-em) * 1em); color: var(--fg);
     padding-bottom: 5px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
-.appr-note svg { flex: none; width: 14px; height: 14px; margin-top: .12em; color: var(--notice); }
+.appr-note svg { flex: none; width: 14px; height: 14px; margin-top: calc((1lh - 14px) / 2); color: var(--notice); }
+/* A note that opens its card has as much room under its text, down to the rule, as the card's own padding leaves above it. */
+.astep-approve > .appr-note:first-child { padding-bottom: var(--appr-pad-y); }
+/* The calm card's padding is in `em`, which here resolves against the note's smaller text: scaled back to the card's. */
+html[data-calm] .astep-approve > .appr-note:first-child { padding-bottom: calc(var(--appr-pad-y) / var(--appr-note-em)); }
 /* THE CALM CHAT draws it quieter: the icon in the text's own colour, which is what an inline mark is, and the rule a
    thicker grey rather than a thin amber one, which reads as an alarm over a reading view's whole column. */
 html[data-calm] .appr-note { border-bottom: 2px solid color-mix(in srgb, var(--fg) 14%, transparent); }
