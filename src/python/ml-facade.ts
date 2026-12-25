@@ -10,7 +10,8 @@
 //   ran, never the importable `json`/`base64`, which a cell may have patched. For the synchronous members (`ml.table`) it
 //   also carries `run_sync` (Pyodide's, over JSPI; None where there is none), `charge(chars)`, which bills the dialect's
 //   budget inside and does nothing outside, `frame(value)`, the DataFrame builder, and `asks`, the exception an inside
-//   call raises when its source needs the person (None outside).
+//   call raises when its source needs the person (None outside). `points` is the module holding `ml.Point` and `ml.Box`
+//   (ml-points.ts), built once per interpreter, never here: the facade is rebuilt each cell.
 // The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
 // made (`AskSite`, display only; `_site` below). Which client and run it is for is stamped outside, by the offscreen
 // document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
@@ -122,7 +123,7 @@ def _ml_make(_send, _codec):
             return None
 
     _seq = [0]
-    _run_sync, _charge, _frame, _asks = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks"))
+    _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))
 
     async def _ask(name, args, kwargs, site=None):
         _seq[0] += 1
@@ -281,6 +282,7 @@ def _ml_make(_send, _codec):
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
         tasks = _Tasks()
+        if _points is not None: Point, Box = _points.Point, _points.Box
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):
