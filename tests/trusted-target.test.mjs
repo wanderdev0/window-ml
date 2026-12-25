@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 import { notePoint, runPoint, dropRunPoints, RUN_POINTS_MAX } from "../src/sw/run-points.ts";
+import { dropLocalTools } from "../src/sw/sw-local-tools.ts";
 
 const { jsonResponse, loadBackground } = createRequire(import.meta.url)("./helpers");
 const T = { timeout: 30000 };
@@ -20,7 +21,7 @@ const type = (selector, more = {}) => ({ name: "type", args: { selector, text: "
 /** The debugger over a page: `canvas(hops, index, at)` answers the canvas probe, `focus(n)` the n-th read of the focus and
  *  `under(point)` the read at a point, each a frame's node id, null for the
  *  page's own document, "own" for the shell's host or "renamed" for one whose id the page changed. `sealed` is the line of the
- *  one node `#h`'s closed root holds. */
+ *  one node `#h`'s closed root holds, or the lines of its nodes in order. */
 function debuggerOver({ canvas = () => ({ x: 50, y: 60, hit: true }), focus = () => null, under = () => null, sealed = null } = {}) {
     const seen = { clicks: [], keys: [], canvas: [], order: [] };
     let reads = 0;
@@ -36,14 +37,14 @@ function debuggerOver({ canvas = () => ({ x: 50, y: 60, hit: true }), focus = ()
             const a = (params.arguments ?? []).map((x) => x.value);
             if (params.functionDeclaration.startsWith("function (hops")) { seen.canvas.push(JSON.parse(JSON.stringify({ hops: a[0], index: a[1], at: a[3] })));   // out of the worker's realm, for deepEqual
                 return { result: { value: canvas(a[0], a[1], a[3], seen) } }; }
-            if (params.objectId === "sealed") return { result: { value: { line: sealed, cx: 70, cy: 80, w: 9, h: 9 } } };
+            if (String(params.objectId).startsWith("sealed")) return { result: { value: { line: [sealed].flat()[Number(params.objectId.slice(6))], cx: 70, cy: 80, w: 9, h: 9 } } };
             const id = `el${frames.size}`;
             frames.set(id, a[0] ? under(a[0]) : focus(reads++));
             return { result: { objectId: id } };
         }
         if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
-        if (method === "DOM.querySelectorAll") return { nodeIds: params.nodeId === 1 ? [2] : [4] };
-        if (method === "DOM.resolveNode") return { object: { objectId: "sealed" } };
+        if (method === "DOM.querySelectorAll") return { nodeIds: params.nodeId === 1 ? [2] : [sealed].flat().map((_, i) => 4 + i) };
+        if (method === "DOM.resolveNode") return { object: { objectId: `sealed${params.nodeId ? params.nodeId - 4 : 0}` } };
         if (method === "DOM.describeNode" && params.nodeId) return { node: params.nodeId === 2 ? { shadowRoots: [{ nodeId: 3 }] } : { children: [] } };
         if (method === "DOM.describeNode" && params.backendNodeId) return { node: { children: [{ attributes: ["id", "ml-sb-style"] }] } };
         if (method === "DOM.describeNode") { const f = frames.get(params.objectId);
@@ -200,6 +201,15 @@ test("the store: a token keeps its first point, is held per run and tab, and pas
     assert.equal(runPoint("r", "@pt:last", 3), null);
 });
 
+test("deleting a run's local tools drops the points of that run's tokens, and no other run's", () => {
+    for (const id of ["gone", "kept"]) notePoint(id, PT, { x: 1, y: 2, tabId: 3, documentId: "d" });
+    assert.ok(runPoint("gone", PT, 3), "control: held before");
+    dropLocalTools("gone");
+    assert.equal(runPoint("gone", PT, 3), null);
+    assert.ok(runPoint("kept", PT, 3));
+    dropRunPoints("kept");
+});
+
 // --- a canvas by selector: found, measured and hit-tested by the worker ---
 
 const onCanvas = (call, at) => (call.name === "click" ? { result: "", cdpClick: { ...at } } : { result: "", cdpType: { ...at, text: "Abc" } });
@@ -253,6 +263,16 @@ test("a canvas inside a closed shadow root is said to be there, to a run the wor
     }
     const bare = await person([click("#h >>> canvas")], () => ({ result: "", cdpClick: { x: 50, y: 60 } }), { probe: { canvas: () => ({ none: "match" }), sealed: "canvas" }, locate: false });
     assert.equal(bare.last, SEALED.replace(" Use locate, then the @pt it returns.", ""));
+});
+
+test("the closed-root sentence is about the match at the call's index", T, async () => {
+    for (const [index, says] of [
+        [0, 'No canvas matches "#h >>> *" at index 0, so nothing was sent.'],
+        [1, 'The canvas "#h >>> *" is inside a closed shadow root, where a canvas cannot be clicked or typed into by selector, so nothing was sent. Use locate, then the @pt it returns.'],
+    ]) {
+        const r = await person([click("#h >>> *", { index })], () => ({ result: "", cdpClick: { x: 50, y: 60 } }), { probe: { canvas: () => ({ none: "match" }), sealed: ["button", "canvas#c"] } });
+        assert.deepEqual([r.last, r.clicks], [says, []], `index ${index}`);
+    }
 });
 
 test("the canvas is hit-tested right before the press: no other command comes between them", T, async () => {
@@ -313,6 +333,11 @@ for (const [kind, run] of RUNS) test(`${kind}: the count in the sentence is the 
         assert.ok(r.last.startsWith(`The focus ${says} after ${n} character${n === 1 ? "" : "s"}, so typing stopped there.`), r.last);
         assert.doesNotMatch(r.last, /Typed|Submitted/);
     }
+});
+
+test("a type at an @pt over a frame of another origin still types when the focus is then in the page's own document", T, async () => {
+    const r = await person([MINT, type(PT)], () => ({ result: "", cdpType: { x: 310, y: 220, text: "Abc" } }), { probe: { under: () => 8, focus: () => null } });
+    assert.deepEqual([points(r), r.keys], [HERE, ["Shift", "A", "b", "c"]]);
 });
 
 // --- the extension's own UI: no trusted click or key goes to it ---

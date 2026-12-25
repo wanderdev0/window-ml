@@ -7,7 +7,7 @@ const box = (l, t, w = 100, h = 100) => `style="position:absolute;left:${l}px;to
 const PAGES = {
     "/": (other) => `<body style="margin:0"><canvas id=plain ${box(0, 0)}></canvas><canvas id=covered ${box(200, 0)}></canvas><iframe id=over ${box(200, 0)} src="${other}/x"></iframe>
         <div id=open ${box(0, 200)}></div><div id=closed ${box(200, 200)}></div><iframe id=same style="position:absolute;left:0;top:400px;width:200px;height:200px;border:5px solid" src="/in"></iframe>
-        <input id=field ${box(400, 0)}>
+        <input id=field ${box(400, 0)}><canvas id=empty ${box(600, 0, 0, 0)}></canvas>
         <script>open_ = document.getElementById("open").attachShadow({ mode: "open" }); open_.innerHTML = "<canvas width=50 height=50></canvas>";
         closed_ = document.getElementById("closed").attachShadow({ mode: "closed" }); closed_.innerHTML = '<iframe src="${other}/x" style="width:80px;height:80px;border:0"></iframe><input id=inner>';
         Element.prototype.getBoundingClientRect = () => ({ left: 900, top: 900, width: 2, height: 2 }); Document.prototype.elementFromPoint = () => null;</script>`,
@@ -44,6 +44,10 @@ test("a canvas is measured and hit-tested where it is drawn, on a page that repl
     ]) expect(await canvasAim(send, world, selector, index), `${selector} ${index}`).toEqual(aim);
     expect(await canvasAim(send, world, "#plain", 0, { at: { x: 5, y: 5 } })).toEqual({ x: 5, y: 5, hit: true });
     expect(await canvasAim(send, world, "#plain", 0, { at: { x: 250, y: 5 } })).toEqual({ x: 250, y: 5, hit: false });
+});
+
+test("a canvas of no size answers box", async () => {
+    expect(await canvasAim(send, world, "#empty", 0)).toEqual({ none: "box" });
 });
 
 /** The ways a page can hold its frame while it takes the focus by script. */

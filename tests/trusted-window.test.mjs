@@ -199,6 +199,21 @@ test("once closed, a decision is judged by the time of its event: inside a stret
     assert.equal(inputMadeDecision(approve(undefined), t.card), true, "no time to read counts as inside");
 });
 
+test("an event up to 250 ms before an ended stretch or after it is inside it, and one further off is not", async () => {
+    const real = Date.now, from = 1_800_000_000_000, to = from + 1000;
+    try {
+        const t = tab({ documents: [], shell: false, port: false });
+        Date.now = () => from;
+        const close = openInput(t.tabId, "key");
+        Date.now = () => to;
+        close(); await t.settled();
+        for (const [at, refused, where] of [
+            [from - 250, true, "250 ms before"], [from - 251, false, "251 ms before"],
+            [to + 250, true, "250 ms after"], [to + 251, false, "251 ms after"],
+        ]) assert.equal(inputMadeDecision(approve({ by: "key", at }), t.card), refused, where);
+    } finally { Date.now = real; }
+});
+
 test("an event older than the stretches still remembered is not known to be outside one", async () => {
     const t = tab({ documents: [], shell: false, port: false }), from = now();
     const before = from - DAY;

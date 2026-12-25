@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tsMorphCommon from "@ts-morph/common";
 
-import { SH_FACTS, T, REFUSED, fire, mouse, keydown, press, otherInput, assertMade, until, turns, deferred, ui, STEP, GRANTS, gated, shAsk, nested, decked, unheld, pressRows, approval, settings, decides, section, WORKER } from "./trusted-window-ui-harness.mjs";
+import { SH_FACTS, T, REFUSED, fire, mouse, keydown, press, otherInput, assertMade, until, turns, deferred, ui, STEP, GRANTS, gated, shAsk, nested, decked, unheld, pressRows, approval, settings, decides, section, WORKER, settled } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { closeSidebarWorlds, loadSidebarWorld, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
@@ -496,7 +496,8 @@ async function shell({ answer = () => undefined, sync = {}, openRoots = false } 
     Object.defineProperty(handOff, "ports", { value: [{ postMessage: (m) => page.push(m), onmessage: null, close() {} }] });
     w.dispatchEvent(handOff);
     await turns(20);
-    s.deliver = (msg) => { for (const f of listeners) f(msg, { id: "test" }, () => {}); };
+    /** A message from the worker; returns what was answered at once, if anything was. */
+    s.deliver = (msg) => { let answer; for (const f of listeners) f(msg, { id: "test" }, (a) => { answer = a; }); return answer; };
     /** The app's frame says hello and takes the port; returns how it sends. */
     s.app = async () => {
         for (const f of listeners) f({ type: "ML_HOST_HELLO", nonce: "n1" }, { id: "test", url: "chrome-extension://test/sidebar.html" }, () => {});
@@ -512,6 +513,16 @@ async function shell({ answer = () => undefined, sync = {}, openRoots = false } 
     s.pageGot = (key) => page.filter((m) => m?.[key]);
     return s;
 }
+
+test("the shell answers the worker's INPUT_MARK with whether an app port is open", T, async () => {
+    const s = await shell({ sync: { debugMode: "devtools", agentHudInDevtools: true } });
+    s.deliver({ type: "ML_OPEN_COMPOSER" });
+    await turns();
+    assert.deepEqual(plain(s.deliver({ type: "INPUT_MARK", id: "m1" })), { port: false });
+    await s.app();
+    assert.deepEqual(plain(s.deliver({ type: "INPUT_MARK", id: "m2" })), { port: true });
+    s.close();
+});
 
 // --- A: the shell forwards what the app said made it ---
 
@@ -665,6 +676,32 @@ test("two changes of one setting that are both refused leave the control on what
         assert.deepEqual(got, []);
         u.win.close();
     }
+});
+
+test("a refused change of a setting leaves a newer value of it in place, whether that one is waiting or taken", T, async () => {
+    for (const taken of [false, true]) {
+        const { u, el, got, pick, give } = await heldSetting("Appearance", "[data-setting='cardCorner'] select", { cardCorner: "bottom-right" });
+        await pick("top-left"); await pick("top-right");
+        if (taken) await give(1, "lets it");
+        await give(0, "refuses");
+        assert.equal(el.value, "top-right", taken ? "the newer one taken" : "the newer one waiting");
+        if (!taken) await give(1, "lets it");
+        assert.equal(el.value, "top-right");
+        assert.deepEqual(plain(got), [{ cardCorner: "top-right" }]);
+        u.win.close();
+    }
+});
+
+test("a refused theme change puts the document back on the stored theme", T, async () => {
+    const { u, el, got, pick, give } = await heldSetting("Appearance", "[data-setting='theme'] select", { theme: "light" });
+    const drawn = () => u.doc.documentElement.getAttribute("data-theme");
+    assert.equal(drawn(), "light");
+    await pick("dark");
+    assert.equal(drawn(), "dark", "a change shows at once");
+    await give(0, "refuses");
+    assert.deepEqual([el.value, drawn()], ["light", "light"]);
+    assert.deepEqual(got, []);
+    u.win.close();
 });
 
 test("the process host is measured after a changed setting is stored, however long the worker takes to answer", T, async () => {
@@ -953,6 +990,41 @@ for (const [name, world, field, hash] of [
         assert.ok(u.doc.body.textContent.includes(REFUSED), "the reason is shown");
     });
 }
+
+test("a message refused twice goes back into its box once", T, async () => {
+    const u = await session();
+    const field = ".composer .cinput", typed = u.$(field).value;
+    keydown(u.win, u.$(field), "Enter");
+    const m = await until(() => sendMsg(u), "the send");
+    await u.w.flush();
+    await notTaken(u, { hash: "m1", sent: m.sent });
+    await until(() => u.$(field).value === typed, "the text to come back");
+    await u.type(u.$(field), "");
+    await notTaken(u, { hash: "m1", sent: m.sent });
+    await turns();
+    await u.w.flush();
+    assert.equal(u.$(field).value, "");
+});
+
+test("a refused nested ask leaves the step's own given answer in place", T, async () => {
+    const u = await gated({ card: true });
+    const own = ".card-foot .appr-btn.yes", ask = ".ask:not(.leaving) .appr-btn.yes";
+    press(u.win, await u.el(own), "pointer");
+    await until(() => approval(u), "the step's answer");
+    await u.w.dispatch(agentStep("g1", 1, { ...STEP, awaitingApproval: false, asks: [shAsk()] }));
+    await u.w.flush();
+    press(u.win, await u.el(ask), "pointer");
+    const m = await until(() => u.toHost("approval")[1], "the ask's answer");
+    await until(() => !u.$(ask), "the ask's controls to leave");
+    await notTaken(u, { hash: m.hash, seq: m.seq });
+    await u.el(ask);
+    // The step drawn again as it stood at its own gate.
+    await u.w.dispatch(agentStep("g1", 1, { ...STEP, asks: [] }));
+    await u.w.flush();
+    await settled(u);
+    assert.equal(u.$(own), null, "the step's own controls stay gone");
+    u.win.close();
+});
 
 test("reply box: the run is shown working by a send, and finished again when the send is refused", T, async () => {
     const u = await replying();
