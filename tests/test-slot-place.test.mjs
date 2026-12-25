@@ -2,11 +2,12 @@
 // three workers, its hold for the box, and the way there and back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FULL_AGE_MS, HOLD_MS, SCRIPT_VERSION, acquire, admit, placeWaiting, startNext, startTime, submit, waitingLine } from "../scripts/test-slot.mjs";
+import { FULL_AGE_MS, HOLD_MS, SCRIPT_VERSION, MOVED_EXIT, acquire, admit, placeWaiting, recordBoxRun, routeToBox, startNext, startTime, submit, waitingLine } from "../scripts/test-slot.mjs";
 import { HANDLERS, MOVE_MARGIN_MS, choose, durationOn, finishOn, remaining, slotWait } from "../scripts/test-slot-place.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -149,6 +150,37 @@ test("placeWaiting: judged on every look, both ways, and only the laptop is offe
     assert.deepEqual(on(runs, null, held), { chosen: "laptop", est: { laptop: 1_680_000 } });
 });
 
+test("a box run that was stopped, or was over too soon to be a suite, is no measurement of one", async () => {
+    const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
+    for (const flag of ["memoryStopped", "timedOut"]) {
+        const attemptBoxJob = async () => ({ ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
+        const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), attemptBoxJob } });
+        assert.equal(r[flag], true, "routeToBox passes the stop on");
+        recordBoxRun(dir, r, 20 * MIN);
+    }
+    recordBoxRun(dir, { code: 1 }, 20_000);
+    recordBoxRun(dir, { code: 1 }, 2 * MIN - 1);
+    assert.ok(!fs.existsSync(file));
+    recordBoxRun(dir, { code: 1 }, 10 * MIN);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).durationMs, 10 * MIN - 27_500, "failed tests in a whole suite still measure it");
+});
+
+test("what an earlier pass said of a full suite goes when a pass ends before it judges the suite again", () => {
+    const three = ["a", "b", "c"].map((t) => running(t));
+    const { state } = pass([...three, queued("first", { full: undefined }), queued("full", { why: "held for the box, where it should finish first" })], 8);
+    const job = state.jobs.at(-1);
+    assert.equal(job.state, "queued");
+    assert.doesNotMatch(waitingLine({ job, ahead: 1, why: state.waiting.why }), /this run/);
+});
+
+test("wait on a ticket whose run left for the box says so, with an exit that is neither a pass nor a failure", () => {
+    const dir = tmpDir(), at = iso(Date.now());
+    fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs: [queued("gone", { state: "boxed", submittedAt: at, endedAt: at, exit: null, groupGoneAt: at })] }));
+    const r = spawnSync(process.execPath, [path.join(ROOT, "scripts/test-slot.mjs"), "wait", "gone"], { env: { PATH: process.env.PATH, HOME: dir, TEST_SLOT_DIR: dir }, encoding: "utf8", timeout: 20_000 });
+    assert.equal(r.status, MOVED_EXIT);
+    assert.match(r.stderr, /left the laptop queue for the box/);
+});
+
 // --- the waiting run itself, with a stand-in for npm and no real box ---
 
 /** A queue folder where three live runs fill the laptop, so a run submitted there waits. */
@@ -170,7 +202,7 @@ const start = (dir, deps, signal) => acquire({ cmd: fakeNpm(dir), cwd: ROOT, env
 test("a run waiting here goes to the box when a slot frees there: held first, its ticket ended before the box is asked", { timeout: 30_000 }, async () => {
     const dir = fullLaptop(), ac = new AbortController(), asked = [];
     let box = FULL_BOX;
-    const got = start(dir, { readBox: async () => box, attemptBoxJob: async () => {
+    const got = start(dir, { boxSuiteMinMs: 0, readBox: async () => box, attemptBoxJob: async () => {
         asked.push(mine(dir).map((j) => j.state));
         return asked.length === 1 ? BUSY : { ok: true, exit: 0, summary: "s", label: "box unit x", rawLogPath: null };
     } }, ac.signal);

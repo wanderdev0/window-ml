@@ -180,6 +180,10 @@ export const FULL_AGE_MS = 30 * 60_000;
 export const HOLD_MS = 3 * 60_000;
 /** How often a waiting full suite reads the box's queue again. */
 export const BOX_READ_MS = 60_000;
+/** The shortest box run that counts as a measured full suite; a shorter one failed before it got to the tests. */
+export const BOX_SUITE_MIN_MS = 2 * 60_000;
+/** The exit of `wait` on a ticket whose run moved to the box: neither a pass nor a failure. */
+export const MOVED_EXIT = 3;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -1221,6 +1225,8 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
+    // A pass may end before it judges a job: what an earlier pass said of it is no longer known to hold.
+    for (const j of queued) delete j.why;
     if (!queued.length) return [];
     const running = state.jobs.filter((j) => j.state === "running");
     const m = (deps.memory ?? readMemory)();
@@ -1622,7 +1628,7 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     if (boxed.ok) {
         out(boxed.summary);
         if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
-        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath };
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
     if (boxed.busy) return null;
     if (!boxed.refused) log(boxFailureLine(boxed.reason));
@@ -1646,7 +1652,7 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, deps }) {
     const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
     try {
         const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
-        if (boxed && !caught) appendLine(dir, "box-runs.jsonl", { at: new Date().toISOString(), durationMs: Math.max(1, Date.now() - at - HANDLERS.box.setup - HANDLERS.box.poll) });
+        if (boxed && !caught) recordBoxRun(dir, boxed, Date.now() - at);
         return boxed ?? (caught ? stopped() : null);
     } catch (e) {
         if (caught) return stopped();
@@ -1659,6 +1665,12 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, deps }) {
 /** Append one record to a file of the queue folder; a record that cannot be written is dropped. */
 function appendLine(dir, name, record) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, name), `${JSON.stringify(record)}\n`); } catch { /* measurement only */ }
+}
+/** Whether a box run measures how long a full suite takes there: not stopped or cancelled, and not over too soon. */
+const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
+/** Keep a box run's duration for the next estimates, when it is one ({@link boxMeasured}). */
+export function recordBoxRun(dir, boxed, tookMs) {
+    if (boxMeasured(boxed, tookMs)) appendLine(dir, "box-runs.jsonl", { at: new Date().toISOString(), durationMs: tookMs - HANDLERS.box.setup - HANDLERS.box.poll });
 }
 /** The durations of the full suites the box finished, oldest first, less the set-up and poll the estimate adds. */
 function boxDurations(dir) {
@@ -1692,7 +1704,7 @@ function holdTicket(ticket, until, dir) {
     withQueue(dir, (state) => {
         const j = state.jobs.find((x) => x.ticket === ticket && x.state === "queued");
         if (!j) return;
-        if (until == null) delete j.hold; else j.hold = { until: new Date(until).toISOString() };
+        if (until == null) { delete j.hold; delete j.why; } else j.hold = { until: new Date(until).toISOString() };
     });
 }
 /** Take a ticket out of the queue because its run goes to the box, only while it is still queued: whether it was. The
@@ -1784,7 +1796,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                     if (withdraw(ticket, dir)) {
                         const boxed = await send();
                         if (boxed) {
-                            if (!boxed.cancelled) appendLine(dir, "placements.jsonl", { ticket, at: new Date(now).toISOString(), chosen: "box", est: place.est, tookMs: Date.now() - now });
+                            if (boxMeasured(boxed, Date.now() - now, deps.boxSuiteMinMs)) appendLine(dir, "placements.jsonl", { ticket, at: new Date(now).toISOString(), chosen: "box", est: place.est, tookMs: Date.now() - now });
                             return boxed;
                         }
                         // The box did not take it: back to the place it had, and no new try before the next read.
@@ -2085,6 +2097,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "wait" && rest[0]) {
         const job = await waitFor(rest[0]);
         console.error(`test-slot: ${job.ticket} ${job.state}${job.exit != null ? `, exit ${job.exit}` : ""}`);
+        if (job.state === "boxed") { console.error("test-slot: this run left the laptop queue for the box; the process that started it reports the result, or waits here again under a new ticket"); process.exit(MOVED_EXIT); }
         if (job.state === "timedout" && job.kind === "short") console.error(`test-slot: stopped over its cap: this short build or type check ran past its ${mins(job.capMs ?? SHORT_CAP_MS)} cap and is not requeued`);
         process.exit(job.state === "done" ? (job.exit ?? 1) : job.state === "timedout" ? 124 : 1);
     } else if (op === "cancel" && rest[0]) {

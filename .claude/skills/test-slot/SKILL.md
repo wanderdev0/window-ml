@@ -178,12 +178,12 @@ Only one command shape may auto-route, and the box receives only the job name an
 **A full suite that waits here is placed again.** Its own process reads the box queue once a minute and compares two estimated finishes: the wait for a slot plus the run itself, and for the box 20 s of set-up and 7.5 s for half a status poll. The run time is the median of the last five records of that handler (25 min on the laptop and 15 min on the box without a record). The laptop wait counts slots in queue order and leaves the memory budget out, so it can be too short. The run moves only for a finish more than 2 min earlier; a tie stays on the laptop.
 
 - The box should finish first and is full: the laptop holds the run (`held for the box`), and other runs may start. Every look judges again, so the laptop takes it back as soon as that is better.
-- The box has a free slot: the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back.
+- The box has a free slot: the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back under a new ticket. `wait` on the `boxed` ticket says that the run left for the box and exits 3, neither a pass nor a failure: the process that started the run reports the result.
 - The box is silent or the switch is off: the hold ends at the next look. A hold that its process does not renew ends after 3 min.
 
 **On the laptop a full suite needs three workers**, alone or not; with two it does not finish inside the runner's 45 min limit. `npm test -- --jobs 2` still gets two. The waiting line names the reason: do not submit again. After 30 min a full suite is not held any more, and no later test or batch job passes it, except when nothing runs and it still does not fit.
 
-Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; neither holds an address or a key.
+Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 
 ## Opt-outs
 
