@@ -8,7 +8,7 @@ import { apiDocsTool } from "../src/tools/api-docs-tool.ts";
 import { defineTool } from "../src/ml/ml-tool-factories.ts";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
 
 const T = { timeout: 10000 };
 const SITE = { id: 7, url: "https://site.example/page", title: "Site" };
@@ -73,6 +73,18 @@ test("the sentence names chat_metadata only for a run that has the tool", T, asy
     await w.settled();
     assert.deepEqual(w.results(), [`${NONE} chat_metadata reports the run's figures.`]);
     assert.equal(noCurrentText(() => false), "ml.current is not available in this run.");
+});
+
+test("a survey in a loop the page hosts itself reads the sentence, and its own gate is not asked", T, async () => {
+    const turns = [{ content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { js: "document.title + ml.current.run.id" } }] }, { content: "done", tool_calls: [] }];
+    const world = loadPageWorld({
+        config: { pageApprovalAllowed: true, autoApproveReadonly: true },
+        onRuntimeMessage: (m) => (m.type === "GET_CONFIG" || m.type === "MODEL_CAPS" ? undefined : { data: turns.shift() ?? { content: "done", tool_calls: [] } }),
+    });
+    const asked = [];
+    const res = await world.ml.agent("x", { host: "page", vision: false, approve: (req) => { asked.push(req.tool); return false; } });
+    assert.match(String(res.transcript[0].result), /ml\.current is not available in this run\./);
+    assert.equal(asked.length, 0);
 });
 
 // --- a run the person started has it, and one stored before the run said who started it does not ---

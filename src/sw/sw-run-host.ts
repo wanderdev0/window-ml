@@ -1954,7 +1954,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // A page-built run's exec runs in its page's world or not at all. Unpinned on purpose: it stands in front of an
                     // approval's edited `arguments` (`args = d.arguments` in agent-loop.ts), which no resolve path produces today.
                     if (name === "exec" && !byWorker()) { const refused = pageWorldRefusal((args as { world?: unknown }).world); if (refused) return { result: refused }; }
-                    if (name === "exec" && !p.tools.some((t) => t.name === name && !!t.remote)) { const refused = noCurrentRefusal((args as { js?: unknown }).js); if (refused) return { result: refused }; }
                     if (js !== undefined) {
                         // The document FIRST, then its URL: the call is pinned to that document, so a navigation after this
                         // read makes the send fail instead of landing on the next page, whatever the URL then says. The URL
