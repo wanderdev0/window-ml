@@ -488,6 +488,17 @@ a Stop; before, it queued behind a runaway run on the worker's chain.
   A model's cell is stopped by its own id (`PY_CANCEL`, `interruptCell`, docs/dev/async-calls.md "Mode 1 on
   `python_exec`"), over this same buffer.
 
+**A sleep is made of slices** (`SLEEP_INSTALL`, sleep.ts). An interrupt is seen between bytecodes, and one `time.sleep(30)`
+has none, so a Stop used to outlast the grace and cost the run its names. At boot, before the packages load, the worker
+replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
+deadline. `asyncio.sleep` is untouched: it yields already.
+- **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
+  worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
+  unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
+- **Arguments** give CPython's results, its errors included, but for one: infinity and a number past what C holds sleep until
+  the cap or a Stop, where CPython raises `OverflowError`.
+- **What still loses the names** is a C call that runs past the grace, and a cell that catches `KeyboardInterrupt` and goes on.
+
 **The bench editor's COMPLETION is Jedi, in the sandbox (`COMPLETE_HELPER`/`completeIn`, python-runtime.ts).**
 Static analysis of the script being typed — it is never RUN — so a sandbox that holds no state is no limit for
 anything reached through an import or written in the script: module attributes (`np.ara`), pandas frames

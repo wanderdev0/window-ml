@@ -932,3 +932,9 @@ in its JSDoc. The texts below are paid once, by the call they answer.
 - A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: which names a stopped cell left (`keptNamesText`, `src/python/py-lease.ts`)
+
+Nothing is added to a request. Once per stopped cell, where "its names are kept." (19 characters) stood or nothing did, the
+model reads one clause of 59 to 66 characters (about 16 tokens). The old words were wrong for a cell run unasked, whose own
+names are not kept. The table of clauses and sites is in docs/spec/ASYNC_CALLS.md, ruling (b).

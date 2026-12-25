@@ -706,6 +706,26 @@ The build starts after this section and #2082 merge.
   after 12 s: the person stopped it from the task list]", or "[task t3 orphaned after 12 s: the person stopped it from
   the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
   person stopped it from the task list".
+
+  A stop whose interrupt ended a Python cell also says which of the run's names are left (RULED 2026-12-25), at every site
+  that reports one. A cell run unasked works on a copy of the names, handed over only when it finishes; an approved one
+  writes them as it goes.
+
+  | The interrupted cell | The clause |
+  | --- | --- |
+  | approved, or it still finished | `this run's names are kept, including those this cell had set.` |
+  | run unasked, and it did not finish | `this run's earlier names are kept, not those this cell set.` |
+  | the sandbox did not say which | `this run's earlier names are kept; those this cell set may not be.` |
+
+  | Where the model reads it | The text |
+  | --- | --- |
+  | `task cancel`'s answer, and the ended task's result | `interrupted (KeyboardInterrupt); <clause>` |
+  | the person's Stop: the inbox item, or an await's answer | `the person stopped it from the task list; <clause>` |
+  | the site lost the agent level | `this site may no longer start agents; <clause>` |
+  | the turn's Stop on an attached cell: its result's last line | `KeyboardInterrupt; <clause>` |
+
+  An object of an earlier cell that the stopped one changed in place stays changed; the clause is about names. A stop that
+  ended the sandbox keeps its own words, and so does one of a cell that had not started.
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
