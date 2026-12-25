@@ -165,7 +165,7 @@ test("OFFERED: a compile that throws with the server URL, the API key and the mo
         // before the run starts: a tool call is no exec script, so `between` does not fire for it
         onBg: (bg) => {
             // A registered value, so the compile's faking walks the value (with no forms there is nothing to fake).
-            bg.setLocal({ ml_secret_registry: [{ name: "other", value: `sk_live_${"Qw9".repeat(10)}` }] });
+            bg.setLocal({ ml_secret_registry: [{ name: "OTHER", value: `sk_live_${"Qw9".repeat(10)}` }] });
             const RealmObject = vm.runInContext("Object", bg.context), keys = RealmObject.keys;
             RealmObject.keys = function (o) { if (armed && o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };
         },
@@ -213,7 +213,7 @@ test("RECORD: a template holding a registered value is compiled but recorded now
     const heard = stepsHeard();
     const tpl = `({ data }) => <Text>${SECRET} {data.a}</Text>`;
     await run(true, { a: MARK }, [cv((id) => ({ template: tpl, tokens: [`@tool:${id}`] }))], {
-        onStep: heard.onStep, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "pay", value: SECRET }] }),
+        onStep: heard.onStep, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "PAY", value: SECRET }] }),
     });
     const step = heard.steps().find((e) => e.tool === "compile_view");
     assert.ok(step, "the compile ran");

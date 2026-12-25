@@ -270,7 +270,7 @@ export function filterTasks(rows: readonly TaskRow[], f: TaskFilter, heading?: (
 /** What Stop all will stop: the running rows shown when its confirm opens, by id, and how many of them may reset
  *  Python. The ids are fixed then, so a task that starts after the count was shown is never stopped by it. `anyQueued`:
  *  one of them was shown queued, so the confirm cannot call them all running. */
-export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number; anyQueued?: true }
+export interface StopAllPlan { tasks: { session: string; run: string; id: string; ifQueued?: true }[]; pythonResets: number; anyQueued?: true; selected?: true }
 
 /**
  * The plan for Stop all over the rows on screen. A Python task shown queued is not counted as one that may reset
@@ -288,8 +288,10 @@ export function stopAllPlan(shown: readonly TaskRow[]): StopAllPlan {
  * shown", and "Stop shown" when the filters leave nothing running (the button is disabled then).
  * @param n how many tasks the plan would stop
  * @param filtered whether a status filter or search text narrows the list
+ * @param selected how many rows are selected: any wins over the other words, as "Stop 3 selected"
  */
-export function stopAllLabel(n: number, filtered: boolean): string {
+export function stopAllLabel(n: number, filtered: boolean, selected = 0): string {
+    if (selected) return `Stop ${selected} selected`;
     if (!filtered) return "Stop all";
     return n ? `Stop ${n} shown` : "Stop shown";
 }
@@ -301,7 +303,7 @@ export function stopAllLabel(n: number, filtered: boolean): string {
  */
 export function stopAllWords(p: StopAllPlan): { title: string; cost: string | null } {
     const n = p.tasks.length;
-    const noun = `${p.anyQueued ? "" : "running "}${n === 1 ? "task" : "tasks"}`;
+    const noun = `${p.selected ? "selected " : p.anyQueued ? "" : "running "}${n === 1 ? "task" : "tasks"}`;
     const title = `Stop ${n} ${noun}?`;
     const cost = p.pythonResets === 0 ? null : n === 1 ? "It may reset Python: its run's Python names are lost."
         : `${p.pythonResets} of them may reset Python: ${p.pythonResets === 1 ? "its run's" : "their runs'"} Python names are lost.`;
@@ -317,6 +319,16 @@ export function stopAllWords(p: StopAllPlan): { title: string; cost: string | nu
 export function stillRunning(p: StopAllPlan, rows: readonly TaskRow[]): StopAllPlan["tasks"] {
     const live = new Set(rows.filter((r) => r.status === "running").map((r) => `${r.owner.session}\n${r.owner.run}\n${r.id}`));
     return p.tasks.filter((t) => live.has(`${t.session}\n${t.run}\n${t.id}`));
+}
+
+/**
+ * The Stop all button's tooltip: how to select the rows to stop instead.
+ * @param mac whether the modifier is Cmd
+ * @param touch whether the primary pointer is a finger
+ */
+export function selectHint(mac: boolean, touch: boolean): string {
+    if (touch) return "Long press tasks to stop only those.";
+    return mac ? "Cmd click tasks to stop only those." : "Ctrl click tasks to stop only those.";
 }
 
 /** The report after Stop all: "" when every stop was confirmed, else "2 not confirmed stopped". */

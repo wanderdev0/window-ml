@@ -409,11 +409,57 @@ export function parseUnitCounts(logText) {
     return counts;
 }
 
-/** Whether a failed job's raw log carries the box runner's time-cap markers; no structured cap field is known. */
+/** The four node:test summary counts when the log has them all, else null. Readable counts mean the test run
+ *  finished and printed its result, so marker-like text in the log is a test message, not a stop. */
+function readableUnitCounts(logText) {
+    const c = parseUnitCounts(logText);
+    return ["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(c[k])) ? c : null;
+}
+
+/** Whether a failed job's raw log carries the box's time-stop line; the cap figure in it may change. */
+export function boxTimeStopped(logText) {
+    return String(logText ?? "").includes("stopped: out of time");
+}
+
+/** Whether a failed job's raw log carries time-stop evidence: the box's stop line, or the pair `exit status 124`
+ *  with `out of time`. Bare `out of time` (a test message saying it ran out of time) or bare `exit status 124` is
+ *  not a stop; the run stays a normal failed result with its counts. */
 export function capTimedOut(logText) {
     const text = String(logText ?? "");
-    return text.includes("exit status 124") && text.includes("out of time");
+    return boxTimeStopped(text) || (text.includes("exit status 124") && text.includes("out of time"));
 }
+
+/** Whether a failed job's raw log carries the box's memory-stop line; the cap figure in it may change. */
+export function boxMemoryStopped(logText) {
+    return String(logText ?? "").includes("stopped: out of memory");
+}
+
+/** The job's exit code from a status reply: the number that starts the step's error text (`exit status 80`), else null.
+ *  The box has no field for it. The rest of that text is the end of the job's stderr, so only its start is read. */
+export function boxReplyExitCode(reply) {
+    const m = /^exit status (\d+)(?=\s|$)/.exec(boxStatus(reply).error ?? "");
+    return m ? Number(m[1]) : null;
+}
+
+/** The box's exit code from a status reply when it carries one, else from the raw log's `exit status N` /
+ *  `exit code N` marker, else null. */
+export function boxExitCode(reply, logText = null) {
+    const structured = boxReplyExitCode(reply);
+    if (structured != null) return structured;
+    let last = null;
+    for (const m of String(logText ?? "").matchAll(/\bexit(?:ed with)?\s+(?:status|code)\s+(\d+)\b/gi)) last = Number(m[1]);
+    return last;
+}
+
+/** The one fixed line for a job the box stopped for memory: named a memory stop and not a test result. */
+export const boxMemoryStopLine = (job, sha) => `${boxLabel(job, sha)}: failed; stopped: out of memory on the box, not a test result`;
+
+/** The one fixed line for a job the box stopped out of time: named a time stop and not a test result. */
+export const boxTimeStopLine = (job, sha) => `${boxLabel(job, sha)}: failed; stopped: out of time on the box, not a test result`;
+/** The clause added after counts a box job printed before the box stopped it for memory. */
+export const boxMemoryStopClause = "stopped: out of memory on the box after the counts";
+/** The clause added after counts a box job printed before the box stopped it out of time. */
+export const boxTimeStopClause = "stopped: out of time on the box after the counts";
 
 /** The one safe output line for a box result: job, sha, state and, for unit, the four summary counts. */
 export function formatBoxSummary({ job, sha, state, logText = null }) {
@@ -523,7 +569,7 @@ export async function attemptBoxJob({
         return { ok: false, fallback: true, reason };
     };
     if (signal?.aborted) return cancelled();
-    let state = "unknown";
+    let state = "unknown", lastReply = null;
     let transportFailures = 0, queuedPolls = 0;
     for (let polls = 1; ; polls++) {
         if (signal?.aborted) return cancelled();
@@ -542,6 +588,7 @@ export async function attemptBoxJob({
         transportFailures = 0;
         const json = parseJsonObject(st.text);
         if (!json) return abandon("bad reply");
+        lastReply = json;
         state = boxStatus(json).state;
         if (state === "unknown") return abandon("unknown state");
         if (state === "succeeded" || state === "failed" || state === "aborted") break;
@@ -563,8 +610,31 @@ export async function attemptBoxJob({
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
     }
-    if (state === "failed" && capTimedOut(logRes.text)) {
-        return { ok: false, fallback: true, reason: "timeout" };
+    if (state === "failed") {
+        const replyCode = boxReplyExitCode(lastReply);
+        const counts = job === "unit" ? readableUnitCounts(logRes.text) : null;
+        const stop = replyCode === 80 ? "memory" : replyCode === 124 ? "time" : null;
+        if (stop) {
+            const flag = stop === "memory" ? { memoryStopped: true } : { timedOut: true };
+            if (counts) {
+                const clause = stop === "memory" ? boxMemoryStopClause : boxTimeStopClause;
+                const summary = `${formatBoxSummary({ job, sha: full, state, logText: logRes.text })}; ${clause}`;
+                return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(job, full), ...flag };
+            }
+            const summary = stop === "memory" ? boxMemoryStopLine(job, full) : boxTimeStopLine(job, full);
+            return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(job, full), ...flag };
+        }
+        // Counts readable with no stop code in the reply: the run printed a real result, so marker-like text in the log
+        // is a test message, not a stop. Without readable counts, markers are judged only when the reply has no
+        // exit code at all.
+        if (!counts && replyCode == null) {
+            if (boxMemoryStopped(logRes.text)) {
+                return { ok: true, state, exit: 1, summary: boxMemoryStopLine(job, full), rawLogPath, label: boxLabel(job, full), memoryStopped: true };
+            }
+            if (capTimedOut(logRes.text)) {
+                return { ok: true, state, exit: 1, summary: boxTimeStopLine(job, full), rawLogPath, label: boxLabel(job, full), timedOut: true };
+            }
+        }
     }
     if (job === "unit" && state === "failed" && !expected) {
         const counts = parseUnitCounts(logRes.text);

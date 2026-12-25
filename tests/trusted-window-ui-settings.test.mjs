@@ -557,6 +557,12 @@ ownWriteRow("archive folder, Forget this key", async () => {
         await adoptKeyring(own, other.file, { passphrase: PHRASE });
         return folder({ keyring: { set: true, keyId: other.keyId, retired: [{ keyId, retiredAt: 1 }] } });
     });
+    // The section draws, then reads the folder's pin, whose first open creates this database: the row's first dump waits for it.
+    const made = async () => (await u.factory.databases()).some((d) => d.name === "ml-archive-folder");
+    for (let i = 0; !(await made()); i++) {   // `until` does not await what it polls
+        assert.ok(i < 600, "timed out waiting for the folder's database");
+        await new Promise((r) => setTimeout(r, 5));
+    }
     // Its confirmation closes when it is answered, so each press opens it.
     return { u, control: async () => { (await u.button("Forget", ".arch")).click(); return u.button("Forget this key", ".arch"); } };
 });

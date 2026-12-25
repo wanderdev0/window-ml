@@ -533,17 +533,21 @@ _ml_cell_begin()
 result = None
 _ml_src = ${JSON.stringify(code)}${inside ? insideDefs(inside.nodes) : ""}
 _ml_persist = ${persist ? "True" : "False"}
-# The loop this run started on. A cell that calls asyncio.new_event_loop() REPLACES it (WebLoop.__init__
-# calls _set_running_loop), and a handle left on the orphan then crashes the next pump with
-# "Cannot enter into task" — the orphan is still the running loop, so the handle's task step passes the
-# running-loop check and collides with this run's finished task. Restoring the loop in the cancel below
-# turns that crash into the benign "loop is not the running loop" a cancelled handle never reaches.
-try:
-    import asyncio as _ml_aio0
-    _ml_orig_loop = _ml_aio0.get_running_loop()
-except Exception:
-    _ml_orig_loop = None
-# stdout capture that tees each write to the REAL stdout (Pyodide's \`setStdout\` wraps it on the JS side for
+${cancel === "wrapper" ? `# The loop this run started on, back in place when the cell ends. A cell that calls asyncio.new_event_loop() REPLACES it
+# (WebLoop.__init__ calls _set_running_loop), and a handle left on the orphan then crashes the next pump with "Cannot
+# enter into task". The \`with\` below holds it, never a name: a cell can rebind any name of the namespace it runs in.
+def _ml_keep_loop():
+    import asyncio as _a
+    class _Keep:
+        def __init__(self):
+            self.back = _a._set_running_loop
+            try: self.loop = _a.get_running_loop()
+            except RuntimeError: self.loop = None
+        def __enter__(self): pass
+        def __exit__(self, *_x):
+            if self.loop is not None: self.back(self.loop)
+    return _Keep()
+` : ""}# stdout capture that tees each write to the REAL stdout (Pyodide's \`setStdout\` wraps it on the JS side for
 # live streaming) — no JS callback in the namespace, so the namespace holds no JsProxy at all.
 class _MlTee(_ml_stringio):
     # Bounded (output-clip.ts OUTPUT_CEILING): past it a write is counted, not kept and not teed, so a print in a loop
@@ -563,7 +567,7 @@ class _MlTee(_ml_stringio):
 _out = _MlTee()
 _err = None
 _ml_ret_latex = False
-with _ml_redir_out(_out), _ml_redir_err(_out):
+with ${cancel === "wrapper" ? "_ml_keep_loop(), " : ""}_ml_redir_out(_out), _ml_redir_err(_out):
     try:
         _ml_ctx_heal()
 ${inside ? INSIDE_CELL : FULL_CELL}        if _ret is not None:
@@ -576,7 +580,7 @@ ${cancel === "wrapper" ? `# THE FULL WORKER'S CANCEL. The readonly worker's is t
 # Cancel everything the cell SCHEDULED before its result is returned (PYODIDE_LOCKDOWN.md step 5,
 # PYTHON_CANCEL_GAPS.md). The wrapper's OWN task is left alone: cancelling it would raise CancelledError in the
 # run machinery. In three steps, in this order:
-# 1. Restore the running loop. A cell that calls asyncio.new_event_loop() REPLACES it (WebLoop.__init__ calls
+# 1. Restore the running loop (done as the \`with\` above ended). A cell that calls asyncio.new_event_loop() REPLACES it (WebLoop.__init__ calls
 #    _set_running_loop), and a handle on the orphan then crashes the next pump with "Cannot enter into task".
 # 2. SPEND every task: cancel it and let the loop turn, so its coroutine takes the CancelledError and FINISHES. A
 #    cancelled task is still PENDING until it runs once more, its coroutine suspended inside its try, and a later
@@ -591,12 +595,6 @@ ${cancel === "wrapper" ? `# THE FULL WORKER'S CANCEL. The readonly worker's is t
 #    wakeups are once-callables the cell made, and a task's step revoked first never runs to take its cancel.
 # HERE, not at the end of the wrapper: the epilogue below serialises the result, and a BaseException from that
 # serialisation (a __str__ that raises one) used to end the wrapper before the cancel (P2-escape).
-try:
-    import asyncio as _ml_aio2
-    if _ml_orig_loop is not None:
-        _ml_aio2._set_running_loop(_ml_orig_loop)
-except Exception:
-    pass
 _ml_SPEND_ROUNDS = 8
 _ml_unspent = []
 try:
@@ -620,8 +618,8 @@ except BaseException:
 try:
     import asyncio as _ml_aio3, gc as _ml_gc
     for _ml_obj in _ml_gc.get_objects():
-        if isinstance(_ml_obj, _ml_aio3.Handle) and not _ml_obj.cancelled():
-            _ml_obj.cancel()
+        if issubclass(type(_ml_obj), _ml_aio3.Handle) and not _ml_aio3.Handle.cancelled(_ml_obj):
+            (_ml_aio3.TimerHandle if issubclass(type(_ml_obj), _ml_aio3.TimerHandle) else _ml_aio3.Handle).cancel(_ml_obj)
 except Exception:
     pass
 if _ml_unspent:
@@ -639,7 +637,9 @@ try:
     _json_result = _ml_dumps(result, default=lambda o: o.item() if hasattr(o, 'item') else str(o))
 except BaseException:
     _json_result = None
-# Auto-render by RETURN TYPE (no cast needed): a sympy expression becomes its LaTeX (+ a 'latex' hint the UI
+${inside ? `# An inside cell returns plain data or nothing: never an image, an expression or a figure, so no library is asked.
+_json_render = None
+` : `# Auto-render by RETURN TYPE (no cast needed): a sympy expression becomes its LaTeX (+ a 'latex' hint the UI
 # typesets); a PIL Image becomes a data: URL (which the tool already auto-shows as an image). A model can still
 # override the render with a raw pipe when citing it. Best-effort — any failure leaves the plain result untouched.
 _json_render = None
@@ -715,7 +715,7 @@ except BaseException:
     # cell's own objects (a Figure's methods, a patched plt.close) outside the cell's try: a raise that escaped would
     # end the wrapper before the cancel below, and a task the cell scheduled would run during the next cell.
     pass
-# If the result is a DataFrame/Series, ALSO serialize it structurally ({columns, rows}) so the UI can
+`}# If the result is a DataFrame/Series, ALSO serialize it structurally ({columns, rows}) so the UI can
 # render a real table (PyDfTable) instead of a text repr. Capped rows; a Series becomes a 1-col frame.
 _json_table = None
 _ipc_result = None
@@ -788,6 +788,35 @@ export const wrapUserCode = (code: string, hardened = true, persist: boolean | "
  * @returns `"host"` or `"wrapper"`
  */
 export const cancelPath = (harness: unknown, hardened: boolean): "host" | "wrapper" => harness !== undefined && harness !== null && hardened ? "host" : "wrapper";
+
+/** What decides the two scripts of one cell (`cellParts`). An image, the `ml` channel and live output do not: the scripts
+ *  test for those as they run. */
+export interface CellKind {
+    /** the locked-down sandbox */
+    hardened: boolean;
+    /** the namespace is kept: `true` the bench's, `"run"` a run's, `false` a one-off */
+    keep: boolean | "run";
+    /** the whitelist's node names for a cell inside the dialect, `null` for full Python */
+    nodes: string[] | null;
+    /** the lockdown's harness, when there is one */
+    harness?: unknown;
+}
+
+/** Every kind of cell there is, for a check that must hold for each: `cellParts` over these is all the per-cell Python. */
+export const cellKinds = (nodes: string[]): CellKind[] => [true, false].flatMap((hardened) => ([true, "run", false] as const).flatMap((keep) =>
+    [nodes, null].flatMap((n) => [{}, undefined].map((harness) => ({ hardened, keep, nodes: n, harness })))));
+
+/**
+ * The setup and the script one cell runs, and who cancels it. The one place that chooses them: the worker, the test
+ * helper `runInsideCell` and the enumeration of the names they read all call it.
+ * @param code the user's source
+ * @param kind what decides them
+ * @returns `setup`, `script`, and `path`, the `cancelPath`
+ */
+export function cellParts(code: string, { hardened, keep, nodes, harness }: CellKind): { setup: string; script: string; path: "host" | "wrapper" } {
+    const path = cancelPath(harness, hardened);
+    return { setup: wrapUserSetup(hardened, keep), script: wrapUserScript(code, keep, nodes ? { nodes } : null, path), path };
+}
 
 /**
  * Run a cell's script and THE CANCEL as one coroutine, through the closure the lockdown built at boot (lockdown.ts

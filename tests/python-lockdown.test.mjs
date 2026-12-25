@@ -13,7 +13,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly, realmLocked } from "../src/python/lockdown.ts";
-import { PY_PACKAGE_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
+import { startPackages } from "../src/python/python-env.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
@@ -31,8 +31,7 @@ before(async () => {
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     py.setStdout({ batched: () => {} });
     py.setStderr({ batched: () => {} });
-    await py.loadPackage(PY_PACKAGE_LOADS);
-    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+    await startPackages(py);
     ({ harness = null, bridges } = await lockdownReadonly(py, {}));
 }, { timeout: 180000 });
 

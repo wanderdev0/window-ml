@@ -47,7 +47,7 @@ export interface FilesMountDeps {
  * gets the reader's message as its `strerror` (so `str(e)` and the traceback say why), read through `take(path)`.
  * Defined at boot by our own code. `switch(on)` puts the wrappers in for a cell outside the dialect and the originals
  * back for one inside, so the dialect's gate only ever judges the real `open` (an inside cell's refusal under `/files`
- * then says only "Permission denied").
+ * then says only "Permission denied"). It writes the modules' dicts, so what an approved cell put there is never called.
  * (`sys.monitoring` is not free for this: the cancel's spend owns it and refuses a cell that leaves a tool registered.)
  */
 export const FILES_OPEN_WORDS = `
@@ -75,9 +75,16 @@ def _ml_files_install(take):
                 raise
         return opener
     wrapped_open, wrapped_os_open = wrap(real_open), wrap(real_os_open)
+    # The three modules' own dicts: an approved cell can give a module a class whose __setattr__ runs, or a key whose == does.
+    places = [(vars(builtins), "open", wrapped_open, real_open), (vars(io), "open", wrapped_open, real_open), (vars(os), "open", wrapped_os_open, real_os_open)]
+    text, kind = str, type
     def switch(on):
-        builtins.open = io.open = wrapped_open if on else real_open
-        os.open = wrapped_os_open if on else real_os_open
+        for d, name, wrapped, real in places:
+            for k in d:
+                if kind(k) is not text:
+                    break
+            else:
+                d[name] = wrapped if on else real
     return switch
 `;
 

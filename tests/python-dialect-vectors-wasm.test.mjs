@@ -9,6 +9,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { startPackages } from "../src/python/python-env.ts";
 import { GENRES, loadVectors } from "./dialect-vectors.mjs";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
@@ -105,7 +106,7 @@ import importlib.util
 "restricted" if importlib.util.find_spec("_restricted") else "stock"
 `);
     if (probe === "stock") { stockCore = true; skip = "dist/pyodide is the stock Pyodide, not the restricted-mode build — `npm run fetch-pyodide` once tools/pyodide-dist.json has an artefact"; return; }
-    await py.loadPackage(["numpy", "pandas"]);
+    await startPackages(py);
     py.FS.mkdirTree("/dialect-data");
     py.mountNodeFS("/dialect-data", DATA_DIR); // the manifests the dialect loads, read-only in effect
     py.runPython(HARNESS);

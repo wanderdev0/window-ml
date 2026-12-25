@@ -16,13 +16,15 @@ import { fmtDur } from "../sidebar/timestamps";
 import { fullStamp, truncate } from "../sidebar/format";
 import { Dialog } from "../sidebar/dialog";
 import { IconChevron, IconDevice, IconStop } from "../sidebar/icons";
+import { isMacPlatform } from "../sidebar/transcript/file-goto";
 import type { ChatStore } from "./chat-store";
 import { mainView, openSession as showSession, useEscapeCloses } from "./nav";
 import { SheetHead } from "./settings-page";
+import { useTaskSelection } from "./task-select";
 import {
     chipDot, asSeen, filterTasks, groupTasks, LIFETIME_WORDS, OTHER_RUNTIMES, otherRuntimeTasks, presetChips, queuedBehind,
     stillRunning, STOP_COST_WORDS, stopAllLabel, stopAllPlan, stopAllReport, stopAllWords, stopWords, taskChips, taskDot, taskElapsedMs, taskHeadings,
-    taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
+    selectHint, taskKindWord, taskLine, taskOwnerText, taskToolName, tasksPillWords, toggleChip, waitingFor, type StopAllPlan,
     type TaskFilterName, type TaskStatusName,
 } from "./task-rows";
 import { type TaskFeed, type TaskRow, type TaskTailAnswer } from "../contract/contract-debug";
@@ -127,7 +129,7 @@ function useOpenRow(): { openKey: string | null; toggle: ((r: TaskRow) => void) 
 }
 
 /** A row with its detail: {@link TaskRowView} plus the output it reads while open. The one row both lists draw. */
-function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; waitingFor?: string | null }) {
+function OpenableRow({ row, open, onToggle, ...rest }: { row: TaskRow; now: number; skewMs: number; unconfirmed: boolean; open: boolean; onToggle: (() => void) | undefined; onStop?: (r: TaskRow) => void; waitingFor?: string | null; selectKey?: string; selected?: boolean }) {
     // A queued task has run nothing, so there is no output to ask for until it starts.
     const output = useTaskOutput(row, open && !queuedBehind(row));
     return <TaskRowView row={row} open={open} onToggle={onToggle} output={output} {...rest} />;
@@ -200,7 +202,7 @@ const rowKey = (r: Pick<TaskRow, "owner" | "id">) => `${r.owner.session}\n${r.ow
  * @gallery closed, with a toggle {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":false}
  * @group chat
  */
-export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, open = false, onToggle, output }: {
+export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, open = false, onToggle, output, selectKey, selected = false }: {
     row: TaskRow; now: number; skewMs?: number; unconfirmed?: boolean;
     /** the summary of the task a queued row waits for; absent, the row names its id */
     waitingFor?: string | null;
@@ -211,6 +213,9 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waiting
     /** what the detail's output box says; absent, it reads as loading */
     output?: TaskOutputState;
     onStop?: (r: TaskRow) => void;
+    /** the key a selectable row is selected by; absent, it cannot be */
+    selectKey?: string;
+    selected?: boolean;
 }) {
     const r = asSeen(row, unconfirmed);
     const tool = taskToolName(r.kind);
@@ -218,9 +223,11 @@ export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waiting
     // Every value in it is from outside or ours: all text nodes, never a string tip (which would be read as markdown).
     const tip = cursorTipPlain(<TaskTip row={r} skewMs={skewMs} />);
     return (
-        <li class={`task-row st-${r.status}${onToggle && open ? " task-open" : ""}`} data-task={r.id}>
+        <li class={`task-row st-${r.status}${onToggle && open ? " task-open" : ""}${selected ? " task-selected" : ""}`} data-task={r.id} data-sel={selectKey}>
             <Dot {...taskDot(r)} />
             <span class="task-main">
+                {/* `aria-selected` is not allowed on a list item, so the row says it in words. */}
+                {selected ? <span class="task-sel-word">Selected</span> : null}
                 {/* MODEL-WRITTEN: a text node, never HTML or a link (task-rows.ts, `summary`). */}
                 <span class="task-sum" {...tip}>{r.summary}</span>
                 <span class="task-meta">
@@ -374,11 +381,10 @@ const skewOf = (state: TaskFeedState) => (state.kind === "ready" ? state.receive
 
 /**
  * The tasks page (`#/tasks`): every task the feed holds, a header per session, status and text filters, and "Stop all"
- * over the running rows shown.
+ * over the running rows shown, or over the ones selected among them.
  * @gallery none needs a task feed installed; the custom entry `tasks-page` (task-list.gallery.tsx) draws it over the fixture
  */
 export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
-    useEscapeCloses();
     const { state, refresh } = useTaskFeed();
     const rows = state.kind === "ready" ? state.feed.rows : [];
     const [statuses, setStatuses] = useState<ReadonlySet<TaskFilterName>>(() => presetChips(tasksPreset.value));
@@ -400,6 +406,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     const skew = skewOf(state);
     const stopAll = async (p: StopAllPlan & { earlier?: boolean[] }) => {
         setPlan(null);
+        if (p.selected) clear();
         const cancel = services().cancelTask;
         if (!cancel) return;
         // Only the ids shown when the confirm opened, and of those only the ones the latest feed still has running.
@@ -418,10 +425,20 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
     // Stop all reads the feed's own rows: one drawn as not confirmed stopped, which the feed still has running, is sent again.
     const shownKeys = new Set(shown.map(rowKey));
     const stoppable = rows.filter((r) => shownKeys.has(rowKey(r)) && r.status === "running");
+    const selectable = new Set(services().cancelTask ? stoppable.map(rowKey) : []);
+    const { selected, clear, rowProps } = useTaskSelection([...selectable]);
+    useEscapeCloses(undefined, clear);
+    const planNow = (): StopAllPlan => (selected.size
+        ? { ...stopAllPlan(stoppable.filter((r) => selected.has(rowKey(r)))), selected: true }
+        : stopAllPlan(stoppable));
+    const stopButton = useRef<HTMLButtonElement>(null);
+    // The focus goes first: the Clear button is gone once nothing is selected.
+    const clearByButton = () => { stopButton.current?.focus(); clear(); };
+    const selectTip = selectHint(isMacPlatform(), globalThis.matchMedia?.("(pointer: coarse)").matches === true);
     return (
         <main class="chat-main chat-settings chat-tasks" aria-label="Background tasks">
             <div class="view chat-sheet-scroll">
-                <div class="chat-sheet-col">
+                <div class="chat-sheet-col" {...rowProps}>
                     <SheetHead title="Background tasks" back="Close" />
                     {state.kind !== "absent" ? (
                         <div class="task-tools">
@@ -434,10 +451,12 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                     ))}
                                 </div>
                             ) : null}
-                            <input type="search" class="task-find" placeholder="Search tasks" aria-label="Search tasks"
+                            <input type="search" class="task-find" placeholder="Search" aria-label="Search tasks"
                                 value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />
-                            <button type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
-                                onClick={() => setPlan(stopAllPlan(stoppable))}><IconStop />{stopAllLabel(stopAllPlan(stoppable).tasks.length, statuses.size > 0 || !!text.trim())}</button>
+                            <button ref={stopButton} type="button" class="btn task-stop-all" disabled={!stoppable.length || !services().cancelTask}
+                                {...(services().cancelTask ? cursorTipOn(selectTip) : {})}
+                                onClick={() => { cursorTip.value = null; setPlan(planNow()); }}><IconStop />{stopAllLabel(planNow().tasks.length, statuses.size > 0 || !!text.trim(), selected.size)}</button>
+                            {selected.size ? <button type="button" class="btn task-clear" onClick={clearByButton}>Clear</button> : null}
                         </div>
                     ) : null}
                     {report ? <p class="task-report" role="status">{report}</p> : null}
@@ -454,7 +473,7 @@ export function TasksPage({ store }: { store: Pick<ChatStore, "index"> }) {
                                             : <span class="task-gone">{truncate(title, 120)}</span>}
                                     </h2>
                                     <ul class="task-list">
-                                        {g.rows.map((r) => <OpenableRow key={rowKey(r)} row={r} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
+                                        {g.rows.map((r) => <OpenableRow key={rowKey(r)} row={r} selectKey={selectable.has(rowKey(r)) ? rowKey(r) : undefined} selected={selected.has(rowKey(r))} now={now} skewMs={skew} unconfirmed={unconfirmed.has(rowKey(r))}
                                             waitingFor={waitingFor(rows, r)} open={openKey === rowKey(r)} onToggle={toggleOpen ? () => toggleOpen(r) : undefined}
                                             onStop={services().cancelTask ? stop : undefined} />)}
                                     </ul>

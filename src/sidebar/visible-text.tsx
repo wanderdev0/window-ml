@@ -67,3 +67,8 @@ export function useSurfaceHtml(): (html: string, form?: MarkForm) => string {
     const on = useContext(ApprovalSurface);
     return (html, form) => (on ? visibleHtml(html, form) : html);
 }
+
+/** A name from outside, on one line of text: its control, direction and invisible characters marked, and isolated so
+ *  its direction cannot reorder the words around it.
+ *  @gallery none text alone, as `VisibleText` draws it */
+export const Name = ({ text }: { text: string }) => <bdi><VisibleText text={text} line /></bdi>;

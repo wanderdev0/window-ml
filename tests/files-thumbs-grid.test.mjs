@@ -259,7 +259,7 @@ test("a handle folder's one image file is asked for under the handle folder's pa
 let tree, draw, watched, release;
 /** A tree over the fake host, its grid drawn in `agent`. The viewport is a recorded one: every tile reports in view when watched,
  *  and a test can report one out of view through `watched`. `hold` keeps every thumbnail answer back until `release()`. */
-async function treeSetup(t, children, { mount, hold = false } = {}) {
+async function treeSetup(t, children, { mount, hold = false, roots } = {}) {
     const realIO = globalThis.IntersectionObserver;
     watched = [];
     globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { watched.push({ el, cb: this.cb }); queueMicrotask(() => this.cb([{ target: el, isIntersecting: true }])); } disconnect() {} };
@@ -267,6 +267,7 @@ async function treeSetup(t, children, { mount, hold = false } = {}) {
     decodeMode = "ok"; decodes.length = 0; held.length = 0;
     host = new FakeHost({ runtimes: [runtime], sessions: [{ summary }] });
     host.setFiles(KEY, [{ name: "agent", children }]);
+    if (roots) host.setRoots(KEY, roots);
     release = hold ? host.holdThumbnails() : () => undefined;
     store = new ChatStore(host);
     store.start(); await flush();
@@ -282,21 +283,11 @@ async function treeSetup(t, children, { mount, hold = false } = {}) {
 const settle = (done, cap = 400) => until(() => { draw?.(); return done(); }, cap);
 const cached = (name, over = {}) => tree.thumbs.cache.has(thumbKey(`agent/${name}`, over.size ?? 100, over.mtimeMs ?? 1795100000000));
 
-test("a mount listed in the grid is asked no thumbnail even from a runtime that draws them: each tile is the kind icon", async (t) => {
-    await treeSetup(t, [file("a.png"), file("b.jpg")], { mount: "files" });
-    assert.equal(runtime.capabilities.fileThumbnails, true);
-    await settle(() => !!tile("a.png") && !!tile("b.jpg"));
-    assert.ok(tile("a.png") && tile("b.jpg"), "both tiles are drawn");
-    // nothing must happen: poll a bounded stretch (long enough for the tiles' effects to run) that ends early only if a request goes out
-    await settle(() => asked().length > 0);
-    assert.deepEqual(asked(), [], "no thumbnail request");
-    assert.equal(tree.thumbs.inFlight, 0);
-    assert.deepEqual(tree.thumbs.waiting, []);
-    for (const n of ["a.png", "b.jpg"]) {
-        assert.equal(state(n), "icon", n);
-        sameNode(tile(n).querySelector("img"), null, n);
-        assert.ok(tile(n).querySelector(".fp-kind-icon"), `${n} is the kind icon`);
-    }
+test("a root listed in the grid is asked its thumbnails by the runtime's token, never by the root's name", async (t) => {
+    await treeSetup(t, [file("a.png")], { mount: "work", roots: [{ name: "work", children: [{ name: "agent", children: [file("a.png"), file("b.jpg")] }] }] });
+    await settle(() => state("a.png") === "drawn" && state("b.jpg") === "drawn");
+    assert.deepEqual(asked(), ["agent/a.png", "agent/b.jpg"]);
+    for (const c of host.commands.filter((c) => c.type === "files.thumbnail")) assert.ok(c.mount && c.mount !== "work", "a token");
 });
 
 test("closing a folder withdraws its queued requests and drops the pictures it held", async (t) => {

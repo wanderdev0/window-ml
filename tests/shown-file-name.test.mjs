@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { IDBFactory } from "fake-indexeddb";
 import { FileShelf, fileId } from "../src/pointers/file-pointer.ts";
 
 // Set up BEFORE sw-runs is imported, since it restores its runs at import.
@@ -19,6 +20,7 @@ globalThis.chrome = {
     storage: { local: area({}), session: area({}), sync: area(sync), onChanged: { addListener: (fn) => listeners.push(fn) } },
     runtime: { getManifest: () => ({ version: "1" }), getURL: (p) => `chrome-extension://x/${p}` },
 };
+globalThis.indexedDB = new IDBFactory();   // the key the stored values are encrypted under
 const runs = await import("../src/sw/sw-runs.ts");
 const scrub = await import("../src/sw/sw-scrub.ts");
 const registry = await import("../src/sw/sw-secret-registry.ts");

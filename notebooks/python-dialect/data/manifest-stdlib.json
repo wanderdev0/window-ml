@@ -60,7 +60,7 @@
       "effects": "pure; sets the thread context's sticky flags (Inexact, Rounded), as Decimal arithmetic does, which the inside run puts back",
       "returns": "fresh",
       "cost": "digits",
-      "why": "a new Decimal rounded to the exponent; its context= can only be the thread context, the one getcontext() returns, which the cell never owns (ruled in, coverage 2026-11-23)"
+      "why": "a new Decimal rounded to the exponent; its context= is the one the cell runs under, whose flags are put back, since a name holding another context asks when it is read (ruled in, coverage 2026-11-23)"
     },
     "FrameLocalsProxy.keys": {
       "effects": "pure",
