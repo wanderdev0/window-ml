@@ -174,6 +174,39 @@ test("file: raw or header on a JSON file is refused, whichever way header is set
         assert.equal((await file(TEXT, data)).error.message, `ml.table("${PATH}"): it is JSON, which names its own fields and types, so raw, delimiter and header do not apply. Drop them.`);
 });
 
+// --- a JSON file's values and field names are masked after parsing ---
+
+const HELD = "sesame-registered-1", FAKE = "RDCTabcdefghijklmno";
+const FORMS = [{ name: "REG", index: 0, find: HELD, fake: FAKE }];
+const u = (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+/** The value as JSON may spell it: as written, with every character escaped, and with every third one escaped. */
+const SPELLED = [HELD, [...HELD].map(u).join(""), [...HELD].map((c, i) => (i % 3 ? c : u(c))).join("")];
+const heldFile = (text, { source = {}, forms = async () => FORMS } = {}) => tableAnswerBytes({ seq: 4, value: { source: { kind: "file", label: PATH, ...source }, data: { kind: "file", path: PATH } } },
+    { file: async () => enc(text), stored: async () => { throw new Error("no"); }, forms }).then((x) => x.answer);
+
+test("file: a registered value is masked in a cell, a column, a refusal and its code, however the JSON spells it", async () => {
+    assert.equal(HELD.length, FAKE.length);
+    for (const k of SPELLED) {
+        assert.equal(JSON.parse(`"${k}"`), HELD);
+        assert.deepEqual((await heldFile(`[{"k":"a ${k} b"}]`)).value.data, { kind: "rows", columns: ["k"], rows: [[`a ${FAKE} b`]] });
+        assert.deepEqual((await heldFile(`[{"${k}":1}]`)).value.data, { kind: "rows", columns: [FAKE], rows: [[1]] });
+        const long = (await heldFile(`[{"${k}":9007199254740993}]`)).error.message;
+        assert.match(long, new RegExp(`because "${FAKE}" holds a whole number`));
+        const nested = (await heldFile(`{"${k}":[{"a":1}]}`, { source: { opens: true } })).error.message;
+        assert.match(nested, new RegExp(`Its lists of records: "${FAKE}" \\(1\\)\\. After .*\\["${FAKE}"\\]`));
+        for (const said of [long, nested]) assert.ok(!said.includes(HELD));
+    }
+});
+
+test("file: two names that read the same once masked keep the last one's value", async () => {
+    for (const k of SPELLED) assert.deepEqual((await heldFile(`[{"${FAKE}":1,"b":2,"${k}":3}]`)).value.data, { kind: "rows", columns: [FAKE, "b"], rows: [[3, 2]] });
+});
+
+test("file: a JSON file is withheld when the registered secrets cannot be read", async () => {
+    assert.deepEqual(await heldFile(TEXT, { forms: async () => { throw new Error("gone"); } }),
+        { seq: 4, error: { code: "Failed", message: "ml.table: the registered secrets could not be read, so this read is withheld." } });
+});
+
 // --- a list in hand, and the read-only dialect ---
 
 const dom = new JSDOM("<p>x</p>");

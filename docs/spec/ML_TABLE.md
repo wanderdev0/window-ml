@@ -225,8 +225,9 @@ its rows have no other read to name, so their refusals end at the reason.
 - **`raw`, `delimiter` and `header` are refused,** except a file's `delimiter`, which says the file is delimited text.
 - **A file is told by its content, in this order:** Parquet or Arrow by its first bytes; binary, refused; delimited text
   when `delimiter` is given; JSON when the whole text parses as a list or an object; delimited text when a delimiter is
-  found; refused. The text is the one the hide rule and the secret mask let through. A file that is both a CSV and one
-  JSON list was read as a CSV before; `delimiter=","` still reads it so.
+  found; refused. The text is the one the hide rule and the secret mask let through. A JSON file's values and field names
+  are masked again after parsing. A file that is both a CSV and one JSON list was read as a CSV before; `delimiter=","`
+  still reads it so.
 - **A refusal gives code that reads the same source,** where there is some: in the caller's language, with every name from
   outside as a string literal. A name longer than 64 characters, or with characters that do not show, is given by its
   place. The reason stands alone where no such code would run: a cell a page started; the JavaScript sandbox, whose

@@ -7,7 +7,7 @@ import type { TableSource } from "../contract";
 import { WireError } from "../sw/ml-wire-serve";
 import { readRecords, recordsHost, RECORDS_OPTIONS } from "../table/records-table";
 import { fakeStoredTable, TableNotFaked } from "./table-fake";
-import { fakeSecretText, type FakedForm } from "../secret-fake";
+import { fakeSecretText, fakeValue, type FakedForm } from "../secret-fake";
 
 type Cell = string | number | boolean | null;
 
@@ -49,6 +49,9 @@ export interface TableAnswerDeps {
     unread?: string;
 }
 
+/** The refusal of a read whose secret forms cannot be had. */
+const FORMS_WITHHELD = "ml.table: the registered secrets could not be read, so this read is withheld.";
+
 type Answer = { seq?: number; value?: { source?: unknown; data?: Record<string, unknown> } & Record<string, unknown>; error?: unknown } & Record<string, unknown>;
 
 /**
@@ -69,7 +72,7 @@ export async function tableAnswerBytes(answer: unknown, deps: TableAnswerDeps): 
     if (data.kind === "value") {
         // A stored table reaches the cell faked (ruling 133): read here, from the store, which keeps what the server sent.
         let forms: readonly FakedForm[];
-        try { forms = await deps.forms(); } catch { return fail("Failed", "ml.table: the registered secrets could not be read, so this read is withheld."); }
+        try { forms = await deps.forms(); } catch { return fail("Failed", FORMS_WITHHELD); }
         let stored: { format: string; buffer: ArrayBuffer };
         try { stored = await deps.stored(String(data.key)); }
         catch (e) { return fail("Failed", deps.unread ?? `ml.table could not read the stored table: ${(e as Error)?.message ?? e}`); }
@@ -114,10 +117,13 @@ export async function tableAnswerBytes(answer: unknown, deps: TableAnswerDeps): 
         try { parsed = { json: JSON.parse(new TextDecoder().decode(bytes)) }; } catch { /* not JSON: read on */ }
         if (parsed) {
             if (data.raw || data.header !== undefined) return fail("BadRequest", `ml.table(${src}): ${RECORDS_OPTIONS}`);
+            // The reader masked the file's bytes; a JSON file's values and field names are masked after parsing too.
+            let forms: readonly FakedForm[];
+            try { forms = await deps.forms(); } catch { return fail("Failed", FORMS_WITHHELD); }
             // A path is quoted in code only as the caller wrote it: an `@file:` label names no path.
             const opens = (a.value?.source as { opens?: unknown } | undefined)?.opens === true && label === path;
             try {
-                const t = readRecords(parsed.json, `ml.table(${src})`, opens ? recordsHost({ path }, "python") : null);
+                const t = readRecords(fakeValue(parsed.json, forms, false, true), `ml.table(${src})`, opens ? recordsHost({ path }, "python") : null);
                 return { answer: { ...a, value: { ...a.value, data: { kind: "rows", columns: t.columns, rows: t.rows } } } };
             } catch (e) { return fail("NotATable", (e as Error).message); }
         }

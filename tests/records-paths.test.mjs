@@ -19,7 +19,8 @@ const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { tableMemberFor } = await import("../src/sw/sw-ml-table.ts");
 const { buildWorkerTools, tableCtxOf } = await import("../src/sw/worker-tools.ts");
 const { workerRunsStarting, derefByRun } = await import("../src/sw/sw-runs.ts");
-const { openWireClient, wireClient } = await import("../src/sw/ml-wire-serve.ts");
+const { openWireClient, wireClient, serveWireCall } = await import("../src/sw/ml-wire-serve.ts");
+const { wireFake } = await import("../src/sw/sw-ml-wire.ts");
 const { runJsCell } = await import("../src/sw/sw-js-run.ts");
 const { tableAnswerBytes } = await import("../src/python/table-answer.ts");
 const { fetchKey } = await import("../src/fetch-canon.ts");
@@ -113,6 +114,29 @@ test("a cell inside the dialect is not told to open a file, having no open", asy
 
 test("an approved cell is told how to open the file and keep every digit", async () => {
     assert.equal(await fileRefusal("full"), `${REASON} After \`import json\`, use pd.DataFrame(json.loads(open("${PATH}").read())), which keeps every digit.`);
+});
+
+// --- what a cell receives over the wire is masked after parsing ---
+
+test("a registered value in a fetched body or a pointer reaches the cell masked, in a cell and a column, in either language", async () => {
+    const held = "sesame-registered-1", fake = "RDCTabcdefghijklmno";
+    const spelled = [...held].map((c, i) => (i % 3 ? c : `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)).join("");
+    const body = `[{"${spelled}":"${spelled}"}]`;
+    let served = 0;
+    for (const lang of ["python", "js"]) {
+        const { run, url } = workerRun(body);
+        derefByRun.set(run, () => ({ value: body, meta: { id: "abc1234", tool: "exec", kind: "json", step: 1 } }));
+        const wire = openWireClient({ from: { kind: "offscreen" }, run, realm: "full", lang });
+        for (const src of [url, "@tool:abc1234"]) {
+            const got = await serveWireCall({ seq: 1, call: "table", args: [src], run }, {
+                run, members: { table: tableMemberFor(wireClient(wire.handle)) }, later() {}, isOpen: () => true, scrub: async (t) => t,
+                fake: wireFake([{ name: "REG", index: 0, find: held, fake }]),
+            });
+            assert.deepEqual(got.value?.data, { kind: "rows", columns: [fake], rows: [[fake]] }, JSON.stringify(got));
+            served++;
+        }
+    }
+    assert.equal(served, 4);
 });
 
 // --- a JS cell of a run with no page ---
