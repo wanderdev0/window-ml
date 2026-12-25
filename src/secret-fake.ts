@@ -238,23 +238,18 @@ function hex4(b: Uint8Array, i: number): number {
     return v;
 }
 
-/**
- * A text served to code, masked: JSON text is masked per string literal, so it parses to what {@link fakeValue} gives
- * for the parsed value. Each JSON escape is read, left to right, into a copy that {@link fakeSecretBytes} masks, and a
- * character the mask changed is written back as the masked bytes; every other byte stays as it was written. It then
- * masks as {@link fakeSecretText} does. It parses nothing and needs no whole document, so a cut text or one that is not
- * JSON is read the same way. The result can be shorter than the text, and has the same line breaks.
- * @param text the text
- * @param forms the session's forms with their fakes
- * @returns the text, unchanged when nothing matched
- */
-export function fakeServedText(text: string, forms: readonly FakedForm[]): string {
-    if (!text.includes("\\")) return fakeSecretText(text, forms);
-    const raw = utf8.encode(text);
-    // The text with its escapes read, never longer than the text; for each escape, where it starts in both and its two lengths.
+/** One reading of a text's escapes: the bytes with each escape read, and for each escape four numbers, where it starts,
+ *  where its character stands in `bytes`, and the length of each. */
+interface EscapesRead { bytes: Uint8Array; escapes: number[] }
+
+/** Each JSON escape in `raw` read once, left to right, whatever stands around it; null when there is none. */
+function readEscapes(raw: Uint8Array): EscapesRead | null {
+    let i = raw.indexOf(BACKSLASH);
+    if (i < 0) return null;
+    // Never longer than the text: an escape's character has fewer bytes than the escape.
     const read = new Uint8Array(raw.length), escapes: number[] = [];
     let from = 0, at = 0;
-    for (let i = raw.indexOf(BACKSLASH); i >= 0 && i + 1 < raw.length;) {
+    while (i >= 0 && i + 1 < raw.length) {
         let size = 2, chars: Uint8Array | number | undefined = SHORT_ESCAPES.get(raw[i + 1]);
         if (raw[i + 1] === 0x75) {
             const high = hex4(raw, i + 2);
@@ -275,23 +270,88 @@ export function fakeServedText(text: string, forms: readonly FakedForm[]): strin
         from = i + size;
         i = raw.indexOf(BACKSLASH, from);
     }
-    if (!escapes.length) return fakeSecretText(text, forms);
+    if (!escapes.length) return null;
     read.set(raw.subarray(from), at);
-    const plain = read.subarray(0, at + raw.length - from), masked = plain.slice();
-    if (!fakeSecretBytes(masked, forms)) return fakeSecretText(text, forms);
-    const out = new Uint8Array(raw.length);
-    let n = 0, done = 0;
-    const put = (b: Uint8Array): void => { out.set(b, n); n += b.length; };
-    for (let e = 0; e < escapes.length; e += 4) {
-        const [start, readAt, size, length] = [escapes[e], escapes[e + 1], escapes[e + 2], escapes[e + 3]];
-        put(masked.subarray(done, readAt));
-        done = readAt + length;
-        let same = true;
-        for (let k = readAt; k < done; k++) if (masked[k] !== plain[k]) { same = false; break; }
-        put(same ? raw.subarray(start, start + size) : masked.subarray(readAt, done));
+    return { bytes: read.subarray(0, at + raw.length - from), escapes };
+}
+
+/** A byte dropped from a masked text: one UTF-8 never holds. */
+const DROPPED = 0xff;
+
+/** How many bytes {@link fakeServedText} reads below a text before it stops reading escapes: eight times the text and 16 MB. */
+const servedBudget = (length: number): number => 8 * length + 16_000_000;
+
+/**
+ * A text served to code, masked: JSON text is masked per string literal, and a string that holds escaped text of its own
+ * is masked at each level of it, so parsing the masked text, once or again and again, gives no registered value.
+ *
+ * Each JSON escape is read, left to right, into a copy; the escapes left in the copy are read into the next one, until
+ * none is left. A match in any copy is written back over the whole spelling of its characters; every other byte stays as
+ * it was written. Where a match in the text itself covers part of an escape, the rest of that escape becomes `*`, so the
+ * text still parses. Nothing is parsed and no whole document is needed, so a cut text or one that is not JSON is read the
+ * same way.
+ *
+ * It ends: reading an escape gives fewer bytes than it had, so each copy is shorter than the one before. Its work is
+ * bounded by {@link servedBudget}. Past it, no text that is not read to its end is handed back: from the longest form's
+ * length before the first unread escape to the end of the text, every byte becomes `*`, so such a text may not parse.
+ * @param text the text
+ * @param forms the session's forms with their fakes
+ * @returns the text, unchanged when nothing matched; it can be shorter, and has no line break the text had not
+ */
+export function fakeServedText(text: string, forms: readonly FakedForm[]): string {
+    if (!text.includes("\\")) return fakeSecretText(text, forms);
+    const levels: { raw: Uint8Array; read: EscapesRead | null }[] = [];
+    for (let raw: Uint8Array | undefined = utf8.encode(text), left = servedBudget(raw.length); raw;) {
+        const read = readEscapes(raw);
+        levels.push({ raw, read });
+        left -= raw.length;
+        raw = read && left > 0 ? read.bytes : undefined;
     }
-    put(masked.subarray(done));
-    return fakeSecretText(new TextDecoder("utf-8", { ignoreBOM: true }).decode(out.subarray(0, n)), forms);
+    let unread = levels.at(-1)!.read !== null;   // the budget ended before the escapes did
+    // From the last copy back to the text: `below` is the masked copy, and which of its bytes a match covers.
+    let below: { bytes: Uint8Array; hit: Uint8Array } | null = null;
+    for (let level = levels.pop(); level; level = levels.pop(), unread = false) {
+        const { raw, read } = level;
+        const s = byteString(raw), escapes = read?.escapes ?? [];
+        const matches = classify(findMatches(s, forms)), tokens = githubTokenSpans(s);
+        if (!below && !matches.length && !tokens.length && !unread) continue;
+        const bytes = raw.slice(), hit = new Uint8Array(raw.length);
+        const star = (from: number, to: number): void => { for (let i = from; i < to; i++) if (!hit[i]) { bytes[i] = STAR; hit[i] = 1; } };
+        // A value can start as far before the first unread escape as the longest form, and end anywhere after it.
+        if (unread) star(Math.max(0, escapes[0] - forms.reduce((n, f) => Math.max(n, utf8.encode(f.find).length), 0)), raw.length);
+        if (below) {
+            let from = 0, at = 0;
+            for (let e = 0; e <= escapes.length; e += 4) {
+                const last = e === escapes.length;
+                const start = last ? raw.length : escapes[e], readAt = last ? below.bytes.length : escapes[e + 1];
+                bytes.set(below.bytes.subarray(at, readAt), from);
+                hit.set(below.hit.subarray(at, readAt), from);
+                if (last) break;
+                from = start + escapes[e + 2];
+                at = readAt + escapes[e + 3];
+                if (below.hit.subarray(readAt, at).includes(1)) {
+                    bytes.fill(DROPPED, start, from).set(below.bytes.subarray(readAt, at), start);
+                    hit.fill(1, start, from);
+                }
+            }
+        }
+        // A match the copies below already cover, in part or whole, keeps what they wrote; what they left of it is masked.
+        for (const m of matches) {
+            const fake = m.occurrence && !hit.subarray(m.at, m.end).includes(1) ? forms[m.form].fake : undefined;
+            if (fake?.length === m.end - m.at) { bytes.set(utf8.encode(fake), m.at); hit.fill(1, m.at, m.end); } else star(m.at, m.end);
+        }
+        for (const [from, to] of tokens) star(from, to);
+        for (let e = 0; e < escapes.length; e += 4) {
+            const from = escapes[e], to = from + escapes[e + 2];
+            for (let i = from; i < to; i++) if (hit[i]) { star(from, to); break; }
+        }
+        below = { bytes, hit };
+    }
+    if (!below) return text;
+    const out = below.bytes;
+    let n = 0;
+    for (const b of out) if (b !== DROPPED) out[n++] = b;
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(out.subarray(0, n));
 }
 
 /** What {@link fakeStrings} joins its strings on, when no form contains it. */

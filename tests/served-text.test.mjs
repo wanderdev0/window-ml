@@ -104,6 +104,85 @@ test("one line of a longer text is masked as it is alone, after a line with a st
     assert.deepEqual(JSON.parse(out[1]), { a: forms[0].fake });
 });
 
+// --- a string that holds escaped text is masked at each level of it ---
+
+/** Asserts that no level of `text`, parsed again and again from its one string, holds a value, and that each level parses. */
+const heldAtEveryLevel = (text, depth, values, what) => {
+    let at = text;
+    for (let k = 0; k <= depth; k++) {
+        for (const value of values) assert.ok(!at.includes(value), `${what}: level ${k} holds a value`);
+        if (k < depth) at = JSON.parse(at);
+    }
+    return at;
+};
+
+test("text nested 2, 3 and 5 levels deep: no level holds a value, in any spelling, and every level parses", async () => {
+    for (const [what, value] of Object.entries(VALUES)) {
+        const forms = await formsOf(value);
+        for (const depth of [2, 3, 5]) for (const [spelling, inner] of Object.entries({
+            written: JSON.stringify({ a: value }), escaped: `{"a":"${escaped(value)}"}`, "half escaped": `{"a":"${literal([...value].slice(0, 2).join(""))}${escaped([...value].slice(2).join(""))}"}`, "in a key": `{"${escaped(value)}":"a"}`,
+        })) {
+            let text = inner;
+            for (let k = 1; k < depth; k++) text = k % 2 ? JSON.stringify(text) : `"${escaped(text)}"`;
+            const got = heldAtEveryLevel(fakeServedText(text, forms), depth - 1, [value], `${what}, ${spelling}, ${depth}`);
+            assert.deepEqual(JSON.parse(got), maskParsed(JSON.parse(inner), forms), `${what}, ${spelling}, ${depth}: the last parse gives the mask of the value`);
+        }
+    }
+});
+
+test("a value whose backslash is itself spelled as an escape is masked: \\u005cu0041, and a chain of 1,000 of them", async () => {
+    const forms = await formsOf(VALUE), rest = VALUE.slice(1), first = VALUE.charCodeAt(0).toString(16).padStart(4, "0");
+    for (const n of [1, 2, 1000]) {
+        const text = `{"a":"\\u005c${"u005c".repeat(n - 1)}u${first}${rest}"}`;
+        assert.equal(fakeServedText(text, forms), `{"a":"${forms[0].fake}"}`, `${n}`);
+    }
+});
+
+test("a cut or half a surrogate pair at a deeper level keeps its bytes, and the value beside it is masked", async () => {
+    const forms = await formsOf(VALUE);
+    for (const tail of ["\\ud83d", "\\ude00", "\\u12", "\\", "\\u"]) {
+        const text = JSON.stringify(`{"a":"${escaped(VALUE)}${tail}`);
+        assert.equal(fakeServedText(text, forms), JSON.stringify(`{"a":"${forms[0].fake}${tail}`));
+        const cut = text.slice(0, -1);
+        assert.equal(fakeServedText(cut, forms), JSON.stringify(`{"a":"${forms[0].fake}${tail}`).slice(0, -1));
+    }
+});
+
+test("a match in the text that covers part of an escape masks the whole escape, so the text parses", async () => {
+    const forms = await formsOf("network-key-9", "tail-value\\");
+    const out = fakeServedText(String.raw`{"a":"x\network-key-9","b":"tail-value\ny"}`, forms);
+    assert.ok(!out.includes("network-key-9") && !out.includes("tail-value"));
+    assert.deepEqual(Object.keys(JSON.parse(out)), ["a", "b"]);
+});
+
+test("a value that contains the decoded or the spelled form of another is masked whole at every level", async () => {
+    const values = [String.raw`foo\u0041barSECRET9`, "fooAbar"], forms = await formsOf(...values);
+    const out = fakeServedText(`x ${values[0]} y ${values[1]}`, forms);
+    assert.ok(!/foo|bar|SECRET/.test(out), out);
+});
+
+test("a write of the fake written for a value two levels down restores the file's value", async () => {
+    const forms = await formsOf(VALUE), enc = new TextEncoder();
+    const written = enc.encode(fakeServedText(JSON.stringify(`{"a":"${escaped(VALUE)}"}`), forms)), file = enc.encode(JSON.stringify(`{"a":"${VALUE}"}`));
+    const { parts, literal: left } = resolveSlots(findSlots(written, forms), file, forms);
+    assert.equal(left, 0);
+    assert.equal(new TextDecoder().decode(applySplice(written, file, parts)), new TextDecoder().decode(file));
+});
+
+test("the work is bounded: 5 MB of backslashes keep every byte; where the budget ends before the escapes do, the rest of the text is masked, a value below that level with it", async () => {
+    const forms = await formsOf(VALUE), slashes = "\\".repeat(5e6);
+    assert.ok(fakeServedText(slashes, forms) === slashes);
+    // Each copy reads one escape of the chain, so the budget (8 times the text and 16 MB) ends a million levels early.
+    const down = `\\u005c${"u005c".repeat(1e6)}`, hex = (i) => VALUE.charCodeAt(i).toString(16).padStart(4, "0");
+    for (const [what, i] of Object.entries({ "its first character spelled": 0, "one in the middle": 9, "its last": VALUE.length - 1 })) {
+        const text = `{"n":"${"n".repeat(1000)}","a":"${VALUE.slice(0, i)}${down}u${hex(i)}${VALUE.slice(i + 1)}"}`, out = fakeServedText(text, forms);
+        const [before, after] = [VALUE.slice(0, i), VALUE.slice(i + 1)];
+        assert.ok(!before || !out.includes(before), `${what}: the part before is there`);
+        assert.ok(!out.includes(after || VALUE), `${what}: the part after is there`);
+        assert.match(out, /^\{"n":"n{500,1000}[^*]{0,8}\*+$/, `${what}: the text before it stays, and nothing after the first unread escape does`);
+    }
+});
+
 // --- any text is read, and one holding nothing registered keeps every byte ---
 
 test("a text cut anywhere, and one with half a surrogate pair, is masked without a throw", async () => {
@@ -125,6 +204,7 @@ test("a text holding nothing registered keeps every byte: long numbers, repeated
     for (const text of [
         "{ \"n\": 12345678901234567890, \"d\":1, \"d\":2,  \"e\":\"a\\/b\\u00e9\\ud83d\\ude00\" }",
         "const s = \"a\\u0062c\\n\", t = 'it\\'s \\x41';", "C:\\new\\users\\bob\\", "/\\\\\\d+\\.\\/b\\u{1F600}/u", "\\", "\\u", "\\u12", "\ufeff\"\\u0041\"",
+        JSON.stringify(JSON.stringify({ a: "caf\u00e9\n\t\"q\"", b: "C:\\x" })), "\\\\\\u00e9 \\u005cu0041",
     ]) assert.equal(fakeServedText(text, forms), text);
 });
 
@@ -133,10 +213,11 @@ test("only the characters of a match are rewritten: the escapes around it stay a
     assert.equal(fakeServedText(`{"u":"\\u00e9\\/${escaped(VALUE)}\\u000a","n":1.50}`, forms), `{"u":"\\u00e9\\/${forms[0].fake}\\u000a","n":1.50}`);
 });
 
-test("an escaped backslash before u0041 is a backslash and five characters", async () => {
-    const forms = await formsOf("A-Value-99"), text = "{\"a\":\"\\\\u0041-Value-99\"}";
-    assert.equal(fakeServedText(text, forms), text);
-    assert.deepEqual(JSON.parse(fakeServedText("{\"a\":\"\\\\\\u0041-Value-99\"}", forms)), { a: `\\${forms[0].fake}` });
+test("a string holding the escaped spelling of a value is masked too; one that spells nothing registered keeps its escaped backslash", async () => {
+    const forms = await formsOf("A-Value-99");
+    assert.equal(fakeServedText('{"a":"\\\\u0041-Value-99"}', forms), `{"a":"${forms[0].fake}"}`);
+    assert.equal(fakeServedText('{"a":"\\\\u0041-Value-98"}', forms), '{"a":"\\\\u0041-Value-98"}');
+    assert.deepEqual(JSON.parse(fakeServedText('{"a":"\\\\\\u0041-Value-99"}', forms)), { a: `\\${forms[0].fake}` });
 });
 
 test("many strings are masked in one joined call as each is alone, an escape at a string's end included", async () => {
@@ -178,6 +259,23 @@ test("a pointer's text, its parsed `json`, and a stored whole with and without a
     await heldFaked((await derefWhole(run, stored, "@tool:abc1234", [])).value.split("\n")[0], run);
     const fake = (await sessionFakeForms(run)).find((f) => f.find === VALUE).fake;
     assert.equal((await derefWhole(run, stored, "@tool:abc1234", pipeStages("head -1 | .pass"))).value.trim(), fake, "a pipe parses one line of it");
+});
+
+test("a field that is JSON text itself, taken out by a pipe or by `json`: a parse of it gives the fake", async () => {
+    const run = "served-4", outer = JSON.stringify({ body: TEXT });
+    const value = { id: "abc1234", tool: "fetch_url", kind: "json", out: outer, t: 0, step: 1 };
+    const whole = await storeHeld(new Blob([`${outer}\n`]), "text", "https://data.example/n", run), attached = await storeHeld(new Blob([`${outer}\n`]), "text", "n.json", run);
+    const reads = {
+        "in memory": [resolver(value), "@tool:abc1234"],
+        "stored whole": [resolver({ ...value, out: "preview" }, { value: whole.key }), "@tool:abc1234"],
+        "an attached file": [resolver({ ...value, tool: "attached", kind: "text", out: "a file" }, { value: attached.key, file: { id: "f1", name: "n.json", lines: 1 } }), "@file:f1"],
+    };
+    for (const [what, [deref, ref]] of Object.entries(reads)) {
+        const read = await derefWhole(run, deref, ref, []);
+        await heldFaked(new DerefText(read.value, read.meta, async () => null).json.body, run);
+        if (what === "in memory") continue;   // this resolver runs no pipe; the store's reads do
+        for (const pipe of [".body", "head -1 | .body"]) await heldFaked((await derefWhole(run, deref, ref, pipeStages(pipe))).value, run);
+    }
 });
 
 test("an attached file's text", async () => {
