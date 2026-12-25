@@ -1,6 +1,6 @@
 // files-menu.tsx — what a row of the files panel offers: hide it from the model, or show it again, each a `policy.files`
 // command (FILE_ATTACHMENTS.md, "The file browser shows the mounts, and its menu sends commands", item 2), and beside
-// those the Rename, Move and Delete the panel passes in (files-actions.tsx).
+// those the Rename, Move, Download and Delete the panel passes in (files-actions.tsx).
 //
 // A hiding rule matches STORED paths, so the menu is offered only on a page the runtime listed with `detail` (this
 // browser's own pages), whose entries carry the stored name. A hub client sees shown names only and gets no menu: a
@@ -10,7 +10,7 @@ import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
-import { IconEye, IconEyeOff, IconMore, IconPencil, IconTrash } from "../sidebar/icons";
+import { IconEye, IconEyeOff, IconMore, IconPencil, IconSave, IconTrash } from "../sidebar/icons";
 import { Dialog } from "../sidebar/dialog";
 import { truncate } from "../sidebar/format";
 import { MenuItem } from "./menu";
@@ -125,25 +125,27 @@ export function SelectionMenu({ at, count, onHide, onMove, onDelete, onClose }: 
 }
 
 /**
- * The items of one row's menu: Hide or Show where the row has one, then Rename, Move to and Delete where each is offered.
+ * The items of one row's menu: Hide or Show where the row has one, then Rename, Move to, Download and Delete where each is offered.
  *
  * @group chat
- * @gallery every item {"action": "hide", "rename": true, "move": true, "remove": true}
+ * @gallery every item {"action": "hide", "rename": true, "move": true, "download": true, "remove": true}
  * @gallery a hidden row {"action": "show", "remove": true}
+ * @gallery an attached file {"action": "hide", "download": true}
  * @gallery a name no rule can hold {"rename": true, "move": true, "remove": true}
  */
-export function RowMenuItems({ action, onFile, onRename, onMove, onDelete, rename = !!onRename, move = !!onMove, remove = !!onDelete }: {
+export function RowMenuItems({ action, onFile, onRename, onMove, onDownload, onDelete, rename = !!onRename, move = !!onMove, download = !!onDownload, remove = !!onDelete }: {
     /** the hide or show the row offers, if any */
     action?: FileAction["kind"];
-    onFile?: () => void; onRename?: () => void; onMove?: () => void; onDelete?: () => void;
+    onFile?: () => void; onRename?: () => void; onMove?: () => void; onDownload?: () => void; onDelete?: () => void;
     /** draw the item with nothing behind it (the gallery's) */
-    rename?: boolean; move?: boolean; remove?: boolean;
+    rename?: boolean; move?: boolean; download?: boolean; remove?: boolean;
 }) {
     const hide = action === "hide";
     return <>
         {action ? <MenuItem icon={hide ? <IconEyeOff /> : <IconEye />} label={hide ? "Hide from the model" : "Show to the model…"} onPick={() => onFile?.()} /> : null}
         {rename ? <MenuItem icon={<IconPencil />} label="Rename…" onPick={() => onRename?.()} /> : null}
         {move ? <MenuItem icon={<IconFolderMove />} label="Move to…" onPick={() => onMove?.()} /> : null}
+        {download ? <MenuItem icon={<IconSave />} label="Download" onPick={() => onDownload?.()} /> : null}
         {remove ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={() => onDelete?.()} /> : null}
     </>;
 }
@@ -155,7 +157,7 @@ export function RowMenuItems({ action, onFile, onRename, onMove, onDelete, renam
  * @group chat
  * @gallery none opens a menu on a click; drawn in the panel's flow
  */
-export function FileRowMenu({ store, sessionKey, entry, label, action, onRename, onMove, onDelete }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction | null; onRename?: () => void; onMove?: () => void; onDelete?: () => void }) {
+export function FileRowMenu({ store, sessionKey, entry, label, action, onRename, onMove, onDownload, onDelete }: { store: ChatStore; sessionKey: SessionKey; entry: FileListEntry; label: string; action: FileAction | null; onRename?: () => void; onMove?: () => void; onDownload?: () => void; onDelete?: () => void }) {
     const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
@@ -179,7 +181,7 @@ export function FileRowMenu({ store, sessionKey, entry, label, action, onRename,
             {open ? (
                 <div ref={menu} class="chat-menu fp-menu" role="menu" style={`top:${open.top}px;left:${open.left}px`}>
                     <RowMenuItems action={action?.kind} onFile={pick(action ? () => void runFileAction(store, sessionKey, entry, label, action) : undefined)}
-                        onRename={pick(onRename)} onMove={pick(onMove)} onDelete={pick(onDelete)} />
+                        onRename={pick(onRename)} onMove={pick(onMove)} onDownload={pick(onDownload)} onDelete={pick(onDelete)} />
                 </div>
             ) : null}
         </>

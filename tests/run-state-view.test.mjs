@@ -340,14 +340,25 @@ test("the eye shares a watch with the model and stops sharing it; the list is ke
         const host = await show({ members: [], entries: [] });
         const eye = () => watchRow(host, "ml.current.run.step").querySelector(".rstate-share");
         assert.equal(eye().getAttribute("aria-pressed"), "false");
-        await act(async () => { eye().click(); });
+        const click = () => act(async () => { eye().click(); await new Promise((r) => setTimeout(r, 0)); });   // it lands once the worker has said it may
+        await click();
         assert.deepEqual(V.shared.value, ["ml.current.run.step"]);
         assert.deepEqual(stored.at(-1), { ml_runstate_shared: ["ml.current.run.step"] });
         assert.equal(eye().getAttribute("aria-pressed"), "true");
         assert.match(eye().className, /\bon\b/);
-        await act(async () => { eye().click(); });
+        await click();
         assert.deepEqual(V.shared.value, []);
     } finally { chrome.storage.local.set = was; }
+});
+
+test("two watches shared before the worker answers the first are both shared", async () => {
+    V.watches.value = ["ml.current.run.step", "ml.current.run.task"];
+    V.shared.value = [];
+    V.toggleShared("ml.current.run.step");
+    V.toggleShared("ml.current.run.task");
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(V.shared.value, ["ml.current.run.step", "ml.current.run.task"]);
+    V.shared.value = [];
 });
 
 test("a watch over inspector. cannot be shared, and its eye says why; removing a shared watch stops sharing it", async () => {
@@ -752,6 +763,138 @@ test("an echoed line drawn after the bundle is already there is coloured at once
         const host = await showEcho(ECHO);
         assert.ok(host.querySelector(".rstate-console-text .hljs-keyword"));
     } finally { delete win.__mlCodeEditor; }
+});
+
+// --- names, errors and completions show hidden characters ---
+
+/** A text that carries a direction override and a zero-width space, the form a marker is drawn in, and the same markers typed as words. */
+const badText = (tag) => `${tag}\u202ex\u200bz`;
+const shownText = (tag) => `${tag}⟨U+202E⟩x⟨U+200B⟩z`;
+const typedText = (tag) => `${tag} ⟨U+202E⟩ ⟨U+200B⟩ end`;
+/** `el` draws `tag`'s text with a marker element per character, and neither character. */
+function markedText(el, tag) {
+    assert.ok(el, `${tag}: drawn`);
+    assert.doesNotMatch(el.textContent, /[\u202e\u200b]/, `${tag}: no raw character`);
+    assert.ok(el.textContent.includes(shownText(tag)), `${tag}: ${JSON.stringify(el.textContent)}`);
+    const marks = [...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent);
+    assert.ok(marks.includes("⟨U+202E⟩") && marks.includes("⟨U+200B⟩"), `${tag}: each marker is an element of its own`);
+}
+/** `el` draws the typed text as words, with no marker element. */
+function typedAsIs(el, tag) {
+    assert.ok(el, `${tag}: drawn`);
+    assert.ok(el.textContent.includes(typedText(tag)), `${tag}: ${JSON.stringify(el.textContent)}`);
+    assert.equal(el.querySelector(".ctl-mark"), null, `${tag}: no marker`);
+}
+
+/** The watch line with `inspector.` typed, over a shape holding one key of this name and detail; the body gets the line and the row. */
+async function offeredRow(key, detail, body) {
+    V.watches.value = [];
+    const shape = { t: "object", keys: { inspector: { t: "object", keys: { [key]: { t: detail } } } } };
+    const dump = { members: [], entries: [], shape };
+    withWatches(dump, {});
+    const host = await show(dump);
+    const input = host.querySelector(".rstate-watch-input");
+    await act(async () => { input.value = "inspector."; input.dispatchEvent(new win.Event("input", { bubbles: true })); });
+    await body(input, host.querySelector(".rstate-complete-row"));
+}
+
+test("a completion row on the watch line shows control and direction characters visibly in its label and its detail", async () => {
+    await offeredRow(badText("key"), badText("detail"), (_input, li) => {
+        markedText(li.querySelector(".rstate-complete-label"), "key");
+        markedText(li.querySelector(".rstate-complete-detail"), "detail");
+    });
+});
+
+test("taking such a completion row on the watch line inserts the exact key", async () => {
+    await offeredRow(badText("key"), "string", async (input, li) => {
+        await act(async () => { li.dispatchEvent(new win.MouseEvent("pointerdown", { bubbles: true, cancelable: true })); });
+        assert.equal(input.value, `inspector["${badText("key")}"]`);
+    });
+});
+
+test("a completion row on the watch line draws ordinary words as they are", async () => {
+    await offeredRow(typedText("key"), typedText("detail"), (_input, li) => {
+        typedAsIs(li.querySelector(".rstate-complete-label"), "key");
+        typedAsIs(li.querySelector(".rstate-complete-detail"), "detail");
+    });
+});
+
+/** A watch the worker refused with `error`; the body gets its error text. */
+async function refusedWatch(error, body) {
+    V.watches.value = ["inspector.w"];
+    withWatches({ members: [], entries: [] }, { "inspector.w": { expr: "inspector.w", error } });
+    const host = await show({ members: [], entries: [] });
+    await body(watchRow(host, "inspector.w").querySelector(".rstate-watch-err"));
+}
+/** A console entry that failed with `error` after printing `log`. */
+async function failed(error, log) {
+    V.watches.value = [];
+    V.consoleEntries.value = [{ run: "r1", code: "inspector.c", r: { expr: "inspector.c", error, logs: [log] } }];
+    withWatches({ members: [], entries: [] }, {});
+    return show({ members: [], entries: [] });
+}
+
+test("a watch's error shows control and direction characters visibly", async () => {
+    await refusedWatch(badText("watch"), (el) => markedText(el, "watch"));
+});
+
+test("a console entry's error shows control and direction characters visibly", async () => {
+    const host = await failed(badText("console"), "l");
+    markedText(host.querySelector(".rstate-console-entry .rstate-watch-err"), "console");
+});
+
+test("a watch's and a console entry's error draw ordinary words as they are", async () => {
+    await refusedWatch(typedText("error"), (el) => typedAsIs(el, "error"));
+    const host = await failed(typedText("error"), "l");
+    typedAsIs(host.querySelector(".rstate-console-entry .rstate-watch-err"), "error");
+});
+
+test("a console's printed line keeps its characters as they are", async () => {
+    const host = await failed("e", badText("log"));
+    const line = host.querySelector(".rstate-console-log");
+    assert.ok(line.textContent.includes(badText("log")), JSON.stringify(line.textContent));
+    assert.equal(line.querySelector(".ctl-mark"), null);
+});
+
+/** One watch of this expression; the body gets its row. */
+async function watching(expr, body) {
+    V.watches.value = [expr];
+    withWatches({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    await body(watchRow(host, expr));
+}
+/** What the tip of a watch's label draws, rendered on its own. */
+function labelTip(el, body) {
+    ui.cursorTip.value = null;
+    el.querySelector(".rstate-watch-key").dispatchEvent(new win.PointerEvent("pointermove", { bubbles: true, clientX: 5, clientY: 5 }));
+    const out = doc.getElementById("tip");
+    render(ui.cursorTip.value?.node ?? null, out);
+    ui.cursorTip.value = null;
+    try { body(out); } finally { render(null, out); }
+}
+
+test("a watch's expression label shows control and direction characters visibly", async () => {
+    await watching(badText("inspector.a."), (r) => markedText(r.querySelector(".rstate-watch-key"), "inspector.a."));
+});
+
+test("the tip of a watch's label shows control and direction characters visibly", async () => {
+    await watching(badText("inspector.a."), (r) => labelTip(r, (tip) => markedText(tip, "inspector.a.")));
+});
+
+test("a watch's row keeps the exact expression in its address and its buttons' names", async () => {
+    const expr = badText("inspector.a.");
+    await watching(expr, (r) => {
+        assert.equal(r.getAttribute("data-watch"), expr);
+        assert.equal(r.querySelector(".rstate-share").getAttribute("aria-label"), `Share ${expr} with the model`);
+        assert.equal(r.querySelector(".rstate-unwatch").getAttribute("aria-label"), `Stop watching ${expr}`);
+    });
+});
+
+test("a watch's label and its tip draw ordinary words as they are", async () => {
+    await watching(typedText("inspector.a"), (r) => {
+        typedAsIs(r.querySelector(".rstate-watch-key"), "inspector.a");
+        labelTip(r, (tip) => typedAsIs(tip, "inspector.a"));
+    });
 });
 
 // --- the trees mark hidden characters ---

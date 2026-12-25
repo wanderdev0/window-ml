@@ -766,6 +766,17 @@ test("CAPTURE_TAB_REQUEST relays to a CAPTURE_TAB background message", async () 
     assert.equal(world.runtimeCalls[0].type, "CAPTURE_TAB");
 });
 
+test("a request type this version retired is answered with an error and never reaches the worker", async () => {
+    // A document open across an update keeps the page script it loaded, which still sends it and waits for the answer.
+    const world = loadPageWorld({ onRuntimeMessage: () => ({ data: "FROM THE WORKER" }) });
+    const answers = [];
+    world.fromContent((e) => { if (e.data.requestId === "old1") answers.push(e.data); });
+    world.asInjected({ type: "CDP_SHADOW_RESOLVE_REQUEST", requestId: "old1", payload: { selector: "x >>> y" } });
+    await new Promise(r => setTimeout(r));
+    assert.deepEqual(world.runtimeCalls.filter((m) => m.type === "CDP_SHADOW_RESOLVE"), []);
+    assert.deepEqual(answers.map(({ type, requestId, error, result }) => ({ type, requestId, error, result })), [{ type: "CDP_SHADOW_RESOLVE_RESPONSE", requestId: "old1", error: "not resolved.", result: undefined }]);
+});
+
 test("INVOCATION_REQUEST relays to a GET_INVOCATION background message", async () => {
     // agent_api_docs asks for the LIVE HUD shortcut through the normal relay rather than
     // hardcoding one, since the user can rebind it at <scheme>://extensions/shortcuts.

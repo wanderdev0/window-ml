@@ -420,6 +420,15 @@ test("each way a cell stops reads its own fixed text, and nothing the engine did
     }
 });
 
+test("a cell that called a field of an ml.fetch result as a method is told to read it; the same error elsewhere is not", T, async () => {
+    const message = "TypeError: r.json is not a function";
+    const scripts = [`${OUTSIDE[0]}\n// ml.fetch('https://a.example/x')`, OUTSIDE[0]];
+    const r = await run({ calls: scripts.map((js) => exec(js)), gates: ALWAYS, sandbox: () => ({ ok: false, stop: "threw", message, logs: [], droppedLogChars: 0, broken: false }) });
+    const [told, not] = r.results();
+    assert.ok(told.includes(`${message} If this is an ml.fetch result, json is already the value`), told);
+    assert.ok(not.includes(message) && !not.includes("ml.fetch result"), not);
+});
+
 test("a cell's printed lines reach the model, and an output past exec's cap is cut there", T, async () => {
     const cap = OUTPUT_CAP.exec.default;
     const r = await run({ calls: [exec(OUTSIDE[0]), exec(OUTSIDE[0])], gates: ALWAYS, sandbox: (() => { let n = 0; return () => (n++ === 0

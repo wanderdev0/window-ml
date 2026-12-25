@@ -11,6 +11,8 @@ import { cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
 import { JsonNode, jtOpenSet } from "../transcript/json-tree";
+import { saysMade } from "../made";
+import { RowHead, WarnCard } from "./settings-row";
 
 /** What the worker's `MANIFESTS` answers (`manifestView`, src/sw/sw-manifests.ts), with why B3 forced an add's scope. */
 export interface ManifestView { global: StoredManifest[]; workspace: { root: string; manifests: StoredManifest[] }[]; shipped: string[]; forced?: string }
@@ -32,7 +34,7 @@ const MANIFEST_ROWS = 48;
 function askManifests(payload: Record<string, unknown>): Promise<{ view?: ManifestView; error?: string } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "MANIFESTS", payload }, (res: { data?: ManifestView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "MANIFESTS", payload, ...saysMade() }, (res: { data?: ManifestView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.data) resolve({ view: { global: res.data.global ?? [], workspace: res.data.workspace ?? [], shipped: res.data.shipped ?? [], forced: res.data.forced } });
                 else resolve(res?.error ? { error: res.error } : null);
@@ -84,18 +86,23 @@ export function evidenceOf(s: Pick<StoredManifest, "manifest" | "origin" | "evid
 export function ManifestRow({ entry, onRemove }: { entry: StoredManifest; onRemove?: () => void }) {
     const name = manifestName(entry);
     const ev = evidenceOf(entry);
+    // A failed evidence run is the card; a script's sandbox sentence, which ends its detail, goes inside it as the note.
+    const failed = ev.tone === "deny" ? ev.detail : undefined;
+    const sandboxNote = entry.manifest.entrypoint ? SCRIPT_SANDBOX_ONLY : "";
     const opened = useMemo(() => jtOpenSet(entry.manifest, MANIFEST_ROWS), [entry.manifest]);
     return (
         <div class="pol-row man-row" data-manifest-id={entry.id}>
-            <div class="pol-head">
-                <span class={`pol-effect pol-${ev.tone}`}>{ev.label}</span>
-                <span class="pol-label"><code><VisibleText text={name} line /></code></span>
-                <span class="pol-tag">{entry.origin === "proposed" ? "proposed by the model" : "yours"}</span>
-                <button class="perm-x" aria-label={visibleControlsLine(`Remove the manifest for ${name}`)} {...cursorTipPlain(visibleControlsLine(`Remove the manifest for ${name}`))} onClick={onRemove}>✕</button>
-            </div>
+            <RowHead name={<code><VisibleText text={name} line /></code>}
+                actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove the manifest for ${name}`)} {...cursorTipPlain(visibleControlsLine(`Remove the manifest for ${name}`))} onClick={onRemove}>✕</button>}
+                chips={[
+                    <span class={`pol-effect pol-${ev.tone}`}>{ev.label}</span>,
+                    <span class="pol-tag">{entry.origin === "proposed" ? "proposed by the model" : "yours"}</span>,
+                ]} />
             <div class="set-hint"><VisibleText text={pinText(entry)} line />. A changed program file describes nothing until it is registered again.</div>
-            {ev.detail ? <div class={ev.tone === "deny" ? "set-err pol-broken" : "set-hint"}><VisibleText text={ev.detail} line /></div> : null}
-            {scriptLacksRunsCode(entry.manifest) ? <div class="set-warn man-runs-code-warn">{SCRIPT_RUNS_CODE_WARNING}</div> : null}
+            {failed
+                ? <WarnCard tone="red" title="Problem: evidence failed" class="pol-broken" note={sandboxNote}><VisibleText text={sandboxNote ? failed.slice(0, -(sandboxNote.length + 1)) : failed} line /></WarnCard>
+                : ev.detail ? <div class="set-hint"><VisibleText text={ev.detail} line /></div> : null}
+            {scriptLacksRunsCode(entry.manifest) ? <WarnCard tone="amber" title="Warning: runs-code is missing" class="man-runs-code-warn">{SCRIPT_RUNS_CODE_WARNING}</WarnCard> : null}
             <details>
                 <summary class="set-hint">The manifest</summary>
                 <div class="pol-tree"><JsonNode v={entry.manifest} opened={opened} inert /></div>

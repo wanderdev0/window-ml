@@ -56,7 +56,7 @@ export function holdsFor({ atom, want }: Literal, v: TreeScalar): boolean {
     if ("field" in atom && atom.field[0] === "@") return holdsFor({ atom: { op: "some", list: ["argv"], test: atom }, want }, v);
     const [head, sub] = "field" in atom ? atom.field : ["argv", 0];
     const at = typeof sub === "number" ? Array.from({ length: sub + 1 }, () => v) : sub === undefined ? v : { [sub]: v };
-    return evalTree(atom, { [head]: at } as unknown as TreeFacts, ROOT) === want;
+    return evalTree(atom, { [head]: at } as unknown as TreeFacts, ROOT) === true === want;
 }
 
 /** Whether a literal speaks of every argv word. */

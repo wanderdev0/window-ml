@@ -44,6 +44,7 @@ import { TrackEditor } from "./track-editor";
 import { RowTip, sparkAt, SparkTip, ModelRow, GhostRow } from "./model-rows";
 import { toHost } from "../parent-channel";
 import { WindowChip } from "./resource-scrub";
+import { saysMade } from "../made";
 
 /** A machine-level banner for GPUs the server can see and cannot use.
  *
@@ -293,7 +294,7 @@ export function VramPanel() {
     }, [loaded]);
 
     const evict = (model?: string) =>
-        chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: model ? { model } : {} }, () => pollPs());
+        chrome.runtime.sendMessage({ type: "OLLAMA_UNLOAD", payload: model ? { model } : {}, ...saysMade() }, () => pollPs());
 
     if (err) return <div class="vram"><div class="vram-empty">VRAM unavailable — no Ollama backend.</div></div>;
     // Drag the panel's bottom edge to trade height with the session list below it. Which one you want more of

@@ -6,7 +6,7 @@
 // script is not approving every call it can build (docs/spec/SHELL.md, "Approval").
 
 import type { AgentStep } from "../store";
-import { rev, focusMode } from "../store";
+import { rev, focusMode, notTaken } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
@@ -25,6 +25,7 @@ import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
 import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
 import { PageAskFacts, pageAskGuard } from "./page-ask-card";
+import { made } from "../made";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -235,13 +236,15 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                                     sendApproval(hash, seq, ok, false, feedback, a.id);
                                 }} always={alwaysOf(a, (program) => {
                                     // Listed first, then approved: the run's next call reads the list as written.
+                                    const by = made();   // the approval goes after the list is written
                                     decidedSteps.add(key);
                                     rev.value++;
-                                    void services().revealsAllow?.(program).catch(() => undefined).then(() => sendApproval(hash, seq, true, false, undefined, a.id));
+                                    void services().revealsAllow?.(program).catch(() => undefined).then(() => sendApproval(hash, seq, true, false, undefined, a.id, undefined, undefined, by));
                                 })} />}
                     </div>
                 );
             })}
+            {hash && seq != null && waitingNow.length && notTaken.get(`${hash}:${seq}`)?.ask ? <div class="card-cmp-err" role="status">{notTaken.get(`${hash}:${seq}`)!.text}</div> : null}
         </>
     );
 }

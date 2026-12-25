@@ -31,7 +31,7 @@ const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");
 const ALPHABET = "§¶¤¦©®°±µ";
 const leaks = (text) => [...text].some((c) => ALPHABET.includes(c));
 /** A value with no line break, one with a newline inside it and one with a CRLF inside it. The registry admits all three
- *  (secret-registry.ts `entryRefusal` has no character rule). */
+ *  (secret-registry.ts `entryRefusal` refuses no whole character). */
 const VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
 const VALUE_NL = "§¶¤¦©®\n°±µ§¶¤";
 const VALUE_CRLF = "©®°±µ§\r\n¶¤¦©®°";

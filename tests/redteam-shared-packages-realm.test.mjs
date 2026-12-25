@@ -1,5 +1,5 @@
 // redteam-shared-packages-realm.test.mjs — what a library frame can reach on the realm global (PR #2291): the
-// `DecompressionStream` pkg-archive.ts captures at module load must not be reachable through `js.globalThis` after
+// `DecompressionStream` src/zip-reader.ts captures at module load must not be reachable through `js.globalThis` after
 // the lockdown's allow-list strip.
 //
 // Why this file exists and the worker files cannot answer it: in a Chrome worker `self` IS `globalThis`, the object

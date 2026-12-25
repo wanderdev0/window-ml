@@ -191,7 +191,8 @@ export interface FetchResult {
      *  that will get the separator wrong. Attached page-side by `ml.fetch` (like `markdown`), so the rows
      *  never cross the message channel — `.text` still holds the raw body. Handed to the caller as a
      *  {@link Table}: the data plus `col` / `select` / `records` / `head`, all synchronous. Past 200,000 rows it is a
-     *  prefix: check `truncated` (or `rows.length < shape[0]`) before summing a column. `ml.fetch` always hands back a
+     *  prefix: check `truncated` (or `rows.length < shape[0]`) before summing a column, or read the fetch with `ml.table`,
+     *  which hands over the whole table or refuses. `ml.fetch` always hands back a
      *  `Table`; the `TableLike` in the type is the same data before the methods are attached. */
     table?: Table | TableLike;
     truncated?: boolean;      // the body was clipped to the size cap

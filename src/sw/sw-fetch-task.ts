@@ -41,7 +41,7 @@ export function fetchExpectMs(v: unknown): number | null {
 
 /**
  * Run a fetch_url call under its lease: its result while attached, or past the lease the detached answer, the result
- * arriving later as a task. A Stop while attached aborts it. Once detached, a cancel, the cap and the turn's end abort it.
+ * arriving later as a task. A Stop of its turn aborts it, attached or detached; once detached, so do a cancel, the cap and the turn's end.
  * @param o the call
  * @returns the result, or {@link FetchDetached}
  */
@@ -52,16 +52,16 @@ export function leaseFetch<R>(o: LeasedFetch<R>): Promise<R | FetchDetached> {
     let detached = false, ended = false;
     let settleTask: ((x: TaskOutcome) => void) | undefined;
     return new Promise<R | FetchDetached>((resolve, reject) => {
-        // A Stop while it runs attached aborts it: the turn is over, and nothing would end a task made now.
+        // A Stop aborts it, attached or detached (it is turn-bound), so it sends no request it had not sent. Nothing would end
+        // a task made after one.
         const signal = turnSignal(o.runId, o.seq);
         if (signal?.aborted) { reject(new Error(TURN_STOPPED)); return; }
-        const onStop = (): void => { if (!detached) ctl.abort(); };
+        const onStop = (): void => ctl.abort();
         signal?.addEventListener("abort", onStop, { once: true });
         const detach = (): void => {
             // The turn already ended (a Stop while it ran attached): it is only awaited, as before the lease.
             if (ended || signal?.aborted || !runInboxes.has(o.runId)) return;
             detached = true;
-            signal?.removeEventListener("abort", onStop);
             let capTimer: ReturnType<typeof setTimeout> | undefined;
             const settled = new Promise<TaskOutcome>((done) => { settleTask = done; });
             void settled.finally(() => clearTimeout(capTimer));
@@ -98,6 +98,8 @@ export function leaseFetch<R>(o: LeasedFetch<R>): Promise<R | FetchDetached> {
             if (!detached) { ended = true; if ("ok" in x) resolve(x.ok); else reject(x.err); return; }
             // Detached and already cancelled: the cancel's words stand, whatever the aborted call ended with.
             if (ended) return;
+            // Stopped with its turn: the cancel that brings (`endTurnTasks`) settles it, unless the fetch had really finished.
+            if (signal?.aborted && !("ok" in x && o.late(x.ok).status === "done")) return;
             ended = true;
             settleTask?.("ok" in x ? o.late(x.ok) : { status: "failed", text: `fetch_url failed: ${(x.err as Error)?.message || String(x.err)}`, result: null });
         });

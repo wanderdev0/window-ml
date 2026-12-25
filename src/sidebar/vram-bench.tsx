@@ -26,6 +26,8 @@ import { cursorTipOn, TipText } from "./ui-kit";
 import { followDrag } from "./drag";
 import { SplitDivider } from "./split-divider";
 import { PanelHead, useDocked } from "./panel-head";
+import { made, saysMade } from "./made";
+import type { Made } from "../input-made";
 
 // Shape a raw PYTHON_EXEC response into a `python-out` descriptor for RenderPanel.
 export function pyBenchDescriptor(r: { ok: boolean; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure" }): Extract<RenderDescriptor, { type: "python-out" }> {
@@ -113,9 +115,9 @@ function BenchVars() {
 
 /** Ask the sandbox what it is. Costs a Pyodide start when it is cold, so callers pick their moment:
  *  the environment panel on open (you asked), or a bench run's completion (it is already warm). */
-function loadBenchEnv(onErr?: (m: string) => void) {
+function loadBenchEnv(onErr?: (m: string) => void, by: Made | null = made()) {
     if (benchEnv.value) return;
-    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", hardened: true, env: true } }, (resp: any) => {
+    chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", hardened: true, env: true }, ...saysMade(by) }, (resp: any) => {
         const r = resp?.data ?? resp;
         if (r?.env) noteBenchEnv(r.env);
         else onErr?.(r?.error || resp?.error || "The sandbox did not answer.");
@@ -132,7 +134,7 @@ function completeInSandbox(code: string, line: number, column: number): Promise<
     if (!benchEnv.value) return Promise.resolve(null);
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code, hardened: true, complete: { line, column } } }, (resp: any) => {
+            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code, hardened: true, complete: { line, column } }, ...saysMade() }, (resp: any) => {
                 void chrome.runtime.lastError;   // a torn-down sandbox is a fallback, not a console error
                 const r = resp?.data;
                 resolve(r?.ok && Array.isArray(r.completions) ? r.completions : null);
@@ -145,7 +147,7 @@ function completeInSandbox(code: string, line: number, column: number): Promise<
  *  from an empty one, and — because the bench cleared its own record first — without a "restarted" notice. */
 function resetBenchState() {
     try {
-        chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", benchReset: true } }, (resp: any) => {
+        chrome.runtime.sendMessage({ type: "PYTHON_EXEC", payload: { code: "", benchReset: true }, ...saysMade() }, (resp: any) => {
             void chrome.runtime.lastError;
             if (resp?.data?.ok) { benchKept.value = null; benchLost.value = false; }
         });
@@ -301,6 +303,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
     };
     const run = () => {
         if (running || !code.trim()) return;
+        const by = made();   // the click or keys that ran it, for the environment read that follows the result
         const started = Date.now();
         // The id the SW keys this run's stdout by, and the id the listener below filters on.
         const requestId = `bench-${started.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -323,7 +326,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         try { chrome.runtime.onMessage.addListener(onChunk); streaming = true; } catch { /* no live channel */ }
         const stop = () => { if (streaming) try { chrome.runtime.onMessage.removeListener(onChunk); } catch { /* torn down */ } };
                 try {
-            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", requestId, payload: { code, hardened: true, image: null, stream: streaming, persist: true, ...(benchTimeout.value ? {} : { noTimeout: true }) } },
+            chrome.runtime.sendMessage({ type: "PYTHON_EXEC", requestId, payload: { code, hardened: true, image: null, stream: streaming, persist: true, ...(benchTimeout.value ? {} : { noTimeout: true }) }, ...saysMade(by) },
                 (resp: any) => {
                     stop();
                     // The background wraps the offscreen result: { data: PyResult } | { error }.
@@ -340,7 +343,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                     if (r?.bench) noteBenchKept(r.bench);
                     // The sandbox is up NOW, so the version chip is free. Doing this on mount instead would
                     // make every glance at the bench pay the cold start the env panel exists to defer.
-                    loadBenchEnv();
+                    loadBenchEnv(undefined, by);
                 });
         } catch (e) { stop(); setResult({ ok: false, stdout: "", error: String(e), code }); setRunning(false); }
     };
@@ -353,7 +356,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         // leaves Stop live for another click, and the run's own KeyboardInterrupt is not read as "Stopped".
         const missed = () => { benchStopping.value = false; };
         try {
-            chrome.runtime.sendMessage({ type: "PYTHON_INTERRUPT" }, (r?: { data?: { interrupted?: boolean } }) => {
+            chrome.runtime.sendMessage({ type: "PYTHON_INTERRUPT", ...saysMade() }, (r?: { data?: { interrupted?: boolean } }) => {
                 void chrome.runtime.lastError;
                 if (r?.data?.interrupted !== true) missed();
             });

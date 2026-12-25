@@ -17,7 +17,7 @@ import { RowNotes, canPreview, dragProps, join, rowLabel, rowOf, truncated, type
 import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 import { rowKeys } from "./files-selection";
 import { opensWith } from "./files-pointer";
-import { IconClose, IconTrash } from "../sidebar/icons";
+import { IconClose, IconTrash, IconSave } from "../sidebar/icons";
 
 /** How the panel draws the folder it is in. */
 export type FilesMode = "tree" | "list" | "grid";
@@ -271,13 +271,19 @@ function GridTile({ it, source, path, detail, onOpen, onPreview, menuFor, marked
  *
  * @group chat
  * @gallery three {"n": 3}
+ * @gallery one {"n": 1, "download": true, "move": true, "remove": true}
  */
-export function SelectionBar({ n, onClear, onMove, onDelete }: { n: number; onClear?: () => void; onMove?: () => void; onDelete?: () => void }) {
+export function SelectionBar({ n, onClear, onMove, onDelete, onDownload, move = !!onMove, download = !!onDownload, remove = !!onDelete }: {
+    n: number; onClear?: () => void; onMove?: () => void; onDelete?: () => void; onDownload?: () => void;
+    /** draw the button with nothing behind it (the gallery's) */
+    move?: boolean; download?: boolean; remove?: boolean;
+}) {
     return (
         <div class="fp-selbar">
             <span class="fp-selcount" role="status">{n} selected</span>
-            {onMove ? <button class="hbtn fp-selbtn fp-selmove" aria-label="Move to…" {...cursorTipOn("Move to…")} onClick={onMove}><IconFolderMove /></button> : null}
-            {onDelete ? <button class="hbtn fp-selbtn fp-seldelete" aria-label="Delete…" {...cursorTipOn("Delete…")} onClick={onDelete}><IconTrash /></button> : null}
+            {move ? <button class="hbtn fp-selbtn fp-selmove" aria-label="Move to…" {...cursorTipOn("Move to…")} onClick={onMove}><IconFolderMove /></button> : null}
+            {download ? <button class="hbtn fp-selbtn fp-seldownload" aria-label="Download" {...cursorTipOn("Download")} onClick={onDownload}><IconSave /></button> : null}
+            {remove ? <button class="hbtn fp-selbtn fp-seldelete" aria-label="Delete…" {...cursorTipOn("Delete…")} onClick={onDelete}><IconTrash /></button> : null}
             <button class="hbtn fp-selbtn fp-selclear" aria-label="Clear selection" {...cursorTipOn("Clear selection")} onClick={onClear}><IconClose /></button>
         </div>
     );

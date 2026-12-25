@@ -169,12 +169,13 @@ export async function execErrorExcerpt(
  * Where a read-only survey threw, as the interpreter stamped it on the error (`mlLine`, `mlExcerpt`): the suffix the
  * error text carries, and the line for the rendered code.
  * @param e what the survey threw
+ * @param hint a sentence about the error (fetch-field-hint.ts), put after the line and before the excerpt
  * @returns the line (or null) and the text to append to the error's message
  */
-export function surveyWhere(e: unknown): { at: number | null; where: string } {
+export function surveyWhere(e: unknown, hint = ""): { at: number | null; where: string } {
     const { mlLine, mlExcerpt } = (e ?? {}) as { mlLine?: number; mlExcerpt?: string };
     const at = mlLine || null;
-    return { at, where: `${at ? ` (line ${at})` : ""}${at && mlExcerpt ? `\nat: ${mlExcerpt}` : ""}` };
+    return { at, where: `${at ? ` (line ${at})` : ""}${hint}${at && mlExcerpt ? `\nat: ${mlExcerpt}` : ""}` };
 }
 
 /** The model's own line for a failure, or null when it cannot be known. Null is the honest answer: a wrong

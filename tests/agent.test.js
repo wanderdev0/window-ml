@@ -454,14 +454,12 @@ test("shadow DOM: scanning tools + describeElement tailor the CLOSED-root steer 
     assert.match(String(tool("pageInfo").run({})), /Shadow DOM.*(no light DOM|ml\.shadowRoots)/s, "pageInfo counts shadow roots up front + points at the diagnostic");
 });
 
-test("click: a `>>>` into a SEALED shadow root hands back a cdpShadowClick signal (the background reaches it via CDP, not a dead 'no match')", async () => {
+test("click: a `>>>` into a SEALED shadow root, called by the page itself, is told it cannot be entered and asks the worker for nothing", async () => {
     const { ml, document } = loadDomWorld('<sealed-box id="s"></sealed-box>');
     // A sealed host has NO reachable shadow root in jsdom; paint it so isSealedHost (firstHopSealed) promotes it.
     document.getElementById("s").getBoundingClientRect = () => ({ left: 10, top: 10, width: 40, height: 20, right: 50, bottom: 30 });
     const res = await ml.clickTool().run({ selector: "sealed-box >>> .go", verify: true });
-    assert.ok(res && res.cdpShadowClick, "emits a cdpShadowClick signal instead of dead-ending at 'no match'");
-    assert.equal(res.cdpShadowClick.selector, "sealed-box >>> .go", "carries the `>>>` selector for the background to CDP-resolve");
-    assert.equal(res.cdpShadowClick.verify, true, "verify rides along so the background captures the result after the CDP click");
+    assert.equal(res, '"sealed-box >>> .go" points inside a sealed (closed or declarative) shadow root that this run\'s tools cannot enter.');
 });
 
 test("click: a `>>>` miss into a NON-sealed (open) host is a plain 'no match' — never a spurious CDP signal", async () => {
@@ -892,6 +890,10 @@ test("exec evaluates expressions, serializes objects, and catches errors", async
     assert.match(nodelist, /NodeList\/HTMLCollection, not an Array/);
     // A non-DOM "not a function" must NOT get the NodeList hint (false-positive guard).
     assert.doesNotMatch(await execText(ml, { js: "(42).map(x => x)" }), /NodeList/);
+    // A field of an ml.fetch result called as a method, as with the page's own fetch.
+    const called = await execText(ml, { js: "const r = { text: 'body' }; if (r.none) ml.fetch('https://a.example/x'); r.text()" });
+    assert.match(called, /r\.text is not a function.* If this is an ml\.fetch result, text is already the value, not a method: read it without the parentheses\./);
+    assert.doesNotMatch(await execText(ml, { js: "const r = { text: 'body' }; r.text()" }), /ml\.fetch result/);
     // A runaway result is capped so it can't flood context — with a "[first N of M chars]"
     // count (the model knows it's a prefix). 600 'x' → 500 kept + 100 dropped.
     const big = await execText(ml, { js: "'x'.repeat(600)" });
@@ -2403,6 +2405,21 @@ test("autoApproveReadonly: a read-only exec survey runs with NO approval prompt"
     assert.equal(step.approval, "readonly", "step tagged as auto-approved");
 });
 
+test("autoApproveReadonly: a survey that calls a field of an ml.fetch result as a method is told to read it", async () => {
+    const world = loadPageWorld({
+        config: { model: "", ocrModel: "", autoApproveReadonly: true },
+        onRuntimeMessage: scriptedModel([toolCall("exec", { js: "const r = { text: 'body' }; if (r.none) ml.fetch('https://a.example/x'); return r.text()" }, "c1"), reply("done")]),
+    });
+    const events = [];
+    world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    await world.ml.agent("x", { tools: [world.ml.domTools.find(t => t.name === "exec")], vision: false, approve: () => true });
+    const step = events.find(e => e.kind === "agent-step" && e.tool === "exec" && !e.pending);
+    assert.equal(step.approval, "readonly", "positive control: the survey answered it");
+    assert.match(step.result, /text is not a function on this value \(line 1\) If this is an ml\.fetch result, text is already the value/);
+});
+
 // PARITY WITH AN APPROVED exec: the rendered Out of an auto-approved survey is the same `exec-out` cell — console
 // and value as their own sections, `seen` marking where the model's view of the console ended — rather than one
 // raw blob. The model-facing result is unchanged: the render is built from the same data.
@@ -3469,6 +3486,17 @@ test("python_exec tool: a LaTeX-STRING value auto-flags latex (a sympy.latex() r
     assert.ok(!out.render || !out.render.latex, "an ordinary string is NOT auto-latex");
 });
 
+test("_resolveTable: tables either side of the old 5,000-row cut are read whole, and one past a limit is refused by the caller's selector", async () => {
+    const { PAGE_TABLE_CAPS } = await import("../src/table/page-table-caps.ts");
+    const rows = (n) => "<tr><td>1</td></tr>".repeat(n);
+    const { ml } = loadDomWorld(`<table id="over"><tbody>${rows(5001)}</tbody></table><table id="at"><tbody>${rows(5000)}</tbody></table><table id="wide"><tr>${"<td>1</td>".repeat(PAGE_TABLE_CAPS.columns + 1)}</tr></table>`);
+    for (const [sel, n] of [["#over", 5001], ["#at", 5000]]) {
+        const t = ml._resolveTable(sel);
+        assert.deepEqual([t.rows.length, "truncated" in t], [n, false], sel);
+    }
+    assert.throws(() => ml._resolveTable("#wide"), (e) => e.message === `ml.table: "#wide" was not read whole, so nothing from it was used: it has more than ${PAGE_TABLE_CAPS.columns.toLocaleString("en-US")} columns. Name a smaller table, or read the rows you need from the DOM.`);
+});
+
 test("_resolveTable: throws for a selector that matches nothing", () => {
     const { ml } = loadDomWorld(`<div></div>`);
     assert.throws(() => ml._resolveTable("#nope"), /no table element matches/);
@@ -3503,14 +3531,18 @@ test("hoist: a Sheets URL literal derives the CSV export URL, fetches it, and pa
     assert.equal(seen.py.tables, undefined, "no `tables` field crosses any more");
 });
 
-test("hoist: a Sheet whose parse is cut is logged as only the first rows; a short one is not", async () => {
+test("hoist: a Sheet past the row cap is refused with its own count, and nothing is logged of it; a short one is read", async () => {
     const run = async (csv) => {
-        const { world } = hoistWorld(csv);
+        const { world, seen } = hoistWorld(csv);
         const r = await world.ml.pythonExec(`return len(ml.table("https://docs.google.com/spreadsheets/d/CUT1/edit"))`);
-        return r.inputTables[0];
+        return { hoisted: seen.py.hoisted[0], logged: r.inputTables ?? [] };
     };
-    assert.equal((await run("a\n" + "1\n".repeat(200001))).truncated, true);
-    assert.equal("truncated" in (await run("a\n1\n")), false);
+    // The page reads the Sheet before the cell runs, so the refusal is what the cell's own call raises.
+    const long = await run("a\n" + "1\n".repeat(200001));
+    assert.match(long.hoisted.error, /was not read whole, so nothing from it was used: the sheet has 200,001 rows, and ml\.table reads a sheet of at most 200,000\./);
+    assert.deepEqual(["answer" in long.hoisted, long.logged.length], [false, 0], "no part of it is handed over or logged");
+    const short = await run("a\n1\n");
+    assert.deepEqual([short.hoisted.error, short.logged.length, short.logged[0].rows.length, "truncated" in short.logged[0]], [undefined, 1, 1, false]);
 });
 
 test("hoist: two literals are two reads, in source order, each fetched once", async () => {
@@ -3608,20 +3640,35 @@ test("hoist: a stored preview with no row count is logged as only the first rows
     assert.equal("rowCount" in whole, false);
 });
 
-test("hoist: a page table past the row cap is logged as only the first rows, and the cell is sent no new field", async () => {
+test("hoist: a page reader's answer that says it is a part gets no such mark in the log or on the answer", async () => {
+    // The extension's own reader never says it: it reads a table whole or refuses.
     const { world, seen } = hoistWorld();
     world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows: [[1]], truncated: true });
     const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
-    assert.equal(r.inputTables[0].truncated, true);
-    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] });
+    assert.equal("truncated" in r.inputTables[0], false);
+    assert.deepEqual(seen.py.hoisted[0].answer.data, { kind: "rows", columns: ["a"], rows: [[1]] }, "the data, with no mark in it");
     assert.equal("truncated" in seen.py.hoisted[0].answer, false);
 });
 
-test("_resolveTable: a table past the row cap says its rows are only the first part; one at the cap does not", () => {
-    const { ml } = loadDomWorld(`<table id="over"><tbody>${"<tr><td>1</td></tr>".repeat(5001)}</tbody></table><table id="at"><tbody>${"<tr><td>1</td></tr>".repeat(5000)}</tbody></table>`);
-    assert.equal(ml._resolveTable("#over").rows.length, 5000);
-    assert.equal(ml._resolveTable("#over").truncated, true);
-    assert.equal("truncated" in ml._resolveTable("#at"), false);
+test("hoist: \"current\" and an element read the same way: a page reader's mark that its answer is a part is left out", async () => {
+    const { document, ml } = loadDomWorld("<table id='t'><tr><th>a</th></tr><tr><td>1</td></tr></table>");
+    let reads = 0;
+    ml._resolveTable = () => { reads++; return { kind: "rows", columns: ["a"], rows: [[1]], truncated: true }; };
+    for (const src of ["current", document.querySelector("#t")])
+        assert.deepEqual((await ml._hoistTable(src)).data, { kind: "rows", columns: ["a"], rows: [[1]] }, String(src));
+    assert.equal(reads, 2, "both went through the page's reader");
+});
+
+test("hoist: the log keeps the first 5,000 rows of a longer table with its whole count, and the cell gets every row", async () => {
+    const { world, seen } = hoistWorld();
+    const rows = Array.from({ length: 5001 }, (_, i) => [i]);
+    world.ml._resolveTable = () => ({ kind: "rows", columns: ["a"], rows });
+    const r = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.equal(seen.py.hoisted[0].answer.data.rows.length, 5001);
+    assert.deepEqual([r.inputTables[0].rows.length, r.inputTables[0].rowCount, "truncated" in r.inputTables[0]], [5000, 5001, false]);
+    rows.pop();
+    const at = await world.ml.pythonExec(`return len(ml.table("#t"))`);
+    assert.deepEqual([at.inputTables[0].rows.length, "rowCount" in at.inputTables[0]], [5000, false]);
 });
 
 test("hoist: a pointer the loop did not resolve is left out (the call raises), and one it faulted carries the fault", async () => {

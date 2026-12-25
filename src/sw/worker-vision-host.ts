@@ -18,6 +18,7 @@ import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW
 import { delegateSend } from "./delegate-send";
 import { PageUnreachable } from "./page-reachable";
 import { recordRunLog } from "./sw-run-log";
+import { notePoint } from "./run-points";
 import { TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { topDocument, visionMemoryFor, workerShot, workerVisionChat } from "./worker-vision";
 
@@ -185,7 +186,12 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
         marks: async (q) => ask("marks", { ...q }, { badge: q.badge }) as ReturnType<Geometry["marks"]>,
         snap: async (q) => ask("snap", { ...q }) as ReturnType<Geometry["snap"]>,
         cell: async (q) => ask("cell", { ...q }) as ReturnType<Geometry["cell"]>,
-        mint: async (q) => ask("mint", { ...q }, { mint: "box" in q ? "box" : "pt" }) as ReturnType<Geometry["mint"]>,
+        mint: async (q) => {
+            const r = await ask("mint", { ...q }, { mint: "box" in q ? "box" : "pt" }) as Awaited<ReturnType<Geometry["mint"]>>;
+            // The point a trusted click at the token uses is the one sent here (run-points.ts), so a token names one point.
+            if ("pt" in q && !notePoint(runId, r.token, { x: q.pt.x, y: q.pt.y, tabId, documentId })) return fail(GEOMETRY_REFUSED);
+            return r;
+        },
         legend: async (q) => ask("legend", { ...q }) as ReturnType<Geometry["legend"]>,
         crossesText: async (q) => ask("crossesText", { ...q }) as ReturnType<Geometry["crossesText"]>,
         focus: async () => ask("focus", {}) as ReturnType<Geometry["focus"]>,

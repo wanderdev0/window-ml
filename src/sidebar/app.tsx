@@ -4,6 +4,7 @@
 // ({ __mlDebug: MlDebugEvent }); we aggregate events into sessions by hash and
 // render a list ⇄ detail UI. Bundled (Preact + signals) into dist/sidebar.js only
 // — the core primitive stays dependency-free.
+import "./input-mark";   // first: a frame that is never hosted answers the worker's mark too
 import { render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import type { ElementContext } from "../contract/contract-run";
@@ -19,7 +20,7 @@ import {
     vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
-import { ContextMenu, CursorTipLayer, highlightPos } from "./ui-kit";
+import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
 import { Hash } from "./copy-hash";
 import { expireStartAsk, forgetSessionReduced, onDebug, maybeGenerateTitles, titleTried } from "./debug-reducer";
 import { installServices, services } from "./services";
@@ -484,6 +485,8 @@ function onMessage(d: any): void {
     else if (typeof d.__mlStartExpired === "string") expireStartAsk(d.__mlStartExpired);
     // The worker refused the run the card's composer sent: the composer comes back with its text, files and the reason.
     else if (typeof d.__mlStartRefused === "string") startRefused(d.__mlStartRefused);
+    // An answer or action the shell handed back as not taken: said where it was given, and answerable again.
+    else if (typeof d.__mlNotTaken?.text === "string") answerNotTaken(d.__mlNotTaken);
     // The chart's keys, RELAYED from the page by the overlay's shell while the pointer is on a plot (see `chartKey`):
     // hovering does not move focus, so the page's document is the one receiving them.
     else if (typeof d.__mlSidebarChartKey === "string") chartKey(d.__mlSidebarChartKey);

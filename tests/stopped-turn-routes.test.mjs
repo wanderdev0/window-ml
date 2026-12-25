@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { wireCall, wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
 import { builtinTools } from "../src/tools/tool-registry.ts";
 
-const { loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
+const { aimAnswer, loadBackground, jsonResponse } = createRequire(import.meta.url)("./helpers");
 const T = { timeout: 60000 };
 const plain = (x) => JSON.parse(JSON.stringify(x ?? null));   // out of the vm's realm
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -92,7 +92,7 @@ async function runCall(call, o = {}) {
             note(`${method} ${params?.expression ?? ""}`);
             if (method === "Page.captureScreenshot") shots++;
             await pass("command", method);
-            return o.debug?.(method);
+            return aimAnswer(method, params, { x: 10, y: 20 }) ?? o.debug?.(method);
         },
         pageAnswer: async (msg) => {
             const { geometry, pageRead, answerSelect } = msg.payload ?? {};
@@ -124,9 +124,9 @@ const TABLE = { label: "t", data: { kind: "rows", columns: ["region"], rows: [["
 const SEES = { respond: (c) => (c.url.endsWith("/api/show") ? new Response(JSON.stringify({ capabilities: ["completion", "tools", "vision"], model_info: {} }), { status: 200, headers: { "content-type": "application/json" } }) : undefined) };
 
 const EXEC = { name: "exec", args: { js: SCRIPT } };
-const CLICK = { name: "click", args: { selector: "@pt:10,20" } };
+const CLICK = { name: "click", args: { selector: "#cv" } };
 const TYPE = { name: "type", args: { selector: "@focus", text: "hi" } };
-const TYPE_AT = { name: "type", args: { selector: "@pt:10,20", text: "hi" } };
+const TYPE_AT = { name: "type", args: { selector: "#cv", text: "hi" } };
 
 // --- controls: with no Stop, each route sends ---
 
@@ -300,20 +300,28 @@ test("Stop while the page answers, before a type inside a sealed shadow root: th
     assert.deepEqual(run.inputs, []);
 });
 
-// --- a page's own resolve inside a sealed root: a read that names no run ---
+// --- a page's own resolve inside a sealed root: no message asks for one ---
 
-test("a page's own resolve inside a sealed shadow root is answered the same with no run, while a run is live and after its Stop", T, async () => {
-    const ask = async (bg) => plain(await bg.send({ type: "CDP_SHADOW_RESOLVE", payload: { selector: SEALED } }, { tab: { ...SITE }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" }));
-    const got = {}, alone = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai" }, siteGate: true, openTabs: [SITE], local: LISTS, onFetch: () => jsonResponse({}), onDebuggerCommand: async (m) => sealedPage(m) });
-    got.none = await ask(alone);
-    const live = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, during: async (bg) => { got.live = await ask(bg); } });
+test("a page's own resolve inside a sealed shadow root gets nothing with no run, while a run is live and after its Stop", T, async () => {
+    const got = {}, control = {};
+    const send = async (bg, type) => {
+        const before = bg.debuggerCalls.length;
+        const { kept, answered } = bg.sendKept({ type, payload: { selector: SEALED } }, { tab: { ...SITE }, url: SITE.url, origin: ORIGIN, frameId: 0, documentId: "doc-7" });
+        for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+        return { kept: !!kept, data: kept ? (await answered)?.data : undefined, commands: bg.debuggerCalls.length - before };
+    };
+    const ask = async (bg, state) => { got[state] = await send(bg, "CDP_SHADOW_RESOLVE"); control[state] = await send(bg, "GET_MODEL"); };
+    const alone = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai" }, siteGate: true, openTabs: [SITE], local: LISTS, onFetch: () => jsonResponse({}), onDebuggerCommand: async (m) => sealedPage(m) });
+    await ask(alone, "none");
+    const live = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, during: (bg) => ask(bg, "live") });
     assert.deepEqual(live.sent, ["describeElement"], "control: the run was live");
     const stopped = await runCall({ name: "describeElement", args: SEL }, { debug: sealedPage, at: (w) => w === "answer" });
     assert.ok(stopped.landed, "control: the run was stopped");
-    got.stopped = await ask(stopped.bg);
-    assert.deepEqual(got.none, { data: [{ line: "<button>", cx: 10, cy: 20 }] });
-    assert.deepEqual(got.live, got.none);
-    assert.deepEqual(got.stopped, got.none);
+    await ask(stopped.bg, "stopped");
+    const nothing = { kept: false, data: undefined, commands: 0 };
+    assert.deepEqual(got, { none: nothing, live: nothing, stopped: nothing });
+    const answered = { kept: true, data: "default-model", commands: 0 };
+    assert.deepEqual(control, { none: answered, live: answered, stopped: answered }, "control: a message a page can send is kept and answered, sent the same way");
 });
 
 // --- what the worker asks the page for a call it runs itself ---

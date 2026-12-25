@@ -81,7 +81,7 @@ test("a proposed entry whose evidence failed, or that has none, says it describe
     const failed = row(host, "man-3");
     assert.ok(failed.querySelector(".pol-effect.pol-deny"));
     assert.match(failed.textContent, /under the sandbox only/);
-    assert.match(failed.querySelector(".set-err").textContent, /Evidence failed on touch b\.txt: it exited 1, not one of 0/);
+    assert.match(failed.querySelector(".pol-broken").textContent, /Evidence failed on touch b\.txt: it exited 1, not one of 0/);
     const none = row(host, "man-4");
     assert.ok(none.querySelector(".pol-effect.pol-ask"));
     assert.match(none.textContent, /No evidence: no call of it was re-run\./);

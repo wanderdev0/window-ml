@@ -34,12 +34,13 @@ defineState({
 });
 
 /**
- * Takes the entries in, and rebuilds their substitutions.
+ * Takes the entries in with their substitutions, both or neither: the substitutions are built before either is set.
  * @param next the entries
  */
 function adopt(next: RegistryEntry[]): void {
+    const built = registrySubs(next);
     entries = next;
-    subs = registrySubs(next);
+    subs = built;
 }
 
 /** The read of a store whose form this code does not know. It carries nothing of what was stored. */
@@ -48,8 +49,9 @@ export class RegistryUnreadable extends Error {
 }
 
 /**
- * Takes in what storage holds. A form this code does not know leaves the last good entries in memory, so a caller that
- * does not ask whether the store is read still scrubs with them, and marks the store as not read.
+ * Takes in what storage holds. A form this code does not know marks the store as not read. The entries that can be read
+ * are still taken in, beside the last good ones of other names, so a caller that does not ask whether the store is read
+ * scrubs with every value known.
  * @param v the stored thing
  * @returns whether it could be read
  */
@@ -59,6 +61,8 @@ function take(v: unknown): boolean {
     unreadable = r.unreadable;
     ready = false;
     loaded = null;
+    const readable = Array.isArray(v) ? v.filter(isStoredEntry) : [];
+    if (readable.length) adopt([...readable, ...entries.filter((e) => !readable.some((r) => r.name === e.name))]);
     const seen = JSON.stringify(v);
     // No name and no value: only that it happened, once for this content.
     if (recorded !== seen) { recorded = seen; recordHousekeeping({ level: "warn", subsystem: "secrets", kind: "registry-unreadable" }); }
@@ -222,6 +226,8 @@ export function secretRegistryOp(p: { op?: unknown; name?: unknown; value?: unkn
         if (p.op === undefined || p.op === "list") return { data: viewOf(stored) };
         const c = changed(stored, p);
         if ("error" in c) return c;
+        // The forms before the write: a list whose values cannot all be matched is never stored by a change.
+        try { registrySubs(c.next.filter(isStoredEntry)); } catch { return { error: "The change could not be checked, so nothing was saved." }; }
         await chrome.storage.local.set({ [SECRET_REGISTRY_KEY]: c.next });
         // Taken in here too: a value just added is scrubbed before the change event arrives.
         changes++;

@@ -9,6 +9,8 @@ import type { StoredLibrary } from "../../shell/stored-libraries";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { VisibleText } from "../visible-text";
 import { visibleControlsLine } from "../../agent/security";
+import { saysMade } from "../made";
+import { RowHead } from "./settings-row";
 
 /** What the worker's `LIBRARIES` answers: the stored libraries, and after a remove how many sandboxes it restarted. */
 export interface LibrariesView { libraries: StoredLibrary[]; restarted?: number }
@@ -23,7 +25,7 @@ const LIBRARIES_STORAGE_KEY = "ml_libraries_global";
 function askLibraries(payload: Record<string, unknown>): Promise<{ view?: LibrariesView; error?: string } | null> {
     return new Promise((resolve) => {
         try {
-            chrome.runtime.sendMessage({ type: "LIBRARIES", payload }, (res: { data?: LibrariesView; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "LIBRARIES", payload, ...saysMade() }, (res: { data?: LibrariesView; error?: string } | undefined) => {
                 void chrome.runtime.lastError;
                 if (res?.data) resolve({ view: { libraries: res.data.libraries ?? [], restarted: res.data.restarted } });
                 else resolve(res?.error ? { error: res.error } : null);
@@ -47,11 +49,9 @@ export function LibraryRow({ entry, onRemove }: { entry: StoredLibrary; onRemove
     const bytes = new TextEncoder().encode(entry.source).length;
     return (
         <div class="pol-row lib-row" data-library-id={entry.id}>
-            <div class="pol-head">
-                <span class="pol-label"><code>import <VisibleText text={entry.module} line /></code></span>
-                <span class="pol-tag">proposed by the model, approved by you</span>
-                <button class="perm-x" aria-label={visibleControlsLine(`Remove the library ${entry.module}`)} {...cursorTipPlain(visibleControlsLine(`Remove the library ${entry.module}`))} onClick={onRemove}>✕</button>
-            </div>
+            <RowHead name={<code>import <VisibleText text={entry.module} line /></code>}
+                actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove the library ${entry.module}`)} {...cursorTipPlain(visibleControlsLine(`Remove the library ${entry.module}`))} onClick={onRemove}>✕</button>}
+                chips={<span class="pol-tag">proposed by the model, approved by you</span>} />
             <div class="set-hint">A cell inside the dialect may use <VisibleText text={libraryUses(entry)} line />.</div>
             <div class="set-hint">Read from <VisibleText text={entry.path} line /> on {new Date(entry.created).toLocaleString()} ({bytes} bytes, sha256 <VisibleText text={entry.sha256.slice(0, 12)} line />). This is the source as it was then: a change to the file needs a new proposal.</div>
             <details>

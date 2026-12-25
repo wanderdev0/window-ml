@@ -243,6 +243,21 @@ test("shown code naming a tool links the call of an earlier step, not one of its
     assert.deepEqual(pointers(host, goes), [EARLIER], "the name goes to step 1's call (seq 10), past the calls at seq 21 and 30");
 });
 
+// A proposal's rules are drawn by three paths: the note under each, one card of fields each, and the deck of cards.
+const CARD = { effect: "deny", title: "T", rows: [] };
+const proposed = (rules) => h(CodeRender, { d: { type: "code", lang: "javascript", text: "p", rules }, ctx: { hash: HASH, seq: DRAWN } });
+const rule = (over) => ({ effect: "deny", source: `const r = ${NAMES}`, note: "", ...over });
+for (const [name, rules, drawn] of [["with a note", [rule(), rule()], 2], ["with one card", [rule({ card: CARD }), rule()], 2], ["in a deck", [rule({ card: CARD }), rule({ card: CARD })], 1]]) {
+    test(`a proposed rule drawn ${name} links a name to the earlier step's call, and a later name not at all`, async () => {
+        const { host, goes } = await inRun(proposed(rules));
+        assert.equal(!!host.querySelector(".rule-deck"), name === "in a deck", "the path this row is for");
+        for (const b of host.querySelectorAll(".rulec-switch")) b.click();   // a card opens on its fields; the rule is on its code side
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(host.textContent.split("@tool:late_tool").length - 1, drawn, "each rule in sight draws the names");
+        assert.deepEqual(pointers(host, goes), Array(drawn).fill(EARLIER));
+    });
+}
+
 test("shown code naming a tool first called in its own step or later has no link", async () => {
     const { host, goes } = await inRun(block('const r = "@tool:late_tool"; // @tool:look'));
     assert.match(host.textContent, /@tool:late_tool.*@tool:look/, "the names are drawn");

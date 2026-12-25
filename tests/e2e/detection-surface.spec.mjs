@@ -160,6 +160,9 @@ function expectRunTrace(during) {
 /** No debugger-shaped trace: no console swap, no binding, no CDP command. */
 const NO_CDP = { cdpConsoleGetter: [], mlCdpStream: false, mlIsoStream: false };
 
+/** How a trusted click's target is first read: a world of the worker's own in the top document. The page sees none of it. */
+const AIM_WORLD = ["Page.getFrameTree", "Page.createIsolatedWorld"];
+
 /** A trusted CDP click as the page sees it: Playwright's own sequence — move, then press/release — with a pressed
  *  mouse's pressure (0.5 down, 0 up) and `code` on the keys. The move's `activation` is the page's before the press. */
 const cdpClickEvents = (target) => [
@@ -383,8 +386,8 @@ test.describe("input", () => {
 
     test("canvas click (CDP): trusted move/press/release with a pressed mouse's pressure, the exact centre", async () => {
         const row = await scenario("click-canvas-cdp", { script: () => [{ tool: "click", args: { selector: "#cv" } }] });
-        // observed today: attach, move+press+release, detach (the run's end detaches; no Runtime, no Emulation).
-        expect(row.cdp).toEqual(["(attach)", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "(detach)"]);
+        // observed today: attach, the canvas read in a world of its own (trusted-aim.ts), move+press+release, the canvas read again, detach (the run's end detaches; no Runtime.enable, no Emulation).
+        expect(row.cdp).toEqual(["(attach)", ...AIM_WORLD, "Runtime.callFunctionOn", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Runtime.callFunctionOn", "(detach)"]);
         expect(row.during).toMatchObject(NO_CDP);
         expect(row.during.pointer).toMatchObject(cdpClickEvents("cv"));
         const click = row.during.pointer.at(-1);
@@ -397,14 +400,19 @@ test.describe("input", () => {
 
     test("sealed shadow click (CDP): DOM.* and a callFunctionOn in a world of its own, then the trusted click", async () => {
         const row = await scenario("click-sealed-cdp", { script: () => [{ tool: "click", args: { selector: "#sealed >>> #inner" } }] });
-        expect(row.cdp).toEqual(["(attach)", "DOM.getDocument", "DOM.querySelectorAll", "DOM.describeNode", "DOM.describeNode", "DOM.querySelectorAll", "Page.getFrameTree", "Page.createIsolatedWorld", "DOM.resolveNode", "Runtime.callFunctionOn", "Runtime.releaseObject", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "(detach)"]);
+        expect(row.cdp).toEqual(["(attach)", "DOM.getDocument", "DOM.querySelectorAll", "DOM.describeNode", "DOM.describeNode", "DOM.querySelectorAll", "Page.getFrameTree", "Page.createIsolatedWorld", "DOM.resolveNode", "Runtime.callFunctionOn", "Runtime.releaseObject",
+            // what is under the point, read before the click: the document, then the closed root it lands in
+            ...AIM_WORLD, "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.describeNode", "DOM.describeNode", "DOM.resolveNode", "Runtime.callFunctionOn", "DOM.describeNode", ...Array(4).fill("Runtime.releaseObject"),
+            "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "(detach)"]);
         expect(row.during.pointer).toMatchObject(cdpClickEvents("sealed"));
         expect(row.during.sealed).toEqual([{ type: "pointerdown", isTrusted: true }, { type: "click", isTrusted: true }]);
     });
 
     test("cross-origin iframe click (CDP): the frame's own probe sees the trusted click", async () => {
         const row = await scenario("click-iframe-cdp", { script: () => [{ tool: "locate", args: { description: "the button inside the frame", selector: "#xo", strategy: "grid", gridSize: 2 } }, clickLastPoint] });
-        expect(row.cdp).toEqual(["(attach)", "Page.captureScreenshot", "Page.captureScreenshot", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "(detach)"]);
+        expect(row.cdp).toEqual(["(attach)", "Page.captureScreenshot", "Page.captureScreenshot",
+            ...AIM_WORLD, "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.describeNode", "Runtime.releaseObject", "Runtime.releaseObject",
+            "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "(detach)"]);
         const frame = row.others["http://xo.test/frame"];
         expect(frame.pointer.map((e) => e.type)).toEqual(["pointermove", "mousemove", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
         expect(frame.pointer.filter((e) => !e.type.endsWith("move")).map((e) => [e.type, e.isTrusted, e.activation])).toEqual(

@@ -40,7 +40,8 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 - **A page-started cell reads before it runs.** The page scans the code for `ml.table("<literal>")` (`tableLiterals`,
   `table-literals.ts`), reads each source with `_hoistTable` (`ml-python.ts`), and sends the answers as `hoisted`. A
   computed source is `Absent` there, with a sentence telling the model to write it as a literal.
-- **A page table** is walked page-side (`extractTable`, case-preserving). Col/rowspans or a non-table fall back to
+- **A page table** is walked page-side (`extractTable`, case-preserving), and is handed over whole or refused, as every
+  source is (ML_TABLE.md, "Whole or refused"). Col/rowspans or a non-table fall back to
   `pd.read_html(outerHTML)`. `_resolveTable` throws an actionable page-side message for the cases `read_html` would
   choke on: an empty table (a lazily rendered one), a wrapper with no `<table>` inside, or an unparseable ARIA grid.
 - **An `@tool:` pointer** in a page-built run is resolved by the agent loop from the code's literals

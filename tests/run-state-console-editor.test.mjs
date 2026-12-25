@@ -139,3 +139,56 @@ test("the platform's other modifier: Meta+Enter is no run key off a Mac, and Ctr
         assert.deepEqual(ran, [], "Meta+Enter is not Mod here: nothing runs, and nothing is submitted");
     }
 });
+
+// --- a completion row shows control, direction and invisible characters, and taking it inserts them exact ---
+
+const HID = "a\u202eb\u200bc";
+const SHOWN = "a⟨U+202E⟩b⟨U+200B⟩c";
+
+/** An entry field holding `text`, its list open over one suggested row that replaces from `from`; the body gets the handle, the view and the row. */
+async function listed(text, row, body) {
+    const { EditorView } = await import("@codemirror/view");
+    const { handle, parent } = mount({ language: "javascript", submit: () => {}, suggest: () => [{ kind: "key", ...row }] });
+    const view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: text.length }, userEvent: "input.type" });
+    await new Promise((r) => setTimeout(r, 200));   // past the list's own delay before a row can be taken
+    const li = parent.querySelector(".cm-tooltip-autocomplete li");
+    assert.ok(li, "the list is open");
+    // No row is chosen when the list opens: Tab takes the first.
+    const tab = () => view.contentDOM.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    try { await body({ handle, view, li, accept: tab }); } finally { parent.remove(); }
+}
+/** `el` draws the text with a marker element per character, and neither character. */
+function markedText(el) {
+    assert.ok(el, "drawn");
+    assert.doesNotMatch(el.textContent, /[\u202e\u200b]/, "no raw character");
+    assert.ok(el.textContent.includes(SHOWN), JSON.stringify(el.textContent));
+    assert.deepEqual([...el.querySelectorAll(".ctl-mark")].map((m) => m.textContent), ["⟨U+202E⟩", "⟨U+200B⟩"]);
+}
+
+// With nothing typed the label is one run of text; with its first letter typed the list underlines that letter.
+for (const [what, text, from] of [["with nothing typed", "x.", 2], ["with its first letter typed", "x.a", 2]]) {
+    test(`a completion row ${what} shows control and direction characters visibly in its label and its detail`, async () => {
+        await listed(text, { label: HID, detail: HID, insert: HID, from }, ({ li }) => {
+            markedText(li.querySelector(".cm-completionLabel"));
+            markedText(li.querySelector(".cm-completionDetail"));
+        });
+    });
+
+    test(`taking a completion row ${what} inserts the exact key`, async () => {
+        await listed(text, { label: HID, detail: HID, insert: HID, from }, ({ handle, accept }) => {
+            accept();
+            assert.equal(handle.getValue(), `x.${HID}`);
+        });
+    });
+}
+
+test("a completion row draws ordinary words as they are", async () => {
+    const words = "a ⟨U+202E⟩ b";
+    await listed("x.", { label: words, detail: words, insert: words, from: 2 }, ({ li }) => {
+        assert.equal(li.querySelector(".cm-completionLabel").textContent, words);
+        assert.equal(li.querySelector(".cm-completionDetail").textContent, words);
+        assert.equal(li.querySelector(".ctl-mark"), null);
+    });
+});

@@ -33,7 +33,7 @@ async function setup(files, { hide = [], forms = [], timeoutMs } = {}) {
     const hidden = (_s, p) => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden;
     const reader = new RangedReader({ source, agent, hidden, hiddenAt: snapshotOf(hidden), now: () => 1 });
     let disposed = 0;
-    const open = () => { const ch = reader.openChannel("files", { formsOnce: true }); return { ...ch, dispose: () => { disposed++; ch.dispose(); } }; };
+    const open = (onMasked) => { const ch = reader.openChannel("files", { formsOnce: true, onMasked }); return { ...ch, dispose: () => { disposed++; ch.dispose(); } }; };
     const server = filesReadServer({ open, timeoutMs });
     const ask = (path) => async (offset, length, version) => { const r = await server.read(HASH, path, offset, length, version); return "ok" in r ? { ok: true, data: r.ok } : { ok: false, error: { code: r.fail, message: r.message } }; };
     return { server, put, ask, attached, source, reader, disposed: () => disposed };
@@ -80,6 +80,61 @@ test("an attached file downloads masked, and its answer never carries the hash o
     assert.ok(!JSON.stringify(r).includes(REAL_SHA));
     assert.notEqual((await (await setup({}, { forms: FORMS })).server.read(HASH, "attached/aaaaaaaa/in.txt", 0, 100)).ok.version, r.ok.version, "the same bytes under another server's key: nothing to compare a guess with");
     assert.ok("ok" in await w.server.read(HASH, "attached/aaaaaaaa/in.txt", 3, 100, r.ok.version), "its version is good for the next range");
+});
+
+// --- what says the copy was masked ---
+
+/** The `masked` field of each range a whole download reads, and the download's own mark. */
+async function marks(w, path) {
+    const each = [];
+    const r = await readWholeFile(async (o, l, v) => { const a = await w.ask(path)(o, l, v); if (a.ok) each.push(a.data.masked); return a; });
+    return { each, save: r.masked };
+}
+
+test("a save is marked masked when a value in it was replaced, in a later range only too, and a file with none is not", T, async () => {
+    const pad = "x".repeat(FILE_READ_MAX);
+    const w = await setup({ "one.txt": `a${VALUE}b`, "none.txt": "a plain file", "empty.txt": "", "late.txt": `${pad}a${VALUE}` }, { forms: FORMS });
+    assert.deepEqual(await marks(w, "agent/one.txt"), { each: [true], save: true });
+    assert.deepEqual(await marks(w, "agent/none.txt"), { each: [undefined], save: false });
+    assert.deepEqual(await marks(w, "agent/empty.txt"), { each: [undefined], save: false });
+    assert.deepEqual(await marks(w, "agent/late.txt"), { each: [undefined, true], save: true });
+    assert.deepEqual(await marks(w, "attached/aaaaaaaa/in.txt"), { each: [true], save: true });
+});
+
+test("a value cut by a range's edge marks each range it changed a byte of; one beside the range, in the widened window, does not", T, async () => {
+    for (const [cut, each] of [[0, [undefined, true]], [1, [true, true]], [VALUE.length - 1, [true, true]], [VALUE.length, [true, undefined]]]) {
+        const w = await setup({ "s.txt": `${"x".repeat(FILE_READ_MAX - cut)}${VALUE}end` }, { forms: FORMS });
+        assert.deepEqual(await marks(w, "agent/s.txt"), { each, save: true }, `cut ${cut}`);
+    }
+});
+
+test("a file that already holds a fake's own text is not marked", T, async () => {
+    const w = await setup({ "s.txt": `a${FAKE}b` }, { forms: FORMS });
+    assert.deepEqual(await marks(w, "agent/s.txt"), { each: [undefined], save: false });
+});
+
+test("a range that is not one of a Download's own never says it was masked, so none can be narrowed onto a value", T, async () => {
+    const w = await setup({ "s.txt": `a${VALUE}${"x".repeat(FILE_READ_MAX)}${VALUE}` }, { forms: FORMS });
+    const size = 1 + 2 * VALUE.length + FILE_READ_MAX;
+    for (const [o, l] of [[0, 1], [1, 1], [0, VALUE.length + 1], [0, FILE_READ_MAX - 1], [1, FILE_READ_MAX], [size - 1, 1], [size - 1, FILE_READ_MAX], [FILE_READ_MAX, FILE_READ_MAX - 1]]) {
+        const r = await w.server.read(HASH, "agent/s.txt", o, l);
+        assert.deepEqual(Object.keys(r.ok), ["size", "version", "base64"], `${l} from ${o}`);
+    }
+    assert.equal((await w.server.read(HASH, "agent/s.txt", 0, FILE_READ_MAX)).ok.masked, true);
+    assert.equal((await w.server.read(HASH, "agent/s.txt", FILE_READ_MAX, FILE_READ_MAX)).ok.masked, true);
+});
+
+test("a file replaced after a masked range fails the download and marks nothing", T, async () => {
+    const w = await setup({ "s.txt": `a${VALUE}${"x".repeat(FILE_READ_MAX)}` }, { forms: FORMS });
+    const r = await readWholeFile(async (o, l, v) => { const a = await w.ask("agent/s.txt")(o, l, v); if (o === 0) await w.put("s.txt", "y".repeat(FILE_READ_MAX + 9)); return a; });
+    assert.deepEqual(r, { error: S.changed });
+});
+
+test("the relay passes the mark on only as true", T, async () => {
+    const ok = { size: 1, version: "v", base64: "YQ==" };
+    for (const [masked, want] of [[true, { ...ok, masked: true }], [undefined, ok], [false, ok], ["yes", ok], [3, ok], [{ at: 7 }, ok]]) {
+        assert.deepEqual(await readSessionFile(HASH, "agent/a", 0, FILE_READ_MAX, undefined, { send: async () => ({ ok: { ...ok, masked } }) }), { ok: want });
+    }
 });
 
 // --- refusals ---

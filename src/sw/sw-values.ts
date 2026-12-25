@@ -165,7 +165,9 @@ export async function withHeldValuesOnly<T>(env: T, session: string, may: (holde
         : { ...env, ...("renderIn" in e ? { renderIn } : {}), ...("renderOut" in e ? { renderOut } : {}) };
 }
 
-/** The sessions holding a stored value, or null when the key is not stored (or there is no store). */
+/** The sessions holding a stored value, an empty list when none does. Null means the holders are not known: the key is
+ *  not stored, there is no store, or its rows could not be read. The caller decides what null allows; a page's two
+ *  routes, `PYTHON_EXEC` and `VALUE_COLUMNS`, refuse it. */
 export async function valueHolders(key: string): Promise<string[] | null> {
     const row = (await values()?.rows().catch(() => []))?.find((r) => r.key === key);
     return row ? row.sessions : null;
@@ -177,13 +179,15 @@ export async function valueHolders(key: string): Promise<string[] | null> {
  *  first on every read, so a value that is gone throws the store's ValueMissing (with its reason) even while its decode
  *  is cached; the decoder's error for an unknown column or an oversized read.
  *  @param forms the reading run's session's forms with their fakes (`sessionFakeForms`), or null when they could not be
- *    read, and then nothing is read */
-export async function readStoredColumns(key: string, names: string[], opts: { delimiter?: string; headerless?: boolean }, forms: readonly FakedForm[] | null, plan: StoredReadPlan = {}): Promise<{ rowCount: number; columns: Record<string, unknown[]> }> {
+ *    read, and then nothing is read
+ *  @param unread for a page: what it is told when the stored value cannot be read, in place of the store's reason */
+export async function readStoredColumns(key: string, names: string[], opts: { delimiter?: string; headerless?: boolean }, forms: readonly FakedForm[] | null, plan: StoredReadPlan = {}, unread?: string): Promise<{ rowCount: number; columns: Record<string, unknown[]> }> {
     if (!forms) throw new Error("the registered secrets could not be read, so this read is withheld.");
     const s = values();
     if (!s) throw new Error("there is no value store in this context");
-    const { row, blob } = await s.get(key);
-    const read = await cachedStoredColumns(row.blob ?? row.key, () => blob.arrayBuffer(), row.format, names, opts, plan);
+    const failed = (e: unknown): never => { throw unread === undefined ? e : new Error(unread); };
+    const { row, blob } = await s.get(key).catch(failed);
+    const read = await cachedStoredColumns(row.blob ?? row.key, () => blob.arrayBuffer().catch(failed), row.format, names, opts, plan);
     // The column names are the caller's own, so only the cells are faked: a list per column, never an object's keys.
     const columns: Record<string, unknown[]> = {};
     for (const [name, cells] of Object.entries(read.columns)) columns[name] = fakeValue(cells, forms);

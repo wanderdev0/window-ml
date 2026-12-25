@@ -211,7 +211,7 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "columns]` and `dtypes: <col> <dtype>, …` in pandas' own names (`int64`, `float64`, `bool`, `str`, `object`) " +
         "under pandas 3's rules: text is `str`, a whole-number column holding one blank is `float64` (NaN forces the " +
         "float), and a Parquet file's dtypes are READ from its schema. 5 rows shown out of `[50,000 rows x 4 columns]` " +
-        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads the already-parsed table from the cache as " +
+        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads every row of the fetched table as " +
         "a real DataFrame: no second request; do not `read_csv` the URL (the sandbox has no network). `schema: true` on a " +
         "table returns its shape and dtypes. `pipe` skips the parsed preview and gives the raw lines your scan selected.",
         "`schema: true` on JSON returns a compact TS-like shape (`{ id: number, items: { name: string }[] }`) instead " +

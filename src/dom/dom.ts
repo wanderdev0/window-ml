@@ -4,6 +4,7 @@
 import { roleOf, accessibleName } from "./a11y";   // for the `role=` / `label=` selector engines (a11y has no dom import → no cycle)
 import { tableLiterals } from "../python/table-literals";   // a python_exec cell's ml.table literals (py-format has no imports → no cycle)
 import { looksCsv } from "../table/table-data";           // the delimiter sniff behind the "csv" classification (table-data has no dom import → no cycle)
+import { TableMeter } from "../table/page-table-caps";
 import type { ElementContext } from "../contract/contract-run";
 import { CLOSED_ROOTS_EVENT } from "../ids";
 
@@ -1133,9 +1134,6 @@ export const domToContext = (container: Element, anchor?: Element | null, maxTex
     };
 };
 
-/** The most rows and columns {@link extractTable} takes from one page table. */
-const MAX_TABLE_ROWS = 5000, MAX_TABLE_COLS = 200;
-
 /** Page `<table>`s that actually hold data — at least one `<td>` (a data cell), so a collapsed /
  *  header-only / lazily-rendered table (e.g. the empty `#bigsales`) is excluded. Shared by the
  *  python_exec `current` shorthand (which resolves to the SINGLE non-empty table when the page isn't
@@ -1166,26 +1164,56 @@ export function classifyOverlay(
 }
 
 const cellText = (c: Element): string => (c.textContent || "").replace(/\s+/g, " ").trim();
-const hasSpans = (t: Element): boolean =>
-    [...t.querySelectorAll("td,th,[role='cell'],[role='gridcell'],[role='columnheader']")]
-        .some(c => parseInt(c.getAttribute("colspan") || "1", 10) > 1 || parseInt(c.getAttribute("rowspan") || "1", 10) > 1);
 
-/** A page table → a structured `{ columns, rows }` for a pandas DataFrame, or `null` when the
- *  element isn't a clean table (no recognizable table/ARIA-grid, or it uses col/rowspans — the
- *  caller then falls back to pandas.read_html on its outerHTML). Case-preserving (unlike
- *  normalizeText): cell VALUES must survive verbatim for the df. Rows/cols capped so a wrong
- *  selector can't extract a runaway grid. Native `<table>` and ARIA `role=table/grid/treegrid`. */
-export function extractTable(el: Element): { columns: string[]; rows: string[][]; truncated?: true } | null {
+/** How a table's cells are marked up: native ones, and an ARIA grid's. */
+const CELL_ROLES = new Set(["cell", "gridcell", "columnheader"]);
+const spans = (c: Element, attr: string): boolean => parseInt(c.getAttribute(attr) || "1", 10) > 1;
+
+/** Count a table's rows and cells element by element, stopping at the first limit passed: nothing of a table too large
+ *  to read is collected. Returns whether any cell spans columns or rows. */
+function surveyTable(table: Element, meter: TableMeter): boolean {
+    const walk = table.ownerDocument.createTreeWalker(table, 1 /* NodeFilter.SHOW_ELEMENT */);
+    let merged = false;
+    for (let n = walk.nextNode() as Element | null; n; n = walk.nextNode() as Element | null) {
+        meter.tick();
+        const tag = n.localName, role = n.getAttribute("role") ?? "";
+        if (tag === "tr" || role === "row") meter.row();
+        else if (tag === "td" || tag === "th" || CELL_ROLES.has(role)) {
+            meter.add(1);
+            merged ||= spans(n, "colspan") || spans(n, "rowspan");
+        }
+    }
+    return merged;
+}
+
+/**
+ * A page table → a structured `{ columns, rows }` for a pandas DataFrame, WHOLE: a table past a limit
+ * (page-table-caps.ts) is refused, never cut, since code that sums a cut table gets a confident wrong number.
+ * Case-preserving (unlike normalizeText): cell VALUES must survive verbatim for the df. Native `<table>` and ARIA
+ * `role=table/grid/treegrid`.
+ * @param el the table, or an element holding one
+ * @param now the clock the walk's time limit is read from
+ * @returns the table, or null when the element isn't a clean one (no recognizable table or grid, or it uses
+ *     col/rowspans: the caller then falls back to pandas.read_html on its outerHTML)
+ * @throws TableNotWhole when the table is over a limit, or the walk took too long
+ */
+export function extractTable(el: Element, now: () => number = Date.now): { columns: string[]; rows: string[][] } | null {
     const GRID = '[role="table"],[role="grid"],[role="treegrid"]';
     const table = el.matches("table") ? el
         : el.matches(GRID) ? el
         : el.querySelector("table") || el.querySelector(GRID);
     if (!table) return null;
-    if (hasSpans(table)) return null;   // col/rowspans misalign a flat walk → let read_html handle it
+    const survey = new TableMeter(now);
+    if (surveyTable(table, survey)) return null;   // col/rowspans misalign a flat walk → let read_html handle it
 
-    const cap = (rows: string[][]): { columns: string[]; rows: string[][]; truncated?: true } | null => {
-        if (!rows.length) return null;
-        return { columns: [], rows: rows.slice(0, MAX_TABLE_ROWS).map(r => r.slice(0, MAX_TABLE_COLS)), ...(rows.length > MAX_TABLE_ROWS ? { truncated: true as const } : {}) };
+    // Counted again as it is read: a nested table's cells are in its outer row as well as in their own. The time is one
+    // for both passes, or the walk could outlast the worker's wait for the answer.
+    const meter = new TableMeter(now, survey.end);
+    const line = (cells: Element[]): string[] => {
+        meter.row();
+        meter.width(cells.length);
+        meter.add(cells.length);
+        return cells.map(c => meter.text(cellText(c)));
     };
 
     if (table.matches("table")) {
@@ -1195,10 +1223,9 @@ export function extractTable(el: Element): { columns: string[]; rows: string[][]
         let bodyRows = [...table.querySelectorAll("tbody tr")];
         if (!headerRow && trs[0].querySelector("th")) { headerRow = trs[0]; bodyRows = trs.slice(1); }
         if (!bodyRows.length) bodyRows = headerRow ? trs.filter(t => t !== headerRow) : trs;
-        const out = cap(bodyRows.map(tr => [...tr.querySelectorAll("th,td")].map(cellText)));
-        if (!out) return null;
-        if (headerRow) out.columns = [...headerRow.querySelectorAll("th,td")].map(cellText).slice(0, MAX_TABLE_COLS);
-        return out;
+        if (!bodyRows.length) return null;
+        const cells = (r: Element) => [...r.querySelectorAll("th,td")];
+        return { columns: headerRow ? line(cells(headerRow)) : [], rows: bodyRows.map(r => line(cells(r))) };
     }
 
     // ARIA grid: role=row holds columnheader / cell / gridcell.
@@ -1208,10 +1235,8 @@ export function extractTable(el: Element): { columns: string[]; rows: string[][]
     const cells = (r: Element) => [...r.querySelectorAll('[role="cell"],[role="gridcell"]')];
     const hdr = rowEls.find(r => heads(r).length);
     const bodyEls = hdr ? rowEls.filter(r => r !== hdr) : rowEls;
-    const out = cap(bodyEls.map(r => { const c = cells(r); return (c.length ? c : [...r.children]).map(cellText); }));
-    if (!out) return null;
-    if (hdr) out.columns = heads(hdr).map(cellText).slice(0, MAX_TABLE_COLS);
-    return out;
+    if (!bodyEls.length) return null;
+    return { columns: hdr ? line(heads(hdr)) : [], rows: bodyEls.map(r => { const c = cells(r); return line(c.length ? c : [...r.children]); }) };
 }
 
 /** A Google Sheets URL → its spreadsheet id (the stable `/d/<id>` key), or null if it isn't a

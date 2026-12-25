@@ -22,5 +22,6 @@ README naming every notebook. How they are made, run and checked: [docs/dev/note
 - [thumbs/](thumbs/README.md): the file thumbnail spec's unchecked figures: WebP bytes at 160 px, decode time of a 20 MiB JPEG, and whether `createImageBitmap` with `resizeWidth` decodes at reduced scale.
 - [cell-edits/](cell-edits/README.md): what a python_exec step's stored `edits` costs (bytes, time) and whether its bounds cut an ordinary cell.
 - [view-interaction/](view-interaction/README.md): how models write a view that pages, sorts or switches before the view language has any of it, and what they put inside a list item.
+- [view-compile/](view-compile/README.md): whether local models compile a view and show it in their answer, before and after a round of compile fixes, and what the failed attempts said.
 - `pyproject.toml`, `uv.lock`: the one environment (`node scripts/nb.mjs setup`).
 - `src/wmlnb/`: what every notebook shares (`extract`, `open_ro`, `provenance`, `find_sweep`, `store`).

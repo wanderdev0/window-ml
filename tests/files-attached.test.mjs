@@ -5,9 +5,15 @@
 // the source half takes a fake store and a fake `send`. Spec: docs/spec/FILE_ATTACHMENTS.md, slice 1.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { wireRun, OFFSCREEN, SITE, plain } from "./ml-wire-harness.mjs";
 import { createFilesSource } from "../src/python/files-source.ts";
 import { HANDLE_MAP } from "../src/page-relay.ts";
+import { makeHideRule } from "../src/session/files-hide-rule.ts";
+import { RangedReader } from "../src/session/ranged-reader.ts";
+import { payloadFiles } from "../src/sw/sw-runs.ts";
+import { ValueStore } from "../src/pointers/value-store.ts";
+import { indexedDbBackend, SessionStore } from "../src/session/session-store.ts";
 import { valueForms } from "../src/secret-registry.ts";
 
 const TEXT = "alpha\nbeta\ngamma\n";
@@ -43,6 +49,117 @@ test("FILES_ATTACHED: a missing, empty, non-string or unknown session answers no
     }
     assert.deepEqual(await bg.send({ type: "FILES_ATTACHED" }, { ...OFFSCREEN }).then(plain), { files: [] });
 });
+
+// --- a settled chat after the worker restarted: its files come from the saved session ---
+
+const { loadBackground } = createRequire(import.meta.url)("./helpers");
+const { IDBFactory, IDBKeyRange } = createRequire(import.meta.url)("fake-indexeddb");
+globalThis.IDBKeyRange ??= IDBKeyRange;   // the session store builds its ranges with it
+const ONE = [{ name: "server.log", type: "text/plain", text: TEXT }];
+
+/** A saved run with one attached file, settled, its session written to `idb`. */
+async function settledRun(idb, files = ONE) {
+    let seen;
+    const { bg } = await wireRun(async (wire) => { seen = wire; }, { files, calls: [{ name: "python_exec", args: { code: "print(1)" } }], idb, keep: true });
+    const listed = (await ask(bg, seen.run)).files;
+    assert.equal(listed.length, files.length, "listed while the worker holds the run");
+    const stored = indexedDbBackend(idb);
+    for (let i = 0; (await stored.runMeta(seen.run))?.payload?.files?.length !== files.length; i++) {
+        assert.ok(i < 400, "the session was saved with its files");
+        await new Promise((r) => setTimeout(r, 25));
+    }
+    return { session: seen.run, listed };
+}
+/** A worker started later over the same database, with no snapshot of any run. */
+const laterWorker = (idb, more = {}) => loadBackground({ ...more, config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai" }, siteGate: true, indexedDB: idb });
+
+/** The offscreen document's reader over a later worker and the stored bytes, bound by the session's hide rules. */
+function readerOf(bg, idb, session) {
+    const store = new ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb });
+    const send = (m) => bg.send(m, { ...OFFSCREEN }).then(plain);
+    const hide = makeHideRule(async (s) => (await send({ type: "FILES_HIDE_LIST", session: s })).entries);
+    const ch = new RangedReader({ source: { ...createFilesSource({ store: () => store, send }), secretForms: async () => [] }, hidden: hide.rule }).openChannel("files");
+    ch.setSession(session);
+    return ch;
+}
+
+test("UPGRADE: a settled chat still lists its attached files after the worker restarted, and their bytes are read", { timeout: 60000 }, async () => {
+    const idb = new IDBFactory();
+    const { session, listed } = await settledRun(idb);
+    const bg = laterWorker(idb);
+    assert.deepEqual((await ask(bg, session)).files, listed);
+    const store = new ValueStore({ budgetBytes: () => Number.POSITIVE_INFINITY, idb });
+    const source = createFilesSource({ store: () => store, send: (m) => bg.send(m, { ...OFFSCREEN }).then(plain) });
+    const [f] = await source.attached(session);
+    assert.equal(await (await source.blob(f.key, session)).text(), TEXT);
+});
+
+test("after a restart the saved session is read for the offscreen document only, and names no other session's files", { timeout: 60000 }, async () => {
+    const idb = new IDBFactory();
+    const { session, listed } = await settledRun(idb);
+    const other = await settledRun(idb, [{ name: "other.log", type: "text/plain", text: "one\n" }]);
+    const bg = laterWorker(idb);
+    for (const sender of [PAGE, { url: "chrome-extension://test/popup.html" }, {}]) assert.deepEqual(await ask(bg, session, sender), { files: [] }, JSON.stringify(sender));
+    for (const unknown of ["no-such-run", session + "x"]) assert.deepEqual(await ask(bg, unknown), { files: [] }, unknown);
+    assert.deepEqual((await ask(bg, session)).files, listed);
+    assert.deepEqual((await ask(bg, other.session)).files.map((f) => f.name), ["other.log"]);
+});
+
+test("a settled chat's hidden files stay hidden after the worker restarted: a default-held name, and one its own rule hides", { timeout: 60000 }, async () => {
+    const idb = new IDBFactory();
+    const { session, listed } = await settledRun(idb, [{ name: ".env", type: "text/plain", text: "A=1\n" }, ...ONE, { name: "open.txt", type: "text/plain", text: "open\n" }]);
+    const path = (name) => { const f = listed.find((x) => x.name === name); return `attached/${f.handle}/${f.name}`; };
+    const rule = { id: "h1", consumer: "files", scope: "run", effect: "hide", source: `/files/${path("server.log")}`, label: "hidden", origin: "person", created: 1760000000000 };
+    const ch = readerOf(laterWorker(idb, { local: { ml_policies_run: { [session]: [rule] } } }), idb, session);
+    for (const name of [".env", "server.log"]) {
+        assert.equal((await ch.stat(path(name))).hidden, true, name);
+        await assert.rejects(ch.open(path(name)), { code: "EACCES" }, name);
+    }
+    assert.equal((await ch.stat(path("open.txt"))).hidden, false);
+    await ch.open(path("open.txt"));
+});
+
+test("a settled chat whose hide rules cannot be read after a restart has every attached file hidden", { timeout: 60000 }, async () => {
+    const idb = new IDBFactory();
+    const { session, listed: [f] } = await settledRun(idb);
+    const unread = Promise.reject(new Error("storage"));
+    unread.catch(() => {});
+    const ch = readerOf(laterWorker(idb, { holdPolicies: unread }), idb, session), path = `attached/${f.handle}/${f.name}`;
+    assert.equal((await ch.stat(path)).hidden, true);
+    await assert.rejects(ch.open(path), { code: "EACCES" });
+});
+
+test("a saved payload the worker did not build names no file", () => {
+    const f = { id: "abc1234", name: "x", data: "vother" };
+    assert.deepEqual(payloadFiles({ builtBy: "worker", files: [f] }), [f]);
+    for (const p of [undefined, { files: [f] }, { builtBy: "page", files: [f] }, { builtBy: "worker" }, { builtBy: "worker", files: "x" }]) assert.deepEqual(payloadFiles(p), [], JSON.stringify(p));
+});
+
+test("SessionStore.payload answers the newest payload without reading a message, and nothing for a chat or a session it does not hold", async () => {
+    const idb = new IDBFactory(), backend = indexedDbBackend(idb);
+    let reads = 0;
+    const range = backend.historyRange.bind(backend);
+    backend.historyRange = (...a) => { reads++; return range(...a); };
+    const store = new SessionStore(backend, {});
+    const summary = (hash) => ({ id: { runtime: "local", hash }, saved: true, lastTs: 1, createdTs: 1, status: "done" });
+    const run = (sends) => ({ kind: "agent", messages: [{ role: "user", content: "hi" }], payload: { task: "hi", builtBy: "worker", sends } });
+    store.putSummary(summary("run1")); store.putHistory("run1", run(1));
+    store.putSummary(summary("chat1")); store.putHistory("chat1", { kind: "chat", session: { messages: [] } });
+    assert.equal((await store.payload("run1")).sends, 1, "queued, not yet written");
+    await store.flush();
+    reads = 0;
+    assert.equal((await store.payload("run1")).sends, 1);
+    store.putHistory("run1", run(2));
+    assert.equal((await store.payload("run1")).sends, 2, "the newer one waiting to be written");
+    assert.equal(await store.payload("chat1"), undefined);
+    assert.equal(await store.payload("nobody"), undefined);
+    assert.equal(reads, 0, "no message read");
+    await store.flush();
+    await store.forget(["run1"]);
+    assert.equal(await store.payload("run1"), undefined, "a deleted session");
+});
+
+// --- the worker's answer: not a page's ---
 
 test("FILES_ATTACHED is not a page's message: the relay has no entry for it", () => {
     assert.equal("FILES_ATTACHED" in HANDLE_MAP, false);

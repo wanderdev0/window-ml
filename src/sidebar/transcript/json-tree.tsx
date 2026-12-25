@@ -139,7 +139,7 @@ export function JtKey({ name: raw, desc, unknown }: { name: string; desc?: strin
     if (unknown) return <span class="tt jt-key jt-key-unknown" tabIndex={0}><span class="jt-key-text hljs-attr">{name}</span>:<span class="tt-pop left" role="tooltip">Not in this tool's parameter schema — likely a hallucinated argument, so the tool will ignore it or error.</span></span>;
     // The description comes from the tool's own JSON Schema, which may be a server's or a site's (a server-bundle tool,
     // a site's registered tool), and nothing here says which: drawn as text (ruling 160), backticks and all.
-    if (desc) return <span class="tt jt-key jt-key-doc" tabIndex={0}><span class="jt-key-text hljs-attr">"<span class="jt-key-name">{shown(label.slice(1, -1))}</span>"</span>:<span class="tt-pop left" role="tooltip"><span>{desc}</span></span></span>;
+    if (desc) return <span class="tt jt-key jt-key-doc" tabIndex={0}><span class="jt-key-text hljs-attr">"<span class="jt-key-name">{shown(label.slice(1, -1))}</span>"</span>:<span class="tt-pop left" role="tooltip"><span><VisibleText text={desc} /></span></span></span>;
     return <span class="jt-key"><span class="jt-key-text hljs-attr">{name}</span>:</span>;
 }
 /** A key as the tree prints it: always quoted as a JSON string, so every key reads the same and one with a space,

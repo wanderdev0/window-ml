@@ -289,6 +289,26 @@ test("a host that lists github gets the credential with the manifest's hash; the
     assert.match(results[0], /\[a GitHub token\]/);
 });
 
+// An `ml.sh` error reaches the script through `forPage`, whose mark is bare; a gated tool's result goes through `forModel`,
+// whose mark names the value.
+test("a declined credentialed call names the removed policy that covered it, with a registered value in the label masked", T, async () => {
+    const VALUE = "hunter2-correct-horse";
+    const gone = (source) => ({ ml_secret_registry: [{ name: "DB_PASS", value: VALUE }],
+        ml_policies_lapsed: { "*": [{ id: "g1", scope: "global", consumer: "sh", source, label: `reads ${VALUE}`, cause: "removed", at: 1 }] } });
+    const run = async (source) => {
+        const host = fakeNativeHost({ landlockAbi: null, credentials: ["github"], done: (_id, spawn) => ({ out: spawn?.argv?.[1] === "--version" ? "gh version 2.60.0 (2024-11-01)\n" : "", err: "", code: 0 }) });
+        const ask = answering(false);
+        const { results } = await runOn("userScripts", [runs(["gh", "pr", "view", "5"])], { ...NO_FETCH, onNative: host.onNative, configExtra: ON, localExtra: gone(source), onStep: ask.onStep });
+        assert.equal(ask.asked.length, 1);
+        assert.equal(ask.asked[0].facts.credential.held, true);
+        return results[0];
+    };
+    const read = await run("(c) => c.credential.held");
+    assert.match(read, /the policy \\*"reads \[REDACTED\]\\*", which allowed calls like it, was removed by the person/);
+    assert.ok(!read.includes(VALUE), "the label's registered value reached the model");
+    assert.doesNotMatch(await run("(c) => true"), /which allowed calls like it/, "an allow that never read the credential did not cover it");
+});
+
 test("an older host, which lists no credentials, is sent none: the card says nothing is sent (the upgrade)", T, async () => {
     const host = fakeNativeHost({ landlockAbi: null });
     const ask = answering(false);

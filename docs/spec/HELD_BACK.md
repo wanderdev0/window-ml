@@ -43,7 +43,7 @@ commit. A row leaves this list when its fix merges.
 | 3 | Pointer loss (`sw-runs.ts:573-602`, `token-pipe.ts:192-211,344-366`) | Every value, on worker eviction; the oldest past `TokenStore.CAP` 200 or `MAX_TOKEN_SESSIONS` 24 | "Nothing has been captured", or "does not exist … you may be inventing the id" | Re-run the tool (said only for the empty store) |
 | 5 | `toolTokens` off (`agent-loop.ts:1109`; `ml-agent-run.ts:108`) | Past 500 (exec) or 2000 (python_exec) chars, kept nowhere | The amount | Re-run narrower, or a larger `maxChars` with approval; neither is named |
 | 6 | Pointer cap `UI_OUT_CAP` 12000 (`contract-chat.ts:148`; `agent-loop.ts:1168-1170`) | Past 12000 chars, kept nowhere | The cut line says the pointer "holds N chars", which reads as the whole output | Re-run narrower; not said |
-| 7 | Python page tables (`dom.ts:1127,1166-1194`; `ml-python.ts:250-269`) | Rows past 5000, columns past 200 | Nothing | None |
+| 7 | Page tables read by `ml.table` (`page-table-caps.ts`) | Nothing since ML_TABLE.md, "Whole or refused": a table past a limit is refused whole | The limit it passed | A smaller table, or the rows from the DOM |
 | 8 | `findByText`, `interactives` (`tools.ts:164,250-263`) | Matches past `limit` (10, 40), uncounted | Nothing | A larger `limit`, `contains` or `scope`; not said |
 | 9 | Stitched screenshot (`page-geometry.ts:234`; `ml-vision.ts:519`) | The page below 8 viewports | "Screenshot of the full page captured" | Scroll and look; not said |
 | 10 | Delegated `look` (`builtin-tools.ts:309-314`) | Who wrote the description | Nothing | n/a (attribution) |

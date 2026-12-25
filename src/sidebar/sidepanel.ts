@@ -11,6 +11,8 @@ import { showLightbox, relayAppToWorker } from "./app-host";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles } from "../attached-files";
 import { cleanAsIs } from "./transcript/turn-scan";
+import { sendDecision } from "./send-decision";
+import { saysMade } from "./made";
 
 const frame = document.getElementById("app") as HTMLIFrameElement;
 const tabId = Number(new URLSearchParams(location.search).get("tabId"));
@@ -79,7 +81,7 @@ window.addEventListener("message", (e: MessageEvent) => {
             surface: "hud",
         };
         chrome.storage.sync.get({ agentHud: "progress", persistUiRuns: true }, (c: { agentHud?: string; persistUiRuns?: boolean }) => {
-            void chrome.runtime.sendMessage({ type: "PANEL_START_RUN", payload: { ...payload, hud: c.agentHud || "progress" }, keep: c.persistUiRuns !== false })
+            void sendDecision({ type: "PANEL_START_RUN", payload: { ...payload, hud: c.agentHud || "progress" }, keep: c.persistUiRuns !== false }, d.made ?? null)
                 .then((r: { error?: string } | undefined) => { if (r?.error) { console.warn("window.ml: the run did not start:", r.error); toApp({ __mlStartRefused: r.error }); } })
                 .catch(() => { /* worker gone */ });
         });
@@ -90,5 +92,5 @@ window.addEventListener("message", (e: MessageEvent) => {
 
 // A highlight drawn for a waiting approval lives on the page: clear it when the panel closes.
 window.addEventListener("pagehide", () => {
-    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null }).catch(() => {}); } catch { /* context gone */ }
+    try { void chrome.runtime.sendMessage({ type: "ML_HL_REMOTE", tabId, ref: null, ...saysMade() }).catch(() => {}); } catch { /* context gone */ }
 });

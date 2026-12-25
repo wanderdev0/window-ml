@@ -8,8 +8,8 @@ import { holdsRefusedChar } from "../session/new-name";
 /** How one range is asked for: `files.read` of one file, from `offset`, of the version an earlier range answered. */
 export type AskRange = (offset: number, length: number, version?: string) => Promise<CommandResult<"files.read">>;
 
-/** The file's bytes, or the sentence to show the person. */
-export type Downloaded = { ok: Blob } | { error: string };
+/** The file's bytes, `masked` when a registered value in them was replaced; or the sentence to show the person. */
+export type Downloaded = { ok: Blob; masked: boolean } | { error: string };
 
 /**
  * A whole file, each range asked for once and in order. Each range becomes a Blob as it arrives, which the browser keeps
@@ -18,7 +18,7 @@ export type Downloaded = { ok: Blob } | { error: string };
  */
 export async function readWholeFile(ask: AskRange): Promise<Downloaded> {
     const parts: Blob[] = [];
-    let at = 0, size = 0, version: string | undefined;
+    let at = 0, size = 0, version: string | undefined, masked = false;
     do {
         const r = await ask(at, FILE_READ_MAX, version);
         if (!r.ok) return { error: r.error.message };
@@ -26,10 +26,11 @@ export async function readWholeFile(ask: AskRange): Promise<Downloaded> {
         ({ size, version } = r.data);
         // A range that is not the one asked for would leave a hole or never end.
         if (!bytes || bytes.length !== Math.min(FILE_READ_MAX, size - at)) return { error: READ_SENTENCE.unavailable };
+        masked ||= r.data.masked === true;
         parts.push(new Blob([bytes as Uint8Array<ArrayBuffer>]));
         at += bytes.length;
     } while (at < size);
-    return { ok: new Blob(parts, { type: "application/octet-stream" }) };
+    return { ok: new Blob(parts, { type: "application/octet-stream" }), masked };
 }
 
 /**

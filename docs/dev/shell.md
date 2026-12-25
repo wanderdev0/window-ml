@@ -289,6 +289,8 @@ session mounts an uploads folder before H16.
 A call that runs past its lease detaches into a task: [`async-calls.md`](async-calls.md) is how that is built (the
 lease, the task table, the inbox, the `task` tool), for `ml.sh` and every executor after it.
 
+A process that must outlive window.ml itself is no detached call: [`LONG-RUNNING-JOBS.md`](../LONG-RUNNING-JOBS.md).
+
 ### A running call's tail (host `peek`)
 
 `task tail` on a detached `ml.sh` call asks the host's `peek` (`HostClient.peek`) for the last bytes of each stream and

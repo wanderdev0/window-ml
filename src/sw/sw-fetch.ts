@@ -9,6 +9,7 @@ import type { FetchResult, FetchFormat, FetchAttempt } from "../contract/contrac
 import { acceptLanguageFrom } from "../contract/contract-fetch";
 import { classifyContent, jsonShape, markdownAlternateHref, resolveMarkdownAlternate, markdownSiblingUrl, isMarkdownResponse, typeFromExtension, typeFromHeader } from "../dom/dom";
 import { looksParquet, tableFromParquet, looksArrowFile, tableFromArrow, MAX_TABLE_ROWS } from "../table/table-data";
+import { FETCH_TABLE_MAX } from "../table/fetched-table";
 import type { ValueFormat } from "../pointers/value-store";
 import { readCapped, decodeCapped, binaryKind } from "./body-read";
 import { ensureDebuggerAttached, releaseDebugger } from "./sw-cdp";
@@ -117,10 +118,6 @@ function maybeBinaryTable(contentType: string, url: string): boolean {
  *  mislabelled text body served as `application/octet-stream` can be read this far before it is recognised as
  *  text; that is bounded, which is the point, where the old `arrayBuffer()` was not. */
 const FETCH_BINARY_MAX = 64_000_000;
-/** The most bytes a DELIMITED table body (CSV/TSV, by its media type or extension) is read to. The page still gets only
- *  the first `FETCH_URL_MAX` as text; the rest is read so the whole body can go to the value store, where a table past
- *  the text cap is exactly what a pointer read needs. Past this it is a prefix like any other text, and nothing is stored. */
-const FETCH_TABLE_MAX = 64_000_000;
 
 /** One GET, returning the pieces every rung needs. Never throws for a non-2xx — only for a network failure.
  *

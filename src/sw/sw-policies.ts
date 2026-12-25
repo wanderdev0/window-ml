@@ -261,6 +261,14 @@ export function runPolicies(runId: string): StoredPolicy[] { return (byRun.get(r
 /** Why a policy last broke, or undefined while it has not. */
 export function brokenReason(id: string): string | undefined { return brokenWhy.get(id); }
 
+/** These rules with a repeated one left out, each with whether the run holds it already: the ones it does not hold are
+ *  what accepting them all adds ({@link addRunPolicy} keeps a held rule as it is). */
+export function newToRun<T extends Pick<StoredPolicy, "consumer" | "effect" | "source">>(runId: string, rules: readonly T[]): { rule: T; held: boolean }[] {
+    const key = (p: Pick<StoredPolicy, "consumer" | "effect" | "source">): string => JSON.stringify([p.consumer, p.effect, p.source]);
+    const held = new Set((byRun.get(runId) ?? []).map(key));
+    return [...new Map(rules.map((r) => [key(r), r] as const).reverse()).values()].reverse().map((rule) => ({ rule, held: held.has(key(rule)) }));
+}
+
 /** Add a policy to a run, unless the run already has one with the same source and effect; returns the run's copy. */
 export function addRunPolicy(runId: string, p: Pick<StoredPolicy, "consumer" | "effect" | "source" | "label" | "origin"> & { proposal?: string }): StoredPolicy {
     const list = byRun.get(runId) ?? [];
@@ -495,6 +503,7 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     if (!loaded) return { decision: "ask", broken: [] };
     const all = [...globals, ...(runId ? byRun.get(runId) ?? [] : [])].filter((p): p is StoredPolicy & { effect: PolicyEffect } => p.consumer === consumer && p.consumer !== "files");
     const broken: PolicyJudgement["broken"] = [];
+    const credentialed = isCredentialed(facts);
     let allow: StoredPolicy | undefined, undescribed: StoredPolicy | undefined, ask: StoredPolicy | undefined, brokenAsk: PolicyJudgement["brokenAsk"];
     for (const p of all) {
         const r = evalPolicy(p.source, facts, p.effect);
@@ -517,15 +526,19 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
         if (d === "deny") return { decision: "deny", by: { ...p }, broken };
         if (d === "ask" && !ask) ask = p;
         if (d === "allow" && heldToDescribed(p, facts)) undescribed ??= p;
-        else if (d === "allow" && !allow) allow = p;
+        // Over a call that sends the credential, only an allow that read the fact counts, wherever it stands in the list.
+        else if (d === "allow" && !allow && (!credentialed || r.readCredential)) allow = p;
     }
     if (brokenAsk) return { decision: "ask", by: brokenAsk.policy, broken, brokenAsk };
     if (ask) return { decision: "ask", by: { ...ask }, broken };
     // The read failed: a saved `deny` may be missing, so nothing short of an added one's deny answers without the person.
     if (readState === "failed") return { decision: "ask", broken };
-    // A call the host sends the person's credential with ALWAYS asks: no allow policy and no free tier answers it
-    // (SHELL.md, "GH UNDER THE SANDBOX RULED"). A deny or an ask policy above still does.
-    if (isCredentialed(facts)) return { decision: undefined, broken };
+    // A call the host sends the person's credential with asks unless an allow that read `c.credential` answers it and the
+    // call says what it acts on (POLICIES.md, "A call that sends the person's credential"). The free tier never does.
+    if (credentialed && !(allow && credentialScopeKnown(facts))) {
+        const gone = lapsedCover(runId, consumer, facts);
+        return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+    }
     // A path argument a hiding rule holds ALWAYS asks: no allow policy and no free tier frees it, and the durable way to
     // read the file is to remove the `hide` (POLICIES.md, "What the host gets").
     const hidden = hiddenPathOf(facts);
@@ -565,6 +578,21 @@ function formerDecision(p: StoredPolicy & { effect: PolicyEffect }, facts: Recor
 /** Whether a call's facts say the host will inject a credential into it (`ShFacts.credential.held`). */
 const isCredentialed = (facts: Record<string, unknown>): boolean =>
     typeof facts.credential === "object" && facts.credential !== null && (facts.credential as { held?: unknown }).held === true;
+
+/**
+ * Whether a call that sends the credential says enough about what it acts on for an allow to answer it: it is described,
+ * every `api` resource it carries has a target, and a write to the network comes with an `api` write naming what is
+ * written. Without the last, a manifest that declares no resources would pass with nothing to scope by, and an allow
+ * meant for one repository (`r.kind === "net" ? true : …`) would hold for a write to any.
+ * @param facts the call's facts
+ */
+function credentialScopeKnown(facts: Record<string, unknown>): boolean {
+    if (facts.described !== true || !Array.isArray(facts.effects)) return false;
+    const effects = facts.effects as Exclude<EffectsData, "unknown">;
+    const api = effects.filter((e) => e.res.kind === "api");
+    if (!api.every((e) => e.res.kind === "api" && typeof e.res.target === "string" && e.res.target !== "")) return false;
+    return !effects.some((e) => e.op === "write" && e.res.kind === "net") || api.some((e) => e.op === "write");
+}
 
 /** The first path a call's facts name that a hiding rule holds (`ShFacts.paths[].hiddenBy`, from the host's
  *  `paths[].hiddenBy`), with the rule's words; undefined when none is held. */
@@ -608,11 +636,14 @@ export function revealsAskWhy(j: PolicyJudgement, runId: string | undefined, con
 /** The most recent gone policy that would have allowed this call, or undefined. Evaluated like a live one, but its answer
  *  only becomes text on the ask: nothing here is read by the decision. */
 function lapsedCover(runId: string | undefined, consumer: PolicyConsumer, facts: Record<string, unknown>): LapsedAsk | undefined {
+    // A call that sends the credential was covered only by an allow that could have answered it.
+    const credentialed = isCredentialed(facts);
+    if (credentialed && !credentialScopeKnown(facts)) return undefined;
     const gone = [...(lapsed.get(GLOBAL_LAPSED) ?? []), ...(runId ? lapsed.get(runId) ?? [] : [])].filter((p) => p.consumer === consumer);
     for (const p of gone.sort((a, b) => b.at - a.at)) {
         if (heldToDescribed(p, facts)) continue;
         const r = evalPolicy(p.source, facts, "allow");
-        if (!r.broken && r.decision === "allow") return { id: p.id, scope: p.scope, label: p.label, cause: p.cause, at: p.at };
+        if (!r.broken && r.decision === "allow" && (!credentialed || r.readCredential)) return { id: p.id, scope: p.scope, label: p.label, cause: p.cause, at: p.at };
     }
     return undefined;
 }

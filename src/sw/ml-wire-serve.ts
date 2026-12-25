@@ -179,6 +179,16 @@ async function fail(seq: number, code: MlWireErrorCode, message: string, scrub: 
     return { seq, error: { code, message: await scrub(message), ...(task !== undefined ? { task } : {}) } };
 }
 
+/**
+ * A member's failure as the cell reads it: it names the member, once. Many members' own errors begin with the call.
+ * @param name the member
+ * @param message what it threw
+ * @returns the message, beginning with `ml.<name>`
+ */
+function namedOnce(name: string, message: string): string {
+    return message.startsWith(`ml.${name}: `) || message.startsWith(`ml.${name}(`) ? message : `ml.${name}: ${message}`;
+}
+
 /** Run a member and turn its result, or its throw, into the answer: its value or pointer through `fake` (ruling 133),
  *  whose throw fails the call, so nothing it could not mask crosses. */
 async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>, fake: WireServeContext["fake"], site?: AskSite): Promise<MlWireAnswer> {
@@ -187,14 +197,14 @@ async function answerOf(seq: number, name: string, member: WireMember, args: unk
         result = await (site && member.at ? member.at(site, ...args) : member.run(...args));
     } catch (e) {
         if (e instanceof WireError) return fail(seq, e.code, e.message, scrub, e.task);
-        return fail(seq, "Failed", `ml.${name}: ${(e as Error)?.message || String(e)}`, scrub);
+        return fail(seq, "Failed", namedOnce(name, (e as Error)?.message || String(e)), scrub);
     }
     const p = result && typeof result === "object" ? (result as { [POINTER]?: MlWirePointer })[POINTER] : undefined;
     try {
         if (p) return { seq, pointer: fake ? fake({ ...p }) as MlWirePointer : { ...p } };
         return { seq, value: fake ? fake(toWire(result)) : toWire(result) };
     } catch (e) {
-        return fail(seq, (e as WireError).code ?? "Failed", `ml.${name}: ${(e as Error).message}`, scrub);
+        return fail(seq, (e as WireError).code ?? "Failed", namedOnce(name, (e as Error).message), scrub);
     }
 }
 

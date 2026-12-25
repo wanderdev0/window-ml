@@ -9,7 +9,7 @@ import type { MlDebugEvent } from "../contract/contract-debug";
 import {
     COMMAND_SCOPE, SESSION_CONTRACT_VERSION, parseSessionKey, sessionKey,
     type Command, type CommandResult, type HostStatus, type ModelChoice, type Principal, type RuntimeId, type RuntimeInfo, type SessionHost,
-    type FileListEntry, type SessionId, type SessionIndexUpdate, type SessionKey, type SessionStreamMessage, type SessionSummary, type StreamPosition, type TabGroupInfo, type TabInfo, type Unsubscribe, type ListedSession,
+    type FileListEntry, type SessionId, type SessionIndexUpdate, type SessionKey, type SessionStreamMessage, type SessionSummary, type StreamPosition, type TabGroupInfo, type TabInfo, type Unsubscribe, type ListedSession, type SheetPreview,
 } from "../session/session-host";
 import { capTitle } from "../session/session-title";
 import { b64Bytes, checkFilesField, frameFiles, isPdfFile, type FramedFile } from "../attached-files";
@@ -17,6 +17,9 @@ import type { SentFile } from "../contract/contract-run";
 import { holds } from "./grants";
 import { fakePng } from "./fake-png";
 import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { READ_SENTENCE, isReadRange, tellsMasked } from "../session/files-read";
+import { isFilePath } from "../session/mount-path";
+import { bytesToB64 } from "../contract/bytes-b64";
 import { holdsRefusedChar } from "../session/new-name";
 
 interface Logged { cursor: number; event: MlDebugEvent }
@@ -83,8 +86,12 @@ export interface FakeFsNode extends Omit<FileListEntry, "kind" | "size" | "mtime
     children?: FakeFsNode[];
     /** how `files.thumbnail` answers for this file: `refuse` is `forbidden`, `error` a failure; absent, an image by its extension is drawn */
     thumb?: "refuse" | "error";
-    /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. Absent: the empty text. */
-    preview?: { text?: string; size?: number; read?: number; stopped?: boolean } | { refuse: string };
+    /** how `files.preview` answers for this file: `text` (absent: a binary file), `size` and `read` (default: the text's length in UTF-8 bytes), `stopped`; or `{ refuse }`, the runtime's fixed sentence as a `forbidden` refusal. `table`: a workbook, one answer per sheet in the workbook's order. Absent: the empty text. */
+    preview?: { text?: string; size?: number; read?: number; stopped?: boolean; table?: SheetPreview[] } | { refuse: string };
+    /** the bytes `files.read` answers for this file (its size is then theirs); absent: `size` bytes made from the name */
+    content?: Uint8Array;
+    /** a registered secret value is replaced in what `files.read` answers, which says so as the runtime does (`tellsMasked`) */
+    masked?: true;
     size?: number;
     mtimeMs?: number;
     hidden?: boolean;
@@ -106,7 +113,7 @@ export const DEMO_FILES: FakeFsNode[] = [
         { name: "e77b0d4", children: [{ name: "notes.txt", size: 1204, mtimeMs: DEMO_MTIME }] },
     ] }),
     { name: "agent", children: [
-        { name: "out.json", size: 700, mtimeMs: DEMO_MTIME + 7_200_000 },
+        { name: "out.json", size: 700, mtimeMs: DEMO_MTIME + 7_200_000, masked: true },
         { name: "data.csv", size: 2048, mtimeMs: DEMO_MTIME },
         { name: "data.csv", size: 4096, mtimeMs: DEMO_MTIME + 60_000 },
         { name: "plots", children: [{ name: "fig1.png", size: 20480, mtimeMs: DEMO_MTIME + 7_300_000 }] },
@@ -335,6 +342,11 @@ export class FakeHost implements SessionHost {
         if (!node || node.children) return bad("invalid", "not a file");
         const p = node.preview;
         if (p && "refuse" in p) return bad("forbidden", p.refuse);
+        const sheets = p?.table;
+        // absent: the first sheet that is not hidden
+        const sheet = c.sheet ?? Math.max(0, sheets?.[0]?.sheets.findIndex((s) => !s.hidden) ?? 0);
+        if (c.sheet !== undefined && !sheets?.[c.sheet]) return bad("invalid", "there is no such sheet in this file");
+        if (sheets) { const size = p.size ?? node.size ?? 0; return { ok: true, data: { size, read: p.read ?? size, stopped: false, table: sheets[sheet]! } }; }
         const text = p?.text ?? (p ? undefined : "");
         const bytes = text === undefined ? 0 : new TextEncoder().encode(text).length;
         return { ok: true, data: { size: p?.size ?? (text === undefined ? node.size ?? 0 : bytes), read: p?.read ?? bytes, stopped: p?.stopped ?? false, ...(text !== undefined ? { text } : {}) } };
@@ -462,7 +474,7 @@ export class FakeHost implements SessionHost {
             // A node hidden with no session rule stands for a default (`.env`): only a `show` releases it.
             const why = !hidden ? {} : rule ? { hiddenBy: rule.id, unhide: rule.source === `/files/${stored}` ? "remove" as const : "show" as const } : { hiddenBy: "default:dotenv", unhide: "show" as const };
             return {
-                name: f.name, kind: f.children ? "dir" : "file", size: f.size ?? 0, mtimeMs: f.mtimeMs ?? DEMO_MTIME, hidden, readonly: !!f.readonly,
+                name: f.name, kind: f.children ? "dir" : "file", size: f.content?.length ?? f.size ?? 0, mtimeMs: f.mtimeMs ?? DEMO_MTIME, hidden, readonly: !!f.readonly,
                 ...(detail && f.realName ? { realName: f.realName } : {}), ...(detail ? why : {}),
             };
         };
@@ -477,6 +489,31 @@ export class FakeHost implements SessionHost {
             entries, ...(at + n < level!.length ? { next: String(at + n) } : {}), ...(detail ? { detail: true as const } : {}),
             ...(c.path === "" ? { count: { attached: files(shelf("attached")), ...(this.filesCountsAgent ? { agent: files(shelf("agent")) } : {}) } } : {}),
         } };
+    }
+
+    /** `files.read`: one range of a scripted file, with the runtime's refusals. The version names the path, time and size. */
+    private readFile(key: SessionKey | undefined, c: Extract<Command, { type: "files.read" }>): CommandResult<"files.read"> {
+        const bad = (code: "invalid" | "not-found" | "forbidden" | "conflict", message: string) => ({ ok: false as const, error: { code, message } });
+        if (!isFilePath(c.path)) return bad("invalid", READ_SENTENCE.path);
+        if (!isReadRange(c.offset, c.length, c.version)) return bad("invalid", READ_SENTENCE.range);
+        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        let node: FakeFsNode | undefined;
+        const stored: string[] = [];
+        for (const part of c.path.split("/").filter(Boolean)) {
+            const hits: FakeFsNode[] = level?.filter((n) => n.name === part) ?? [];
+            if (hits.length > 1) return bad("invalid", READ_SENTENCE.shared);
+            node = hits[0];
+            if (!node) return bad("not-found", READ_SENTENCE.missing);
+            stored.push(node.realName ?? node.name);
+            const rule = this.ruleFor(key, stored.join("/"));
+            if (rule ? rule.effect === "hide" : node.hidden) return bad("forbidden", READ_SENTENCE.hidden);
+            level = node.children;
+        }
+        if (!node || node.children) return bad("invalid", READ_SENTENCE.notAFile);
+        const bytes = node.content ?? Uint8Array.from({ length: node.size ?? 0 }, (_, i) => node.name.charCodeAt(i % node.name.length) & 255);
+        const version = `${stored.join("/")}@${node.mtimeMs ?? DEMO_MTIME}:${bytes.length}`;
+        if (c.version !== undefined && c.version !== version) return bad("conflict", READ_SENTENCE.changed);
+        return { ok: true, data: { size: bytes.length, version, base64: bytesToB64(bytes.subarray(c.offset, c.offset + c.length)), ...(node.masked && tellsMasked(c.offset, c.length) ? { masked: true as const } : {}) } };
     }
 
     /** `files.delete` and `files.rename` on the scripted tree, under `agent/` only, with the runtime's refusals: all or
@@ -678,6 +715,9 @@ export class FakeHost implements SessionHost {
         switch (c.type) {
             case "files.list":
                 return this.listFiles(key, c);
+            case "files.read":
+                if (!caps.readFiles) return fail("unsupported", READ_SENTENCE.noRuntime);
+                return this.readFile(key, c);
             case "files.delete":
             case "files.rename":
                 if (!caps.manageFiles) return fail("unsupported", MANAGE_SENTENCE.noRuntime);

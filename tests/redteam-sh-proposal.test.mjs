@@ -30,6 +30,7 @@ const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
 const { POLICY_SOURCE_MAX, POLICY_LABEL_MAX, CONSUMERS, validList } = await import("../src/sw/policy-valid.ts");
 const { SH_PROBE_CAP, judgeProbes, shProbes } = await import("../src/sw/sh-probes.ts");
 const { SH_REFUSAL_BREADTH, SH_REFUSAL_PIN, SH_REFUSAL_LIFT, SH_LIFT_REASONS, checkShRule } = await import("../src/sw/sh-proposal.ts");
+const { shCardNote } = await import("../src/sw/sh-card.ts");
 // Side-effect import: the state registry lists a module only once this process has imported it; the worker's sh-call
 // record (run.shCalls) is declared in this module.
 await import("../src/sw/sh-calls.ts");
@@ -239,11 +240,17 @@ test("RED TEAM sh proposal: the model's label is drawn once, on its own line, as
     const tree = lift(when);
     const rendered = renderPredicate(tree, "sh");
     const sentence = renderSentence(tree, "sh");
-    for (const label of ['Run "git"', "line\nbreak", "tab\there", "ctrl\u0007x", "x".repeat(POLICY_LABEL_MAX + 1)]) {
-        const r = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label } }]);
-        assert.equal(r.cards.filter((c) => c.tool === "propose_policy").length, 0, `a bad label reached a card: ${JSON.stringify(label)}`);
-        assert.match(r.results[0] ?? "", /^Error: /, "positive control: the model was told the label was refused");
+    // A bad label is refused before any card, in one sentence that quotes none of it.
+    const refusedLabels = ['Run "git"', "line\nbreak", "tab\there", "ctrl\u0007x", "ok" + String.fromCodePoint(0x202e) + "here"];
+    const longLabel = "x".repeat(POLICY_LABEL_MAX + 1);
+    const badLabels = [...refusedLabels, longLabel];
+    const rb = await shellRun(badLabels.map((label) => ({ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label } })));
+    assert.equal(rb.results.length, badLabels.length, `positive control: the worker answered all ${badLabels.length} proposals; got ${JSON.stringify(rb.results).slice(0, 300)}`);
+    for (let i = 0; i < refusedLabels.length; i++) {
+        assert.equal(rb.results[i], `Error: "label" may not hold a double quote, a line break, or a control, direction or invisible character.`, `the model reads the label refusal for ${JSON.stringify(refusedLabels[i])}`);
     }
+    assert.equal(rb.results[refusedLabels.length], `Error: "label" is longer than ${POLICY_LABEL_MAX} characters.`, "the model reads the over-long label refusal");
+    assert.equal(rb.cards.filter((c) => c.tool === "propose_policy").length, 0, "a bad label reached a card");
     const r = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "Read-only git status" } }]);
     const card = shCard(r);
     assert.ok(card, `positive control: a clean label reaches the card; model read: ${JSON.stringify(r.results).slice(0, 300)}`);
@@ -262,16 +269,23 @@ test("RED TEAM sh proposal: the model's label is drawn once, on its own line, as
         const nm = String(cm.renderIn?.note ?? "");
         assert.ok(!nm.includes(raw), `the label is drawn as raw markup/link syntax (${raw}): ${JSON.stringify(nm.slice(0, 300))}`);
     }
-    // A format (bidi) character in the label is drawn visible, never raw.
-    const r3 = await shellRun([{ name: "propose_policy", args: { consumer: "sh", effect: "allow", when, label: "ok" + String.fromCodePoint(0x202e) + "here" } }]);
-    const c3 = shCard(r3);
-    assert.ok(c3, "positive control: a label with a format character reaches the card");
-    assert.ok(!String(c3.renderIn?.note ?? "").includes(String.fromCodePoint(0x202e)), "a format character in the label is drawn raw");
     // The stored source is the rendered predicate, never the label.
     const store = await r.policies();
     const held = allPolicies(store).find((p) => p.consumer === "sh");
     assert.ok(held, "positive control: the approved proposal is stored");
     assert.equal(held.source, rendered, "the stored source is not the rendered predicate");
+});
+
+test("RED TEAM sh proposal: the card's drawing marks a direction character in a label as a plain marker, never raw", () => {
+    // The proposal check refuses such a label, so the drawing is checked on the card's note builder directly.
+    const when = '(c) => c.argv[0] === "git" && c.argv[1] === "status"';
+    const r = checkShRule(when, "allow");
+    assert.ok(!("error" in r), `positive control: the rule lifts: ${JSON.stringify(r).slice(0, 200)}`);
+    const format = String.fromCodePoint(0x202e);
+    const note = shCardNote({ consumer: "sh", effect: "allow", source: r.source, label: `ok${format}here`, sh: { tree: r.tree, breadth: r.breadth } }, { calls: [], whole: true, dropped: false });
+    assert.ok(note.includes("ok"), `positive control: the label is on the card's note: ${JSON.stringify(note.slice(0, 400))}`);
+    assert.ok(!note.includes(format), `a format character in the label is drawn raw: ${JSON.stringify(note.slice(0, 400))}`);
+    assert.ok(note.includes("⟨U+202E⟩"), `the format character is not drawn as its marker: ${JSON.stringify(note.slice(0, 400))}`);
 });
 
 // --- B. refusals and the run log carry no source text ---

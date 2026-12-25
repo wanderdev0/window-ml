@@ -16,13 +16,14 @@ const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test",
 /**
  * A worker-built run on an approved page whose model calls exec with `args`, then answers; the person approves it.
  * `strict`: the page reports it blocks eval, so the worker re-runs the approved source through the debugger.
+ * `threw`: the debugger's run ends in this error.
  * @returns the text of the last tool message the model was sent
  */
-async function execRun(args, { strict = false, cfg = {}, world } = {}) {
+async function execRun(args, { strict = false, cfg = {}, world, threw } = {}) {
     let turns = 0, bg, sent = null;
     bg = loadBackground({
         config: { ...config, autoApproveReadonly: false, ...cfg }, openTabs: [SITE], local: { ml_site_always: ["https://site.example"] },
-        onDebuggerCommand: (method) => (method === "Runtime.evaluate" ? { result: { value: { __mlWrapped: true, v: "CDP-RAN", logs: [] } } } : undefined),
+        onDebuggerCommand: (method) => (method === "Runtime.evaluate" ? { result: { value: threw ? { __mlWrapped: true, threw, logs: [] } : { __mlWrapped: true, v: "CDP-RAN", logs: [] } } } : undefined),
         onFetch: (call) => {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const msgs = call.body.messages;
@@ -73,4 +74,14 @@ test("an exec that went to the isolated world is not told expect_ms was ignored 
     // inside its lease, so it answers inline and carries no ignored-note.
     const r = await execRun({ js: "return ml.current ? 1 : 0", expect_ms: 5000 }, { cfg: { cdp: true } });
     assert.ok(!r.includes(EXEC_EXPECT_IGNORED_NOTE), `an isolated exec carried the page-world note: ${r}`);
+});
+
+// --- the same harness: a strict page's exec that failed ---
+
+test("a strict-page exec that called a field of an ml.fetch result as a method is told to read it; another script is not", T, async () => {
+    const o = { strict: true, cfg: { cdp: true }, world: "page", threw: "TypeError: r.text is not a function" };
+    const told = await execRun({ js: "const r = await ml.fetch('/x'); return r.text()" }, o);
+    assert.ok(told.includes("The exec threw (via CDP): TypeError: r.text is not a function If this is an ml.fetch result, text is already the value"), told);
+    const not = await execRun({ js: "const r = await fetch('/x'); return r.text()" }, o);
+    assert.ok(not.includes("r.text is not a function") && !not.includes("ml.fetch result"), not);
 });

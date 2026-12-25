@@ -15,6 +15,9 @@ import { formatBytes } from "../../resource/resource-model";
 import { downloadBlob } from "../export/download";
 import { useCopy } from "../copy-hash";
 import { SecretInput } from "../secret-input";
+import { made, saysMade } from "../made";
+import { whyNotDecide } from "../send-decision";
+import type { Made } from "../../input-made";
 
 // --- pure helpers ---
 
@@ -548,8 +551,8 @@ export function ChangePassphraseBody(p: { busy: boolean; message: string; onChan
 // --- this browser's wiring ---
 
 /** A `BACKUP` message to the worker; a failure keeps the BackupError's `reason`. */
-function backupMessage<T>(payload: Record<string, unknown>): Promise<T> {
-    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "BACKUP", payload }, (r?: { data?: T; error?: string; reason?: string }) => {
+function backupMessage<T>(payload: Record<string, unknown>, by: Made | null): Promise<T> {
+    return new Promise((resolve, reject) => chrome.runtime.sendMessage({ type: "BACKUP", payload, ...saysMade(by) }, (r?: { data?: T; error?: string; reason?: string }) => {
         if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
         else if (r?.error !== undefined) reject(Object.assign(new Error(r.error), r.reason ? { reason: r.reason } : {}));
         else resolve(r?.data as T);
@@ -605,7 +608,7 @@ function memoryKeyringStore(): KeyringStore & { ring(): Keyring | null } {
  * set-up. `onDone` runs after the keyring is stored; `onCancel` leaves nothing behind.
  * @gallery none it runs Argon2 and writes the keyring; `RecoveryKeyBody` is the same view with props
  */
-export function KeyringSetup(p: { keyring: KeyringStore; onDone(): void; onCancel(): void }) {
+export function KeyringSetup(p: { keyring: KeyringStore; onDone(by: Made | null): void; onCancel(): void }) {
     const [mem] = useState(memoryKeyringStore);
     const [st, setSt] = useState<{ groups: string[]; askIndex: number; stage: RecoveryStage }>({ groups: [], askIndex: 0, stage: "choose" });
     const [busy, setBusy] = useState(false);
@@ -623,11 +626,13 @@ export function KeyringSetup(p: { keyring: KeyringStore; onDone(): void; onCance
             onSaved={() => setSt({ ...st, stage: "verify" })}
             onBack={() => setSt({ ...st, stage: "show" })}
             onVerified={async () => {
+                const by = made();   // what follows the set-up is sent after the keyring is written
                 setBusy(true); setMessage("");
                 try {
+                    const no = await whyNotDecide(by); if (no) { setMessage(no); setBusy(false); return; }
                     await p.keyring.create(mem.ring()!);   // only now does anything about this install's key reach storage
                     setBusy(false);
-                    p.onDone();
+                    p.onDone(by);
                 } catch (e) { setMessage(messageOf(e)); setBusy(false); }
             }}
             onCancel={() => { setMessage(""); p.onCancel(); }} />
@@ -645,7 +650,7 @@ export function LocalBackup() {
     const [busy, setBusy] = useState<string | null>(null);
     const [msg, setMsg] = useState<Record<string, string>>({});
     const say = (k: string, m: string) => setMsg((o) => ({ ...o, [k]: m }));
-    const [made, setMade] = useState<BackupDone | null>(null);
+    const [done, setDone] = useState<BackupDone | null>(null);
     const [restore, setRestore] = useState<RestoreState>({ kind: "idle" });
     const [secret, setSecret] = useState<Secret | null>(null);
     // The restored file's header and the secret typed for it, kept past the restore only to offer its key (dropped once used or declined).
@@ -654,14 +659,14 @@ export function LocalBackup() {
     useEffect(() => { void keyringState(keyring).then((s) => setKeySet(s.set), () => setKeySet(false)); }, []);
 
     // --- backup ---
-    const make = async (form: BackupForm, includeApiKey: boolean) => {
-        setBusy("make"); say("make", ""); setMade(null);
+    const make = async (form: BackupForm, includeApiKey: boolean, by: Made | null = made()) => {
+        setBusy("make"); say("make", ""); setDone(null);
         try {
-            const r = await backupMessage<BackupResult>({ action: "create", form, includeApiKey });
+            const r = await backupMessage<BackupResult>({ action: "create", form, includeApiKey }, by);
             const name = backupFileName(form);
             const saved = await saveOutSlot(name);
             say("make", saved ? "" : "Not saved: the save dialog was closed.");
-            if (saved) setMade({ ...r, savedAs: name });
+            if (saved) setDone({ ...r, savedAs: name });
         } catch (e) { say("make", `That did not work: ${messageOf(e)}`); }
         finally { await removeBackupSlot("out").catch(() => {}); setBusy(null); }
     };
@@ -673,7 +678,7 @@ export function LocalBackup() {
     // --- set-up ---
     if (setup) return (
         <KeyringSetup keyring={keyring} onCancel={() => setSetup(null)}
-            onDone={() => { setKeySet(true); const then = setup; setSetup(null); void make(then.form, then.includeApiKey); }} />
+            onDone={(by) => { setKeySet(true); const then = setup; setSetup(null); void make(then.form, then.includeApiKey, by); }} />
     );
 
     // --- restore ---
@@ -686,10 +691,10 @@ export function LocalBackup() {
             if (offersBackupKey(head, s, ring)) setAdopt({ head, secret: s, hasOwnKey: !!ring, busy: false, error: "" });
         } catch { /* no offer: the restore itself is unaffected */ }
     };
-    const offer = async (s?: Secret) => {
+    const offer = async (s?: Secret, by: Made | null = made()) => {
         setRestore({ kind: s ? "unlocking" : "reading" }); say("restore", "");
         try {
-            const o = await backupMessage<RestoreOffer>({ action: "offer", ...(s ? { secret: s } : {}) });
+            const o = await backupMessage<RestoreOffer>({ action: "offer", ...(s ? { secret: s } : {}) }, by);
             setRestore({ kind: "preview", offer: o });
             if (s) void rememberAdoptable(s);
         } catch (e) {
@@ -700,11 +705,12 @@ export function LocalBackup() {
         }
     };
     const pickRestore = async () => {
+        const by = made();   // the click that opens the chooser: the offer is asked for after it
         const file = await pickFile(".wmlbak,.sqlite,.gz,application/gzip,application/vnd.sqlite3");
         if (!file) return;
         setSecret(null); setAdopt(null); say("restore", "");
         try { await copyIntoBackupSlot("in", file); } catch (e) { say("restore", `That did not work: ${messageOf(e)}`); return; }
-        await offer();
+        await offer(undefined, by);
     };
     const cancelRestore = async () => { await removeBackupSlot("in").catch(() => {}); setSecret(null); setAdopt(null); setRestore({ kind: "idle" }); say("restore", ""); };
 
@@ -726,7 +732,7 @@ export function LocalBackup() {
 
     return (
         <div class="bk-root">
-            <BackupBody keyringSet={keySet} busy={busy === "make"} message={msg.make ?? ""} result={made} onMake={onMake} />
+            <BackupBody keyringSet={keySet} busy={busy === "make"} message={msg.make ?? ""} result={done} onMake={onMake} />
             <RestoreBody state={restore} message={msg.restore ?? ""}
                 onPick={pickRestore}
                 onUnlock={(text) => { const s = secretFromText(text); setSecret(s); void offer(s); }}
@@ -737,7 +743,7 @@ export function LocalBackup() {
                     try {
                         const r = await backupMessage<{ sessionsAdded: number; written: { sync: string[]; local: string[] } }>({
                             action: "restore", plan: o.settings ? current.plan : null, digest: current.contents.digest, sessions: o.sessions, settings: o.settings, ...(secret ? { secret } : {}),
-                        });
+                        }, made());
                         setSecret(null); setRestore({ kind: "done", ...r });
                     } catch (e) {
                         if (reasonOf(e) === "changed") setRestore({ kind: "changed" });
@@ -750,8 +756,10 @@ export function LocalBackup() {
                     hasOwnKey: adopt.hasOwnKey, busy: adopt.busy, error: adopt.error,
                     onDecline: () => setAdopt(null),
                     onAdopt: async () => {
+                        const by = made();
                         setAdopt({ ...adopt, busy: true, error: "" });
                         try {
+                            const no = await whyNotDecide(by); if (no) { setAdopt({ ...adopt, busy: false, error: no }); return; }
                             const id = await adoptKeyring(keyring, adopt.head, adopt.secret);
                             await pinAdoptedBackupKey(id);
                             setKeySet(true); setAdopt(null); say("restore", "This install now encrypts with that backup's key.");
@@ -765,8 +773,9 @@ export function LocalBackup() {
             {keySet ? (
                 <ChangePassphraseBody busy={busy === "pass"} message={msg.pass ?? ""}
                     onChange={async (oldText, next) => {
+                        const by = made();
                         setBusy("pass"); say("pass", "");
-                        try { await changePassphrase(keyring, secretFromText(oldText), next); say("pass", "Passphrase changed."); }
+                        try { const no = await whyNotDecide(by); if (no) { say("pass", no); return; } await changePassphrase(keyring, secretFromText(oldText), next); say("pass", "Passphrase changed."); }
                         catch (e) { say("pass", reasonOf(e) === "wrong-secret" || reasonOf(e) === "bad-recovery-key" ? "The current passphrase or recovery key is not right." : `That did not work: ${messageOf(e)}`); }
                         finally { setBusy(null); }
                     }} />

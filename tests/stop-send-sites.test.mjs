@@ -67,7 +67,6 @@ test("each sender names a row that exists", () => {
 /** The sends that pass no check, by file and sender: how many, and why a Stop does not hold them back. */
 const UNHELD = {
     "src/background.ts cdpClick": [1, "no page can send it (it is never relayed: tests/redteam.test.js, a forged CDP click); only an extension page could"],
-    "src/background.ts cdpShadowResolve": [1, "a page's own read, which names no run and is not a run's to stop: it answers the same with no run, a live one and a stopped one (stopped-turn-routes.test.mjs)"],
     "src/background.ts cdpScreenshot": [1, "a page's own capture request: it names no run, so no turn's Stop is read, also when a page-built run's look or an approved script makes it; the origin and privacy gates apply"],
     "src/background.ts captureOwnTab": [1, "a page's own capture request: it names no run, so no turn's Stop is read, also when a page-built run's look or an approved script makes it; the origin and privacy gates apply"],
     "src/sw/sw-sessions.ts captureOwnTab": [1, "the person's own look at the tab"],
@@ -115,6 +114,7 @@ const DIRECT = {
     "src/sw/sw-runs.ts": 2,            // whether the browser may discard the tab
     "src/sw/sw-sessions.ts": 6,        // the person's session commands
     "src/sw/sw-side-panel.ts": 1,
+    "src/sw/trusted-window.ts": 2,     // the mark sent to our own documents and shell in the tab, which carries only its number
     "src/sw/worker-vision.ts": 2,      // a shot's watch: its start (checked) and its end
 };
 

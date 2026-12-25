@@ -61,6 +61,18 @@ function readAt(c: TreeFacts, path: TreeField, elem: unknown, reads: Reads): unk
     return v;
 }
 
+/** What a tree answers for a call its rule cannot be judged on: the stored source calls a text method on a value the call does not have, so it throws there. `null`, so a caller that only asks whether the tree holds reads no. */
+export const UNJUDGED = null;
+/** Thrown inside {@link walk} for {@link UNJUDGED}, so whatever would have been read next is not. One object: it carries nothing. */
+const STOP = new Error("a text test of a missing value");
+
+/** The text a prefix test reads. A regex (`re`) has no match in a missing value; a method on one stops the walk. */
+function textAt(v: unknown, re: true | undefined): string | undefined {
+    if (typeof v === "string") return v;
+    if (re) return undefined;
+    throw STOP;
+}
+
 /** A tree's value at the facts, with no closure of its own (a rule's check walks it tens of thousands of times), inside the list element `elem` of type `elemType` when in a quantifier. */
 function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, elem?: unknown, elemType?: FieldType): boolean {
     switch (tree.op) {
@@ -69,10 +81,10 @@ function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, ele
         case "not": return !walk(tree.of, c, root, reads, elem, elemType);
         case "is": return readAt(c, tree.field, elem, reads) === tree.value;
         case "oneOf": { const v = readAt(c, tree.field, elem, reads); for (const x of tree.values) if (x === v) return true; return false; }
-        case "startsWith": { const v = readAt(c, tree.field, elem, reads); if (typeof v === "string") for (const p of tree.values) if (v.startsWith(p)) return true; return false; }
+        case "startsWith": { const v = textAt(readAt(c, tree.field, elem, reads), tree.re); if (v !== undefined) for (const p of tree.values) if (v.startsWith(p)) return true; return false; }
         case "under": {
-            const v = readAt(c, tree.field, elem, reads);
-            if (typeof v !== "string") return false;
+            const v = textAt(readAt(c, tree.field, elem, reads), tree.re);
+            if (v === undefined) return false;
             return typeAt(root, tree.field, elemType).t === "host" ? v.endsWith("." + tree.value) : v.startsWith(tree.value + "/");
         }
         case "argCount": return tree.values.includes((c.argv as readonly unknown[]).length);
@@ -95,20 +107,27 @@ function walk(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads, ele
     }
 }
 
-/** A tree's value over facts as the policy realm gives them; `root` is the consumer's type (`CONSUMER_FIELDS`). */
-export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType): boolean {
-    return walk(tree, c, root, { nullSeen: false });
+/** {@link walk}, a stop told as an outcome. */
+function outcome(tree: PolicyTree, c: TreeFacts, root: FieldType, reads: Reads): boolean | typeof UNJUDGED {
+    try { return walk(tree, c, root, reads); } catch (e) { if (e === STOP) return UNJUDGED; throw e; }
+}
+
+/** A tree's value over facts as the policy realm gives them, or {@link UNJUDGED} where the source it is written as throws; `root` is the consumer's type (`CONSUMER_FIELDS`). */
+export function evalTree(tree: PolicyTree, c: TreeFacts, root: FieldType): boolean | typeof UNJUDGED {
+    return outcome(tree, c, root, { nullSeen: false });
 }
 
 /**
  * Whether a tree FIRES over facts with this effect: its value, except that an ALLOW whose evaluation read a fact that
  * is `null` (unknown) does not fire, the realm's rule (POLICIES.md, the tree's ruling of 2026-10-21). The reads are the
  * ones the evaluation makes, in its order: `all`/`any` short-circuit as `&&`/`||` do, so a null the source never
- * reached is not read here either.
+ * reached is not read here either. A call it cannot be judged on is no opinion for an ALLOW, and {@link UNJUDGED} for a
+ * deny and an ask, which put it to the person.
  */
-export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, effect: string): boolean {
+export function treeVerdict(tree: PolicyTree, c: TreeFacts, root: FieldType, effect: string): boolean | typeof UNJUDGED {
     const reads: Reads = { nullSeen: false };
-    const v = walk(tree, c, root, reads);
+    const v = outcome(tree, c, root, reads);
+    if (v === UNJUDGED) return effect === "allow" ? false : v;
     return v && !(effect === "allow" && reads.nullSeen);
 }
 
@@ -163,11 +182,17 @@ function regexText(s: string): string {
     return seen(s).replace(/[\\^$.*+?()[\]{}|/]/g, (ch) => "\\" + ch);
 }
 
+/** A prefix test as the regex it was written as: one prefix bare, several as alternatives. */
+const regexTest = (prefixes: readonly string[], field: TreeField): string =>
+    `/^${prefixes.length === 1 ? regexText(prefixes[0]) : `(?:${prefixes.map(regexText).join("|")})`}/.test(${fieldExpr(field)})`;
+
 /** Write one node; `elemType` is set inside a quantifier, whose element is `x`. */
 function write(t: PolicyTree, root: FieldType, elemType?: FieldType): string {
     const w = (x: PolicyTree): string => write(x, root, elemType);
     switch (t.op) {
         case "all": case "any": {
+            // One regex that also matches a missing argument: the regex says both halves.
+            if (t.op === "any" && t.re) { const p = t.of[1]; return p?.op === "startsWith" ? w(p) : unwritable("a marked alternative without its regex"); }
             const [unit, join] = t.op === "all" ? ["true", " && "] : ["false", " || "];
             if (t.of.length === 0) return unit;
             // One part is written beside the unit, which the lifter drops: `(true && p)` lifts to all[p], `p` to p.
@@ -177,11 +202,12 @@ function write(t: PolicyTree, root: FieldType, elemType?: FieldType): string {
         case "is": return `${fieldExpr(t.field)} === ${literal(t.value)}`;
         case "oneOf": return `[${t.values.map(literal).join(", ")}].includes(${fieldExpr(t.field)})`;
         case "startsWith":
-            if (t.values.length === 1) return `${fieldExpr(t.field)}.startsWith(${quote(t.values[0])})`;
             if (t.values.length === 0) return unwritable("a prefix test with no prefix");
-            return `/^(?:${t.values.map(regexText).join("|")})/.test(${fieldExpr(t.field)})`;
+            if (t.re) return regexTest(t.values, t.field);
+            return t.values.length === 1 ? `${fieldExpr(t.field)}.startsWith(${quote(t.values[0])})` : unwritable("several prefixes in one method call");
         case "under": {
             const ty = typeAt(root, t.field, elemType).t;
+            if (t.re) return ty === "path" || ty === "url" ? regexTest([t.value + "/"], t.field) : unwritable(`a regex on a ${ty}`);
             if (ty === "host") return t.value ? `${fieldExpr(t.field)}.endsWith(${quote("." + t.value)})` : unwritable("a host below nothing");
             if (ty === "path" && (t.value === "" || t.value.startsWith("/"))) return `${fieldExpr(t.field)}.startsWith(${quote(t.value + "/")})`;
             if (ty === "url" && /^[a-z][a-z0-9+.-]*:\/\/[^/?#@\\]+\/(?:[^?#]*\/)?$/.test(t.value + "/")) return `${fieldExpr(t.field)}.startsWith(${quote(t.value + "/")})`;
@@ -265,6 +291,12 @@ function valuesWords(vs: readonly TreeScalar[]): string {
 function say(t: PolicyTree, nested: boolean): string {
     switch (t.op) {
         case "all": case "any": {
+            const one = t.op === "any" && t.re ? t.of[1] : undefined;
+            if (one?.op === "startsWith") {
+                // One regex that a missing argument matches too. An empty prefix is every text, so the argument does not matter at all.
+                const s = `${one.values.includes("") ? `${fieldWords(one.field)} is anything` : say(one, false)}, or is missing`;
+                return nested ? `(${s})` : s;
+            }
             if (t.of.length === 0) return t.op === "all" ? "always" : "never";
             if (t.of.length === 1) return say(t.of[0], nested);
             const s = t.of.map((x) => say(x, true)).join(t.op === "all" ? ", and " : ", or ");

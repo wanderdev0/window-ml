@@ -2,7 +2,7 @@
 // has its page send NOTHING. A full run (look, locate, a click and a type each with `verify`, an answer with media,
 // python_exec with an `image` and a `cast`) on a real tab, counted at the worker's router by sender: during the run the
 // page sent no message and opened no port, apart from an in-run probe the test has it send (the counter's positive
-// control) and, for a reloaded page, the two messages of its own named in PAGE_OWN. Once for a run the worker built, once
+// control) and, for a reloaded page, the messages of its own named in PAGE_OWN. Once for a run the worker built, once
 // for a page-built run after it was handed to the worker (an eviction's durable resume, `makeWorkerRun`). Any later
 // change that has the page capture, call a model, read the config or send anything else for such a run fails here.
 //
@@ -134,6 +134,7 @@ const sendProbe = (page) => () => { void inShell(page, () => { chrome.runtime.se
 const PAGE_OWN = {
     CONTENT_READY: "the reloaded page's content script announces its document, so the worker re-adopts the run there",
     RUN_READOPTED: "the reloaded page acknowledges the re-adopt, releasing the navigation barrier",
+    INPUT_BACK: "the shell hands back the number the worker sent it after the run's trusted input, naming nothing of the run",
 };
 
 /** Every gate approved as it opens, the way an approver outside the browser does. */
@@ -256,7 +257,7 @@ test("a worker-built run's look, locate, verified click and type, answer media a
 
 // --- the ratchet: a page-built run, once it is handed to the worker ---
 
-test("a page-built run handed to the worker (an eviction's durable resume): after the hand-over its page sends nothing but the in-run probe and its reload's own three messages", async () => {
+test("a page-built run handed to the worker (an eviction's durable resume): after the hand-over its page sends nothing but the in-run probe, its reload's own three messages and the answer to the worker's mark", async () => {
     test.setTimeout(150000);
     const r = await setup();
     let stopApprover = null;
@@ -278,7 +279,7 @@ test("a page-built run handed to the worker (an eviction's durable resume): afte
         const result = await untilResult(events);
         await watch.close();
         await expectTheRun(r, page, result);
-        expectNothingSent((await counted(r.ext.sw, tabId)).slice(before), ["CONTENT_READY", "SHELL_LISTENING", "RUN_READOPTED"]);
+        expectNothingSent((await counted(r.ext.sw, tabId)).slice(before), ["CONTENT_READY", "SHELL_LISTENING", "RUN_READOPTED", "INPUT_BACK"]);
     } finally { await stopApprover?.(); await r.close(); }
 });
 

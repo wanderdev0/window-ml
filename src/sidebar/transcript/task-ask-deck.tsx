@@ -9,7 +9,7 @@
 // caller raises a task ask until the wiring PR.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { focusMode, rev, sessionMap } from "../store";
+import { focusMode, rev, sessionMap, notTaken } from "../store";
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipPlain, CardDeck, DeckHead, Code } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
@@ -275,6 +275,7 @@ function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: He
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
                         : undefined} />
                 : null}
+            {notTaken.get(`${hash}:${seq}`)?.ask ? <div class="card-cmp-err" role="status">{notTaken.get(`${hash}:${seq}`)!.text}</div> : null}
         </div>
     );
 }

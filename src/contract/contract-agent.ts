@@ -51,27 +51,32 @@ export interface ToolResult {
      *  synthetic click can't reach, so the tool declines to click and asks the executor to do a CDP click at
      *  this viewport coordinate instead (page loop → CDP_CLICK message; background → cdpClick directly). See
      *  docs/spec/CDP_CLICK.md. `hint` = a stuck-loop re-snap nudge to append when this @pt was clicked before
-     *  (the CDP result string is built background-side, so the page threads the nudge here). */
+     *  (the CDP result string is built background-side, so the page threads the nudge here). Taken only as the answer to
+     *  a `click` call, with both coordinates; on any other tool, a site's own included, the whole result is refused. */
     cdpClick?: { x: number; y: number; hint?: string; verify?: boolean };
     /** STRICT-PAGE exec signal: the page's CSP omits 'unsafe-eval' or enforces Trusted Types, so main-world
      *  `eval`/`new Function` was BLOCKED (threw at compile, nothing ran). The tool declines and asks the
      *  background to re-run the SAME (already-approved) source via CDP `Runtime.evaluate` — the debugger is
-     *  exempt from the page's CSP/TT. `source` is the model's exec code. See docs/spec/EXEC_STRICT_CSP.md. */
+     *  exempt from the page's CSP/TT. `source` is the model's exec code, and what runs is the call's own `js`, never this
+     *  copy. Taken only as the answer to an `exec` call. See docs/spec/EXEC_STRICT_CSP.md. */
     cdpExec?: { source: string };
     /** SEALED-SHADOW click signal: a `>>>` selector targets content inside a closed/declarative shadow root a
      *  page selector can't enter, so the tool declines and asks the background to RESOLVE the selector via CDP
      *  (which pierces closed roots) and click the resolved element by coordinate. `selector` is the `>>>` path,
-     *  `index` the Nth match. Background-only, like `cdpClick`. See the CDP shadow resolver in background.ts. */
+     *  `index` the Nth match. Background-only, like `cdpClick`. Taken only as the answer to a `click` whose own selector
+     *  is a `>>>` path, in a run the worker drives. See the CDP shadow resolver in sw-cdp.ts. */
     cdpShadowClick?: { selector: string; index?: number; verify?: boolean };
     /** SEALED-SHADOW discovery signal, for a run the worker drives (`verifiesInWorker`): describeElement found a `>>>`
-     *  path into a sealed root and asks the WORKER to resolve it via CDP, rather than the page sending
-     *  `CDP_SHADOW_RESOLVE` itself (site access part 5). The worker resolves the model's own selector, not this echo. */
+     *  path into a sealed root and asks the WORKER to resolve it via CDP (site access part 5). The worker resolves the model's own selector, not this echo.
+     *  Taken only as the answer to a `describeElement` whose own selector is a `>>>` path. */
     cdpShadowResolve?: { selector: string };
     /** TRUSTED-KEYBOARD signal: type text via CDP `Input.dispatchKeyEvent` (real, isTrusted key events a
      *  canvas/WebGL/remote-desktop app honours — synthetic KeyboardEvents don't). Three focus modes: a sealed
      *  `>>>` `selector` (CDP-resolve → focus the field) · an `@pt` `x,y` (CDP-click there first to focus) · or
      *  NEITHER (type into the page's CURRENT focus — a canvas/stream). `submit` presses Enter after; `append`
-     *  keeps the field's existing value (else clears it first, sealed field only). Background-only, `cdp`-gated. */
+     *  keeps the field's existing value (else clears it first, sealed field only). Background-only, `cdp`-gated. Taken only
+     *  as the answer to a `type` call, in the mode its own selector names: `selector` for a `>>>` path (in a run the
+     *  worker drives), `x,y` for any selector but `@focus` or an empty one, neither for those two. */
     cdpType?: { text: string; submit?: boolean; append?: boolean; x?: number; y?: number; selector?: string; index?: number; verify?: boolean; verifyElement?: string; verifyFocus?: boolean };
     /** what this tool fed into the model's context (locate's snap-inject); surfaced in the debug render + export */
     feedback?: ToolFeedback;

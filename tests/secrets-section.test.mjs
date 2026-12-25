@@ -127,6 +127,19 @@ test("an invalid name or a short value is refused on the page with its reason, n
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
+test("a value holding half of a character is refused on the page with its reason, nothing sent, value cleared", async () => {
+    const host = await show();
+    const before = sent.length;
+    type(host.querySelector(".secrets-name"), "HALF");
+    type(host.querySelector(".secrets-value"), "abcdefgh\ud83dijkl");
+    await tick();
+    addBtn(host).click();
+    await tick();
+    assert.equal(host.querySelector(".secrets-err").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
+    assert.equal(sent.length, before);
+    assert.equal(host.querySelector(".secrets-value").value, "");
+});
+
 // --- remove ---
 
 test("remove sends the name", async () => {
@@ -172,7 +185,8 @@ test("some unreadable: the warning, a row for each name with its two buttons, th
     assert.equal(host.querySelector(".secrets-unreadable").textContent, WARNING);
     assert.equal(host.firstElementChild, host.querySelector(".secrets-unreadable"), "the warning is at the top");
     const row = host.querySelector('[data-secret-name="STRIPE_KEY"]');
-    assert.equal(row.querySelector(".pol-label").textContent, "STRIPE_KEY Cannot be read.");
+    assert.equal(row.querySelector(".pol-label").textContent, "STRIPE_KEY");
+    assert.equal(row.querySelector(".row-chips").textContent, "Cannot be read");
     assert.deepEqual([...row.querySelectorAll("button")].map((b) => b.textContent), ["Enter again", "Remove"]);
     assert.equal(host.querySelector(".secrets-unnamed .pol-label").textContent, "2 more have no readable name.");
     assert.ok(button(host, "Remove them"));
@@ -191,7 +205,7 @@ test("one nameless entry and nothing else: the singular, and no claim that nothi
 test("the whole list unreadable: its text and Remove all, no form, no count, no 'No secret registered.'", async (t) => {
     const host = await showView(t, wholeList());
     assert.equal(host.querySelector(".secrets-unreadable").textContent, `The ${HELD}`);
-    assert.equal(host.querySelector(".secrets-whole .set-warn").textContent, WHOLE);
+    assert.equal(host.querySelector(".secrets-whole .warn-body").textContent, WHOLE);
     assert.ok(button(host, "Remove all"));
     assert.equal(host.querySelector(".secrets-add"), null);
     assert.equal(host.querySelector(".secrets-count"), null);
@@ -225,7 +239,7 @@ for (const [label, view, ask] of [
     test(`${label} asks first: nothing is sent before the second click, and none after Cancel`, async (t) => {
         const host = await showView(t, view);
         await click(host, label);
-        assert.equal(host.querySelector(".pol-confirm .set-warn").textContent, ask);
+        assert.equal(host.querySelector(".pol-confirm .warn-body").textContent, ask);
         assert.equal(button(host, label), undefined);
         assert.deepEqual(ops(), []);
         await click(host, "Cancel");

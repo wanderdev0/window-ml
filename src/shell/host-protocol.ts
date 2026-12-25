@@ -185,7 +185,9 @@ export interface HostFacts {
     program: { path: string; inRoot: boolean; fingerprint?: string | null };
     cwd: { path: string; inRoot: boolean; containsSecret?: boolean | null };
     env: { set: string[]; secrets: string[]; free: boolean };
-    repo: { root: string; reasons: string[] } | null;
+    /** `remotes`: the repository's git remotes, each a name, a lowercase host and a canonical `owner/repo`, never a URL
+     *  (which can hold a token); null, with `remotesWhy`, when the host cannot tell; absent from an older host. */
+    repo: { root: string; reasons: string[]; remotes?: { name: string; host: string; target: string }[] | null; remotesWhy?: string | null } | null;
     repoConfigRunsCode: boolean | null;
     paths: HostPathFact[];
     effects: "unknown" | unknown[];

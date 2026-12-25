@@ -237,8 +237,10 @@ export function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | 
     const out: ("runner" | "writes" | "network" | "path-flag")[] = [];
     const eff = spec.effects ?? [];
     if (spec.runner || eff.includes("runs-code")) out.push("runner");
-    if (eff.includes("write") || eff.includes("write-names") || (spec as FlagSpec).valueIsPath === "write" || (spec as PrimarySpec).argIsPath === "write") out.push("writes");
-    if (eff.some((e) => typeof e === "object" && "network" in e)) out.push("network");
+    // A term on a declared resource is a request to its API: every op reaches the network, and any op but a read counts as a change.
+    const resourceOps = eff.flatMap((e) => (typeof e === "object" && "resource" in e ? [e.op as string] : []));
+    if (eff.includes("write") || eff.includes("write-names") || resourceOps.some((op) => op !== "read") || (spec as FlagSpec).valueIsPath === "write" || (spec as PrimarySpec).argIsPath === "write") out.push("writes");
+    if (resourceOps.length || eff.some((e) => typeof e === "object" && "network" in e)) out.push("network");
     if ((spec as FlagSpec).valueIsPath || (spec as FlagSpec).valueIsDir || (spec as PrimarySpec).argIsPath) out.push("path-flag");
     return [...new Set(out)];
 }

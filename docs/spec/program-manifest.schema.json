@@ -51,6 +51,16 @@
       "description": "The implementations the manifest tells apart (PROGRAM_MANIFEST.md, \"Flavours\"); absent, one description for every implementation, as before the field. Only with `version.range` `\"*\"`.",
       "$ref": "#/$defs/ManifestFlavours"
     },
+    "resources": {
+      "description": "The kinds of thing the program acts on beyond the filesystem (a repository on an API's server), by the name its `{ resource, family, op }` effect terms use (PROGRAM_MANIFEST.md, \"Resources\").",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ResourceSpec"
+      },
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      }
+    },
     "command": {
       "description": "The program's top-level command: its effects, path operands, flags and subcommands.",
       "$ref": "#/$defs/CommandSpec"
@@ -205,6 +215,107 @@
           ]
         }
       ]
+    },
+    "ResourceSpec": {
+      "type": "object",
+      "description": "A kind of thing a program acts on beyond the filesystem: the form of its canonical name, and where a call says which one it is.",
+      "properties": {
+        "pattern": {
+          "description": "The regex a whole canonical name matches (lowercase, `owner/repo`, no `.git`).",
+          "type": "string",
+          "minLength": 1,
+          "format": "regex"
+        },
+        "from": {
+          "description": "Every place a call can name one.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "flag": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$"
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "flag"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "operand": {
+                    "type": "object",
+                    "properties": {
+                      "pattern": {
+                        "type": "string",
+                        "minLength": 1,
+                        "format": "regex"
+                      }
+                    },
+                    "required": [
+                      "pattern"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "operand"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "cwd": {
+                    "type": "object",
+                    "properties": {
+                      "gitRemote": {
+                        "type": "object",
+                        "properties": {
+                          "hosts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9.-]+$"
+                            },
+                            "minItems": 1
+                          }
+                        },
+                        "required": [
+                          "hosts"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "gitRemote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "cwd"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "pattern",
+        "from"
+      ],
+      "additionalProperties": false
     },
     "CommandSpec": {
       "type": "object",
@@ -949,6 +1060,31 @@
           },
           "required": [
             "network"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "resource": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ]
+            }
+          },
+          "required": [
+            "resource",
+            "family",
+            "op"
           ],
           "additionalProperties": false
         }

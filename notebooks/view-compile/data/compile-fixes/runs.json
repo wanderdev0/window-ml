@@ -1,0 +1,2246 @@
+{
+  "commit": "ba72b4d3ecc442d90a637e7faa337074944ab7a2",
+  "extracted_at": "2026-12-24T16:34:40+00:00",
+  "rows": [
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "not one @tool: handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "not one @tool: handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "page's own world"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 6,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 17
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take",
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 2,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take",
+            "ternary"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "ternary"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 3,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 12
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 1,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 9
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 3,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 13
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 2,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 12
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take",
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 3,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take",
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 2,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 9
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 4,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 13
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template passed as a function"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 4,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template passed as a function"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 6,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 20
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 2,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 7
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 0,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 7
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 0,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 7
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 0,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 6
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 0,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 8
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 1,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 8
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 0,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 6
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "attribute the tag does not take",
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "page's own world"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 7,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 22
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 4,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 12
+    },
+    {
+      "answers": [
+        {
+          "drawn": 0,
+          "embeds": 0,
+          "missed": "no view was ever compiled",
+          "right": false,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 4,
+      "repeat": 3,
+      "right": false,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 0,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 0,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 9
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "earlier",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 4,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 14
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "page's own world"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 1,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 6,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 14
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 2,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 9
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": "an embed that is not a link to a view",
+          "right": false,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 6,
+      "repeat": 1,
+      "right": false,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 15
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "not one @tool: handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "not one @tool: handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 5,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "dsv4-flash-q4kxl",
+      "planned": 4,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers",
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 3,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 5,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 13
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 1,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 5
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 2,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 16
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take",
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take",
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 5,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 10
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "attribute the tag does not take"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "gemma4-31b",
+      "planned": 2,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 8
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "page's own world"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 3,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 13
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 1,
+      "repeat": 2,
+      "right": true,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 6
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 1,
+      "repeat": 3,
+      "right": true,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 6
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 1,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 8
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 1,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen3-8-flash-next-latest",
+      "planned": 2,
+      "repeat": 3,
+      "right": true,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 7
+    },
+    {
+      "answers": [
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language",
+            "table rows or headers"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 4,
+      "repeat": 1,
+      "right": true,
+      "seed": 1001,
+      "status": "ok",
+      "task": "one",
+      "turns": 15
+    },
+    {
+      "answers": [
+        {
+          "drawn": 0,
+          "embeds": 0,
+          "missed": "embedded as @tool:<the view's id>",
+          "right": false,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "data passed, not a handle"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "tag outside the language"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "ternary"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 5,
+      "repeat": 2,
+      "right": false,
+      "seed": 1002,
+      "status": "ok",
+      "task": "one",
+      "turns": 11
+    },
+    {
+      "answers": [
+        {
+          "drawn": 0,
+          "embeds": 0,
+          "missed": "no view was ever compiled",
+          "right": false,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "template not quoted"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "another error"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        },
+        {
+          "compiled": false,
+          "faults": [
+            "no error in the result"
+          ]
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 4,
+      "repeat": 3,
+      "right": false,
+      "seed": 1003,
+      "status": "ok",
+      "task": "one",
+      "turns": 9
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "page's own world"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 1,
+      "repeat": 1,
+      "right": true,
+      "seed": 2001,
+      "status": "ok",
+      "task": "two",
+      "turns": 12
+    },
+    {
+      "answers": [
+        {
+          "drawn": 2,
+          "embeds": 2,
+          "missed": null,
+          "right": true,
+          "want": 2
+        },
+        {
+          "drawn": 1,
+          "embeds": 1,
+          "missed": null,
+          "right": true,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "wrong data shape"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 1,
+      "repeat": 2,
+      "right": true,
+      "seed": 2002,
+      "status": "ok",
+      "task": "two",
+      "turns": 12
+    },
+    {
+      "answers": [
+        {
+          "drawn": 0,
+          "embeds": 0,
+          "missed": "embedded as view:<name>",
+          "right": false,
+          "want": 2
+        },
+        {
+          "drawn": 0,
+          "embeds": 0,
+          "missed": "embedded as view:<name>",
+          "right": false,
+          "want": 1
+        }
+      ],
+      "attempts": [
+        {
+          "compiled": false,
+          "faults": [
+            "handle holds text"
+          ]
+        },
+        {
+          "compiled": true,
+          "faults": []
+        }
+      ],
+      "build": "combined",
+      "hitCap": false,
+      "model": "qwen4-latest",
+      "planned": 2,
+      "repeat": 3,
+      "right": false,
+      "seed": 2003,
+      "status": "ok",
+      "task": "two",
+      "turns": 16
+    }
+  ],
+  "source": {
+    "combined": "5265aeee",
+    "earlier": "5a6e6e84",
+    "scorer": "score.mjs"
+  }
+}

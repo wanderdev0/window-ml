@@ -24,12 +24,22 @@ test("a click landing before the restore stays open", () => {
 });
 
 // --- an eye click before the restore resolves must survive it ---
-test("a vision choice clicked before the restore resolves survives it", () => {
+test("a vision choice clicked before the restore resolves survives it", async () => {
     visionChoices.value = {};
     const snap = prefsSnapshot();
     setComposerVision("gpt-x", false);       // the eye click, before the read lands
+    await new Promise((r) => setTimeout(r, 0));   // the click is kept once the worker has said it may be
     restorePrefs({ [VISION_KEY]: {} }, snap);  // a fresh profile stores nothing
     assert.equal(visionFor(visionChoices.value, COMMANDER_SCOPE, "gpt-x").on, false, "the restore must not revert the click");
+});
+
+test("a vision choice clicked before the restore, which the worker answers only after it, lands too", async () => {
+    visionChoices.value = {};
+    const snap = prefsSnapshot();
+    setComposerVision("gpt-x", false);
+    restorePrefs({ [VISION_KEY]: { [visionKey(COMMANDER_SCOPE, "gpt-x")]: true } }, snap);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(visionFor(visionChoices.value, COMMANDER_SCOPE, "gpt-x").on, false);
 });
 
 test("a remembered vision choice still lands when nothing was clicked during the read", () => {

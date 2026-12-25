@@ -27,6 +27,12 @@ export function toHost(msg: unknown): void {
     else outbox.push(msg);
 }
 
+/** A message from the host: the shell's mark goes straight back on the same port, anything else to the app. */
+function takeHost(data: any): void {
+    if (typeof data?.__mlInputMark === "string") { toHost({ __mlInputMark: data.__mlInputMark }); return; }
+    handler(data);
+}
+
 /** Whether the channel to the shell has been opened (its hello sent). */
 let opened = false;   // state: plumbing — this frame's hello to the shell, sent once
 /** Called once the shell's port arrives. */
@@ -43,7 +49,7 @@ function openChannel(): void {
         // page's included, is ignored here.
         if (port || !e.data || e.data.__mlHostPort !== nonce || !e.ports[0]) return;
         port = e.ports[0];
-        port.onmessage = (m) => { if (m.data) handler(m.data); };
+        port.onmessage = (m) => { if (m.data) takeHost(m.data); };
         // Taking the port: the shell keeps its current one until this ack of the nonce arrives first on the new one, so
         // a page's own frame of sidebar.html (which says hello too) cannot cut the real channel.
         port.postMessage({ __mlPortAck: nonce });

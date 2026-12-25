@@ -128,7 +128,7 @@ test(".schema(), a table member it lacks, and a re-pipe of a re-pipe are the sam
     }
 });
 
-test("a stored table evicted between calls fails with the store's reason on every path, never with the preview", T, async () => {
+test("a stored table evicted between calls fails with the store's reason in our own worlds and the one page refusal in the main world, never with the preview", T, async () => {
     const evict = async (i, { idb }) => { if (i === 1) await new ValueStore({ idb, budgetBytes: () => 1 }).sweep(); };
     const after = (path) => (id) => probe(() => [["colLen", '(await v.table.col("n")).length'], ["previewRows", "v.table.rows.length"]])(id) + (path === "main" ? namedForMain(id) : "");
     const out = {};
@@ -138,7 +138,10 @@ test("a stored table evicted between calls fails with the store's reason on ever
     }
     assert.equal(out.readonly[0].colLen, ROWS, `positive control: before the eviction the column reads whole: ${JSON.stringify(out.readonly)}`);
     assert.match(out.readonly[1].colLen, /^ERR .*evicted to keep the value store within its storage budget/);
-    for (const path of ["userScripts", "cdp", "main"]) assert.deepEqual(out[path], out.readonly, path);
+    for (const path of ["userScripts", "cdp"]) assert.deepEqual(out[path], out.readonly, path);
+    // The page's own world asks through VALUE_COLUMNS, whose answer never tells an evicted table from one it may not read.
+    assert.deepEqual(out.main[0], out.readonly[0], "main, before the eviction");
+    assert.deepEqual(out.main[1], { ...out.readonly[1], colLen: "ERR Refused: no run on this page holds that stored table. Re-run the step that made it." }, "main, after the eviction");
 });
 
 // --- upgrade: what an isolated exec did before part 4b ---
@@ -149,7 +152,8 @@ test("UPGRADE: an isolated exec that read a pointer before part 4b reads it the 
     for (const path of ["userScripts", "cdp"]) {
         const r = await runOn(path, [old]);
         const got = report(r.results[0]);
-        assert.deepEqual(got, [417, "table", true, "fetch_url", "undefined", "{\n  \"columns\": [", true, true], `${path}: ${r.results[0].slice(0, 300)}`);
+        // The length counts the read's own note, which says that every row is read from the stored copy.
+        assert.deepEqual(got, [398, "table", true, "fetch_url", "undefined", "{\n  \"columns\": [", true, true], `${path}: ${r.results[0].slice(0, 300)}`);
         assert.deepEqual(r.log.map((x) => x.kind), ["exec-isolated"]);
     }
 });

@@ -4,6 +4,7 @@
 // It is a snapshot of something mutable, not a replay of events, so it says when it was taken and re-reads on a
 // short interval while open. Every declared member is listed, including one holding nothing for this run: an absent
 // row would read as "this kind of state does not exist", which is the question the panel is for.
+import { mayDecide } from "./send-decision";
 import { signal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -12,6 +13,7 @@ import { PanelHead } from "./panel-head";
 import { RunButton } from "./run-button";
 import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
+import { VisibleText } from "./visible-text";
 import { MAX_CONSOLE_CHARS, MAX_NOTE_CHARS, MAX_SHARED_WATCHES, MAX_WATCH_CHARS, MAX_WATCHES, SHARED_WATCHES_KEY, WATCH_NOTES_KEY, panelPath, shareable, watchNotes, type ConsoleResult, type WatchResult, type WatchShape } from "../state-watch";
 import { completeWatch, type WatchCompletion } from "../watch-complete";
 import { CodeEditor, useEditorFactory } from "./code/code-editor";
@@ -49,7 +51,7 @@ function readerOf(m: RunStateMember): string {
 }
 
 /** A short tooltip from this pane, marked so it is drawn at the docked panels' size like the rest of the pane's tips. */
-const paneTip = (text: string) => <span class="rstate-tip">{text}</span>;
+const paneTip = (text: preact.ComponentChildren) => <span class="rstate-tip">{text}</span>;
 
 /** The tooltip on a member's name: what it holds, then under a rule, one fact per row (who reads it, how long it
  *  lives, what holds it, what loses it, and its path), laid out like the resource panel's tips. */
@@ -160,7 +162,7 @@ export function addWatch(expr: string): void {
 /** Stop watching one expression, and stop sharing it; its note goes with it. */
 function removeWatch(expr: string): void {
     setWatches(watches.value.filter((w) => w !== expr));
-    if (shared.value.includes(expr)) setShared(shared.value.filter((w) => w !== expr));
+    if (shared.value.includes(expr)) setShared((now) => now.filter((w) => w !== expr));
     if (expr in notes.value) setNote(expr, "");
 }
 
@@ -170,10 +172,13 @@ export const notes = signal<Readonly<Record<string, string>>>({});
 /** Set or clear (an empty text) one watch's note, and remember it. */
 export function setNote(expr: string, text: string): void {
     const t = text.trim().slice(0, MAX_NOTE_CHARS);
-    const next = { ...notes.value };
-    if (t) next[expr] = t; else delete next[expr];
-    notes.value = next;
-    try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        const next = { ...notes.value };
+        if (t) next[expr] = t; else delete next[expr];
+        notes.value = next;
+        try { chrome.storage.local.set({ [WATCH_NOTES_KEY]: next }); } catch { /* no storage: the note lasts until the page closes */ }
+    });
 }
 
 /** The line under a SHARED watch where the person says why they shared it. Saved on Enter or when it loses focus. */
@@ -199,13 +204,19 @@ export const shared = signal<readonly string[]>([]);
 /** Share a watch with the model, or stop sharing it. A watch over `inspector.` is never shared, and past
  *  {@link MAX_SHARED_WATCHES} nothing more is. */
 export function toggleShared(expr: string): void {
-    if (shared.value.includes(expr)) return setShared(shared.value.filter((w) => w !== expr));
-    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared([...shared.value, expr]);
+    if (shared.value.includes(expr)) return setShared((now) => now.filter((w) => w !== expr));
+    if (shareable(expr) && shared.value.length < MAX_SHARED_WATCHES) setShared((now) => now.includes(expr) || now.length >= MAX_SHARED_WATCHES ? now : [...now, expr]);
 }
 
-function setShared(next: readonly string[]): void {
-    shared.value = next;
-    try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+function setShared(change: (now: readonly string[]) => readonly string[]): void {
+    // What the model may read: written only when the worker says the change may be the person's. Changed from the list as
+    // it is by then, so two clicks before the first answer both land.
+    void mayDecide().then((ok) => {
+        if (!ok) return;
+        const next = change(shared.value);
+        shared.value = next;
+        try { chrome.storage.local.set({ [SHARED_WATCHES_KEY]: [...next] }); } catch { /* no storage: the worker sees no shares */ }
+    });
 }
 
 /** The share toggle's tooltip: what sharing does, or why this watch cannot be shared. */
@@ -229,7 +240,7 @@ const watchItem = (path: string): CtxItem[] => [{ label: "Watch this", icon: <Ic
 function ResultBody({ r, label, trail }: { r: WatchResult | undefined; label: preact.ComponentChildren; trail?: preact.ComponentChildren }) {
     const spacer = <span class="tri jt-tri-space" aria-hidden="true"><IconChevron /></span>;
     if (!r) return <div class="jt-row">{spacer}{label}<span class="rstate-none">…</span>{trail}</div>;
-    if (r.error) return <div class="jt-row">{spacer}{label}<span class="rstate-watch-err">{r.error}</span>{trail}</div>;
+    if (r.error) return <div class="jt-row">{spacer}{label}<span class="rstate-watch-err"><VisibleText text={r.error} /></span>{trail}</div>;
     // A JS answer is one value, at its own path when it is a plain path (`inspector.run.init.task`), so its rows copy and
     // watch like a member's; a computed one (`….length`) has no path, so its rows copy values only.
     if (!r.nodes) return r.value === undefined
@@ -247,7 +258,7 @@ function ResultBody({ r, label, trail }: { r: WatchResult | undefined; label: pr
 /** One watch, on one line until opened: its expression, what it matched, the eye that shares it and the ✕ that stops
  *  watching it. */
 function WatchRow({ expr, r }: { expr: string; r: WatchResult | undefined }) {
-    const label = <span class="rstate-key rstate-watch-key" {...cursorTipOn(paneTip(expr))}>{expr}:</span>;
+    const label = <span class="rstate-key rstate-watch-key" {...cursorTipOn(paneTip(<VisibleText text={expr} line />))}><VisibleText text={expr} line />:</span>;
     const on = shared.value.includes(expr);
     const trail = <span class="rstate-trail">
         <button class={`rstate-share${on ? " on" : ""}`} aria-pressed={on} aria-label={on ? `Stop sharing ${expr} with the model` : `Share ${expr} with the model`}
@@ -322,8 +333,8 @@ function ExprInput({ shape, onSubmit, label, placeholder }: {
                             class={`rstate-complete-row ${c.kind}`}
                             // pointerdown, not click: a click lands after the input's blur has closed the list.
                             onPointerDown={(e) => { e.preventDefault(); take(c); }}>
-                            <span class="rstate-complete-label">{c.label}</span>
-                            {c.detail ? <span class="rstate-complete-detail">{c.detail}</span> : null}
+                            <span class="rstate-complete-label"><VisibleText text={c.label} line /></span>
+                            {c.detail ? <span class="rstate-complete-detail"><VisibleText text={c.detail} line /></span> : null}
                         </li>))}
                 </ul>) : null}
         </div>

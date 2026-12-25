@@ -6,15 +6,15 @@
 
 import type { FilesChannel, FsError } from "../python/files-reader";
 import { bytesToB64 } from "../contract/bytes-b64";
-import { READ_SENTENCE, isReadRange, type FileReadAnswer, type ReadFail } from "./files-read";
+import { READ_SENTENCE, isReadRange, tellsMasked, type FileReadAnswer, type ReadFail } from "./files-read";
 import { isFilePath } from "./mount-path";
 
 /** The wall-clock cap on one range's channel waits; past it the request is answered unavailable and its channel disposed. */
 export const READ_TIMEOUT_MS = 10_000;
 
-/** What the server needs: a fresh channel on the `files` volume. */
+/** What the server needs: a fresh channel on the `files` volume, which calls `onMasked` when the mask changed a range it read. */
 export interface FilesReadDeps {
-    open: () => FilesChannel;
+    open: (onMasked: () => void) => FilesChannel;
     /** the cap, in ms; {@link READ_TIMEOUT_MS} when absent (a test shortens it) */
     timeoutMs?: number;
 }
@@ -54,7 +54,7 @@ function refusal(e: unknown, at: "stat" | "read"): FileReadAnswer {
 export function filesReadServer(deps: FilesReadDeps) {
     const salt = [...crypto.getRandomValues(new Uint8Array(32))].join();
     /** Stat, open, and read one range on a channel; the caller disposes of it. */
-    async function range(ch: FilesChannel, session: string, path: string, offset: number, length: number, version?: string): Promise<FileReadAnswer> {
+    async function range(ch: FilesChannel, masked: () => boolean, session: string, path: string, offset: number, length: number, version?: string): Promise<FileReadAnswer> {
         let at: "stat" | "read" = "stat";
         try {
             await ch.stat(path);   // tells a shared name from a hidden file, both EACCES; the open refuses a folder and a hidden file
@@ -65,7 +65,7 @@ export function filesReadServer(deps: FilesReadDeps) {
             const buf = new Uint8Array(Math.max(0, Math.min(length, f.size - offset)));
             const n = buf.length ? await ch.read(f.fd, offset, buf.length, buf) : 0;
             if (n !== buf.length) return refuse("unavailable", READ_SENTENCE.unavailable);
-            return { ok: { size: f.size, version: now, base64: bytesToB64(buf) } };
+            return { ok: { size: f.size, version: now, base64: bytesToB64(buf), ...(masked() && tellsMasked(offset, length) ? { masked: true } : {}) } };
         } catch (e) { return refusal(e, at); }
     }
     return {
@@ -81,12 +81,13 @@ export function filesReadServer(deps: FilesReadDeps) {
             if (!isFilePath(path)) return refuse("invalid", READ_SENTENCE.path);
             if (!isReadRange(offset, length, version)) return refuse("invalid", READ_SENTENCE.range);
             if (typeof session !== "string" || !session) return refuse("unavailable", READ_SENTENCE.unavailable);
-            const ch = deps.open();
+            let masked = false;
+            const ch = deps.open(() => { masked = true; });
             let timer: ReturnType<typeof setTimeout> | undefined;
             const late = new Promise<FileReadAnswer>((resolve) => { timer = setTimeout(() => resolve(refuse("unavailable", READ_SENTENCE.unavailable)), deps.timeoutMs ?? READ_TIMEOUT_MS); });
             try {
                 ch.setSession(session);
-                return await Promise.race([range(ch, session, path, offset as number, length as number, version as string | undefined), late]);
+                return await Promise.race([range(ch, () => masked, session, path, offset as number, length as number, version as string | undefined), late]);
             } catch { return refuse("unavailable", READ_SENTENCE.unavailable); } finally { clearTimeout(timer); ch.dispose(); }
         },
     };

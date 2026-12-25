@@ -940,6 +940,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    standing rule is that a raw view may never be UNAVAILABLE; it does not say it must be on the screen at all times,
    and the way to it is a control this page carries in its header. */
 .chat.calm .rr-toggle { display: none; }
+/* The two texts of a proposed rule are a choice about what is being accepted, so the calm view keeps it. */
+.chat.calm .rulec-which .rr-toggle { display: inline-flex; }
 
 /* ===================== THE LIST ARRIVES, RATHER THAN APPEARING =====================
    Two halves, and the order is the point: the PANE opens first, and what is in it comes in after, from the left
@@ -1251,6 +1253,22 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat-overlay-bar:has(.chat-preview-steps) .chat-overlay-ctl { margin-left: auto; }
 }
 .chat-preview-seg .chat-seg-opt.on { background: var(--panel-2); }
+/* A WORKBOOK (sheet-table.tsx): the sheet names stay put and the grid alone scrolls, under its own header row. */
+.chat-overlay-body:has(.chat-sheet) { display: flex; flex-direction: column; }
+.chat-sheet { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.chat-sheet-names { align-self: flex-start; max-width: 100%; box-sizing: border-box; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--bg); }
+.chat-sheet-names .chat-seg-opt { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.chat-sheet-names .chat-seg-opt:focus-visible { outline-offset: -2px; }
+.chat-sheet-name { max-width: 14em; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+.chat-sheet-hidden { font-size: .85em; font-style: italic; color: var(--fg-faint); }
+.chat-sheet .r-df-scroll { max-height: none; min-height: 0; flex: 0 1 auto; }
+.chat-sheet-table thead th, .chat-sheet-table thead th:hover { cursor: default; color: var(--fg-dim); }
+.chat-sheet-table tbody th { font-weight: normal; }
+.chat-sheet-table th, .chat-sheet-table td { vertical-align: top; }
+/* A cell keeps its own line breaks and direction; a long one wraps, and a very tall one scrolls in place, its bar always drawn (the themed scrollbar rules, `.tp-list`). */
+.chat-sheet-cell { max-width: min(28em, 60vw); max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: isolate; }
+.chat-sheet-nocalc { color: var(--fg-faint); font-style: italic; white-space: nowrap; }
+@media (max-width: 520px) { .chat-overlay-body:has(.chat-sheet) { max-width: calc(100vw - 16px); margin: 8px 8px 12px; padding: 6px; } }
 
 /* ROOM. Everything above is about what is on the page; this is about how tightly it is packed. A transcript read
    at arm's length wants more air between one thing and the next than a panel docked beside a page does, and the
@@ -2190,10 +2208,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A picker's list draws its bar from the `::-webkit-scrollbar` rules only, 6px to fit the popup's padding (`.tp-list`):
    Chrome ignores those rules once `scrollbar-width` or `scrollbar-color` is set, so those two are for Firefox alone. */
 .tp-list::-webkit-scrollbar { width: 6px; }
-@supports not selector(::-webkit-scrollbar) { .tp-list { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
-.rt-models::-webkit-scrollbar-track, .tp-list::-webkit-scrollbar-track { background: transparent; }
-.rt-models::-webkit-scrollbar-thumb, .tp-list::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
-.tp-list::-webkit-scrollbar-thumb { border-width: 1px; }
+.chat-sheet-cell::-webkit-scrollbar { width: 6px; height: 6px; }
+@supports not selector(::-webkit-scrollbar) { .tp-list, .chat-sheet-cell { scrollbar-width: thin; scrollbar-color: var(--panel-2) transparent; } }
+.rt-models::-webkit-scrollbar-track, .tp-list::-webkit-scrollbar-track, .chat-sheet-cell::-webkit-scrollbar-track { background: transparent; }
+.rt-models::-webkit-scrollbar-thumb, .tp-list::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+.tp-list::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb { border-width: 1px; }
+/* darker than a list's: the grid's striped rows are the grey of those */
+.chat-sheet-cell::-webkit-scrollbar-thumb, .chat-sheet-cell::-webkit-scrollbar-thumb:hover { background-color: var(--fg-faint); }
 .rt-models::-webkit-scrollbar-thumb:hover, .tp-list::-webkit-scrollbar-thumb:hover { background: var(--panel-2-hover); background-clip: padding-box; }
 /* THE LONG LIST ARRIVES AND SCROLLS SOFTLY. A hundred models in a 360px box has to scroll, so what can be made gentler
    is how it announces that: the box fades in when the answer lands (it used to pop from one line of "Asking…" to a
@@ -2691,6 +2712,14 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-target, .fp-lrow.fp-target > td { background: var(--panel-2); }
 .fp-target { outline: 1px solid var(--accent); outline-offset: -1px; }
 .fp-path-err { color: var(--fg-dim); font-size: .88em; padding: 4px 4px 0; }
+/* A note a person closes: the sentence wraps beside its x, which sits at the middle of it. */
+/* A finished save's note is a card in the panel's flow, with the path bar's side insets. `SavedNote` animates the height of
+   its box, which clips: the card's margin is inside the box and goes with it. */
+.fp-saved { flex: 0 0 auto; }
+.fp-card-slot { overflow: hidden; }
+.fp-act-info { display: flex; align-items: center; gap: 6px; margin: 6px 8px 0; padding: 6px 6px 6px 10px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.fp-act-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.fp-note-x svg { width: 14px; height: 14px; }
 /* The folders a typed path completes to, under the field. */
 .fp-path-list { position: absolute; left: 8px; right: 8px; top: calc(100% - 2px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 14em; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 14%, transparent); }
 .fp-path-opt { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; cursor: pointer; font-size: .92em; }
