@@ -91,3 +91,28 @@ for (const [kind, world] of Object.entries(KINDS)) {
         else assert.equal((await until(() => approval(u), "the answer")).decision, true);
     });
 }
+
+// --- a key held down from one card to the next ---
+
+for (const [kind, world] of Object.entries(KINDS)) {
+    if (kind === "a refused package") continue;   // Enter answers nothing there, held or not
+    test(`${kind}: a held Enter does not accept, and a new press does`, T, async () => {
+        const u = await world();
+        await until(() => u.$(".appr-btn.no"), "the card's buttons");
+        await pressAt(u, u.doc.body, "Enter", { repeat: true });
+        assert.equal(approval(u), undefined, "a repeat is no answer");
+        await pressAt(u, u.doc.body, "Enter");
+        assert.equal((await until(() => approval(u), "the answer")).decision, true);
+    });
+}
+
+test("a held ⌘K keeps nothing, and a new press does", T, async () => {
+    const u = await KINDS["a step that can be kept"]();
+    await until(() => u.$(".appr-btn.no"), "the card's buttons");
+    await pressAt(u, u.doc.body, "k", { metaKey: true, repeat: true });
+    assert.equal(approval(u), undefined, "a repeat is no answer");
+    await pressAt(u, u.doc.body, "k", { metaKey: true });
+    const a = await until(() => approval(u), "the answer");
+    assert.equal(a.decision, true);
+    assert.equal(a.persist, true);
+});
