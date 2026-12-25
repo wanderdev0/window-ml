@@ -231,15 +231,19 @@ test("control: an archived session (no live row) takes no message and is not bro
     assert.ok(!ops.includes("read"), "nothing was unarchived");
 });
 
-test("control: a run on a tab privacy mode covers takes no message after an eviction", T, async () => {
-    const r = await ran({ start: "tab" });
-    r.w.bg.localStore.privacyMode = { all: true, tabs: [] };
-    const w = await r.evict();
-    const before = w.turns().length;
-    const sent = await w.command({ type: "session.send", session: sessionOf(r.hash), text: "hello" });
-    assert.equal(sent.ok, false, JSON.stringify(sent));
+test("a run on a tab privacy mode covers takes no message, and takes it once the mode is off", T, async () => {
+    const r = await ran({ start: "tab", task: false });
+    const say = async () => structuredClone(await r.w.command({ type: "session.send", session: sessionOf(r.hash), text: "hello" }));
+    const before = r.w.turns().length;
+    r.w.bg.setLocal({ privacyMode: { all: true, tabs: [] } });
+    const refused = await say();
+    assert.equal(refused.ok, false, JSON.stringify(refused));
+    assert.equal(refused.error.code, "forbidden", JSON.stringify(refused));
     await new Promise((res) => setTimeout(res, 200));
-    assert.equal(w.turns().length, before, "no turn ran");
+    assert.equal(r.w.turns().length, before, "no turn ran");
+    r.w.bg.setLocal({ privacyMode: { all: false, tabs: [] } });
+    assert.deepEqual(await say(), { ok: true, data: { mode: "turn" } }, "the same run, uncovered");
+    assert.ok(await until(() => r.w.turns().length > before && r.w.idle(r.hash)()));
 });
 
 test("a run at its step limit on a tab privacy mode covers is not continued, and is once the mode is off", T, async () => {
