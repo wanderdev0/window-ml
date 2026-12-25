@@ -2,7 +2,7 @@
 //
 // The worker's half runs the built bundle in node:vm (`wireRun`) with a row playing the tab. The shell's half is the BUILT
 // content.js and sidebar-shell.js in jsdom, the card's the BUILT sidebar-app.js. A real page, card and keyboard:
-// tests/e2e/detection-surface.spec.mjs.
+// tests/e2e/trusted-typing.spec.mjs.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -12,7 +12,7 @@ import { wireRun, SITE } from "./ml-wire-harness.mjs";
 import { T, ui, STEP, gated, approval, keydown, turns, until } from "./trusted-window-ui-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { closeSidebarWorlds, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
+const { closeSidebarWorlds, FakeMessageChannel, FakeMessageEvent, loadBackground } = require("./helpers");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 const { JSDOM } = require("jsdom");
 const { ts } = tsMorphCommon;
@@ -126,6 +126,18 @@ test("a held shell relaxes nothing: typing still stops when the extension's own 
     assert.deepEqual(none.order, ["hold", "held", "release"]);
     assert.equal(none.last, "The focus is not in the page, so nothing was typed.");
 });
+
+for (const fails of [false, true])
+    test(`a click no run made (CDP_CLICK)${fails ? " that the debugger refuses" : ""}: one hold is answered before the first event and released after the last`, T, async () => {
+        const order = [];
+        const bg = loadBackground({ config: { chatUrl: "http://host/api/chat/completions", apiKey: "", model: "default-model", apiFormat: "openai", cdp: true },
+            onDebuggerCommand: (method, params) => { if (method !== "Input.dispatchMouseEvent") return; order.push(params.type); if (fails && params.type === "mousePressed") throw new Error("the tab went away"); } });
+        bg.tabConnect.answer = (port) => { order.push("hold"); port.ended = () => order.push("release"); setTimeout(() => answers(port, order), 20); };
+        const res = await bg.send({ type: "CDP_CLICK", payload: { x: 50, y: 60, tabId: 9 } }, {});
+        assert.equal("ok" in res, !fails);
+        assert.deepEqual(order, ["hold", "held", ...(fails ? MOUSE.slice(0, 2) : MOUSE), "release"]);
+        assert.deepEqual(bg.tabPorts.map((p) => [p.name, p.tabId, p.frameId]), [[HOLD, 9, 0]]);
+    });
 
 test("the hold ends when the dispatch fails", T, async () => {
     const r = await run(TYPE, answers, { fail: (p) => p.type === "keyUp" });
