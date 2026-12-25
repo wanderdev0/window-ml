@@ -126,6 +126,8 @@ export interface CommandDeps {
     unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
+    /** The document a tab shows now, as the browser names it; undefined when it names none (a tab it put to sleep). */
+    documentOf?(tabId: number): Promise<string | undefined>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
     /** the tab a run the worker drives is on by the worker's own record: a tab, or the no-tab sentinel (sw/no-tab.ts) for
      *  a run held with none; undefined when the worker drives no such run. Asked when the index names no tab. */
@@ -206,8 +208,9 @@ export interface CommandDeps {
     /**
      * Hand a saved run back to a page: put it where a resume looks for it, and have the page rebuild its toolset.
      * `"adopted"` when that page now holds it; `"other-site"` when the tab is no longer on `site`, and nothing was kept.
+     * `documentId` is the document the tab showed when it was picked: no other one is asked.
      */
-    adoptSession(tabId: number, hash: string, history: SessionHistory, site?: string): Promise<PageOutcome | "adopted" | "other-site">;
+    adoptSession(tabId: number, hash: string, history: SessionHistory, site?: string, documentId?: string): Promise<PageOutcome | "adopted" | "other-site">;
     /** The labels of the run policies a session carries across a resume (sw-policies.ts), for the note's `kept`. */
     runPolicyLabels?(hash: string): string[];
     /** The run policies a session LOST when it was archived, and when (sw-policies.ts), for the note's `dropped`. */
@@ -401,15 +404,17 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * `session.resume`, which ask the same question — resuming on another page IS a navigation, so it picks a target
      * the way starting does.
      */
-    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; error?: undefined } | { tabId?: undefined; url?: undefined; error: CommandResult<any> }> => {
+    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; documentId?: string; error?: undefined } | { tabId?: undefined; url?: undefined; documentId?: undefined; error: CommandResult<any> }> => {
         if (target?.kind === "tab") {
             if (typeof target.tabId !== "number") return { error: fail("invalid", "a tab target needs a tab id") };
+            // The document first: one that replaces it before the tab is read is then another document, never the one picked.
+            const documentId = await deps.documentOf?.(target.tabId);
             const tab = await deps.getTab(target.tabId);
             if (!tab) return { error: fail("not-found", "no such tab") };
             // The extension's content script does not run on the browser's own pages, so a run there could
             // never see anything. Refused here rather than started and left waiting for a page that cannot answer.
             if (!/^https?:/i.test(tab.url)) return { error: fail("forbidden", "the extension cannot run on that page") };
-            return { tabId: target.tabId, url: tab.url };
+            return { tabId: target.tabId, url: tab.url, documentId };
         }
         if (target?.kind === "blank") {
             // The client's own URL, else this browser's configured start page, else the published empty page. There is
@@ -725,7 +730,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const opened = (c.target as { kind?: unknown } | undefined)?.kind !== "tab";
             const site = from.site ?? (opened ? openedSite(t.url, (await deps.getTab(t.tabId))?.url) : new URL(t.url).origin);
             let outcome: PageOutcome | "adopted" | "other-site";
-            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site); }
+            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site, t.documentId); }
             catch (e) {
                 // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
                 // is the reason, as for a covered tab, never "not reachable".

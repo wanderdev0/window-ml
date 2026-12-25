@@ -248,7 +248,20 @@ loop the page hosts ends with its page, and is unchanged.
   tab, from the address it opens, whose https form on the same host and default ports counts as that site). A move whose
   tab is on another origin when it is made, or once its page has taken the run's tools, writes nothing of the run: no grant, no stored
   page, no tab. It is logged (`move-dropped`, reason `other-site`), a page that took the tools is told to let them go,
-  and the person is told. One compare (`onAskedSite`, `move-run.ts`) serves a settled run, a queued move and a saved session.
+  and the person is told. One compare (`onAskedSite`, `adopt-run.ts`) serves a settled run, a queued move and a saved session.
+- **A session's tools go to one document.** A move or a resume reads the tab's document and its site together, as the
+  tab is picked (a move queued behind a running step, as it is made), and every message and script of the placement, the
+  card's replay included, names that document (`adoptOnTab`, `placedDocument`). A document that was not the one read gets
+  no message and no script: a tab that loads another page before the session is placed, one of the same
+  site included, is not given it. A discarded tab the worker rebuilds is read again, and held to the same site. Until the
+  placement is done, a document that loads in the tab is told nothing of the session (`markArriving`). A Stop pressed
+  during it ends the turn, and nothing more is sent to the tab.
+- **Limit: the tab a run's own `navigate` opened from no tab is not held to one document**, since a site that redirects
+  itself after it loads would drop every such move; the arrival judge decides each page it lands on
+  (`docs/spec/TABLESS_RUN.md`), and nothing of the run is sent to a page it holds.
+- **A placement sends the worker's form of the run**, whoever built it: no model name, no vision fact, and no tool name but
+  the extension's own, read from the tool registry (`pageRebuild`). A tool the old page's site declared stays behind; a
+  call to it is answered as a tool the page does not have.
 - **The per-tab grants stay behind** (step 1), and the old origin is not carried as the run's start (step 4).
 - **Moving a run to a page discloses the run to nothing.** The destination page learns no more than it does when a run
   the person started there runs on it: the presence rules (`docs/dev/site-access.md`, "Presence") hold unchanged.

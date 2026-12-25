@@ -622,6 +622,30 @@ export const reconcileTabPins = async (): Promise<void> => {
     } catch { /* no session storage, or no tabs: nothing to reconcile */ }
 };
 
+/** The runs being placed on a tab, by tab: filed there already, its page not yet known to be the one asked for. Until it
+ *  is, a document that loads in the tab is told nothing of them (CONTENT_READY, SHELL_LISTENING in the router). */
+const arriving = new Map<number, Map<string, number>>();   // state: plumbing — held for the length of one placement
+/**
+ * Mark a run as being placed on a tab, until the returned function is called.
+ * @param tabId the tab
+ * @param runId the run
+ * @returns what ends the mark; call it in the step that files the run for good, or takes it off the tab
+ */
+export function markArriving(tabId: number, runId: string): () => void {
+    const runs = arriving.get(tabId) ?? new Map<string, number>();
+    runs.set(runId, (runs.get(runId) ?? 0) + 1); arriving.set(tabId, runs);
+    let done = false;
+    return () => {
+        if (done) return;
+        done = true;
+        const n = (runs.get(runId) ?? 1) - 1;
+        if (n) runs.set(runId, n); else runs.delete(runId);
+        if (!runs.size) arriving.delete(tabId);
+    };
+}
+/** Whether a run is still being placed on a tab ({@link markArriving}). */
+export const isArriving = (tabId: number, runId: string): boolean => !!arriving.get(tabId)?.has(runId);
+
 /** Register a run against its tab so the navigation sensor watches it, and decide what that tab's replay buffer
  *  keeps: a fresh run wipes it, a RESUME of the same run must not (a resume never re-emits the `agent` start). */
 export const trackRun = (tabId: number, runId: string, rebuild?: import("../contract").RebuildConfig): void => {

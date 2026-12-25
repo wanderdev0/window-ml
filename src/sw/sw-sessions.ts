@@ -38,8 +38,9 @@ import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
-import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
-import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, onAskedSite, setOnDetached, setOnPlaced } from "./move-run";
+import { bgRuns, deleteRun, hydrationDone, isWorkerRun, markArriving, releaseRunTab, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { detachRun, letGo, MOVE_OTHER_SITE, moveRun, noteOtherSite, setOnDetached, setOnPlaced } from "./move-run";
+import { onAskedSite, placedDocument } from "./adopt-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
@@ -58,7 +59,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource, setSavedPayloadSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
-import { tabNow } from "./top-frame";
+import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
@@ -269,7 +270,7 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
     userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
-    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
+    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge, site?: string, stopped?: import("./sw-call-dispatch").StopCheck | null, picked?: string): Promise<import("./adopt-run").AdoptAnswer>;
 };
 
 let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
@@ -430,6 +431,7 @@ export function configureSessionCommands(run: RunDeps): void {
             return rows.map((r) => ({ summary: r.summary, ...(r.snippet ? { snippet: r.snippet } : {}) }));
         },
         unarchive: unarchiveSession,
+        documentOf: async (tabId) => (await topFrame(tabId))?.documentId,
         getTab: async (tabId) => { try { return tabInfo(await chrome.tabs.get(tabId)); } catch { return null; } },
         focusTab: async (tabId, windowId) => {
             try {
@@ -533,7 +535,7 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         history: async (hash) => (sessionStore ? await sessionStore.history(hash) : null),
         ...(sessionStore ? { storedEvents: readKept } : {}),
-        adoptSession: async (tabId, hash, history, site) => {
+        adoptSession: async (tabId, hash, history, site, picked) => {
             if (history.kind !== "agent" || !history.payload) return "none";
             // A run this worker holds on ANOTHER tab is MOVED there (MOVE_RUN.md), with the same checks and record as the HUD's
             // move, never hosted a second time: its memory is fresher than the saved history, so that is not read back.
@@ -552,16 +554,20 @@ export function configureSessionCommands(run: RunDeps): void {
                 const rebuild = held.p.rebuild;
                 if (!rebuild) return "none";
                 trackRun(tabId, hash, rebuild);
+                const arrived = markArriving(tabId, hash);
+                try {
                 // The person's resume onto another tab moves the run: judged by that tab, as a move is.
                 // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
-                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
-                if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
-                const moved = await moveRun(hash, tabId, { site });
-                if ("refused" in moved) { untrackRun(tabId, hash); if (moved.refused !== MOVE_OTHER_SITE) return "none"; letGo(tabId, hash); return "other-site"; }
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
+                if (reply.elsewhere) { untrackRun(tabId, hash); noteOtherSite(hash, held.tabId, tabId); return "other-site"; }
+                if (reply.error) { untrackRun(tabId, hash); return reply.unanswered ? "no-answer" : "none"; }
+                const moved = await moveRun(hash, tabId, { site, documentId: reply.documentId });
+                if ("refused" in moved) { untrackRun(tabId, hash); letGo(tabId, hash, reply.documentId); return moved.refused === MOVE_OTHER_SITE ? "other-site" : "none"; }
                 void refreshTaskRow(hash);
                 // The budget a resume names rides on the payload, as for a saved session below.
                 if (history.payload.maxSteps !== held.p.maxSteps) held.p = { ...held.p, maxSteps: history.payload.maxSteps };
                 return "adopted";
+                } finally { arrived(); }
             }
             // Put the run back where a resume looks for it. `RESUME_RUN` reads `bgRuns` and nothing else, and it is
             // worker MEMORY: a run that settled yesterday is not in it, which is the whole reason a saved session
@@ -572,23 +578,33 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
+            const arrived = markArriving(tabId, hash);
+            try {
             // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
             // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
-            const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
-            // On a tab again: a release deadline set when its tab closed is void.
-            if (!reply.error) void cancelRelease(hash);
+            const reply: import("./adopt-run").AdoptAnswer = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination", site, null, picked).catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
+            const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : reply.unanswered ? "no-answer" : "none";
+            // Resumed onto another tab, or deleted, while the page was asked: this one lets go and writes nothing of it.
+            if (bgRuns.get(hash)?.tabId !== tabId) {
+                letGo(tabId, hash, reply.documentId);
+                if (bgRuns.has(hash)) releaseRunTab(tabId, hash); else untrackRun(tabId, hash);
+                return "none";
+            }
+            const unfile = (): void => { if (held) bgRuns.set(hash, held); else bgRuns.delete(hash); untrackRun(tabId, hash); };
+            if (reply.elsewhere) { unfile(); noteOtherSite(hash, undefined, tabId); return "other-site"; }
             // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
             // recorded for it, so a cover on that page does not follow it here.
             if (!reply.error) {
-                const live = await tabNow(tabId);
-                if (!onAskedSite(site, live?.url)) {
+                const [live, placed] = await Promise.all([tabNow(tabId), placedDocument(tabId, reply.documentId, site)]);
+                if (placed !== "here") {
+                    letGo(tabId, hash, reply.documentId);
+                    unfile();
+                    if (placed === "reloaded") return "none";
                     noteOtherSite(hash, undefined, tabId);
-                    letGo(tabId, hash);
-                    if (held) bgRuns.set(hash, held); else bgRuns.delete(hash);
-                    untrackRun(tabId, hash);
                     return "other-site";
                 }
+                // On a tab again: a release deadline set when its tab closed is void.
+                void cancelRelease(hash);
                 const snap = bgRuns.get(hash);
                 if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
             }
@@ -597,6 +613,7 @@ export function configureSessionCommands(run: RunDeps): void {
             if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
             else void refreshTaskRow(hash);
             return outcome;
+            } finally { arrived(); }
         },
         // NO TAB (TABLESS_RUN.md, "Resuming with no page"): held as a closed tab leaves a run, filed under the sentinel, its
         // next message a turn with no page. Nothing is opened or adopted. Its next turn is told the tab is not open and,

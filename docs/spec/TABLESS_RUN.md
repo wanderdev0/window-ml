@@ -295,7 +295,8 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   gets no as-you grant; an `allow` row covering it consents it for navigation only (`navOnlyOrigins`), and an approved
   arrival card grants it as the person, as on a tab run. A page whose arrival is held is stored as the run's page with no
   origin (`pageOrigin`), so a later turn holds that origin only if the person approved it. A page no policy covers is
-  the run's page like any other, and a later turn may navigate back to it.
+  the run's page like any other, and a later turn may navigate back to it
+  without a card.
 - **Only an absolute http(s) URL** (`noTabNavTarget`: a spelled `http://` or `https://`, then `new URL`): a relative,
   scheme-relative, `https:host` or `https:\\host` spelling and every other scheme are refused by the loop's
   `unrunnable`, before any card, and open nothing.
