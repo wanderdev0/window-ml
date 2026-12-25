@@ -71,16 +71,17 @@ async function sendAsClient(w, hash, seen, text = "what came back?") {
 
 /**
  * A run whose first turn has ended and, with `task`, one of whose detached calls has ended with its result unread.
- * `start: "detached"` has no tab from the start; `"tab"` runs on tab 7, which `closeTab` then closes.
+ * `capped`: that turn ended at its step limit. `start: "detached"` has no tab from the start; `"tab"` runs on tab 7, which `closeTab` then closes.
  */
-async function ran({ start = "detached", task = true, config } = {}) {
+async function ran({ start = "detached", task = true, config, capped = false } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const idb = new IDBFactory();
     const openTabs = [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }];
     const w = worker({ idb, openTabs, config });
     let hash;
+    if (capped) w.script.push({ name: "nothing_by_this_name", args: {} });   // its one step is spent on a call
     if (start === "detached") {
-        const r = await w.command({ type: "agent.start", runtime: "local", task: "probe", target: { kind: "detached" } });
+        const r = await w.command({ type: "agent.start", runtime: "local", task: "probe", target: { kind: "detached" }, ...(capped ? { maxSteps: 1 } : {}) });
         assert.ok(r.ok, JSON.stringify(r));
         hash = r.data.session.hash;
     } else {
@@ -88,7 +89,7 @@ async function ran({ start = "detached", task = true, config } = {}) {
         ({ hash } = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 }, { keep: true }));
     }
     assert.ok(await until(() => w.turns().length >= 1 && w.idle(hash)()), "the first turn settles");
-    assert.ok(await until(() => w.rows().get(hash)?.saved && w.rows().get(hash)?.status === "done"), JSON.stringify(w.rows().get(hash)));
+    assert.ok(await until(() => w.rows().get(hash)?.saved && w.rows().get(hash)?.status === (capped ? "capped" : "done")), JSON.stringify(w.rows().get(hash)));
     if (task) {
         const t = w.bg.context.__mlDetachTaskForTest(hash, "python_exec");
         t.finish({ text: "THE-CELL-RESULT" });
@@ -134,6 +135,18 @@ for (const start of ["detached", "tab"]) {
         assert.ok(JSON.stringify(w.turns()[0].body).includes("[this session was resumed with no tab"), "told it has no tab, by the worker's hold");
     });
 }
+
+// --- Continue on a run with no tab that the worker no longer holds ---
+
+test("evicted, stopped at its step limit with a waiting result, no tab: Continue goes on with the result", T, async () => {
+    const r = await ran({ capped: true });
+    const w = await r.evict();
+    assert.equal(w.rows().get(r.hash).background?.noTab, true, JSON.stringify(w.rows().get(r.hash)));
+    assert.equal(w.rows().get(r.hash).status, "capped");
+    assert.deepEqual(structuredClone(await w.command({ type: "session.continue", session: sessionOf(r.hash) })), { ok: true, data: {} });
+    assert.ok(await until(() => w.turns().length > 0 && w.idle(r.hash)()), "the run goes on");
+    assert.equal(JSON.stringify(w.turns()[0].body).split("THE-CELL-RESULT").length - 1, 1, "the waiting result is in the request, once");
+});
 
 // --- the same after the run's release (closedRunGraceMin) ---
 
