@@ -338,6 +338,10 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   resume writes the note afresh (the first went, unread, with the eviction), so the model reads the line once. Nothing new is kept,
   so `docs/dev/state.md` needs no row: the hold is its finished-run row's `bgRuns`, the note the declared `run.moved`.
   Row: `tests/no-tab-run.test.mjs`, "a run resumed with no tab and evicted before its next message is not held".
+  With a result of a detached call waiting, the new worker's row keeps `background.noTab` (the run has no open tab, and the
+  count puts the mark back), so a client sends with no resume first. `session.send` then does the resume's hold itself from
+  the stored history, with its divider, and takes the message.
+  Rows: `tests/no-tab-send.test.mjs`.
 - **The line is given once** (Shane, 2026-11-29, in the coordinator's session). A resume with no tab stores the note
   it gives on the run's payload (`noTabTold`, run state `run.noTabTold`) and gives none when the note it would write is
   string-equal to `noTabTold`, so an eviction after each turn does not repeat it. Every way onto a tab removes it (`offNoTab`: a move
