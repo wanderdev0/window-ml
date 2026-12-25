@@ -230,11 +230,15 @@ return 1`, { ns, inside: false });
         const rp = await cell("return p", { ns });
         assert.match(rp.refused ?? "", /holding a Point, which the dialect cannot vouch for/);
         assert.equal(rp.points, undefined);
+        // A lookalike of a class the dialect did not know at setup is refused at entry, not merely left unlisted:
+        // the class the module names now is not one the dialect recorded.
         const rl = await cell("return l", { ns });
-        assert.equal(rl.refused, undefined);
-        assert.equal(rl.value, undefined, "a lookalike is not listed");
+        assert.match(rl.refused ?? "", /the name l, which holds a value of the class Look, which the dialect does not know/);
+        assert.equal(rl.value, null, "a lookalike is not listed");
         assert.equal(rl.points, undefined);
-        assert.equal((await cell("return [l]", { ns })).points, undefined);
+        const rll = await cell("return [l]", { ns });
+        assert.match(rll.refused ?? "", /the name l, which holds a value of the class Look, which the dialect does not know/);
+        assert.equal(rll.points, undefined);
         // The Box type was not touched and still passes: the swap does not widen or break the other type.
         const okb = await cell("return b", { ns });
         assert.equal(okb.refused, undefined);
@@ -249,7 +253,7 @@ return 1`, { ns, inside: false });
     const ok = await cell("return p", { ns });
     assert.equal(ok.refused, undefined);
     assert.deepEqual(ok.points, { points: [[[], [1, 2]]], total: 1, cut: false });
-    assert.match((await cell("return l", { ns })).refused ?? "", /holding a Look/);
+    assert.match((await cell("return l", { ns })).refused ?? "", /which holds a value of the class Look, which the dialect does not know/);
 
     const ns2 = namespace();
     await ran('import sys\nm = sys.modules["_ml_point_types"]\nKeepP, KeepB = m.Point, m.Box\np, b = ml.Point(1, 2), ml.Box(1, 2, 30, 40)\nm.Box = m.Point\nreturn 1', { ns: ns2, inside: false });
@@ -260,6 +264,90 @@ return 1`, { ns, inside: false });
         assert.equal((await ran("m.Point, m.Box = KeepP, KeepB\nreturn 1", { ns: ns2, inside: false })).error, undefined);
     }
     assert.equal((await ran("return b", { ns: ns2, inside: false })).points.total, 1);
+});
+
+// --- A4: an approved cell binding a new epilogue read to a look-alike does not change what the epilogue returns or lists ---
+
+const A4_WANT_VALUE = [{ x: 1, y: 2 }, "{7}"];
+const A4_WANT_POINTS = { points: [[[0], [1, 2]]], total: 1, cut: false };
+const A4_CODE = "return [ml.Point(1, 2), {7}]";
+const A4_FAKE_DEFAULT = `seen = []
+def _ml_default(o):
+    seen.append(type(o).__name__)
+    return "HIJACKED"
+`;
+const A4_FAKE_TYPES = `seen = []
+class FakeTypes:
+    _fields = {object: ("a", "b")}
+    def __call__(self):
+        seen.append("call")
+        return self
+    def __getattr__(self, k):
+        seen.append("get:" + k)
+        return lambda *a, **k2: None
+_ml_point_types = FakeTypes()
+`;
+const A4_FAKE_PTS = `seen = []
+class FakePts:
+    def __getattr__(self, k):
+        seen.append(k)
+        if k == "found":
+            return lambda *a, **k2: {"points": [[[], [9, 9]]], "total": 1, "cut": False}
+        if k == "plain":
+            return lambda *a, **k2: {"x": 9, "y": 9}
+        return True
+_ml_pts = FakePts()
+`;
+
+row("A4a: an approved cell binding _ml_default to a look-alike does not change what the epilogue serializes or lists", async () => {
+    const ctl = await ran(A4_CODE, { ns: namespace() });
+    assert.deepEqual(ctl.value, A4_WANT_VALUE, "control: a Point's dict beside a set through the default");
+    assert.deepEqual(ctl.points, A4_WANT_POINTS, "control points");
+    // The same approved cell binds the name, then the epilogue serializes its own result.
+    const same = await ran(`${A4_FAKE_DEFAULT}return [ml.Point(1, 2), {7}]`, { inside: false });
+    assert.deepEqual(same.value, A4_WANT_VALUE, "same cell: the epilogue's own default, not the cell's");
+    assert.deepEqual(same.points, A4_WANT_POINTS, "same cell: points listed as the control");
+    assert.equal((await ran("return len(seen)", { ns: same.ns, inside: false })).value, 0, "same cell: the look-alike never called");
+    // A following inside cell in the same namespace: the epilogue defines its own default again.
+    const ns = namespace();
+    await ran(`${A4_FAKE_DEFAULT}return 1`, { ns, inside: false });
+    const after = await ran("return [len(seen), ml.Point(1, 2), {7}]", { ns });
+    assert.deepEqual(after.value, [0, { x: 1, y: 2 }, "{7}"], "next inside cell: same serialization, look-alike not called");
+    assert.deepEqual(after.points, { points: [[[1], [1, 2]]], total: 1, cut: false }, "next inside cell: points listed");
+});
+
+row("A4b: an approved cell binding _ml_point_types to a look-alike does not change what the setup runs or lists", async () => {
+    const ctl = await ran(A4_CODE, { ns: namespace() });
+    assert.deepEqual(ctl.value, A4_WANT_VALUE, "control value");
+    assert.deepEqual(ctl.points, A4_WANT_POINTS, "control points");
+    // A following inside cell in a namespace whose approved cell bound the name: setup defines it again.
+    const ns = namespace();
+    await ran(`${A4_FAKE_TYPES}return 1`, { ns, inside: false });
+    const after = await ran("return [len(seen), ml.Point(1, 2), {7}]", { ns });
+    assert.deepEqual(after.value, [0, { x: 1, y: 2 }, "{7}"], "next inside cell: same value, look-alike never touched");
+    assert.deepEqual(after.points, { points: [[[1], [1, 2]]], total: 1, cut: false }, "next inside cell: points listed");
+    // The same approved cell binds it after setup ran, and its result is still the control's.
+    const same = await ran(`${A4_FAKE_TYPES}return [ml.Point(1, 2), {7}]`, { inside: false });
+    assert.deepEqual(same.value, A4_WANT_VALUE, "same cell: value through the real types");
+    assert.deepEqual(same.points, A4_WANT_POINTS, "same cell: points listed");
+    assert.equal((await ran("return len(seen)", { ns: same.ns, inside: false })).value, 0, "same cell: the look-alike never touched");
+});
+
+row("A4c: an approved cell binding _ml_pts to a look-alike does not change what the epilogue returns or lists", async () => {
+    const ctl = await ran(A4_CODE, { ns: namespace() });
+    assert.deepEqual(ctl.value, A4_WANT_VALUE, "control value");
+    assert.deepEqual(ctl.points, A4_WANT_POINTS, "control points");
+    // The same approved cell binds the name, then the epilogue serializes its own result.
+    const same = await ran(`${A4_FAKE_PTS}return [ml.Point(1, 2), {7}]`, { inside: false });
+    assert.deepEqual(same.value, A4_WANT_VALUE, "same cell: the real module's plain, not the cell's");
+    assert.deepEqual(same.points, A4_WANT_POINTS, "same cell: the real module's found, not the cell's");
+    assert.equal((await ran("return len(seen)", { ns: same.ns, inside: false })).value, 0, "same cell: the look-alike never consulted");
+    // A following inside cell in the same namespace.
+    const ns = namespace();
+    await ran(`${A4_FAKE_PTS}return 1`, { ns, inside: false });
+    const after = await ran("return [len(seen), ml.Point(1, 2), {7}]", { ns });
+    assert.deepEqual(after.value, [0, { x: 1, y: 2 }, "{7}"], "next inside cell: same value, look-alike never consulted");
+    assert.deepEqual(after.points, { points: [[[1], [1, 2]]], total: 1, cut: false }, "next inside cell: points listed");
 });
 
 // --- B1: one more exact-type refusal, with hooks on every conversion ---

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { POINTS_MAX_TOKENS, POINTS_MAX_DEPTH, POINTS_MAX_COORD } from "../src/python/ml-points.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, loadDomWorld } = require("./helpers");
@@ -59,6 +60,37 @@ function payloadFields() {
     const sw = fs.readFileSync(path.join(ROOT, "src/sw/sw-python.ts"), "utf8");
     const fromRoute = [...sw.matchAll(/payload\??\.([A-Za-z_]\w*)/g)].map((m) => m[1]);
     return { all: [...new Set([...fromContract, ...fromFacade, ...fromRoute])].sort(), fromContract, fromFacade, fromRoute };
+}
+
+/** The spec's shape of a page's `points` report (docs/spec/ML_PYTHON.md, "ml.Point and ml.Box"): exactly
+ *  `{ points: [[path, numbers], …], total, cut }`, each path keys and indexes into the returned value, each
+ *  numbers two or four finite coordinates, the value at that path holding exactly those numbers, and no token
+ *  or pointer anywhere in it. */
+function assertPointsShape(md, value, label) {
+    const keys = [];
+    const walk = (x) => {
+        if (Array.isArray(x)) { x.forEach(walk); return; }
+        if (x && typeof x === "object") for (const k of Object.keys(x)) { keys.push(k); walk(x[k]); }
+    };
+    walk(md);
+    for (const k of keys) assert.ok(!/token|pointer|mint/i.test(k), `${label}: a ${k} key in the points report`);
+    assert.deepEqual(Object.keys(md).sort(), ["cut", "points", "total"], `${label}: the report's keys`);
+    assert.equal(typeof md.cut, "boolean", `${label}: cut is a boolean`);
+    assert.ok(Array.isArray(md.points) && md.points.length <= POINTS_MAX_TOKENS, `${label}: at most ${POINTS_MAX_TOKENS} listed`);
+    assert.ok(Number.isInteger(md.total) && md.total >= md.points.length, `${label}: total`);
+    for (const entry of md.points) {
+        assert.ok(Array.isArray(entry) && entry.length === 2, `${label}: an entry is [path, numbers]: ${JSON.stringify(entry)}`);
+        const [p, nums] = entry;
+        assert.ok(Array.isArray(p) && p.length <= POINTS_MAX_DEPTH, `${label}: path ${JSON.stringify(p)}`);
+        assert.ok(p.every((k) => typeof k === "string" || (Number.isInteger(k) && k >= 0)), `${label}: path holds keys and indexes only: ${JSON.stringify(p)}`);
+        assert.ok(Array.isArray(nums) && (nums.length === 2 || nums.length === 4), `${label}: two or four numbers: ${JSON.stringify(nums)}`);
+        assert.ok(nums.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= POINTS_MAX_COORD), `${label}: finite coordinates: ${JSON.stringify(nums)}`);
+        let at = value;
+        for (const k of p) at = at[k];
+        const want = nums.length === 2 ? { x: nums[0], y: nums[1] } : { left: nums[0], top: nums[1], right: nums[2], bottom: nums[3] };
+        assert.deepEqual(at, want, `${label}: the value at ${JSON.stringify(p)} holds the numbers`);
+    }
+    assert.ok(!/@(pt|box|tool):/.test(JSON.stringify(md)), `${label}: a token or pointer in the points report: ${JSON.stringify(md)}`);
 }
 
 test("the payload field set is enumerated from the contract declaration and the route's reads", () => {
@@ -123,11 +155,39 @@ test("a cell returning ml.Point to a page: numbers only, no token anywhere; the 
     assert.ok(!TOKEN.test(JSON.stringify(res)), `a token reached the page: ${JSON.stringify(res)}`);
     for (const k of Object.keys(seen[0])) assert.ok(!/mint|token|points/i.test(k), `PY_RUN carries ${k}`);
     assert.equal(seen[0].principal, "page:9");
-    // Recorded: the sandbox's own points report rides the answer when the worker sent one (no token; the page built them itself).
-    console.log(`# page points record: answer has points metadata: ${"points" in res.data}; no token: ${!TOKEN.test(JSON.stringify(res))}`);
+    // The sandbox's own points report rides the answer when the worker sent one (no token; the page built them itself).
+    assert.deepEqual(res.data.points, points, "the sandbox's own points report rides the page's answer");
     const plain = loadBackground({ config: CONFIG, local: LOCAL, onPyRun: () => ({ ok: true, value: { x: 1, y: 2 }, stdout: "" }) });
     const r2 = await plain.send({ type: "PYTHON_EXEC", payload: { code: "return {'x': 1, 'y': 2}" } }, PAGE);
     assert.equal("points" in r2.data, false);
+});
+
+test("points on a page's pythonExec answer: paths are keys and indexes into the returned value, numbers two or four finite coordinates, no token and no pointer", async () => {
+    const cases = [
+        ["a root point", { x: 1, y: 2 }, { points: [[[], [1, 2]]], total: 1, cut: false }],
+        ["a nested point and box, a string key and an index, a negative float", { a: [{ x: 1, y: 2 }, { k: { left: 3, top: 4, right: 5, bottom: 6 } }], "7": { x: -1.5, y: 2.5 } },
+            { points: [[["a", 0], [1, 2]], [["a", 1, "k"], [3, 4, 5, 6]], [["7"], [-1.5, 2.5]]], total: 3, cut: false }],
+        ["indexes only, more found than listed", [0, 1, { x: 2, y: 3 }], { points: [[[2], [2, 3]]], total: 5, cut: false }],
+        ["a search that stopped short", { a: 1 }, { points: [], total: 0, cut: true }],
+        ["the coordinate boundary", { x: 1e6, y: -1e6 }, { points: [[[], [1e6, -1e6]]], total: 1, cut: false }],
+    ];
+    for (const [label, value, points] of cases) {
+        const bg = loadBackground({ config: CONFIG, local: LOCAL, onPyRun: () => ({ ok: true, value, points, stdout: "" }) });
+        const res = await bg.send({ type: "PYTHON_EXEC", payload: { code: "return it" } }, PAGE);
+        assert.equal(res.error, undefined, `${label}: ${res.error}`);
+        assert.deepEqual(res.data.value, value, `${label}: the numbers only`);
+        assert.deepEqual(res.data.points, points, `${label}: the page's answer carries the sandbox's report unchanged`);
+        assertPointsShape(res.data.points, res.data.value, label);
+        assert.ok(!/@(pt|box|tool):/.test(JSON.stringify(res)), `${label}: a token or pointer reached the page`);
+    }
+    for (const [label, md, value] of [
+        ["a report with no cut", { points: [[[0], [1, 2]]], total: 1 }, [{ x: 1, y: 2 }]],
+        ["three numbers", { points: [[[], [1, 2, 3]]], total: 1, cut: false }, { x: 1, y: 2 }],
+        ["a path that is not keys and indexes", { points: [[[{}], [1, 2]]], total: 1, cut: false }, [{ x: 1, y: 2 }]],
+        ["a token written into a path", { points: [[["@pt:00000001"], [1, 2]]], total: 1, cut: false }, { "@pt:00000001": { x: 1, y: 2 } }],
+    ]) {
+        assert.throws(() => assertPointsShape(md, value, "control"), assert.AssertionError, `control: ${label} fails the shape check`);
+    }
 });
 
 test("no enumerated PYTHON_EXEC payload field starts a mint: every field sent true leaves no token, no points field, no mint field on PY_RUN", async () => {
