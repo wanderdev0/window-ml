@@ -12,6 +12,7 @@ import type { PairingApi } from "../pairing/api";
 import type { PanelTab } from "../contract/contract-config";
 import { AccountPanel } from "../pairing/pairing-ui";
 import { IconBack } from "../sidebar/icons";
+import { Switch, SwitchRows } from "../sidebar/switch";
 import { mainView, useEscapeCloses } from "./nav";
 import type { ChatStore } from "./chat-store";
 import { RuntimeSheet } from "./runtime-sheet";
@@ -99,12 +100,8 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                                     <span>Group all tool calls</span>
                                     <span class="chat-set-hint">{calm.value ? "One row per run of work, whatever the tools. What the model said stays visible." : "Only in Calm view: the detailed view shows every call."}</span>
                                 </div>
-                                <div class="chat-seg" role="radiogroup" aria-label="Group all tool calls">
-                                    {([[true, "On"], [false, "Off"]] as const).map(([v, label]) => (
-                                        <button key={label} role="radio" aria-checked={groupAllTools.value === v} disabled={!calm.value}
-                                            class={`chat-seg-opt${groupAllTools.value === v ? " on" : ""}`} onClick={() => setGroupAll(v)}>{label}</button>
-                                    ))}
-                                </div>
+                                <Switch aria-label="Group all tool calls" checked={groupAllTools.value} disabled={!calm.value}
+                                    onChange={(e: any) => setGroupAll(e.currentTarget.checked)} />
                             </div>
                             <div class="chat-set-row">
                                 <div class="chat-set-label">
@@ -128,7 +125,9 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                     ) : (
                         <section class="chat-set-group" aria-label="Extension">
                             <p class="chat-set-lede">The extension's configuration: the same settings the DevTools panel and the toolbar popup edit.</p>
-                            <div class="chat-settings-body">{browser}</div>
+                            <SwitchRows.Provider value={true}>
+                                <div class="chat-settings-body">{browser}</div>
+                            </SwitchRows.Provider>
                         </section>
                     )}
                 </div>

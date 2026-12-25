@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { MlConfig } from "../../contract";
 import type { ShellStatus } from "../../sw/sw-shell";
 import { SettingLbl } from "./settings-label";
+import { OnOff } from "../switch";
 import { formatHostVersion, hostInstall, parseHostVersion, type HostInstall, type HostPlatform } from "../../shell/host-install";
 import { HostInstallGuide } from "./host-install-guide";
 import { made, saysMade } from "../made";
@@ -88,7 +89,7 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
             <div class="set-note">Let an approved script start <b>programs on this machine</b> with <code>ml.sh.run(["git", "status"])</code>: an argument list, never a shell command. It is there only inside an agent run (the HUD, the sidebar, the chat page), never in a page's own console. <b>Every call asks you</b>, showing exactly what will run, in which folder, under which sandbox. Programs run through the <b>process host</b>, a separate program you install once. <b>Off by default.</b></div>
             {install ? <HostInstallGuide install={install} answered={status?.hostAnswers} update={update} busy={checking} onCheck={probe} /> : null}
             <label data-setting="shellEnabled" class="set-check">
-                <input type="checkbox" checked={!!c.shellEnabled} onChange={(e: any) => { const by = made(); void setField("shellEnabled", e.target.checked).finally(() => measure(true, by)); }} />
+                <OnOff checked={!!c.shellEnabled} onChange={(e: any) => { const by = made(); void setField("shellEnabled", e.target.checked).finally(() => measure(true, by)); }} />
                 <SettingLbl k="shellEnabled" />
             </label>
             <label data-setting="shellRoots" class="set-field">
@@ -98,7 +99,7 @@ export function ShellSectionBody({ c, setField, initial, platform: givenPlatform
                     onBlur={() => { const by = made(); void setField("shellRoots", linesOf(roots)).finally(() => measure(true, by)); }} />
             </label>
             <label data-setting="shellSandbox" class="set-check">
-                <input type="checkbox" checked={c.shellSandbox !== false} onChange={(e: any) => { const by = made(); void setField("shellSandbox", e.target.checked).finally(() => measure(true, by)); }} />
+                <OnOff checked={c.shellSandbox !== false} onChange={(e: any) => { const by = made(); void setField("shellSandbox", e.target.checked).finally(() => measure(true, by)); }} />
                 <SettingLbl k="shellSandbox" />
             </label>
             <label data-setting="shellPath" class="set-field">
