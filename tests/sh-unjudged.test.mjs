@@ -52,11 +52,13 @@ const TABLE = [
     ["a count that has it", `${GIT} && c.argv.length === 2 && ${DASH}`],
     ["  a count one short", `${GIT} && c.argv.length === 2 && c.argv[2].startsWith("-")`, [2]],
     ["  a count that is refused", `${GIT} && c.argv.length !== 2 && ${DASH}`, [1]],
+    ["  a count that is refused, on the word below it", `c.argv.length !== 2 && c.argv[0].startsWith("g") && ${GIT}`, [0]],
     ["an earlier test of the same argument", `${GIT} && c.argv.length === 2 && ${DASH} && !c.argv[1].startsWith("-o")`],
     ["an earlier test of a later argument", `${GIT} && !c.argv[2].startsWith("-") && ${DASH}`, [2]],
     ["  a later argument is not there", `${GIT} && c.argv[2] === undefined && ${DASH}`, [1]],
     ["both sides show it", `${GIT} && (c.argv[1] === "-a" || c.argv.length === 3) && ${DASH}`],
     ["  one side shows it", `${GIT} && (c.argv[1] === "-a" || c.mode === "host") && ${DASH}`, [1]],
+    ["  only the last part of a refused pair shows it", `${GIT} && !(c.cwd.inRoot && c.argv[1] === undefined) && ${DASH}`, [1]],
     ["a regex that is true", `${GIT} && /^-/.test(c.argv[1]) && ${DASH}`],
     ["  a regex that is true without it", `${GIT} && /^un/.test(c.argv[1]) && ${DASH}`, [1]],
     ["  a regex that is false", `${GIT} && !/^x/.test(c.argv[1]) && ${DASH}`, [1]],
@@ -64,6 +66,8 @@ const TABLE = [
     ["  the test, where the regex is false", `${GIT} && (/^-/.test(c.argv[1]) || c.argv[1].startsWith("x"))`, [1]],
     ["the form that cannot fail", `${GIT} && /^-/.test(c.argv[1])`],
     ["a word of argv", `${GIT} && c.argv.some((x) => x.startsWith("-"))`],
+    ["a word some element matches", `c.argv.some((x) => x.startsWith("g")) && c.argv[0].startsWith("g") && ${GIT}`],
+    ["  a word no element matches", `!c.argv.some((x) => x.startsWith("x")) && c.argv[0].startsWith("g") && ${GIT}`, [0]],
     ["the program after its name", `${GIT} && c.argv[0].startsWith("g")`],
     ["  the program before its name", `c.argv[0].startsWith("g") && ${GIT}`, [0]],
     ["two arguments", `${GIT} && (!${DASH} || c.argv[3].startsWith("-"))`, [1, 3]],
@@ -90,6 +94,16 @@ test("the line names what a rule tests as text without showing it is there, and 
         assert.deepEqual(unjudgedOn(r.tree), { args, fields }, name);
         for (const effect of ["deny", "ask"]) assert.equal(line(r, effect) !== undefined, args.length + fields.length > 0, `${effect}: ${name}`);
     }
+});
+
+test("an `every` that is false shows what its test shows where it is false, not where it is true", () => {
+    // Not in TABLE: no probe is both short of argument 1 and has a write, so the call that breaks the rule is made here.
+    const r = rule(`${GIT} && !c.effects.writes.every((r) => c.argv.length === 2) && ${DASH}`);
+    assert.deepEqual(unjudgedOn(r.tree), { args: [1], fields: [] });
+    const wrote = [...shProbes(r.tree, r.breadth)].map((p) => p.facts).find((f) => f.argv[0] === "git" && effectSet(f.effects).writes.length);
+    assert.match(evalPolicy(r.source, { ...wrote, argv: ["git"] }, "deny").broken, /startsWith/);
+    assert.deepEqual(evalPolicy(r.source, { ...wrote, argv: ["git", "-x", "y"] }, "deny"), { decision: "deny" }, "control: the same call with the argument");
+    assert.ok([...shProbes(r.tree, r.breadth)].every((p) => !evalPolicy(r.source, p.facts, "deny").broken), "a probe breaks it now: move it to TABLE");
 });
 
 test("a resource's kind shows a field only where every resource of that kind has it, and a kind the analysis does not list shows nothing", () => {
@@ -155,6 +169,8 @@ test("the line's words, on the card and in its prose, for a deny and an ask; an 
         [`${GIT} && ${W(IN)}`, "with an effect that has no path"],
         [`${GIT} && ${DASH} && ${W(HOST)}`, "with no argument 1, or with an effect that has no host"],
         [`c.argv[0].startsWith("g") && ${GIT}`, "that runs no program"],
+        // Every argument is named, however many: the line is not cut as the card's lists are.
+        [[GIT, ...Array.from({ length: 14 }, (_, i) => `c.argv[${i + 1}].startsWith("-")`)].join(" && "), "with no argument 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 or 14"],
     ]) {
         const r = rule(body), want = `This rule cannot be judged on a call ${words}.${END}`;
         for (const effect of ["deny", "ask"]) {
