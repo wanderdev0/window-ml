@@ -788,3 +788,54 @@ test("approval card: a note that opens it has equal room above and below its tex
         await page.close();
     }
 });
+
+// --- selecting rows (docs/spec/CHAT_PAGE.md, "Selecting rows"): what only a real browser shows ---
+
+const selectedRows = (page) => page.locator(".task-row.task-selected").evaluateAll((rs) => rs.map((r) => r.dataset.task));
+
+test("selecting rows: a Ctrl or Cmd click and Ctrl or Cmd+Enter press no button, the tip says how, and a reload starts with none", async () => {
+    const { page, errors } = await open("#/tasks");
+    const stopAll = page.locator(".task-stop-all");
+    await stopAll.hover();
+    await expect(page.locator(".cursor-tip")).toContainText("click tasks to stop only those.");
+    await rowOf(page, "t1").locator(".task-stop").click({ modifiers: ["ControlOrMeta"] });
+    await expect(rowOf(page, "t1")).toHaveClass(/task-selected/);
+    await rowOf(page, "t5").locator(".task-stop").focus();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(stopAll).toHaveText("Stop 2 selected");
+    expect(await calls(page)).toEqual([]);
+    await page.reload();
+    await rowOf(page, "t1").waitFor();
+    await expect(stopAll).toHaveText("Stop all");
+    expect(await selectedRows(page)).toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("selecting rows: on a touch screen a long press selects, with no press of the button under the finger", async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await page.goto(server.url + "#/tasks");
+    const stop = rowOf(page, "t1").locator(".task-stop");
+    const box = await stop.boundingBox();
+    const at = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }];
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at });
+    // Held until the press is taken: the row's class is what says so.
+    await expect(rowOf(page, "t1")).toHaveClass(/task-selected/);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(page.locator(".task-stop-all")).toHaveText("Stop 1 selected");
+    await expect(rowOf(page, "t1")).toHaveClass(/task-selected/);
+    expect(await calls(page)).toEqual([]);
+    // While one is selected a real tap selects, and a finger that drags the list selects nothing.
+    await rowOf(page, "t2").locator(".task-sum").tap();
+    await expect(page.locator(".task-stop-all")).toHaveText("Stop 2 selected");
+    const other = await rowOf(page, "t5").locator(".task-sum").boundingBox();
+    const from = { x: other.x + 20, y: other.y + other.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+    for (const dy of [30, 60, 90]) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - dy }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await rowOf(page, "t2").locator(".task-sum").tap();
+    await expect(page.locator(".task-stop-all")).toHaveText("Stop 1 selected");
+    await context.close();
+});
