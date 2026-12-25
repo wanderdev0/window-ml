@@ -155,3 +155,119 @@ test("the limit: a page that replaced a listed method gets the object it returns
     await evalReadonly("document.l.slice().n = 'W'; return 1", d);
     assert.equal(held.n, "W", "stated in docs/dev/readonly-exec.md, Ownership: the page's own code chose the object");
 });
+
+// --- what a call writes: its receiver and its arguments ---
+
+/** The iterators a page can hold, each with three items left. */
+const ITERATORS = {
+    array: () => [["a", 1], ["b", 2], ["c", 3]].values(), set: () => new Set([["a", 1], ["b", 2], ["c", 3]]).values(),
+    map: () => new Map([["a", 1], ["b", 2], ["c", 3]]).entries(), string: () => "abc"[Symbol.iterator](),
+    matchAll: () => "a1b2c3".matchAll(/[a-z]/g), generator: () => (function* () { yield ["a", 1]; yield ["b", 2]; yield ["c", 3]; })(),
+};
+const left = (it) => { let n = 0; while (!it.next().done) n++; return n; };
+/** Evaluate `js` over a page whose `document` holds `props`: "ran", "asked", or "threw" for the script's own error. */
+async function survey(js, props) {
+    const d = Object.assign(new JSDOM("<!doctype html><body><p id=a class='x y'>hi</p><p>ho</p></body>").window.document, props);
+    try { await evalReadonly(js, d, ml({})); return "ran"; } catch (e) { return asks(e) ? "asked" : "threw"; }
+}
+
+const USES_REGEX = ["document.re.test('baa')", "document.re.exec('baa')", "'baa'.match(document.re)", "[...'baa'.matchAll(document.re)]", "'baa'.replace(document.re, 'z')",
+    "'baa'.replace(document.re, () => 'z')", "'baa'.replaceAll(document.re, 'z')", "'baa'.search(document.re)", "'baa'.split(document.re)", "new String('baa').match(document.re)",
+    "[document.re].at(0).test('baa')", "document.re?.test('baa')", "['baa'].map((t) => document.re.test(t))"];
+
+for (const js of USES_REGEX) test(`a page's regex with the g or y flag asks, and keeps its lastIndex: ${js}`, async () => {
+    for (const flags of ["g", "y", "gy", "gi"]) {
+        const re = new RegExp("a", flags); re.lastIndex = 2;
+        assert.equal(await survey(js, { re }), "asked", flags);
+        assert.equal(re.lastIndex, 2, flags);
+    }
+    // Flags the object claims for itself decide nothing, either way.
+    const lies = new RegExp("a", "g"); lies.lastIndex = 2;
+    for (const k of ["flags", "global", "sticky"]) Object.defineProperty(lies, k, { value: k === "flags" ? "" : false });
+    assert.equal(await survey(js, { re: lies }), "asked");
+    assert.equal(lies.lastIndex, 2);
+});
+
+test("a page's regex with neither flag is free, and is not changed", async () => {
+    for (const js of USES_REGEX.filter((f) => !/matchAll|replaceAll/.test(f))) {
+        const re = /a/i; re.lastIndex = 2;
+        assert.equal(await survey(js, { re }), "ran", js);
+        assert.equal(re.lastIndex, 2, js);
+    }
+});
+
+test("the script's own regex keeps its place unasked, a literal and a copy of the page's alike", async () => {
+    const value = async (js, props = {}) => (await evalReadonly(js, Object.assign(new JSDOM("").window.document, props), ml({}))).value;
+    const count = "let n = 0; while (re.exec('baa')) n++; return n";
+    assert.equal(await value(`const re = /a/g; ${count}`), 2);
+    const page = /a/g; page.lastIndex = 2;
+    assert.equal(await value(`const re = new RegExp(document.re); ${count}`, { re: page }), 2);
+    assert.equal(await value("return 'baa'.replace(/a/g, 'z') + 'baa'.split(/a/g).length + ['a', 'b'].filter((s) => /a/y.test(s)).length"), "bzz31");
+    assert.equal(page.lastIndex, 2);
+});
+
+test("a page's iterator is never used up unasked, by any form that walks one", async () => {
+    for (const [name, make] of Object.entries(ITERATORS)) for (const js of [
+        "[...document.it]", "Math.max(...document.it)", "for (const x of document.it) { x; }", "const [a] = document.it; return 1", "[document.it].map(([a]) => 1)",
+        "for (const [a] of [document.it]) { a; }", "Array.from(document.it)", "new Set(document.it)", "new Map(document.it)", "Object.fromEntries(document.it)",
+        "await Promise.all(document.it)", "await Promise.allSettled(document.it)",
+    ]) {
+        const it = make();
+        assert.equal(await survey(js, { it }), "asked", `${name}: ${js}`);
+        assert.equal(left(it), 3, `${name}: ${js}`);
+    }
+});
+
+test("a page's iterator handed back by a call is handed back, not drained", async () => {
+    for (const [name, make] of Object.entries(ITERATORS)) for (const js of [
+        "[document.it].at(0)", "[document.it].find(() => true)", "[document.it].slice().pop()", "[document.it].reduce((a, r) => r, null)", "new Map([[1, document.it]]).get(1)",
+        "new Object(document.it)", "JSON.parse('1', () => document.it)", "document.it.then((x) => x)", "document.it", "console.log(document.it)", "JSON.stringify([document.it])", "({ ...document.it })",
+    ]) {
+        const it = make();
+        await survey(js, { it });
+        assert.equal(left(it), 3, `${name}: ${js}`);
+    }
+});
+
+test("the script's own iterators, and the page's collections, are walked unasked", async () => {
+    const props = { l: [["a", 1]], m: new Map([["a", 1]]), s: new Set(["a"]) };
+    for (const js of ["[...'a1b2'.matchAll(/[a-z]/g)]", "for (const m of 'a1b2'.matchAll(/[a-z]/g)) { m.index; }", "const it = 'a1'.matchAll(/a/g); const [x] = it; return x[0]",
+        "[...Array(3).keys()]", "[...document.l.entries()]", "[...document.m]", "[...document.s]", "for (const [k, v] of document.m) { k; }", "Object.fromEntries(document.m)",
+        "Object.fromEntries(document.l)", "await Promise.all(document.l)", "[...document.querySelectorAll('p')]", "[...document.querySelector('p').classList]", "[...document.querySelector('p').attributes]", "[...'ab']"])
+        assert.equal(await survey(js, props), "ran", js);
+});
+
+/** One of each thing a page can hold that a call could change, and what it looks like from outside. */
+const PAGE_HELD = () => {
+    const re = /a/g; re.lastIndex = 2;
+    const o = { re, it: [1, 2, 3].values(), arr: [3, 1, [2]], obj: { k: 1 }, map: new Map([["k", 1]]), set: new Set([1, 2]), date: new Date(5) };
+    return { o, seen: () => ({ last: re.lastIndex, left: left(o.it), arr: o.arr, obj: o.obj, map: [...o.map], set: [...o.set], date: o.date.getTime() }) };
+};
+
+test("walk: no admitted method changes a page's object, as its receiver or as an argument", async () => {
+    // A receiver of each kind: the script's own where it can build one, so nothing but the page's argument can be refused.
+    const RECEIVER = { "*": "'baa'", array: "[1, 'a']", string: "'baa'", number: "(5)", date: "new Date(5)", regexp: "/a/g", set: "new Set([1])", map: "new Map([['k', 1]])",
+        element: "document.querySelector('p')", document: "document", collection: "document.querySelector('p').attributes", tokenlist: "document.querySelector('p').classList",
+        style: "getComputedStyle(document.querySelector('p'))", console: "console", Math: "Math", JSON: "JSON", ObjectCtor: "Object", ArrayCtor: "Array", PromiseCtor: "Promise", DateCtor: "Date", NumberCtor: "Number" };
+    // Ours alone: a page cannot hold a table or an embedding, and a promise has no method of its own.
+    assert.deepEqual(Object.keys(METHODS_BY_KIND).filter((k) => !(k in RECEIVER)).sort(), ["embedding", "promise", "table"], "a new kind needs a receiver here");
+    const ON_PAGE = { array: "arr", regexp: "re", set: "set", map: "map", date: "date" };
+    const before = PAGE_HELD().seen(), outcomes = { ran: 0, asked: 0, threw: 0 };
+    const html = () => new JSDOM("<!doctype html><body><p id=a class='x y'>hi</p></body>").window.document;
+    const doc = html(), markup = doc.documentElement.outerHTML;
+    const check = async (js) => {
+        const { o, seen } = PAGE_HELD();
+        Object.assign(doc, { o });
+        try { await evalReadonly(js, doc, ml({})); outcomes.ran++; } catch (e) { outcomes[asks(e) ? "asked" : "threw"]++; }
+        assert.deepEqual(seen(), before, js);
+        assert.equal(doc.documentElement.outerHTML, markup, js);
+    };
+    for (const [kind, names] of Object.entries(METHODS_BY_KIND)) for (const m of names) {
+        if (kind in ON_PAGE) for (const args of ["", "'baa'", "0, 1", "(a, b) => 1", "'k', 2"]) await check(`document.o.${ON_PAGE[kind]}.${m}(${args})`);
+        if (kind in RECEIVER) for (const held of Object.keys(PAGE_HELD().o))
+            for (const args of [`document.o.${held}`, `document.o.${held}, 'z'`, `1, document.o.${held}`, `...[document.o.${held}]`]) await check(`${RECEIVER[kind]}.${m}(${args})`);
+    }
+    for (const c of Object.keys(SAFE_CONSTRUCTORS)) for (const held of Object.keys(PAGE_HELD().o)) await check(`new ${c}(document.o.${held})`);
+    for (const c of CALLABLE_ROOTS) for (const held of Object.keys(PAGE_HELD().o)) await check(`${c}(document.o.${held})`);
+    assert.ok(outcomes.ran > 1000 && outcomes.asked > 100, `the walk ran calls and met refusals: ${JSON.stringify(outcomes)}`);
+});

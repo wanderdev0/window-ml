@@ -312,6 +312,18 @@ scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved 
 (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey and which every later guard
 calls. Found by the red-team pass on the policy realm.
 
+**What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
+was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
+of `test`/`exec`, or as the pattern of `match`, `matchAll`, `replace`, `replaceAll`, `search` or `split`, one the script
+did not build asks. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is
+free. The flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a
+spread, `for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did
+not make (`Array.from` and the collection constructors take none at all), and a call that hands an iterator back
+unchanged no longer has it drained into an array. An array, a Set, a Map, a string or a DOM list starts an iterator of
+its own at each walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign`
+its target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
+compares them after (`tests/readonly-owned-result.test.mjs`).
+
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound
 to the real API, plus four special members. A name is bound only where the host's `ml` has it: `settings` only in the
