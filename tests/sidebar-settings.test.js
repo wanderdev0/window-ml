@@ -947,11 +947,11 @@ async function settingsOverWorker({ config = {}, local = {}, sync = {} } = {}) {
 /** The section titled `title`. */
 const section = (w, title) => [...w.shadow.querySelectorAll("details.set-section")].find((d) => d.querySelector("summary")?.textContent.trim() === title);
 
-/** "Sites that may use window.ml" as a person reads it: each row's origin, scope, agent level, and whether it has a revoke. */
+/** "Sites that may use window.ml" as a person reads it: each row's origin, scope, agent level, and whether it has a revoke. A locked control reads null. */
 const siteRows = (w) => [...section(w, "Sites that may use window.ml").querySelectorAll(".perm-row")].map((r) => ({
     origin: r.querySelector(".perm-host").textContent,
-    use: r.querySelector("select.perm-scope").value,
-    agents: r.querySelector("select.perm-agents-select").value,
+    use: r.querySelector("select.perm-scope")?.value ?? null,
+    agents: r.querySelector("select.perm-agents-select")?.value ?? null,
     revoke: !!r.querySelector(`button.perm-x[aria-label="Revoke ${r.dataset.origin}"]`),
 }));
 
@@ -971,11 +971,11 @@ test("UPGRADE (Settings): the old lists render as rows: a and b allowed with age
     assert.deepEqual(siteRows(w), [
         { origin: "http://b.test", use: "always", agents: "ask", revoke: true },
         { origin: "https://a.test", use: "always", agents: "ask", revoke: true },
-        { origin: "https://x.test", use: "always", agents: "always", revoke: true },
+        { origin: "https://x.test", use: null, agents: null, revoke: true },
     ]);
     const sites = section(w, "Sites that may use window.ml");
     assert.deepEqual([...sites.querySelectorAll(".perm-list .perm-host")].map((e) => e.textContent), ["https://c.test"], "c is listed as denied");
-    assert.equal(sites.querySelector('.perm-row[data-origin="https://x.test"] select.perm-agents-select').disabled, true, "self-approval sets agents; it is changed in its own section");
+    assert.equal(sites.querySelector('.perm-row[data-origin="https://x.test"] .perm-locked').textContent, 'Always allowed, and starts agents without asking, because it approves its own actions. Change that in "Sites that approve their own actions".', "self-approval sets both; they are changed in its own section");
     const self = whitelistParts(w);
     assert.deepEqual([...self.sec.querySelectorAll(".perm-chip .perm-host")].map((e) => e.textContent), ["https://x.test"]);
     // The one-time notice, dismissable.

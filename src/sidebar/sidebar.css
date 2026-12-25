@@ -3418,15 +3418,46 @@ html[data-focus] .action-verb { font-weight: 500; }
     border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; }
 .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }
 .perm-ok { color: var(--ok); font-weight: 600; }
-/* The list of sites that may use window.ml, one row each: stacked, so a long origin never pushes its controls away. */
-.perm-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-/* One allowed site: its origin, how long it is allowed, its agent level and a revoke, wrapping on a narrow panel. */
-.perm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; background: var(--panel-2);
-    border: 1px solid var(--border); border-radius: 8px; }
-.perm-row .perm-host { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
-.perm-row select { font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
-/* A site row's "Agents:" label with its select, which carries the tooltip explaining the level. */
-.perm-agents { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.9em; }
+/* The add row of "Sites that may use window.ml": the Allow button is as tall as the filter field and level with it. */
+.perm-add.site-add { align-items: stretch; }
+/* The Allow button, stretched to the field's height. */
+.perm-add.site-add .test-btn { align-self: stretch; flex: none; }
+/* The list of sites that may use window.ml (site-rows.tsx), measured by its own width: narrow stacks each site, wide puts it on one line. */
+.perm-sites { container-type: inline-size; }
+/* The sites' rows, one card each. */
+.perm-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+/* One allowed site: its address across the card with the revoke at its end, then "Access" and "Agents". */
+.perm-row { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
+/* A site's address and its revoke. */
+.perm-top { display: flex; align-items: flex-start; gap: 4px; }
+/* A site's address, whole: it wraps where it must. */
+.perm-top .perm-host { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 20px; padding: 6px 0; }
+/* A site's revoke, level with the address's first line. */
+.perm-top .perm-x { flex: none; margin-top: 7px; }
+/* One labelled dropdown of a site row: the word at the left, the dropdown at the right, the same width on every row. */
+.perm-ctl { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; color: var(--fg-dim); font-size: .92em; }
+/* The space between a row's two dropdowns. */
+.perm-ctl + .perm-ctl { margin-top: 4px; }
+/* A site row's dropdown. */
+.perm-row select { width: 140px; flex: none; font-size: 0.95em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The grey sentence standing where a locked dropdown would be. */
+.perm-locked { color: var(--fg-dim); font-size: .92em; line-height: 1.4; margin: 2px 0; text-wrap: pretty; }
+/* Wide: one line a site, its columns shared between the rows; a locked sentence runs across both dropdowns' columns. */
+@container (min-width: 560px) {
+    .perm-rows { display: grid; grid-template-columns: minmax(0, 1fr) 180px 180px 24px; column-gap: 14px; }
+    .perm-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 44px; padding: 4px 8px 4px 14px; box-sizing: border-box; }
+    .perm-top { display: contents; }
+    .perm-top .perm-host { grid-column: 1; grid-row: 1; }
+    .perm-top .perm-x { grid-column: 4; grid-row: 1; margin: 0; justify-self: center; }
+    .perm-ctl { grid-row: 1; justify-content: flex-start; gap: 8px; }
+    .perm-ctl + .perm-ctl { margin-top: 0; }
+    .perm-access { grid-column: 2; }
+    .perm-agents { grid-column: 3; }
+    .perm-row select { width: 126px; }
+    .perm-locked { grid-column: 2 / 4; }
+    .perm-locked-both { grid-row: 1; }
+    .perm-locked-agents { grid-row: 2; }
+}
 /* The policy page's rows: one stored policy each (name, chips, then its source as code), and the add form under the global ones. */
 .pol-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 /* One stored policy on the policy page: its head line, then its source as code. */

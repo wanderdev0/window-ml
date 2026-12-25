@@ -3,7 +3,8 @@
 // this runs in the extension-origin iframe, not the page DOM — so edits sync live
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
-import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type AgentLevel, type SiteEdit, type SiteLists } from "../../site-access";
+import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type SiteEdit, type SiteLists } from "../../site-access";
+import { SiteRows } from "./site-rows";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
@@ -854,9 +855,6 @@ function useSiteLists(): [SiteAccessView | null, (l: SiteAccessView) => void] {
     return [view, setView];
 }
 
-/** The agent levels a row offers, in the order the select lists them. */
-const AGENT_CHOICES: [AgentLevel | "off", string][] = [["off", "Off"], ["ask", "Ask each time"], ["always", "Always"], ["denied", "Denied"]];
-
 /**
  * The sites asking for access (`ml.requestAccess`), every one: the toolbar popup's rows with the same buttons. Appears
  * only while something waits. An answer edits the site lists, so their view reads again after it.
@@ -907,39 +905,20 @@ function SiteApprovals() {
                 <SettingLbl k="siteRequests" />
             </label>
             <div class="set-hint">{SITE_REQUESTS_HINT_NODE}</div>
-            <div class="perm-add">
+            <div class="perm-add site-add">
                 <input class="perm-input" type="text" placeholder="Filter sites, or type one to allow (example.com)…" value={query}
                     onInput={(e: any) => setQuery(e.target.value)}
                     onKeyDown={(e: any) => { if (e.key === "Enter" && origin) { e.preventDefault(); edit({ op: "allow", origin, scope: "always" }); setQuery(""); } }} />
                 <button class="test-btn" disabled={!origin} onClick={() => { if (origin) { edit({ op: "allow", origin, scope: "always" }); setQuery(""); } }}>Allow</button>
             </div>
             {rows.length
-                ? <div class="perm-rows">
-                    {rows.map((o) => {
-                        const lv = levelsFor(lists, o);
-                        const implied = lv.selfApprove && !lists.always.includes(o) && !lists.session.includes(o);
-                        return (
-                            <div class="perm-row" key={o} data-origin={o}>
-                                <span class="perm-host">{o}</span>
-                                <select class="perm-scope" aria-label={`How long ${o} may use window.ml`} value={lv.use} disabled={implied}
-                                    onChange={(e: any) => edit({ op: "allow", origin: o, scope: e.target.value === "session" ? "session" : "always" })}>
-                                    <option value="always">Always</option>
-                                    <option value="session">This session</option>
-                                </select>
-                                <label class="perm-agents" {...cursorTipOn(lv.selfApprove
-                                    ? "It approves its own actions, so it starts agents without asking. Change that in \"Sites that approve their own actions\"."
-                                    : "Whether this site's own `ml.agent` calls may start the extension's agent. Agents you start yourself are not affected.")}>
-                                    Agents:{" "}
-                                    <select class="perm-agents-select" aria-label={`Whether ${o} may start agents`} value={lv.agents} disabled={lv.selfApprove}
-                                        onChange={(e: any) => edit({ op: "agents", origin: o, level: e.target.value as AgentLevel | "off" })}>
-                                        {AGENT_CHOICES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-                                    </select>
-                                </label>
-                                <button class="perm-x" aria-label={`Revoke ${o}`} {...cursorTipPlain(`Revoke ${o}`)} onClick={() => edit({ op: "revoke", origin: o })}>✕</button>
-                            </div>
-                        );
-                    })}
-                  </div>
+                ? <SiteRows rows={rows.map((o) => {
+                    const lv = levelsFor(lists, o);
+                    return { origin: o, use: lv.use, agents: lv.agents, selfApprove: lv.selfApprove, implied: lv.selfApprove && !lists.always.includes(o) && !lists.session.includes(o) };
+                  })}
+                    onScope={(o, scope) => edit({ op: "allow", origin: o, scope })}
+                    onAgents={(o, level) => edit({ op: "agents", origin: o, level })}
+                    onRevoke={(o) => edit({ op: "revoke", origin: o })} />
                 : <div class="set-hint">{q ? `No allowed site matches “${query}”.` : "No site is allowed: every page's calls to window.ml are refused."}</div>}
             {marked.length
                 ? <>
