@@ -250,6 +250,35 @@ test("a third cell waits on how the queued one ends once it runs: failed, or can
     }
 });
 
+/** The stops that are not the model's, and the reason each one's row gives. */
+const OTHER_STOPS = [
+    ["the person's Stop", (r, id) => stopTaskByPerson(r.runId, id), PERSON_STOPPED],
+    ["a lost agent level", (r) => cancelLevelLostTasks(r.runId), LEVEL_LOST],
+];
+/** Stop the running cell of `id` with its sandbox ended, then kept: the row says the names are lost only of the first, and of the second that the earlier ones are kept (this sandbox reports no more). */
+async function assertStopNames(make) {
+    for (const [who, stop, why] of OTHER_STOPS) for (const [how, text] of [["killed", `${why.replace(/\.$/, "")}; this run's names are lost.`], ["interrupted", `${why.replace(/\.$/, "")}; this run's earlier names are kept; those this cell set may not be.`]]) {
+        const run = newRun(), id = await make(run), at = `${who}, ${how}`;
+        try {
+            cancelHow = how;
+            await stop(run, id);
+            await until(() => run.row(id).status !== "running");
+            assert.equal(run.cancels().length, 1, at);
+            assert.deepEqual([run.row(id).status, run.row(id).text], ["cancelled", text], at);
+            assert.ok(run.inbox().some((m) => m.includes(id) && m.includes(text)), `${at}: ${run.inbox()}`);
+        } finally { cancelHow = "interrupted"; await run.done(); }
+    }
+}
+
+test("a cell started from the queue, stopped by the person or a lost agent level, says the names are lost when its sandbox was ended, and not otherwise", T, () => assertStopNames(async (run) => {
+    await hold(run);
+    const { id } = await queue(run, "b()");
+    run.end("hold()");
+    await until(() => run.sent("b()").length === 1);
+    run.start("b()");
+    return id;
+}));
+
 test("a queued cell cancelled between the free kernel and its send touched no name, so the third cell behind it runs", T, async () => {
     const run = newRun(), code = "import js\nb()"; await hold(run);
     let open;
@@ -629,6 +658,13 @@ test("a running row stored before the queue (no queuedBehind) is attached again 
         assert.match(pyKernelBusy(run.runId), new RegExp(id));
     } finally { await run.done(); }
 });
+
+test("a running cell read back after a restart, stopped by the person or a lost agent level, says the names are lost when its sandbox was ended, and not otherwise", T, () => assertStopNames(async (run) => {
+    const id = await hold(run);
+    await evict(run);
+    assert.equal(run.row(id).status, "running");
+    return id;
+}));
 
 // --- the person's Stop from a row shown queued (`ifQueued`): the worker decides whether the Python confirm is owed ---
 

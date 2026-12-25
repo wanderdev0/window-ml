@@ -63,6 +63,9 @@ const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 /** The sentence for a cap, as the model reads it: whole minutes when it is, else seconds. */
 const capText = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} min` : secs(ms));
 
+/** What a stop that ended the sandbox left of the run's names, as the model reads it. */
+const NAMES_LOST = "this run's names are lost.";
+
 /**
  * What a cancel did, in words: a fact, never a promise. A kill names WHY the interrupt did not end the cell only when
  * the sandbox reported one (`CellCancelWhy`): the interpreter never looked at the interrupt (a C call held the thread),
@@ -75,15 +78,15 @@ export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
     const kept = keptNamesText(answer);
     if (kept) return `interrupted (KeyboardInterrupt); ${kept}`;
     if (how !== "killed") return "it had already ended.";
-    if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; this run's names are lost.`;
-    if (why === "kept-running") return "it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; this run's names are lost.";
-    if (why === "no-channel") return "the sandbox has no way to interrupt a cell, so it was terminated; this run's names are lost.";
-    return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; this run's names are lost.`;
+    if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; ${NAMES_LOST}`;
+    if (why === "kept-running") return `it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; ${NAMES_LOST}`;
+    if (why === "no-channel") return `the sandbox has no way to interrupt a cell, so it was terminated; ${NAMES_LOST}`;
+    return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; ${NAMES_LOST}`;
 }
 
-/** A cell's cancel as its task's executor answers it: what it did, and what it left of the run's names when the interrupt landed. */
+/** A cell's cancel as its task's executor answers it: what it did, and what it left of the run's names unless the cell had already ended. */
 function cancelDone(answer: CellCancelAnswer): { confirmed: true; text: string; names?: string } {
-    const names = keptNamesText(answer);
+    const names = answer.how === "killed" ? NAMES_LOST : keptNamesText(answer);
     return { confirmed: true, text: pyCancelText(answer), ...(names ? { names } : {}) };
 }
 

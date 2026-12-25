@@ -78,8 +78,8 @@ export interface TaskExecutor {
      * cancels it at the turn's end. Absent reads as false: the task runs on after the answer (rule 4b).
      */
     turnBound?: boolean;
-    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise), and, when an
-     *  interrupt ended a cell, the sentence on what it left of the run's names: a stop with words of its own ends with it. */
+    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise), and, when it
+     *  decided what is left of the run's Python names, that sentence as `names`: a stop with words of its own ends with it. */
     cancel(): Promise<{ confirmed: boolean; text: string; names?: string }>;
     /**
      * The output so far, or null when the executor cannot read it while the call runs (said so, never a fake ""). `asked`

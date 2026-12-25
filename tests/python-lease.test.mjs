@@ -51,7 +51,7 @@ globalThis.chrome = {
 };
 const { leaseCell, pyKernelBusy, pyDetachedText, pyTailText, pyCancelText } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonDone, runPython } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
 const { capMinutes } = await import("../src/python/py-lease.ts");
 const { dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
 const { resetStateRegistry } = await import("../src/state-registry.ts");
@@ -457,6 +457,56 @@ test("each why the sandbox reports reaches the model as its own sentence: an int
     assert.match(none, /no way to interrupt/);
     assert.doesNotMatch(none, /inside a C function|C call held|SIGINT/);
     for (const t of [unread, swallowed, none]) assert.match(t, /names are lost/, `the cost stays stated: ${t}`);
+});
+
+// --- what a stop that is not the model's says of the run's names ---
+
+const LOST = "; this run's names are lost.";
+
+for (const [who, stop, words] of [
+    ["the person's Stop", (c) => stopTaskByPerson(c.runId, c.r.id), "the person stopped it from the task list"],
+    ["a site's lost agent level", (c) => cancelLevelLostTasks(c.runId), "this site may no longer start agents"],
+]) {
+    test(`${who} that ended the sandbox says the names are lost, whatever the sandbox reported as why`, T, async () => {
+        for (const why of ["unread", "kept-running", "no-channel", null]) {
+            const c = await detached();
+            cancelHow = "killed"; cancelWhy = why;
+            await stop(c);
+            cancelHow = "interrupted"; cancelWhy = null;
+            assert.equal(c.inbox().length, 1);
+            assert.match(c.inbox()[0].text, new RegExp(`^\\[task ${c.r.id} cancelled: ${words}${LOST.replace(".", "\\.")}\\]$`), String(why));
+            c.reject(new Error("worker terminated"));
+            await done(c);
+        }
+    });
+
+    test(`${who} whose interrupt landed, or that found the cell ended, says nothing is lost`, T, async () => {
+        for (const how of ["interrupted", "ended"]) {
+            const c = await detached();
+            cancelHow = how;
+            await stop(c);
+            cancelHow = "interrupted";
+            assert.equal(c.inbox().length, 1);
+            assert.ok(c.inbox()[0].text.includes(words), "control: the stop's own words are there");
+            assert.doesNotMatch(c.inbox()[0].text, /lost\./, how);
+            c.resolve({ out: "x" });
+            await done(c);
+        }
+    });
+}
+
+test("an await waiting on a cell the person stopped reads that the names are lost, once", T, async () => {
+    const c = await detached();
+    const waiting = taskAction(c.runId, { op: "await", id: c.r.id, timeout_ms: 5000 });
+    await sleep(20);
+    cancelHow = "killed"; cancelWhy = "unread";
+    await stopTaskByPerson(c.runId, c.r.id);
+    cancelHow = "interrupted"; cancelWhy = null;
+    const got = await waiting;
+    assert.match(String(got?.content ?? got), new RegExp(`^task ${c.r.id} cancelled after \\d+ s: the person stopped it from the task list${LOST.replace(".", "\\.")}$`));
+    assert.deepEqual(c.inbox(), [], "an awaited end is not also queued");
+    c.reject(new Error("worker terminated"));
+    await done(c);
 });
 
 test("task cancel answered 'ended' does not mark the task cancelled: a result that follows is a done task", T, async () => {
