@@ -54,6 +54,13 @@ const SITE_LISTS = { always: [], session: [], denied: [], agents: {}, selfApprov
 /** One server-side tool, so its curation list (the two checkbox rows that pick items) can be opened. */
 const SERVER_TOOLS = [{ id: "weather", name: "Weather", functions: [{ name: "today", parameters: {} }] }];
 const tick = () => new Promise((r) => setTimeout(r, 20));
+/** Wait until something holds, however slow the machine: a fixed wait read the page before its answers were drawn. */
+const until = async (what, holds) => {
+    for (const end = Date.now() + 10_000; !holds();) {
+        assert.ok(Date.now() < end, `never came: ${what}`);
+        await new Promise((r) => setTimeout(r, 5));
+    }
+};
 
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
@@ -92,6 +99,10 @@ const show = async (tab) => {
     settingsTab.value = tab;
     render(h(SettingsPage, { browser: h(Settings, { layout: "one-page" }), store: {} }), root);
     await tick();
+    if (tab === "extension") {
+        await until("the site lists' answer", () => root.querySelector('[data-setting="siteRequests"] input'));
+        await until("the server tools' answer", () => [...root.querySelectorAll("button")].some((b) => b.textContent.includes("server tools")));
+    }
     return root;
 };
 
@@ -147,11 +158,13 @@ test("every switch on the chat page's settings writes exactly the key of its row
     for (const { input, key, local } of rows) {
         const name = key ?? local;
         assert.equal(input.disabled, false, `${name}: enabled`);
+        assert.ok(input.matches(".switch"), `${name}: drawn with the switch's style`);
         for (const [how, el] of [["the switch", input], ["its words", words(input)]]) {
             const was = input.checked;
             writes.length = 0;
             el.click();
-            await tick();
+            await until(`${name}: a write from ${how}`, () => writes.length > 0);
+            await tick();   // and room for a second write, which there must not be
             assert.equal(input.checked, !was, `${name}: a click on ${how} flips it`);
             assert.deepEqual(writes, [[key ? "sync" : "local", { [name]: !was }]], `${name}: a click on ${how} writes its key and nothing else`);
         }
@@ -176,7 +189,7 @@ test("with no utility model, only the two rows gated on one are disabled, and a 
 test("the server tool lists pick items, so their checkboxes stay plain on the chat page", async () => {
     const root = await show("extension");
     [...root.querySelectorAll("button")].find((b) => b.textContent.includes("server tools")).click();
-    await tick();
+    await until("the list's boxes", () => root.querySelector(".srv-curate input"));
     const boxes = [...root.querySelectorAll(".srv-curate input")];
     assert.equal(boxes.length, 2, "Commander and the one function");
     for (const box of boxes) {
