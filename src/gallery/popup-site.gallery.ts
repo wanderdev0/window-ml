@@ -2,13 +2,15 @@
 // segmented choices and "bring a session here" (MOVE_RUN.md shape (a), as the HUD offers it), and the settings as a view
 // that slides in with a back button. Interactive and animated, so the motion can be judged; nothing talks to the worker.
 
-import { h, render as renderPreact } from "preact";
+import { h, render as renderPreact, type ComponentChild } from "preact";
 import type { GalleryEntry, MountedEntry } from "./gallery-entry";
 import { ModelPicker } from "../chat/model-picker";
 import type { ModelChoice } from "../session/session-host";
 import { markedParts } from "../agent/security";
 import { SETTING_TEXT } from "../setting-text";
 import { localHostOf } from "../local-address";
+import { WarnCard } from "../sidebar/settings/settings-row";
+import { IconCheck, IconCopy } from "../sidebar/icons";
 
 /** The server's models, as the chat page's picker takes them. */
 const MODELS: ModelChoice[] = [
@@ -27,7 +29,11 @@ type Access = "unknown" | "session" | "always" | "denied";
 type Agents = "off" | "ask" | "always" | "denied";
 type Section = "none" | "connection" | "permissions" | "appearance";
 /** The line the popup says what an action did, and under which block it says it. */
-interface Status { at: "manage" | "conn" | "sheets" | "incognito" | "perms"; kind: "ok" | "err" | "warn" | "busy"; text: string }
+interface Status {
+    at: "manage" | "conn" | "sheets" | "incognito" | "host" | "perms"; kind: "ok" | "err" | "warn" | "busy"; text: string;
+    /** With a title the line is drawn as a warning card; `address` gets its own line with a copy button, `note` sits under it. */
+    title?: string; address?: string; note?: string;
+}
 
 /** The mockup's props: the site's state as the worker reports it, which view shows, and what is open. */
 interface SiteMockProps {
@@ -188,9 +194,12 @@ const CSS = /* css */ `
 .md-box { width:100%; box-sizing:border-box; padding:14px; border:1px solid var(--border); border-radius:var(--radius); background:var(--panel);
   overflow-wrap:anywhere; animation:st-fade .2s ease; box-shadow:0 8px 28px rgba(0,0,0,.35); }
 .md-box p { margin:8px 0 0; font-size:12px; line-height:1.5; color:var(--fg-dim); }
+.md-box p strong { color:var(--fg); font-weight:700; }
 .md-box .wt-actions { justify-content:flex-end; margin-top:12px; }
 .md-box .pm-btn { background:var(--panel-2); padding:6px 14px; }
-.md-box .pm-btn.primary { background:#4f46e5; }
+/* the answer that gives a site a lasting power: .cstop's red text and outline and its tint, the text mixed toward --fg to stay legible on --panel */
+.md-box .pm-btn.danger { padding:5px 13px; background:transparent; border:1px solid var(--err); color:color-mix(in srgb, var(--err) 80%, var(--fg)); }
+.md-box .pm-btn.danger:hover:not(:disabled), .md-box .pm-btn.danger:focus-visible { background:color-mix(in srgb, var(--err) 15%, transparent); }
 .pm-btn:disabled { opacity:.45; cursor:default; }
 .pm button:focus-visible, .pm input:focus-visible { outline:2px solid var(--fg-dim); outline-offset:2px; }
 
@@ -198,6 +207,13 @@ const CSS = /* css */ `
 .pm-status { font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
 .sv-body .pm-status:empty { margin-top:-4px; }
 .pm-status:not(:empty) { margin-top:8px; }
+.pm-status.carded { white-space:normal; }
+.pm-status .warn-card { margin:0; }
+.fh-add + .pm-status:not(:empty) { margin-top:4px; }
+.pm-addr { display:flex; align-items:flex-start; gap:4px; margin:4px 0; }
+.pm-addr code { flex:1; min-width:0; padding:3px 6px; border-radius:5px; background:var(--bg); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; user-select:all; }
+.pm .pm-addr .icon-btn { padding:3px; color:var(--fg-dim) !important; }
+.pm .pm-addr .icon-btn:hover { color:var(--fg) !important; }
 .pm-status.ok { color:var(--ok); } .pm-status.err { color:var(--err); } .pm-status.busy { color:var(--fg-dim); } .pm-status.warn { color:var(--warn); }
 
 /* the gear's dot: something in the settings still needs doing */
@@ -534,14 +550,36 @@ function waitingCard(p: SiteMockProps): string {
 function reviewDialog(r: Request): string {
     return `<div class="md-back"><div class="md-box" role="dialog" aria-modal="true" aria-labelledby="md-title" aria-describedby="md-what">
     <strong id="md-title">${esc(r.origin)} wants to approve its own actions.</strong>
-    <p id="md-what">If you allow this, the site can run code, click and type on your behalf, run Python with network access, fetch pages using your logins, and reach addresses on your machine and local network, without asking you each time. Only allow this for a site you control or fully trust.</p>
+    <p id="md-what">If you allow this, the site can <strong>run code</strong>, <strong>click and type</strong> on your behalf, run Python with <strong>network access</strong>, fetch pages using <strong>your logins</strong>, and reach addresses on <strong>your machine and local network</strong>, <strong>without asking</strong> you each time. Only allow this for a site you control or fully trust.</p>
     ${says(r.reason)}
-    <div class="wt-actions"><button class="pm-btn" data-md="deny">Deny</button><button class="pm-btn primary" data-md="allow" disabled>Allow</button></div>
+    <div class="wt-actions"><button class="pm-btn" data-md="deny">Deny</button><button class="pm-btn danger" data-md="allow" disabled>Allow</button></div>
   </div></div>`;
 }
 
+/** A Preact node as markup, for this mockup's string templates. */
+function markup(node: ComponentChild): string {
+    const box = document.createElement("div");
+    renderPreact(node, box);
+    const html = box.innerHTML;
+    renderPreact(null, box);
+    return html;
+}
+
+const statusClass = (s: Status | null) => `pm-status ${!s ? "" : s.title ? "carded" : s.kind}`;
+
+/** What a status slot holds: one line of text, or DevTools Settings' `WarnCard` when it has a title. */
+function statusInner(s: Status): string {
+    if (!s.title) return esc(s.text);
+    const address = s.address ? h("div", { class: "pm-addr" }, h("code", null, s.address),
+        h("button", { type: "button", class: "icon-btn", "data-copy": s.address, "aria-label": "Copy the address" }, h(IconCopy, null))) : null;
+    return markup(h(WarnCard, { tone: s.kind === "err" ? "red" : "amber", title: s.title, note: s.note, children: [s.text, address] }));
+}
+
 /** A status line under a block, empty until an action says something. */
-const statusLine = (p: SiteMockProps, at: Status["at"]) => `<div class="pm-status ${p.status?.at === at ? p.status.kind : ""}" data-status="${at}" role="status">${p.status?.at === at ? esc(p.status.text) : ""}</div>`;
+const statusLine = (p: SiteMockProps, at: Status["at"]) => {
+    const s = p.status?.at === at ? p.status : null;
+    return `<div class="${statusClass(s)}" data-status="${at}" role="status">${s ? statusInner(s) : ""}</div>`;
+};
 
 /** The tab's own site: access, agents, and bringing a session here. */
 function siteCard(p: SiteMockProps): string {
@@ -599,6 +637,8 @@ function localNotice(host: string): string | null {
     return local ? `This reaches your machine or local network: ${local} is not a public address.` : null;
 }
 
+const LOCAL_TITLE = "Warning: a local address";
+
 /** The fetch hosts' one-line count, on the row that opens them. */
 const hostsSay = (p: SiteMockProps) => p.hosts === "all" ? "Every site: the browser grants them all."
     : p.hosts.length ? `${p.hosts.length} ${p.hosts.length === 1 ? "site" : "sites"} the agent's fetch_url may read.` : "No site granted yet.";
@@ -632,7 +672,7 @@ function settingsPane(p: SiteMockProps): string {
 <div class="pm-sep"></div><button class="sv-link-row" data-act="hosts" aria-expanded="${p.hostsOpen}"><span class="pm-hint"><b class="pm-k">Site access (agent fetches).</b> <span data-hosts-say>${hostsSay(p)}</span></span><span class="ic st-chev">${ICON.chevron}</span></button>
 <div class="coll${p.hostsOpen ? "" : " shut"}" data-coll="hosts"><div><div class="fh">
 <div class="pm-hint">Approving a fetch grants that host. Add or revoke them here; independent of the browser's “On all sites” setting.</div>
-<div class="fh-add"><input data-host-input aria-label="Hostname to add" placeholder="Type a hostname to add…" value="${esc(p.hostInput)}"><button class="pm-btn" data-do="addhost">Add</button></div>
+<div class="fh-add"><input data-host-input aria-label="Hostname to add" placeholder="Type a hostname to add…" value="${esc(p.hostInput)}"><button class="pm-btn" data-do="addhost">Add</button></div>${statusLine(p, "host")}
 <div data-hosts>${hostList(p)}</div></div></div></div>${statusLine(p, "perms")}`;
     const look = `<label>${SETTING_TEXT.theme!.name}</label>${seg("theme", [["Auto", "auto"], ["Dark", "dark"], ["Light", "light"]], p.theme)}
 <label>${SETTING_TEXT.debugMode!.name}</label>${seg("debug", [["Off", "off"], ["Sidebar", "overlay"], ["DevTools", "devtools"]], p.debug)}
@@ -645,7 +685,7 @@ ${seg("hud", [["Progress", "progress"], ["Quiet", "quiet"]], p.hud)}
     return `<div class="sv-head"><button class="icon-btn" data-act="back" aria-label="Back">${ICON.back}</button><b>Settings</b></div>
 <div class="sv-card">
 ${section(p, "connection", "Connection", p.configured ? "✓ localhost:3000" : "① Set up your connection", p.configured ? "ok" : "todo", conn)}
-${section(p, "permissions", "Permissions", p.sheets ? "✓ Google Sheets" : "Google Sheets access off", p.sheets ? "ok" : "", perms)}
+${section(p, "permissions", "Permissions", "", "", perms)}
 ${section(p, "appearance", "Appearance", p.theme === "light" ? "Light" : "Dark", "", look)}
 <div class="sv-sec"><button class="sv-row"><span class="sv-t">Backup and restore</span><span class="sv-v">chat page</span><span class="ic">${ICON.out}</span></button></div>
 </div>`;
@@ -732,16 +772,17 @@ export const gallery: GalleryEntry[] = [{
         "not configured yet": settings("connection", { configured: false, vram: null }),
         "vram: server is not Ollama": v({ vram: null }),
         "stopped runs": v({ status: { at: "manage", kind: "ok", text: "Stopped 2 agent runs." } }),
-        "settings, connection, test failed": settings("connection", { apiFormat: "ollama", vision: "yes", status: { at: "conn", kind: "err", text: "Test failed: HTTP 401 from the server" } }),
+        "settings, connection, test failed": settings("connection", { apiFormat: "ollama", vision: "yes", status: { at: "conn", kind: "err", title: "Problem: the connection test failed", text: "Test failed: HTTP 401 from the server" } }),
         "settings, appearance, HUD changed": settings("appearance", { hud: "quiet", corner: "top-left", hudDevtools: true }),
         "settings, fetch sites": hostsOpen(),
         "settings, fetch sites, none": hostsOpen({ hosts: [] }),
         "settings, fetch sites, all granted": hostsOpen({ hosts: "all" }),
         "settings, fetch sites, long names": hostsOpen({ hosts: ["a-very-long-subdomain-name.quarterly-planning.research-tools.example.com", "example.net", "localhost"] }),
-        "settings, fetch sites, invalid entry": hostsOpen({ hostInput: "exa mple.com", status: { at: "perms", kind: "err", text: "Enter a valid hostname, e.g. raw.githubusercontent.com" } }),
-        "settings, fetch sites, localhost added": hostsOpen({ hosts: ["example.net", "localhost"], status: { at: "perms", kind: "warn", text: localNotice("localhost")! } }),
-        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", text: "Access was not granted. You can also allow it in the browser's Extensions manager (Site access → On all sites)." } }),
-        "settings, permissions, extensions page did not open": settings("permissions", { status: { at: "incognito", kind: "err", text: "The extensions page did not open (No current window). Open chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop yourself and turn on “Allow in Incognito”." } }),
+        "settings, fetch sites, invalid entry": hostsOpen({ hostInput: "exa mple.com", status: { at: "host", kind: "err", text: "Enter a valid hostname, e.g. raw.githubusercontent.com" } }),
+        "settings, fetch sites, localhost added": hostsOpen({ hosts: ["example.net", "localhost"], status: { at: "perms", kind: "warn", title: LOCAL_TITLE, text: localNotice("localhost")! } }),
+        "settings, permissions, Sheets refused": settings("permissions", { sheets: false, status: { at: "sheets", kind: "err", title: "Problem: Google Sheets access was not granted", text: "Access was not granted. You can also allow it in the browser's Extensions manager (Site access → On all sites)." } }),
+        "settings, permissions, extensions page did not open": settings("permissions", { status: { at: "incognito", kind: "err", title: "Problem: the extensions page did not open",
+            text: "Open this address yourself and turn on “Allow in Incognito”.", address: "chrome://extensions/?id=abcdefghijklmnopabcdefghijklmnop", note: "The extensions page did not open (No current window)." } }),
     },
     notes: [
         "A mockup: HTML in the popup's tokens and icons, nothing wired. CLICK it: every choice, the bring row, the gear, Back and the settings rows work, so the motion can be judged.",
@@ -793,11 +834,13 @@ export const gallery: GalleryEntry[] = [{
             if (slot) renderPreact(h(ModelPicker, { models: p.configured ? MODELS : [], value: model, onChange: (id: string) => { model = id; mountPicker(); } }), slot);
         };
         /** Say what an action did, under the block it belongs to. */
-        const say = (at: Status["at"], kind: Status["kind"], text: string) => {
-            p = { ...p, status: { at, kind, text } };
+        const say = (at: Status["at"], kind: Status["kind"], text: string, title?: string) => {
+            const status: Status = { at, kind, text, title };
+            p = { ...p, status };
             host.querySelectorAll<HTMLElement>("[data-status]").forEach((n) => {
-                n.className = `pm-status ${n.dataset.status === at ? kind : ""}`;
-                n.textContent = n.dataset.status === at ? text : "";
+                const mine = n.dataset.status === at && text ? status : null;
+                n.className = statusClass(mine);
+                n.innerHTML = mine ? statusInner(mine) : "";
             });
         };
         /** Redraw Waiting for you, keeping the agents boxes the person ticked. */
@@ -866,12 +909,12 @@ export const gallery: GalleryEntry[] = [{
         const addHost = () => {
             const input = q<HTMLInputElement>("[data-host-input]");
             const name = normHost(input.value);
-            if (!name) { say("perms", "err", "Enter a valid hostname, e.g. raw.githubusercontent.com"); return; }
+            if (!name) { say("host", "err", "Enter a valid hostname, e.g. raw.githubusercontent.com"); return; }
             if (p.hosts !== "all" && !p.hosts.includes(name)) p = { ...p, hosts: [...p.hosts, name] };
             input.value = ""; p = { ...p, hostInput: "" };
             redrawHosts();
             const notice = localNotice(name);
-            say("perms", notice ? "warn" : "ok", notice ?? `Granted ${name}.`);
+            say("perms", notice ? "warn" : "ok", notice ?? `Granted ${name}.`, notice ? LOCAL_TITLE : undefined);
         };
         /** What a button that asks the worker would report. */
         const run = (what: string) => {
@@ -985,6 +1028,11 @@ export const gallery: GalleryEntry[] = [{
                 redrawHosts();
                 say("perms", "ok", "");
                 q("[data-host-input]").focus({ preventScroll: true });
+                return;
+            }
+            const copy = t.closest<HTMLElement>("[data-copy]");
+            if (copy) {
+                void navigator.clipboard.writeText(copy.dataset.copy!).then(() => { copy.setAttribute("aria-label", "Copied"); copy.innerHTML = markup(h(IconCheck, null)); });
                 return;
             }
             const what = t.closest<HTMLElement>("[data-do]")?.dataset.do;
