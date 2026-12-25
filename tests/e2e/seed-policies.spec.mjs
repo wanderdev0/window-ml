@@ -7,6 +7,7 @@
 // `allow` it runs under that policy, with a seeded `deny` it is refused. The worker's own read of storage is the judge of what
 // a rule is worth, so a malformed rule is seeded as given and read back as dropped.
 
+import { readFileSync } from "node:fs";
 import { test, expect } from "./fake-log-fixture.mjs";
 import { runOnce } from "./run-once.mjs";
 import { startDemoSite } from "./fixtures/demo-site/server.mjs";
@@ -84,19 +85,31 @@ test("option absent: the key is absent in storage once the run is set up", async
     expect(seen).toEqual({});
 });
 
-test("the secrets, the watches and the synthetic flag written after the restart still hold", async () => {
-    let seen = null;
+test("the secrets, the watches and the synthetic flag written after the restart still hold", async ({}, info) => {
+    const VALUE = "seed-probe-value", artDir = info.outputPath("run");
+    let seen = null, view = null, encrypted = null;
     await fetchRun({
+        task: `Fetch the other page and say done. The word is ${VALUE}.`, artDir,
         policies: { global: [rule("allow", "Seeded")] },
-        secrets: [{ name: "SEED_PROBE", value: "seed-probe-value" }],
+        secrets: [{ name: "SEED_PROBE", value: VALUE }],
         sharedWatches: [{ id: "w1", expr: "1+1" }], watchNotes: { w1: "a note" },
         afterSeed: async (ext) => {
             seen = await ext.sw.evaluate(() => chrome.storage.local.get(["ml_secret_registry", "ml_runstate_shared", "ml_synthetic_traffic", "ml_policies_global"]));
+            // The seed is in the older form. An add, as Settings sends it, stores the whole list encrypted.
+            const page = await ext.context.newPage();
+            await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
+            view = await page.evaluate(() => chrome.runtime.sendMessage({ type: "SECRET_REGISTRY", payload: { op: "add", name: "SECOND", value: "second-probe-value" } }));
+            await page.close();
+            encrypted = (await ext.sw.evaluate(() => chrome.storage.local.get("ml_secret_registry"))).ml_secret_registry;
         },
     });
-    // Seeded in the older form; the worker may have encrypted it by the time it is read back.
-    const secrets = seen.ml_secret_registry;
-    expect((Array.isArray(secrets) ? secrets : secrets.entries).map((e) => e.name)).toEqual(["SEED_PROBE"]);
+    expect(seen.ml_secret_registry).toEqual([{ name: "SEED_PROBE", value: VALUE }]);
+    expect(view).toEqual({ data: { names: ["SEED_PROBE", "SECOND"], count: 2, encrypted: true } });
+    expect(encrypted.entries.map((e) => e.name)).toEqual(["SEED_PROBE", "SECOND"]);
+    expect(JSON.stringify(encrypted), "stored encrypted, the seeded value is not in the stored text").not.toContain(VALUE);
+    const sent = readFileSync(`${artDir}/llm-requests.json`, "utf8");
+    expect(sent, "the worker scrubs by the seeded value, opened from its record").toContain("The word is [REDACTED:SEED_PROBE].");
+    expect(sent).not.toContain(VALUE);
     expect(seen.ml_runstate_shared).toEqual([{ id: "w1", expr: "1+1" }]);
     expect(seen.ml_synthetic_traffic).toBe(true);
     expect(seen.ml_policies_global).toHaveLength(1);
