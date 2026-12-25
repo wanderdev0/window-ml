@@ -165,3 +165,22 @@ test("Group all tool calls is a switch that flips its setting, and is disabled o
     assert.equal(store.groupAllTools.value, true, "a disabled switch changes nothing");
     viewMode.calm.value = true;
 });
+
+test("Group all tool calls: a click on its words or on the line under them flips it, and does nothing outside Calm view", async () => {
+    viewMode.calm.value = true;
+    store.groupAllTools.value = true;
+    const root = await show("page");
+    const sw = root.querySelector('input[role="switch"][aria-label="Group all tool calls"]');
+    const words = () => [...root.querySelectorAll(".chat-set-label")].find((x) => /Group all tool calls/.test(x.textContent)).querySelectorAll("span");
+    assert.equal(words().length, 2);
+    let on = true;
+    for (const el of words()) {
+        el.click(); await tick();
+        on = !on;
+        assert.deepEqual([store.groupAllTools.value, sw.checked], [on, on], el.textContent);
+    }
+    viewMode.calm.value = false;
+    await tick();
+    for (const el of words()) { el.click(); await tick(); assert.equal(store.groupAllTools.value, on, el.textContent); }
+    viewMode.calm.value = true;
+});

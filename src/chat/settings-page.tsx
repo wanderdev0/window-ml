@@ -95,14 +95,14 @@ export function SettingsPage({ browser, housekeeping, pairing, store }: { browse
                             </div>
                             <pre class="code chat-set-sample" aria-hidden="true">{"for i in range(3):\n    print(f\"{i} hello\")"}</pre>
                             <NotifyRow />
-                            <div class="chat-set-row">
+                            <label class="chat-set-row">
                                 <div class="chat-set-label">
                                     <span>Group all tool calls</span>
                                     <span class="chat-set-hint">{calm.value ? "One row per run of work, whatever the tools. What the model said stays visible." : "Only in Calm view: the detailed view shows every call."}</span>
                                 </div>
                                 <Switch aria-label="Group all tool calls" checked={groupAllTools.value} disabled={!calm.value}
                                     onChange={(e: any) => setGroupAll(e.currentTarget.checked)} />
-                            </div>
+                            </label>
                             <div class="chat-set-row">
                                 <div class="chat-set-label">
                                     <span>Panel text size</span>

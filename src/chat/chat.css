@@ -1818,6 +1818,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-set-tabs .chat-seg-opt { flex: 0 0 auto; white-space: nowrap; }
 .chat-set-lede { margin: 0 0 16px; padding: 0 12px; color: var(--fg-faint); font-size: .92em; }
 .chat-set-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 12px; }
+/* A row that is one switch is its label: a click anywhere on it flips the switch. */
+label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 /* A row whose VALUE is a list rather than a word: the label on its own line, the value under it across the full
    width. Right-aligning a wrapping set into a narrow column is what made Offers read as ragged. */
 .chat-set-row.stack { flex-direction: column; align-items: stretch; gap: 8px; }
