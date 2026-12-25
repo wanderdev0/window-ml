@@ -99,6 +99,7 @@ test("the index admits each well-formed `python` and refuses a malformed one, wh
 const { resumeLinesShown } = await import("../src/sidebar/transcript/agent-detail.tsx");
 const { focusMode } = await import("../src/sidebar/store.ts");
 const { resumedNoTabNote } = await import("../src/sw/no-tab.ts");
+const { pythonResumeText } = await import("../src/python/ns-reset.ts");
 
 const A = "https://a.example/", B = "https://b.example/";
 const KEPT = { kept: { count: 3 } }, RESET = { reset: { at: 1, reason: "tab-closed" } }, GONE = { gone: true };
@@ -123,7 +124,7 @@ test("resume lines: the dev view draws all there is, the calm view only a differ
 });
 
 test("the calm view changes neither export nor the model's note, for each kind of resume", () => {
-    const notes = [["ordinary", { python: KEPT }], ["another page", { url: B }], ["names lost", { python: GONE }]];
+    const notes = [["ordinary", { python: KEPT }], ["another page", { url: B, python: KEPT }], ["names lost", { python: GONE }]];
     for (const [name, over] of notes) {
         sessionMap.clear();
         onDebug({ kind: "agent", session: { hash: "abcd1234" }, ts: 1000, task: "t", model: "m" }, "local");
@@ -140,6 +141,9 @@ test("the calm view changes neither export nor the model's note, for each kind o
             focusMode.value = false;
             const dev = read();
             assert.match(dev.md.join("\n"), /resumed (on|with no tab).*after/, name);
+            assert.equal(dev.json.length, 1, name);
+            const [{ fromUrl, url, python }] = dev.json;
+            assert.deepEqual({ fromUrl, url, python }, { fromUrl: A, url: over.url, python: pythonResumeText(over.python) }, name);
             focusMode.value = true;
             assert.deepEqual(read(), dev, name);
         } finally { focusMode.value = false; }
