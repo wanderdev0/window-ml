@@ -301,9 +301,9 @@ Why it may pay, as a reading and not a finding of ours:
   What survives is not uniform: a page's layout and "what was on screen" survive far down, small text is lost early.
   Which size keeps what is a measurement per model and per kind of image.
 - Shane recalled work on "compressing images down to being very small somehow working well in VLMs in some cases".
-  The published claim we take this to be (DeepSeek-OCR, 2025, "contexts optical compression") is that text drawn as an
-  image is read back at about a tenth of the tokens with a few percent lost, and worse as the ratio grows. We have not
-  reproduced it.
+  That is DeepSeek-OCR (2025, "contexts optical compression"), as Shane confirmed: text drawn as an image is read
+  back at about a tenth of the tokens with a few percent lost, and worse as the ratio grows. We have not reproduced
+  it.
 - Read the other way, that makes a rendering for TEXT cells: an old tool output redrawn as a small image. It is still a
   deterministic rendering by type, and it forgets by degrees, where a drop forgets at once. It pays only on a model
   whose image tokens cost less than the text they carry, and a model has to be able to read it back.
@@ -311,15 +311,14 @@ Why it may pay, as a reading and not a finding of ours:
 Which rendering a cell gets is the decision Shane put in the loop for everything else here: whether having it in the
 context "right now" is useful to the model.
 
-## Why this is open to us
+## Cheap to try here
 
-Shane, 2026-12-25: "I think what we have is in the end a different mechanism than average because we bothered to build
-out the whole REPL thing first as a consumer product". Read against the sections above: the usual compaction has only a
-transcript of text, so its one move is to write a shorter text. Here the pieces a typed stack needs were built first,
-for people: a log of every call that nobody edits, results kept as typed objects behind pointers (a table, an image, a
-file), and a renderer per type that draws each for a person and for a model. An edit of the context can therefore be a
-choice of rendering over objects that already exist, and the model's own prose is needed only where it has something
-of its own to say.
+Shane, 2026-12-25: "once you just have an arbitrary scripting environment like this you may as well test some of these
+things". Nothing in the sections above needs a new system to try. The log, the typed objects behind pointers and a
+renderer per type exist already, so each rendering is a short script over them, and a trial is a row in the bench
+matrix: the same recorded runs, one rendering changed, scored on the task, the tokens and how often the dropped thing
+is looked up again. The image sizes are the cheapest first trial, since nothing in them is written by a model. No
+trial is planned or run yet.
 
 ## Open questions
 
