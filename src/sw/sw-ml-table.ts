@@ -34,7 +34,7 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
     const run = client.run;
     if (run && isWorkerRun(run)) {
         const read = async (site: AskSite | undefined, src: unknown, opts?: unknown) => {
-            const ctx = tableCtxOf(run);
+            const ctx = tableCtxOf(run, client.grant);
             if (!ctx) throw new WireError("Absent", "ml.table is not available here: this run has no tab to read for");
             const o = tableOpts(opts);
             const answer = await workerTableRead(ctx, src, o, {

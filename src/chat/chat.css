@@ -1749,6 +1749,19 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-search-box svg { width: 20px; height: 20px; flex: 0 0 auto; }
 .chat-search-box input { flex: 1 1 auto; min-width: 0; border: none; background: none; outline: none; color: var(--fg); font: inherit; font-size: 1.05em; }
 .chat-search-box input::placeholder { color: var(--fg-faint); }
+/* A search box's clear button in our own X, quiet, with a pointer, on every search box of this page: the browser's own
+   is a blue glyph that keeps the arrow cursor. */
+input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin: 0 -2px 0 6px; cursor: pointer;
+    background-color: var(--fg-faint);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type="search"]::-webkit-search-cancel-button:hover { background-color: var(--fg); }
+/* A finger gets 28px to hit: the box grows and its margins give the growth back, and the mask keeps the glyph 14px. */
+@media (pointer: coarse) {
+    input[type="search"]::-webkit-search-cancel-button { width: 28px; height: 28px; margin: -7px -9px -7px -1px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; }
+}
 .chat-search-label { margin: 34px 0 10px; padding: 0 12px; color: var(--fg-dim); font-size: .95em; }
 /* The search page's foot: what limits the search, such as an archive folder that needs reconnecting. One CARD per
    note, the attention inbox's shape and its "limits" stripe — this is the same kind of thing (nothing is lost, one
@@ -1771,27 +1784,39 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* A button that reads as a link inside a sentence (opening Settings from a note). */
 .chat-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .chat-link:hover { color: var(--fg); }
-/* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters and Stop all on one row over the groups, a header per session. */
-.task-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
-/* The tasks page's status toggles. */
-.task-filters { display: flex; flex-wrap: wrap; gap: 6px; }
-/* One status toggle on the tasks page. */
-.task-filter { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--fg-dim); font: inherit; font-size: .9em; cursor: pointer; }
-.task-filter.on { background: var(--panel-2); color: var(--fg); border-color: var(--fg-faint); }
-/* The tasks page's text filter. */
-.task-find { flex: 1 1 180px; min-width: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--fg); font: inherit; }
-/* The tasks page's "Stop all running". */
-.task-stop-all { margin-left: auto; }
+/* THE TASKS PAGE (`#/tasks`, task-list.tsx): the filters on a line of their own, then the search and Stop all, a header per session. */
+.task-tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 22px; padding: 0 12px; }
+/* The tasks page's filter chips: one line, scrolled sideways where it does not fit. The padding keeps a focus ring inside the scroller. */
+.task-filters { flex: 0 0 100%; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+.task-filters::-webkit-scrollbar { display: none; }
+/* One filter chip on the tasks page, with its count. */
+.task-filter { flex: 0 0 auto; white-space: nowrap; padding: 5px 12px; border: none; border-radius: 999px; background: var(--panel); color: var(--fg-dim); font: inherit; font-size: .92em; cursor: pointer; }
+.task-filter.on { background: var(--panel-2); color: var(--fg); }
+.task-filter-n { font-variant-numeric: tabular-nums; }
+/* A chip's dot: its rows' colour, held still. An empty inline block sits on the baseline, which centres it on the capitals. */
+.task-filter .dot { display: inline-block; margin-right: 6px; animation: none; }
+/* The tasks page's text search. */
+.task-find { flex: 1 1 0; min-width: 0; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; }
+/* Its keyboard focus: the accent ring this page's other controls take, since the box has no border to tint. */
+.task-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The tasks page's Stop all: the stop glyph and its words, red under the pointer or the keyboard. The width holds
+   "Stop 99 shown", so the search beside it keeps its width while the count changes. */
+.task-stop-all { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 11em; white-space: nowrap; padding: 0 14px; border: none; border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; font-size: .92em; font-variant-numeric: tabular-nums; cursor: pointer; }
+.task-stop-all:focus-visible:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); }
+@media (hover: hover) { .task-stop-all:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel)); color: var(--err); } }
+.task-stop-all:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .task-filter, .task-find, .task-stop-all { min-height: 40px; } }
 /* How many stops Stop all could not confirm. */
-.task-report { color: var(--warn); margin: 0 0 10px; }
+.task-report { color: var(--warn); margin: 0 0 10px; padding: 0 12px; }
 /* One session's background tasks on the tasks page, under its header. */
-.task-group { margin: 0 0 18px; }
-/* A session's header on the tasks page: its title, a button while the session is listed. */
+.task-group { margin: 0 0 18px; padding: 0 12px; }
+/* A session's header on the tasks page: its title, a link while the session is listed. */
 .task-group-head { font-size: 1em; font-weight: 600; margin: 0 0 4px; }
+/* That link: the text's colour with the dotted underline a link in prose has (sidebar.css). A finger takes a hidden area round it. */
+.chat-link.task-head-go { color: var(--fg); position: relative; text-align: left; }
+@media (pointer: coarse) { .chat-link.task-head-go::after { content: ""; position: absolute; inset: -11px -6px; } }
 /* A gone session's header on the tasks page: its last known title, as text. */
 .task-gone { color: var(--fg-dim); }
-.chat.narrow .task-row { flex-wrap: wrap; row-gap: 2px; }
-.chat.narrow .task-sum { flex-basis: 100%; order: 3; }
 /* The nav's way to the tasks page, with the running count beside the glyph. */
 .chat-tasks-btn { position: relative; }
 .chat-tasks-n { margin-left: 3px; font-size: .8em; font-variant-numeric: tabular-nums; }
@@ -1916,6 +1941,12 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .set-check:has(> input.switch) > span { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 /* `font: inherit`, so that `1lh` on the input is the label's line and not the input's own. */
 .chat-settings-body .set-check > input.switch { order: 1; margin-left: auto; font: inherit; margin-top: calc((1lh - 18px) / 2); }
+/* On touch a switch row's box is 44px: padding on the row, which a section's own row takes back from its margins so the words and the switch stay where they were (a row nested deeper only grows, so it cannot cover its neighbour). A real box rather than a pseudo-element's: a phone browser moves a tap towards the controls' own boxes. Two such rows in a row stand far enough apart that neither box covers the other. 18px is this sheet's `.set-section > :not(summary)` spacing. */
+@media (pointer: coarse) {
+    .chat-settings-body .set-check:has(> input.switch) { --tap: max(0px, (44px - 1lh) / 2); padding-block: var(--tap); }
+    .chat-settings-body .set-section > .set-check:has(> input.switch) { margin-top: calc(18px - var(--tap)); margin-bottom: calc(-1 * var(--tap)); }
+    .chat-settings-body .set-section > .set-check:has(> input.switch) + .set-check:has(> input.switch) { margin-top: var(--tap); }
+}
 .chat-settings-body .test-btn { padding: 8px 18px; border-radius: 999px; }
 
 /* ===================== THE START PAGE (start-page.tsx) =====================
@@ -2086,15 +2117,6 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
    away and moves nothing, the rows above the list end where its rows end, and no empty strip sits beside the rows. The
    bar is a styled 6px one (below), which is never a 0px overlay bar. */
 .tp-list { overflow-y: auto; scrollbar-gutter: stable; margin-right: -6px; min-height: 36px; flex: 1 1 auto; }
-/* The filter's clear button in our own X, quiet, with a pointer: the browser's own is a blue glyph that keeps the
-   arrow cursor. */
-.tp-filter::-webkit-search-cancel-button {
-    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin: 0 -2px 0 6px; cursor: pointer;
-    background-color: var(--fg-faint);
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.tp-filter::-webkit-search-cancel-button:hover { background-color: var(--fg); }
 /* A row: icon, title, host, and a check on the chosen one. */
 .tp-row {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: none; border-radius: 10px;
@@ -2393,6 +2415,11 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    it lands on. */
 .chat-dialog-actions { flex-wrap: wrap; row-gap: 8px; }
 .chat-dialog .btn { white-space: nowrap; }
+/* A confirm whose button ends running work (the tasks list's two Stops): filled red, its text in the page's own colour so
+   it reads on the light theme's dark red and the dark theme's pale one. Hover moves it toward the text colour of the page,
+   which widens that gap. */
+.chat-dialog .btn.primary.destructive { background: var(--err); border-color: var(--err); color: var(--bg); }
+.chat-dialog .btn.primary.destructive:hover { background: color-mix(in srgb, var(--err) 85%, var(--fg)); border-color: color-mix(in srgb, var(--err) 85%, var(--fg)); filter: none; }
 /* The page in question is a URL, so it wraps where it must rather than pushing the dialog wider than the screen. */
 .chat-bs-url { overflow-wrap: anywhere; padding: 1px 5px; border-radius: 5px; background: var(--panel-2); }
 .chat-bs-note, .chat-bs-steps { color: var(--fg-dim); font-size: .92em; margin: 8px 0 0; }
