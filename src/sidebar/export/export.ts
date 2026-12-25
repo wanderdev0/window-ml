@@ -300,7 +300,7 @@ function attachedRows(display?: PromptDisplay, attachments?: SessionAttachments,
         if (c.kind === "file") {
             const file: [string, string] = ["File", `${fileSummary(c.file)}, ${c.file.bytes} bytes`];
             // As the transcript's chip matches it (`SentChips`): no known turn, no match for an entry with no id.
-            const gone = attachments && slotDeleted(c.file, turn ?? 0, attachments.held, attachments.deleted, attachments.partial);
+            const gone = attachments && slotDeleted(c.file, turn, attachments.held, attachments.deleted, attachments.partial);
             return gone ? [file, ["Status", deletedLine(gone)]] : [file];
         }
         const first = (c.element.text || "").split("\n").find((l) => l.trim())?.trim() || "";

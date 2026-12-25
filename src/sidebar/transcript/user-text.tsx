@@ -256,8 +256,7 @@ export function FilePill({ summary, tip, refusal, onRemove, scan, deleted }: { s
  *  @gallery held beside deleted, long name {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61, "id": "a000001"}}, {"kind": "file", "file": {"name": "quarterly-measurements-of-the-north-reactor-coolant-loop-after-the-second-recalibration-final-v7.csv", "type": "text/csv", "bytes": 900, "lines": 12840, "id": "b000001"}}], "attachments": {"held": [], "deleted": [{"id": "b000001", "name": "x", "size": 900, "turn": 1, "at": 1798207380000, "by": "person"}]}} */
 export function SentChips({ context, turn, attachments }: { context: readonly PromptContext[]; /** the message's turn, 1-based, where the caller knows it for certain: a file stored with no id is matched by it */ turn?: number; attachments?: SessionAttachments }) {
     const goneLine = (file: AttachedFileInfo): string | undefined => {
-        // Turn 0 is no message's, so an entry with no id and no known turn matches nothing.
-        const d = attachments && slotDeleted(file, turn ?? 0, attachments.held, attachments.deleted, attachments.partial);
+        const d = attachments && slotDeleted(file, turn, attachments.held, attachments.deleted, attachments.partial);
         return d ? deletedLine(d) : undefined;
     };
     return (

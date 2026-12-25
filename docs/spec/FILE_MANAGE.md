@@ -338,7 +338,10 @@ person. Three things read it:
 - The answer to a read by pointer or path. By name alone, a file still held under that name answers before the record.
 - The line in the transcript slot and in the exports. A message stored from this version on names its files by pointer id.
   An older one is matched by turn, name and size against the held and the deleted files together, and gets the line only
-  when exactly one matches and that one is deleted, never by a guess. A client learns of both from `attachments` on the
+  when exactly one matches and that one is deleted, never by a guess. The turn is known for a run's first message only: an
+  older entry on a follow-up message gets no line, and neither does one in a chat with no run, whose files have no delete
+  in this version. A file whose own turn is not known matches nothing, and no other file of its name and size is then
+  matched either. A client learns of both from `attachments` on the
   root answer of `files.list` (SESSION_CONTRACT.md), at most 200 of each. When that says `partial`, a file was left out
   (past the bound, or hidden from that client), so a message stored before ids gets no line. A file deleted before the
   200 listed gets no line either.

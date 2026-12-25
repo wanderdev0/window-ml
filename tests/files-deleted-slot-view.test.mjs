@@ -116,6 +116,34 @@ test("an older entry on the run's task is matched by turn, name and size; with l
     }
 });
 
+test("a turn that is not known matches nothing, on the message's side or on a file's", async () => {
+    const { slotDeleted } = await import("../src/session/deleted-slot.ts");
+    const rec = (turn, id = "b000001") => gone(id, { name: "old.csv", turn });
+    const bad = [undefined, 0, -1, 1.5, NaN, null, "1"];
+    assert.equal(slotDeleted(OLD.file, 1, [], [rec(1)])?.id, "b000001", "the entry matches when every turn is known");
+    for (const t of bad) {
+        assert.equal(slotDeleted(OLD.file, t, [], [rec(t)]), undefined, `the same unknown turn on both sides: ${t}`);
+        assert.equal(slotDeleted(OLD.file, t, [], [rec(1)]), undefined, `a message of turn ${t}`);
+        assert.equal(slotDeleted(OLD.file, 1, [], [rec(t)]), undefined, `a record of turn ${t}`);
+        assert.equal(slotDeleted(OLD.file, 1, [], [rec(1), rec(t, "b000002")]), undefined, `a second record of turn ${t} could be it`);
+        assert.equal(slotDeleted(OLD.file, 1, [rec(t, "b000002")], [rec(1)]), undefined, `a held file of turn ${t} could be it`);
+        assert.equal(slotDeleted(OLD.file, 1, [{ ...rec(t, "b000002"), name: "other.csv" }], [rec(1)])?.id, "b000001", "another name leaves it certain");
+        assert.equal(slotDeleted(entry("b000001").file, t, [], [rec(t)])?.id, "b000001", "an entry with an id needs no turn");
+    }
+});
+
+test("an older entry on a chat turn gets no line, in the view and in the export", () => {
+    const lists_ = lists([OLD_GONE, gone("b000009", { name: "old.csv", turn: 0 })]);
+    for (const l of [lists([OLD_GONE]), lists([gone("b000009", { name: "old.csv", turn: 0 })]), lists_]) {
+        know({ s1: l });
+        draw(CALLERS["a chat turn"](display(OLD), "s1"));
+        assert.deepEqual(said(), [null]);
+        const md = X.serializeSession({ hash: "s1", kind: "chat", tag: "chat", createdTs: 1, lastTs: 2, config: {}, turns: [{ id: "t1", ts: 1, user: "u", display: display(OLD), assistant: "ok", status: "ok" }] }).md;
+        assert.ok(md.includes("old.csv"));
+        assert.equal(md.includes("Deleted"), false, md);
+    }
+});
+
 /** A run as the reducer builds it: a task and a follow-up, each with an older entry and one with an id. */
 function run(hash) {
     R.forgetSessionReduced(hash);
