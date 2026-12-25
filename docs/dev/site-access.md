@@ -617,6 +617,13 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
   the focus alone, so a card that takes the focus stops the typing. The run's log then has `input` `card-focus-hold`,
   with `no-shell` for a tab that has none and `no-answer` for one that was late. The shell takes the port from the
   worker only (`fromWorker`), and nothing about a hold is sent to the page.
+- **The focus a card took goes back once**, when the approval it was taken for ends (`giveFocusBack`,
+  `src/sidebar/shell.ts`), and only while the card still has it. After the card's own answer that is all. When the
+  approval ended another way (answered in the panel, the chat page or on a phone, or the run was stopped), it goes back
+  only if the card saw no key and no pointer event while the approval waited, since a person at the card means their next
+  key for it. While a run types or clicks in the tab nothing is focused. In every other case the page's element is
+  forgotten, so no later approval gives the focus to it. A first key pressed just after an answer from elsewhere reaches
+  the page.
 - **A canvas in a closed shadow root** is not clicked or typed into by selector: the call says so, and names `locate` and
   the `@pt` it returns when the run has it. A run saved before this rule reads the same line when it resumes.
 - **A `type` at an `@pt`** clicks the point first, which gives the field there the focus.

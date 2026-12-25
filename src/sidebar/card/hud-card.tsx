@@ -407,6 +407,20 @@ export function CardApp() {
     // expanded card at the STALE height (the previous run's, or the 200px default) → it opened 2-3× too tall
     // then snapped down — the "elastic jump". Height-then-state removes the overshoot.
     useEffect(() => { toHost({ __mlSidebarCard: state }); }, [state]);
+    // When the approval is over, however it ended, the shell may hand the focus back to the page. Not to a person who is
+    // at the card: a key or the pointer in it since the approval appeared says that one is.
+    const askKeyNow = run?.person && gateKey ? `${gateKey}:${pendingAsk?.id ?? ""}` : "";
+    useEffect(() => {
+        if (!askKeyNow) return;
+        const signs = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
+        let used = false;
+        const seen = () => { used = true; };
+        for (const t of signs) window.addEventListener(t, seen, { capture: true, passive: true });
+        return () => {
+            for (const t of signs) window.removeEventListener(t, seen, { capture: true });
+            toHost({ __mlSidebarCardDone: { used } });
+        };
+    }, [askKeyNow]);
     // Keyboard: Enter presses the focused button, or approves with none focused; Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
     // page-side global hotkey routed in would reopen the forgery hole, so we deliberately don't do that).
     // We ask the shell to focus the card frame when an approval appears, so the keys work without a click.
