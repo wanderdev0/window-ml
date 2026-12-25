@@ -236,18 +236,18 @@ GPU1 (nothing loaded) 94.97 - 94.42 -  0.00 = +0.55 GiB   <- no third party invo
 The floor is ollama's own discovery context, held on every visible card whether or not anything is
 loaded; the rest is a loaded model's CUDA overhead that no buffer line reports. So the residual band
 is named by MAGNITUDE (`DRIVER_OVERHEAD_FLOOR`, ~1 GiB): below it, "driver overhead"; above it,
-"unattributed". Without that, every idle card displays phantom third-party usage.
+"other". Without that, every idle card displays phantom third-party usage.
 
-### The unattributed band is not "other processes"
+### The residual band is not "other processes"
 
 `size_vram` is llama-server's own buffer accounting, not the driver's. The driver consistently
 reports **0.7-1.8 GiB more per model**, roughly constant regardless of model size: the CUDA context,
 which no buffer line reports. So "model is using X" and "card has Y free" will never reconcile to
 the card total, and the residual is that context.
 
-This is why the middle band is labelled **unattributed**, not "other processes" — a large part of it
+This is why the middle band is labelled **other**, not "other processes" — a large part of it
 is our OWN models' overhead, and a reader told it is other processes will go hunting for a process
-that does not exist. Not worth trying to correct; worth a tooltip (`OTHER_BAND_NOTE`).
+that does not exist. Not worth trying to correct; worth a tooltip (`residualNotes`, `HOST_RAM_NOTE`, `UNIFIED_NOTE`).
 
 From `/api/ps`, `size_vram` is the total and `gpus[].size_vram` the per-device split. These sum
 exactly on the current build (verified across 13 models), so a disagreement in the UI is a real bug,
@@ -507,7 +507,7 @@ at the narrow width; the wide surface gets the same layout with more horizontal 
 ├──────────────────────────────────────────────┤
 │ ● gemma4:31b     16.9 GiB  128K  4m12s   ✕  │
 │ ● qwen3.5:32b    21.0 GiB  262K  1m03s   ✕  │
-│ ░ unattributed   0.59 GiB  incl. CUDA ctx    │
+│ ░ other          0.59 GiB  incl. CUDA ctx    │
 │ ○ free           56.5 GiB                    │
 └──────────────────────────────────────────────┘
 ```
@@ -821,14 +821,14 @@ How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_me
 ```
 │ System RAM                  21.4 / 121 GiB   │
 │      ┊┊┊┊┊┊┊┊┊▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒       │  ← reservation: mapped, filled to resident.mapped
-│      │░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░       │  ← unattributed (hatched)
+│      │░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░       │  ← other (hatched)
 │      │██████████████████████████████████     │  ← gemma4:e2b  pinned + allocated
 │      └──────────────────────────────────────│
 │ ▒ other 3.10 GiB  ● gemma4:e2b 1.76 GiB in use │  ← hover or tap: + 5.40 GiB mapped, 1.36 GiB in RAM
 │     ⚠ runner swapped 412 MiB                 │  ← only when resident.swap > 0 (figure illustrative)
 ```
 
-- **The used stack** is the model bands (`pinned + allocated`), then unattributed, then free, as today.
+- **The used stack** is the model bands (`pinned + allocated`), then "other", then free, as today.
   The header's held figure is "used", unchanged.
 - **The reservation sits outside the stack**, drawn in the model's colour as an outline the height of
   `mapped`, filled to `resident.mapped`. It is cache the kernel may take back, so it must not read as

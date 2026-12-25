@@ -474,7 +474,7 @@ test("pool tooltip: each model consumer carries its colour, the residual doesn't
         w.shadow.querySelector(".vram-row .vram-dot").getAttribute("style"), "…in the colour its row uses");
     // The residual keeps the dot's FOOTPRINT so the names line up in the grid's first column, but as an empty
     // ring: omitting it left the column ragged, and a filled one would claim the residual is a model.
-    const residual = [...tip.querySelectorAll(".rc-tip-row")].find((l) => /driver overhead|unattributed/.test(l.textContent));
+    const residual = [...tip.querySelectorAll(".rc-tip-row")].find((l) => /driver overhead|\bother\b/.test(l.textContent));
     if (residual) {
         const ring = residual.querySelector(".rc-tip-dot");
         assert.ok(ring, "the residual still occupies the dot column, so the names align");

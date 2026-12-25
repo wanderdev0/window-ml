@@ -66,14 +66,14 @@ test("resource tracks: the residual is named driver overhead on an idle card, no
     // is the other half of this behaviour.
     const cardLegend = w.shadow.querySelectorAll(".rc-track")[1].querySelector(".rc-legend").textContent;
     const busyLegend = w.shadow.querySelectorAll(".rc-track")[0].querySelector(".rc-legend").textContent;
-    assert.match(busyLegend, /unattributed/, "a card holding 15 GiB nobody claims IS unattributed");
+    assert.match(busyLegend, /\bother [\d.]+ [KMGT]iB/, "a card holding 15 GiB nobody claims IS \"other\"");
     assert.match(cardLegend, /driver overhead/,
         "an idle card's residual is ollama's own discovery context, not a phantom third party");
-    assert.ok(!/unattributed/.test(cardLegend), "…it never escalates past the floor on an idle card");
+    assert.ok(!/\bother [\d.]+ ([KMGT]i)?B/.test(cardLegend), "…it never escalates past the floor on an idle card");
     assert.match(cardLegend, /free/, "free capacity is always named");
     // The host pool, by contrast, really does have other processes in it.
     const hostLegend = [...w.shadow.querySelectorAll(".rc-track")].at(-1).querySelector(".rc-legend").textContent;
-    assert.match(hostLegend, /unattributed/, "the OS's own RAM use clears the floor and is named as such");
+    assert.match(hostLegend, /\bother [\d.]+ [KMGT]iB/, "the OS's own RAM use clears the floor and is named as such");
 });
 
 test("resource tracks: no /api/info means NO ceiling — it falls back, never invents one", async () => {

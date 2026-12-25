@@ -18,13 +18,13 @@ import { DeviceCapacity } from "./resource-capacity";
  *  and drawing that as `free` would claim the card is empty when it is not. */
 export type BandKind = "model" | "other" | "free" | "unknown";
 
-/** What the unattributed band actually contains — NOT simply "other processes". `size_vram` is llama-server's
+/** The residual band's name. What it actually contains — NOT simply "other processes". `size_vram` is llama-server's
  *  own buffer accounting, and the driver consistently reports 0.7–1.8 GiB MORE per model (roughly constant
  *  regardless of model size): the CUDA context, which no buffer line reports. So this band holds our own
  *  models' context overhead as well as genuinely foreign allocations, and "model is using X" will never
  *  reconcile with "card has Y free". That residual is expected and is not worth trying to correct — but the
  *  band must not CLAIM to be other processes, or the reader will go looking for a process that isn't there. */
-export const OTHER_BAND_LABEL = "unattributed";
+export const OTHER_BAND_LABEL = "other";
 
 /** Below this, a residual is ollama's own driver overhead, not another process. An IDLE card with nothing
  *  loaded still shows ~0.55 GiB (ollama's discovery context, held on every visible card), and a loaded model
@@ -45,6 +45,9 @@ export const SPILL_FLOOR = 8 * 1024 * 1024;
  *  read under any pool; every band `deviceBands`/`hostBands` builds now carries its own, backend-specific note. */
 export const OTHER_BAND_NOTE = "In use but not accounted for by a model's reported buffers.";
 
+/** How every "other" hover text opens: the size is a reading, only its holder is unreported. */
+const MEASURED = "The amount is measured; what holds it was not reported.";
+
 /**
  * WHAT A RESIDUAL IS, IN THIS BACKEND'S TERMS. The unattributed part of a card is mostly each runner's own GPU
  * context, which no buffer line reports — but that is a CUDA context on NVIDIA, a HIP context under ROCm on AMD,
@@ -57,7 +60,7 @@ export function residualNotes(runner: string): { context: string; unattributed: 
     const context = runner === "CUDA" ? "CUDA context" : runner === "ROCm" ? "HIP (ROCm) context" : "GPU backend's own context";
     return {
         context,
-        unattributed: `In use but not accounted for by a model's reported buffers — mostly each loaded model's ${context}`
+        unattributed: `${MEASURED} It is in no model's reported buffers: mostly each loaded model's ${context}`
             + (runner === "CUDA" ? " (0.7-1.8 GiB per model, which no buffer line reports)" : ", which no buffer line reports")
             + ", plus anything else on the card.",
         driver: `Ollama's own ${context}, held on a card whether or not a model is loaded. Not another process.`,
@@ -65,11 +68,11 @@ export function residualNotes(runner: string): { context: string; unattributed: 
 }
 
 /** Host RAM's residual on a machine with separate GPUs: everything that is not a model. */
-export const HOST_RAM_NOTE = "In use by everything that is not a model's weights or cache — the operating system, other "
+export const HOST_RAM_NOTE = `${MEASURED} It is everything in use that is not a model's weights or cache: the operating system, other `
     + "programs and ollama's own processes. Expected; the part of a model that spilled into RAM is drawn as that model.";
 
 /** A unified-memory machine's residual (a Mac): the GPU and the system share ONE pool. */
-export const UNIFIED_NOTE = "In use by everything that is not a model — the operating system, other apps and GPU work "
+export const UNIFIED_NOTE = `${MEASURED} It is everything in use that is not a model: the operating system, other apps and GPU work `
     + "outside ollama. The GPU and the system share this one pool, so this is memory a model competes with.";
 
 /** One drawable slice of a pool: how many bytes, what kind, and the words it explains itself with. This is the
@@ -94,6 +97,9 @@ export interface Band {
      *  flight — so it can be tinted with that model's colour. Never its identity: it is not the model's
      *  reported memory, hides with nothing and hovers as nothing. */
     of?: string;
+    /** The residual on a card whose process list is partial (`processes_scope: "pid_namespace"`): the whole-pool tip lists
+     *  the holders there. A flag, since its label is the plain residual's too. */
+    outside?: true;
     /** A model's band on the host of a DISCRETE box, from a new server (§3.5): the host bytes by what the kernel
      *  can reclaim, and by what they are for. The band itself is `pinned + allocated`; `memory.mapped` is drawn
      *  OUTSIDE the stack as a reservation, and `memory.resident.swap` above zero as the runner's warning. Absent on
@@ -104,10 +110,10 @@ export interface Band {
 /** The part of a card no process ollama can see accounts for, under `processes_scope: "pid_namespace"`.
  *  Not "driver context" and not "nothing": another container's process holding 2.6 GB on a card was
  *  measured exactly here, absent from the list and present in `free`. */
-export const OUTSIDE_VIEW_LABEL = "outside ollama's view";
+export const OUTSIDE_VIEW_LABEL = "other";
 
-const OUTSIDE_VIEW_NOTE = "In use on this card by nothing ollama can see. It runs in a container, and the driver lists only "
-    + "the processes in its own namespace, so another container's or the host's process is counted here and never named.";
+const OUTSIDE_VIEW_NOTE = `${MEASURED} It is in use on this card and is not any model's reported memory, for example another program's. `
+    + "Ollama runs in a container, so the driver lists only the processes it can see there: one from another container or the host is counted here and never named.";
 
 const UNOWNED_NOTE = "In use on this card and owned by no listed process: the driver's own reservation.";
 
@@ -287,11 +293,11 @@ export function deviceBands(sample: ResourceSample, deviceId: string): Band[] {
         // overhead just because it is small.
         const all = cap.processesScope === "all";
         bands.push({ key: "other", bytes: residual, kind: "other",
-            label: all ? DRIVER_BAND_LABEL : OUTSIDE_VIEW_LABEL, note: all ? UNOWNED_NOTE : OUTSIDE_VIEW_NOTE });
+            label: all ? DRIVER_BAND_LABEL : OUTSIDE_VIEW_LABEL, note: all ? UNOWNED_NOTE : OUTSIDE_VIEW_NOTE, ...(all ? {} : { outside: true as const }) });
     } else {
         // Name the residual by MAGNITUDE: under the floor it is the driver's own context (present even on an
         // idle card), above it there is genuinely something else on the card worth telling the reader about —
-        // UNLESS a load is in flight, in which case we know what it is and "unattributed" is simply wrong. A
+        // UNLESS a load is in flight, in which case we know what it is and "other" is simply wrong. A
         // loading model holds its allocation before any runner exists to report it, so the residual IS the load.
         const small = residual < DRIVER_OVERHEAD_FLOOR;
         bands.push({ key: "other", bytes: residual, kind: "other",
@@ -349,7 +355,7 @@ function processBands(cap: DeviceCapacity, models: Band[]): Band[] {
 }
 
 /** What a large residual is, when a load explains it: `loading gemma4:31b`, or a count when several are.
- *  Null when nothing is loading, which is when the residual is genuinely unattributed. */
+ *  Null when nothing is loading, which is when the residual is genuinely unexplained. */
 function loadingLabel(sample: ResourceSample): string | null {
     const l = sample.loading;
     if (!l?.length) return null;

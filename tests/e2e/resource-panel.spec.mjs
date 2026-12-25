@@ -2900,8 +2900,8 @@ test("resource panel: the residual is named process by process when the driver l
         await expect.poll(async () => (await legend.textContent()) || "", { timeout: 25000 }).toMatch(/gemma4:31b overhead 614\.4 MiB/);
         const text = await legend.textContent();
         expect(text).toMatch(/python3 \(pid 990\) 3\.00 GiB/);
-        expect(text).toMatch(/outside ollama's view 2\.50 GiB/);
-        expect(text, "the size rule no longer guesses once processes are named").not.toMatch(/unattributed|driver overhead/);
+        expect(text).toMatch(/\bother 2\.50 GiB/);
+        expect(text, "the size rule no longer guesses once processes are named").not.toMatch(/driver overhead/);
 
         // IN THE STACK, and the overhead sits directly on the model it belongs to, tinted with its colour.
         await expect.poll(() => track.locator(".rc-area polygon").count(), { timeout: 10000 }).toBeGreaterThanOrEqual(4);
@@ -2916,7 +2916,7 @@ test("resource panel: the residual is named process by process when the driver l
         await page.mouse.move(plot.x + plot.width * 0.6, plot.y + 4);
         const tip = frame.locator(".rc-tip-pool");
         await expect(tip).toBeVisible({ timeout: 5000 });
-        expect(await tip.textContent()).toMatch(/python3 \(pid 990\).*outside ollama's view/);
+        expect(await tip.textContent()).toMatch(/python3 \(pid 990\).*other 2\.50 GiB/);
     } finally { await ext.close(); await fake.stop(); }
 });
 

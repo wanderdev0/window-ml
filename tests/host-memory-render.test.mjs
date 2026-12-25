@@ -253,3 +253,23 @@ test("legend, old server: no reservation lines and no model head line", () => {
     assert.doesNotMatch(legend.textContent, /mapped/);
     assert.ok(legend.querySelector(".rc-key"), "the other and free keys are still drawn");
 });
+
+// --- the whole-pool tip: the holders are listed only where the process list is partial ---
+
+test("plot tip: a card with a partial process list names its \"other\" among the holders; a plain residual lists none", () => {
+    const GB = 1024 ** 3;
+    const holders = (scope) => {
+        render(null, root);
+        const capacity = C.parseInfo({ compute: { system_compute: { total_memory: 128 * GiB, free_memory: 100 * GiB },
+            supported_gpus: [{ gpu_id: "0", name: "CUDA0", runner: "CUDA", total_memory: 96 * GiB, free_memory: 90 * GiB, ...(scope ? { processes_scope: scope } : {}) }] } });
+        const at = { t: 1, capacity, models: [] };
+        CI.hoverAt.value = { x: 10, y: 10, w: 400, surface: "track:CUDA0" };
+        render(h(BT.PlotTip, { at, bands: B.deviceBands(at, "0"), ceiling: 96 * GB, label: "CUDA0", hidden: new Set(), scope: "track:CUDA0" }), root);
+        assert.ok(root.querySelector(".rc-tip-pool"), "the tip renders");
+        return [...root.querySelectorAll(".rc-tip-consumer")].map((e) => e.textContent.trim());
+    };
+    try {
+        assert.deepEqual(holders("pid_namespace"), [`other ${M.formatBytes(6 * GiB)}`]);
+        assert.deepEqual(holders(undefined), []);
+    } finally { CI.hoverAt.value = null; }
+});
