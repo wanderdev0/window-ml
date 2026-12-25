@@ -308,7 +308,7 @@ expected" or not, follow-ups sit under the answer that called for them. A panel 
 
 ```bash
 USE_ENV=1 node --import tsx tests/e2e/bench/run.mjs tests/e2e/panel/bloat.json \
-    --models deepseek.deepseek-v4-pro,litellm.google/gemini-flash-latest --serve
+    --models deepseek.deepseek-v4-pro,litellm.google/gemini-4-helium --serve
 ```
 
 One run per model, all at once (`--jobs` overrides), each model PROBED first exactly as `panel.mjs` does, and

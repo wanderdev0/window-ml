@@ -56,7 +56,7 @@ which half you would keep. What several models agree on is a candidate; every fa
 `run.json` before anything changes (a model will state a wrong mechanism confidently).
 
 - Models that work through OpenWebUI, multi-turn included: `deepseek.deepseek-v4-pro` (the most useful: measures
-  and quotes), `deepseek.deepseek-flash`, `litellm.google/gemini-flash-latest`. `litellm.google/gemini-pro-latest`
+  and quotes), `deepseek.deepseek-flash`, `litellm.google/gemini-4-helium`. `litellm.google/gemini-pro-latest`
   answered without reading anything, so it is weighted low. MiniMax had no balance on 2026-10-08.
 - `SURFACE=hud` (#447) reviews the run a person starts; without it the panel reviews a console run, which has no
   `click`/`type`/`python_exec` and so finds "missing tools" that a UI run has.

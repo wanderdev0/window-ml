@@ -15,7 +15,7 @@ prints.
 
 ```bash
 USE_ENV=1 node --import tsx tests/e2e/bench/run.mjs tests/e2e/panel/bloat.json --serve \
-    --models deepseek.deepseek-v4-pro,deepseek.deepseek-flash,litellm.google/gemini-flash-latest,litellm.anthropic/claude-opus-5-5,moonshot.kimi-k3
+    --models deepseek.deepseek-v4-pro,deepseek.deepseek-flash,litellm.google/gemini-4-helium,litellm.anthropic/claude-opus-5-6,moonshot.kimi-k3
 ```
 
 `panel.mjs` is the same command with no page, for when nobody will watch: it runs `bench/run.mjs` with your arguments,
@@ -105,11 +105,11 @@ READER and reviewer, asked once each, across many models for breadth. A panel tu
 as exact"); when the fix is a choice between versions that needs numbers, that is a bench spec. Both drive
 `runOnce`, and an interview file runs as a bench sweep too (`interview.mjs` is the part they share).
 
-## Which models work (2026-10-09)
+## Which models work (2026-12-25)
 
 Through OpenWebUI, tool calls and multi-turn included: `deepseek.deepseek-v4-pro`, `deepseek.deepseek-flash`,
-`litellm.google/gemini-flash-latest`, `litellm.google/gemini-pro-latest` (weak reviewer); Claude as
-`litellm.anthropic/claude-sonnet-5-5`, `-opus-5-5` and `-haiku-5-5` (Shane's own Anthropic key on the native API, so
+`litellm.google/gemini-4-helium`, `litellm.google/gemini-pro-latest` (weak reviewer); Claude as
+`litellm.anthropic/claude-sonnet-5-6`, `-opus-5-6`, `-fable-5-2` and `-haiku-5-5` (Shane's own Anthropic key on the native API, so
 prompt-cached; not the `openrouter.anthropic/*` ids, which cost several times more, and not the unprefixed `claude-*`
 ids, whose OpenAI-compatibility route does no caching); on OpenRouter `openrouter.openai/gpt-6-luna`,
 `openrouter.z-ai/glm-5.3-flash` and `openrouter.minimax/minimax-m3`; and Moonshot's own `moonshot.kimi-k3` (also
