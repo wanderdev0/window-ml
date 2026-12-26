@@ -11,12 +11,15 @@ import { wireCall } from "./ml-wire-harness.mjs";
 import { pagePromptLine } from "../src/sw/page-tool-text.ts";
 import { PAGE_ASK_KIND } from "../src/page-ask.ts";
 
-/** The answers a tool gives, by the `k` it is called with: plain, multi-line with unicode and quotes, and an object. */
+/** The answers a tool gives, by the `k` it is called with: plain, multi-line with unicode and quotes, an object, and one with a text `content`. */
 const ANSWERS = {
     plain: "forty-two fares",
     lines: 'first "quoted" line\nsecond \'line\'\n\ttabbed — ñ 漢字 😀 \\n literal </tool>',
     object: { total: 42, rows: ["a\nb", 'c "d"'], nested: { ok: true, none: null } },
+    content: { content: 'the "content" text\nalone', total: 42 },
 };
+/** The text the model reads for each of ANSWERS. */
+const TEXTS = { plain: ANSWERS.plain, lines: ANSWERS.lines, object: "[object Object]", content: ANSWERS.content.content };
 const KINDS = Object.keys(ANSWERS);
 
 /** A handler body that answers by `args.k` from ANSWERS. */
@@ -124,10 +127,7 @@ async function pageStartedBaseline(script, opts = {}) {
     const baseline = toolMessages(w);
     assert.equal(baseline.length, KINDS.length, JSON.stringify(baseline));
     // The baseline is the handler's answer, not a stand-in's.
-    assert.ok(baseline[0].startsWith(ANSWERS.plain), baseline[0]);
-    assert.ok(baseline[1].startsWith(ANSWERS.lines), baseline[1]);
-    // An object's text is whatever the top-level route makes of it: it is the reference, only not the stand-in's "ok".
-    assert.ok(baseline[2] && baseline[2] !== "ok", baseline[2]);
+    for (const [i, k] of KINDS.entries()) assert.equal(baseline[i], TEXTS[k], `the ${k} answer at top level`);
     return { w, page, name, baseline };
 }
 
