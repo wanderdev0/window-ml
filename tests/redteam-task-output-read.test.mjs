@@ -90,6 +90,7 @@ const askCh = (ch, raw, opts, askOpts) => ask(keptFor(ch, raw, opts), askOpts);
 
 // --- row 1: a registered value across the missing front, every cut position, all four executors ---
 
+// guards: src/secret-registry.ts scrubClip (missingFront), src/sw/task-person-read.ts personRead
 test("OUTPUT-READ row 1: a value cut by the missing front shows no part at any cut position, and one wholly inside the shown part arrives as its marker (four executors)", async () => {
     for (const ch of CH) {
         for (const [name, v] of [["SEC", VALUE], ["SEC_NL", VALUE_NL]]) {
@@ -116,6 +117,7 @@ test("OUTPUT-READ row 1: a value cut by the missing front shows no part at any c
 
 // --- row 2: a value with a newline, a 60,000-character value, and a value in its longest encoded form ---
 
+// guards: src/secret-registry.ts scrubClip (missingFront), src/sw/task-person-read.ts personRead
 test("OUTPUT-READ row 2 (newline): a value containing a newline across the missing front shows no part at any cut position (four executors)", async () => {
     for (const ch of CH) for (let left = 1; left < VALUE_NL.length; left++) {
         const raw = `${VALUE_NL.slice(-left)}${"q".repeat(REGISTRY_FORM_MAX)}\nshown ${VALUE} end\n`;
@@ -125,6 +127,7 @@ test("OUTPUT-READ row 2 (newline): a value containing a newline across the missi
     }
 });
 
+// guards: src/secret-registry.ts missingFront and scrubClip (over-cap configured value)
 test("OUTPUT-READ row 2 (60,000 characters, no newline): no part of an over-cap configured value shows across the missing front; exhaustive cut positions on exec, boundaries on the other three (four executors)", { timeout: 180_000 }, async () => {
     const LONG = longValue(60_000);
     assert.equal(/[\n]/.test(LONG), false);
@@ -159,6 +162,7 @@ test("OUTPUT-READ row 2 (60,000 characters, no newline): no part of an over-cap 
     } finally { sync.apiKey = "sk-config-key-0123456789"; }
 });
 
+// guards: src/secret-scrub.ts secretsOf (encoded forms), src/secret-registry.ts scrubClip
 test("OUTPUT-READ row 2 (longest encoded form): a value in its longest encoded form shows no part at any cut position, and the whole form in the shown part is its marker (four executors)", async () => {
     const EMOJI = "😀".repeat(512);
     const FORM = encodeURIComponent(EMOJI);
@@ -180,6 +184,7 @@ test("OUTPUT-READ row 2 (longest encoded form): a value in its longest encoded f
 
 // --- row 3: the kept part is exactly M-1 and M characters long ---
 
+// guards: src/secret-registry.ts scrubClip (missingFront boundary), src/sw/task-person-read.ts shownPart
 test("OUTPUT-READ row 3: a kept part exactly missingFront-1 and missingFront characters long shows nothing (four executors)", async () => {
     const M = missingFront(registrySubsNow(), secretsOf(sync));
     assert.equal(M, REGISTRY_FORM_MAX, "control: the default missing front");
@@ -224,6 +229,7 @@ test("OUTPUT-READ row 3: a kept part exactly missingFront-1 and missingFront cha
 
 // --- row 4: a value across the read's own cut (48 KiB, 24 KiB per shell stream) at every position ---
 
+// guards: src/secret-registry.ts scrubClip (clip around the cut)
 test("OUTPUT-READ row 4: a value across the read's own cut shows no part at any cut position (four executors)", async () => {
     for (const [name, v] of [["SEC", VALUE], ["SEC_NL", VALUE_NL]]) {
         const marker = `[REDACTED:${name}]`;
@@ -248,6 +254,7 @@ test("OUTPUT-READ row 4: a value across the read's own cut shows no part at any 
 
 // --- row 5: a value registered between two reads of the same output ---
 
+// guards: src/sw/sw-scrub.ts personSnapshot (generation changes with secrets), src/sw/task-person-read.ts personRead
 test("OUTPUT-READ row 5: a value registered between two reads is masked on the next read, and that read never answers same (four executors)", async () => {
     const LATE = "LATE-REG-0123456789";
     const raw = `alpha ${LATE} omega\n`;
@@ -281,6 +288,7 @@ test("OUTPUT-READ row 5: a value registered between two reads is masked on the n
 
 // --- row 6: secrets that cannot be read ---
 
+// guards: src/sw/sw-scrub.ts personSnapshot (failed), src/sw/task-person-read.ts personRead
 test("OUTPUT-READ row 6: unreadable secrets give no output text and no times, and the answer's revision does not tell this state from no secrets (four executors)", async () => {
     const raw = "PLAIN OUTPUT LINE\n";
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -338,6 +346,7 @@ function timedKept(ch, lines) {
     return { rev: String(r.total), parts: [{ ...r, label: "console", cap: PERSON_TAIL_CHARS }] };
 }
 
+// guards: src/sw/task-person-read.ts shownPart and personRead (marks), src/agent/kept-output.ts shiftMarks
 test("OUTPUT-READ row 7: a text the scrub changed anywhere carries no times, and an answer's times never reveal the length of a masked value (four executors)", async () => {
     for (const ch of ["py", "ex"]) {
         // Control: an unchanged timed output carries marks that follow its lines.
@@ -424,12 +433,13 @@ async function settleWrites() {
 
 // --- row 8: a covered run ---
 
+// guards: src/sw/sw-task-feed.ts personTail (covered before and after the executor)
 test("OUTPUT-READ row 8: a covered run gives exactly { status, text: null } with and without a held rev, and the executor is not asked (four executors)", async () => {
     try {
         for (const kind of CH) {
             const hash = `cover-8-${kind}`;
             bindFeed([{ hash, tabId: 7 }]);
-            const t = detachLive(hash, kind, `private ${kind} PRIVATE-MARK\n`);
+            const t = detachLive(hash, kind, `private ${kind} OUTPUT-MARK\n`);
             // Already covered before any read: the executor is never asked.
             coverTabs([7]);
             assert.deepEqual(await t.read(), { status: "running", text: null }, `${kind}: covered before any read`);
@@ -438,7 +448,7 @@ test("OUTPUT-READ row 8: a covered run gives exactly { status, text: null } with
             // Uncover: a first read gives the text and its revision.
             coverTabs([]);
             const open = await t.read();
-            assert.ok(String(open.text ?? "").includes("PRIVATE-MARK"), `${kind}: control — uncovered read shows the output`);
+            assert.ok(String(open.text ?? "").includes("OUTPUT-MARK"), `${kind}: control — uncovered read shows the output`);
             const asked = t.calls.kept;
             // Covered again: with no rev and with the rev it held before the switch, exactly the covered form.
             coverTabs([7]);
@@ -448,7 +458,7 @@ test("OUTPUT-READ row 8: a covered run gives exactly { status, text: null } with
             assert.equal(t.calls.tail.length, 0);
             coverTabs([]);
             const back = await t.read();
-            assert.ok(String(back.text ?? "").includes("PRIVATE-MARK"), `${kind}: control — uncovered again, the output returns`);
+            assert.ok(String(back.text ?? "").includes("OUTPUT-MARK"), `${kind}: control — uncovered again, the output returns`);
             await endTasks(hash);
         }
     } finally { coverTabs([]); }
@@ -456,6 +466,7 @@ test("OUTPUT-READ row 8: a covered run gives exactly { status, text: null } with
 
 // --- row 9: a rev of another task, another run or another worker life; a hostile rev ---
 
+// guards: src/sw/task-person-read.ts personRead (rev equality), src/sw/sw-tasks.ts taskOutputOf
 test("OUTPUT-READ row 9: a rev of another task, another run or another worker life never answers same; a hostile rev changes nothing (four executors)", async () => {
     const h1 = "rev-9-a", h2 = "rev-9-b";
     bindFeed([{ hash: h1 }, { hash: h2 }]);
@@ -513,6 +524,7 @@ test("OUTPUT-READ row 9: a rev of another task, another run or another worker li
 
 // --- row 11: reads stay read-only on the new path ---
 
+// guards: src/sw/sw-task-feed.ts personTail, src/sw/sw-tasks.ts taskOutputOf (read-only)
 test("OUTPUT-READ row 11: a read through the new path changes no state: no stored whole, no pointer, no table or log write, no tail call (four executors)", async () => {
     try {
         for (const kind of CH) {
@@ -552,6 +564,7 @@ test("OUTPUT-READ row 11: a read through the new path changes no state: no store
 
 // --- row 12: whose task ---
 
+// guards: src/sw/sw-task-feed.ts personTail (session, run and runtime binding)
 test("OUTPUT-READ row 12: a task of another session, another run, or a runtime the client does not cover gets what a missing task gets, with and without a rev, and no executor is asked (four executors)", async () => {
     const h1 = "own-12", h2 = "other-12";
     bindFeed([{ hash: h1 }, { hash: h2 }]);
@@ -595,6 +608,7 @@ test("OUTPUT-READ row 12: a task of another session, another run, or a runtime t
 
 // --- row 13: a change DURING a read ---
 
+// guards: src/sw/sw-task-feed.ts personTail (second covered check), src/sw/sw-scrub.ts personSnapshot
 test("OUTPUT-READ row 13: a run covered or a value registered after the executor was asked and before the answer leaves gives the covered form or masks with the new value, never the text as read (four executors)", async () => {
     try {
         // (a) Covered during the read: with no rev and with the rev held before the switch.

@@ -131,6 +131,7 @@ async function hubWorld() {
 
 // --- row 10: senders ---
 
+// guards: src/background.ts route (TASK_TAIL extension sender), src/page-relay.ts HANDLE_MAP, src/sw/sw-task-feed.ts personTail
 test("OUTPUT-READ row 10: a page and a relayed content script get the same refusal as TASK_LIST with rev in the payload, refused before the payload is read; no page-relay table names TASK_TAIL", T, async () => {
     // No page relay or page-started table names it (control: the membership test finds a known member).
     const tables = ["HANDLE_MAP", "PAGE_RELAYED_EXTRA", "PAGE_STARTED_TYPES", "PAGE_UNGATED_TYPES", "RUN_CONTROL_TYPES", "AGENT_LEVEL_TYPES"];
@@ -192,6 +193,7 @@ test("OUTPUT-READ row 10: a page and a relayed content script get the same refus
     assert.deepEqual(await askTail(w.bg, { ...triple, rev: "r" }, other), { error: "refused" });
 });
 
+// guards: src/session/session-host.ts COMMAND_SCOPE, src/hub/ runtime command dispatch
 test("OUTPUT-READ row 10: no hub command reaches the output read with rev in the payload either — the type is no command under any scope, and smuggled fields reach nothing", { ...LIVE }, async () => {
     assert.equal("TASK_TAIL" in COMMAND_SCOPE, false, "TASK_TAIL is a hub command");
     assert.ok("runtime.info" in COMMAND_SCOPE, "control: COMMAND_SCOPE is the table the runtime checks");
@@ -221,6 +223,7 @@ test("OUTPUT-READ row 10: no hub command reaches the output read with rev in the
 
 // --- row 10: PY_TAIL with kept: true from a page or content script answers nothing ---
 
+// guards: src/offscreen.ts PY_TAIL listener (kept only from the extension sender)
 test("OUTPUT-READ row 10: PY_TAIL with kept: true from a page or content script answers nothing; the extension-runtime sender gets the kept tail", async () => {
     const listeners = [];
     const workers = [];
