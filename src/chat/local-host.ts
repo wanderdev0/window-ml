@@ -6,9 +6,10 @@
 // pass an in-memory port wired to a real `SessionServer`.
 //
 // The service worker can be evicted at any time, which disconnects the port. The host then reports `offline`, answers
-// every in-flight command with `unavailable`, reconnects with backoff (at once when a command is given), and re-subscribes: the index again (a fresh
-// snapshot replaces what the page holds), and every open session subscription from the last position it delivered, so
-// the background decides between resuming and resetting by the contract's own rules.
+// every in-flight command with `unavailable`, reconnects with backoff (at once when a command is given), and
+// re-subscribes: the index again (a fresh snapshot replaces what the page holds), and every open session subscription
+// from the last position it delivered, so the background decides between resuming and resetting by the contract's own
+// rules.
 import type { Command, CommandResult, HostStatus, Principal, RuntimeId, RuntimeInfo, SessionHost, SessionId, SessionIndexUpdate, SessionStreamMessage, StreamPosition, Unsubscribe } from "../session/session-host";
 import type { PortLike, SessionsClientMessage, SessionsServerMessage } from "../session/session-server";
 
