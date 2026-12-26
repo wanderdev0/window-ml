@@ -269,13 +269,15 @@ function DeckCard({ a, hash, now, held, swap, cardRef, i, count, move }: { a: He
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
-            <AnswerScope session={hash}>{open
+            <AnswerScope session={hash}>
+            {open
                 ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} guard={guard}
                     decide={(ok, _persist, feedback) => answer(ok, feedback)}
                     rest={services().answersRest?.(hash) === true
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
                         : undefined} />
-                : null}</AnswerScope>
+                : null}
+            </AnswerScope>
             {notTaken.get(`${hash}:${seq}`)?.ask ? <div class="card-cmp-err" role="status">{notTaken.get(`${hash}:${seq}`)!.text}</div> : null}
         </div>
     );
