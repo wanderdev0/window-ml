@@ -1658,9 +1658,10 @@ export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", en
  * full box or a run already waiting takes the laptop silently, and the box not answering inside the request timeout
  * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
  * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
- * and does nothing when environment variables that alter the tests are set.
+ * and does nothing when environment variables that alter the tests are set. A commit the box may not run at all (one
+ * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer.
  */
-export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, deps = {} }) {
+export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, onRefused = () => {}, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
     if (!boxJob) return null;
     if (autoRouteEnvRefusal(env).length) return null;
@@ -1683,13 +1684,13 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
     if (boxed.busy) return null;
-    if (!boxed.refused) log(boxFailureLine(boxed.reason));
+    if (boxed.refused) onRefused(boxed.refused); else log(boxFailureLine(boxed.reason));
     return null;
 }
 
 /** {@link routeToBox} with this process's signals: one that arrives while the box run is awaited stops that run and
  *  resolves supervised with the signal's exit code. Null when the box did not take the run. */
-async function tryBox({ cmd, cwd, kind, log, out, env, signal, deps }) {
+async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps }) {
     const dir = slotDir(env), at = Date.now();
     const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }, handlers = {};
     let boxSignal = signal, ownAbort = null, caught = null;
@@ -1703,7 +1704,7 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, deps }) {
     }
     const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
     try {
-        const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
+        const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
         if (boxed && !caught) recordBoxRun(dir, boxed, Date.now() - at);
         return boxed ?? (caught ? stopped() : null);
     } catch (e) {
@@ -1792,8 +1793,11 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
     }
     const dir = slotDir(env);
-    const routed = () => autoRouteCandidate({ cmd, cwd, kind, env, deps });
-    const send = () => tryBox({ cmd, cwd, kind, log, out, env, signal, deps });
+    // Once the box has refused this commit, the run stays here: it is not offered again, and not held for the box.
+    let refusedByBox = false;
+    const onRefused = (why) => { refusedByBox = true; log(`test-slot: this run stays on the laptop: ${why}`); };
+    const routed = () => !refusedByBox && autoRouteCandidate({ cmd, cwd, kind, env, deps });
+    const send = () => tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps });
     if (routed()) {
         const boxed = await send();
         if (boxed) return boxed;

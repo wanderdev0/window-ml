@@ -179,6 +179,7 @@ Only one command shape may auto-route, and the box receives only the job name an
 
 - The box should finish first and is full: the laptop holds the run (`held for the box`), and other runs may start. Every look judges again, so the laptop takes it back as soon as that is better.
 - The box has a free slot: the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back under a new ticket. `wait` on the `boxed` ticket says that the run left for the box and exits 3, neither a pass nor a failure: the process that started the run reports the result.
+- The box refuses the commit, because it is not pushed for example: the run says why (`this run stays on the laptop: …`) and is not offered or held again. Only a pushed commit can go to the box.
 - The box is silent or the switch is off: the hold ends at the next look. A hold that its process does not renew ends after 3 min.
 
 **On the laptop a full suite needs three workers**, alone or not; with two it does not finish inside the runner's 45 min limit. `npm test -- --jobs 2` still gets two. The waiting line names the reason: do not submit again. After 30 min a full suite is not held any more, and no later test or batch job passes it, except when nothing runs and it still does not fit.
