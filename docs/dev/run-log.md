@@ -217,7 +217,8 @@ A run-log record's text (`reason`, and every string in `detail`) is masked when 
 when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the raw log
 there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the record's, 200
 characters. A string at the cap may lose an ending when it is read. A policy's label goes through `saidLabel`
-(sw-policies.ts).
+(sw-policies.ts). A refusal thrown into a script names the policy with a registered value as a bare `[REDACTED]`; an error
+with any other code keeps the marker's name (`forCodeError`, sw-scrub.ts).
 
 The state inspector shows `run.log` as the model reads it (`ml.current.log`); the Execution log panel is the person's
 full view, `key` included. `DUMP_RUN_LOG` stays extension pages only: the ring holds every run's records.
