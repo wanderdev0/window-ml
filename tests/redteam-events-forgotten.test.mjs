@@ -13,12 +13,12 @@
 // `agent` (the start), `agent-person` (worker-only), `agent-turn`, `agent-result`. A run a page started and the worker
 // hosts adds `agent-site` (worker-only) and holds the same others. No `agent-step`, `agent-stream` or `agent-say`
 // appears in either: this run calls no tool, streams nothing and says nothing.
-// Before session.delete took a deleted session's events out of the ring, on main the page's dump answered the deleted
-// worker run's `agent`, `agent-turn` and `agent-result` events; `agent-person` and `agent-site` were already held back
-// by WORKER_ONLY_KINDS. The same leak followed stop-then-delete, delete-then-new-run and a second document after a
-// navigation; the delete-then-new-run and second-document rows now assert that the delete leaves neither event in the
-// ring. An old origin's page-written events survive a cross-origin navigation while a run holds the tab, and a
-// page-written event that claims another origin is read back by that origin's page. Those rows fail first on main.
+// Before the dump had its admission test, the page's dump answered the deleted worker run's `agent`, `agent-turn` and
+// `agent-result` events; `agent-person` and `agent-site` were already held back by WORKER_ONLY_KINDS. The same leak
+// followed stop-then-delete, delete-then-new-run and a second document after a navigation; the delete-then-new-run and
+// second-document rows now assert that the delete leaves neither event in the ring. An old origin's page-written
+// events survive a cross-origin navigation while a run holds the tab, and a page-written event that claims another
+// origin is read back by that origin's page. Those rows failed first on main.
 //
 // Green guards on main, each with its one-line reason:
 //  · store eviction and archive on eviction: onEvict removes only the index row; bgRuns keeps the run with builtBy
