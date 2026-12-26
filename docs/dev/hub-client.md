@@ -140,6 +140,11 @@ the new connection: the keys channel from its start (few frames, and a rotation 
 channel from the hub position of the last frame received, and each session stream through a new `HubStreamAdapter`
 started from the last contract position its reader saw, so it resumes or resets by the same rules as a fresh
 subscription with `since`. Runtimes known before the drop stay listed, offline, until presence names them again.
+A command given while the connection is away starts the reconnect at once and waits for it, at most ten seconds, then
+goes out once, after the re-subscriptions. It also waits, for two seconds after the connection opens, until presence
+names its runtime: the hub sends presence after the welcome with nothing that marks its end, and before it the
+connection would answer `not-found` for a runtime that is there. A failed attempt, a second drop or `close()` answers it
+`unavailable`; its signal answers it `aborted`; a command already sent when the connection dropped is never sent again.
 `new HubHost(conn, …)` still takes one open connection and ends with it. `close()` stops for good.
 
 - **Unsubscribing from an ended connection must not throw.** It did (`the connection is closed`, from the client's
