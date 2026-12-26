@@ -267,3 +267,10 @@ test("a frame past the preview whose table has not a table's shape sends no tabl
     assert.deepEqual([bad.ok, bad.table, bad.ipc], [true, undefined, undefined], bad.error);
     assert.match(bad.value, /299/, "its text stays");
 });
+
+test("a frame's kept index passes that check: labels first, rows as wide as the names, the count beside the preview", T, async () => {
+    const r = await cell(PD + "pd.DataFrame({'city': [f'c{i}' for i in range(300)], 'units': range(300)}).groupby('city', sort=False).sum()", false, null, "indexed");
+    assert.deepEqual([r.table?.columns, r.table?.rows.length, r.table?.rows[1], r.table?.rowCount, r.tableCuts, !!r.ipc], [["city", "units"], 200, ["c1", 1], 300, undefined, true], r.error);
+    const back = await cell("d = ml.table('@tool:abc1234')\n[list(d.columns), len(d), d['city'].iloc[-1]]", false, r, "indexed-back");
+    assert.deepEqual(back.value, [["city", "units"], 300, "c299"], back.error);
+});
