@@ -87,14 +87,18 @@ test("--times writes the timing lines beside the printed ones", (t) => {
 });
 
 test("SIGTERM and SIGINT end the test files still running, and the run fails", { timeout: 60_000 }, async (t) => {
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const until = async (done) => { while (!done()) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); } };
     for (const signal of ["SIGTERM", "SIGINT"]) {
         const s = sample(t), child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["hangs"])], { env: s.env, stdio: "ignore" });
         const ended = new Promise((r) => child.on("exit", (code, sig) => r([code, sig])));
-        let pid;
-        while (!pid) { pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1]); await new Promise((r) => setTimeout(r, 20)); }
+        let pid = 0;
+        // A failed row must not leave either process: this file would then never end.
+        t.after(() => { child.kill("SIGKILL"); if (pid && alive(pid)) process.kill(pid, "SIGKILL"); });
+        await until(() => (pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1] ?? 0)));
         child.kill(signal);
         assert.deepEqual(await ended, [1, null], signal);
-        while (true) { try { process.kill(pid, 0); } catch { break; } await new Promise((r) => setTimeout(r, 20)); }
+        await until(() => !alive(pid));
     }
 });
 
