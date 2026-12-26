@@ -5,7 +5,9 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 6 * * *"   # nightly — for mobile-ios; e2e-real-model is on demand only while paused (see below)
+    # Off the full hour, when every schedule on GitHub asks at once: mobile-ios needs a macOS runner and got none on
+    # five nights of December 2026.
+    - cron: "23 6 * * *"   # nightly — for mobile-ios; e2e-real-model is on demand only while paused (see below)
   workflow_dispatch:
 
 # One run per branch. Several sessions work this repo at once and each push used to queue a full
@@ -128,7 +130,9 @@ jobs:
           # sw-shell-call, sw-manifests) and the ask it expects denied (sw-asks): a change to one alone must run it. The first row never
           # reaches the isolated world at all: the worker's survey (sw-run-host hosts the run, sw-readonly evaluates the
           # survey in the worker, sw-survey-sh binds `ml.sh` to it), so those three are on the route too.
-          if echo "$files" | grep -qE '^(tools/host-dist\.json|scripts/fetch-host|src/(shell/|sw/(sw-shell|sw-shell-call|sw-manifests|sw-manifest-proposal|exec-routing|iso-channel|sw-asks|sw-run-host|sw-survey-sh|sw-readonly)\.ts)|tests/(e2e/(ml-sh-host|native-host)|sh-|program-manifest|manifest-schemas|fixtures/program-)|\.github/workflows/tests\.yml)'; then
+          # The specs themselves come from their marker (scripts/host-specs.mjs), so a new one is matched too.
+          host_specs="$(node scripts/host-specs.mjs list)"
+          if echo "$files" | grep -qxF "$host_specs" || echo "$files" | grep -qE '^(tools/host-dist\.json|scripts/(fetch-host|host-specs)|src/(shell/|sw/(sw-shell|sw-shell-call|sw-manifests|sw-manifest-proposal|exec-routing|iso-channel|sw-asks|sw-run-host|sw-survey-sh|sw-readonly)\.ts)|tests/(e2e/(native-host|background-helpers)|sh-|program-manifest|manifest-schemas|fixtures/program-)|\.github/workflows/tests\.yml)'; then
             echo "host=true" >> "$GITHUB_OUTPUT"
           else
             echo "host=false" >> "$GITHUB_OUTPUT"
@@ -190,7 +194,7 @@ jobs:
   # less; the step fails when the grep matches nothing, so a pattern drift is red rather than a green run of zero
   # tests.
   #
-  # THE ml.sh GATE ALSO LIVES HERE, as the `HOST` half of the job: `tests/e2e/ml-sh-host.spec.mjs` against a REAL
+  # THE ml.sh GATE ALSO LIVES HERE, as the `HOST` half of the job: every spec scripts/host-specs.mjs lists, against a REAL
   # `wmlhost`, the pinned release's binary (scripts/fetch-host.mjs, tools/host-dist.json). The spec self-skips without
   # a binary, so a broken download would be a green run of skipped tests — the worst possible outcome. The visibility
   # step fails instead, and E2E_WMLHOST names the binary it found, so the spec's own skip cannot fire in this job: an
@@ -301,7 +305,7 @@ jobs:
           echo "bubblewrap starts: the host sandbox runs"
       # Proof the spec will have a host: it self-skips without one, which would turn a broken download into a
       # green run of skipped tests. E2E_WMLHOST names the binary this step found, so the skip cannot fire here.
-      - name: The spec can see the host
+      - name: The specs can see the host
         if: env.HOST == 'true'
         run: |
           BIN=$(node -e "import('./tests/e2e/native-host.mjs').then((m) => { const b = m.wmlhostBinary(); if (!b) { console.error('no wmlhost: npm run fetch-host'); process.exit(1); } process.stdout.write(b); })")
@@ -309,7 +313,16 @@ jobs:
           echo "E2E_WMLHOST=$BIN" >> "$GITHUB_ENV"
       - name: Run the ml.sh gate
         if: env.HOST == 'true'
-        run: xvfb-run -a npm run test:e2e -- tests/e2e/ml-sh-host.spec.mjs
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: host-specs.json
+        run: |
+          specs="$(node scripts/host-specs.mjs list)"
+          echo "$specs"
+          xvfb-run -a npm run test:e2e -- $specs --reporter=list,json
+      # A skip here is a test this job has everything for: the shards skip it, so it would run nowhere.
+      - name: No host spec skipped a test
+        if: env.HOST == 'true'
+        run: node scripts/host-specs.mjs check host-specs.json
       - uses: actions/upload-artifact@v7
         if: failure() && env.HOST == 'true'
         with:
