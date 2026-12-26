@@ -208,6 +208,8 @@ export interface CommandDeps {
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
     storedEvents?(hash: string): Promise<MlDebugEvent[]>;
+    /** an event as it may leave, as the session server's `event`; absent → as held */
+    leavingEvent?(event: MlDebugEvent): MlDebugEvent;
     /** what a saved session would be CONTINUED from, or null when this browser keeps no history for it */
     history(hash: string): Promise<SessionHistory | null>;
     /**
@@ -546,7 +548,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const end = c.before == null ? base + all.length : Math.min(Math.max(c.before, base), base + all.length);
             const epoch = deps.index.epochOf(s.id.hash);
             let first = Math.max(base, end - limit);
-            let events = all.slice(first - base, end - base);
+            let events = all.slice(first - base, end - base).map((e) => deps.leavingEvent?.(e) ?? e);
             // A step's `edits` (the person's diff rows) never cross to a hub, on either branch below; a local reader keeps them.
             if (from?.via === "hub") events = events.map((e) => withHubPageAsks(withoutStepEdits(e)));
             // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer

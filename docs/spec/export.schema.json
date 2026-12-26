@@ -201,6 +201,13 @@
             "$ref": "#/$defs/ExportResume"
           }
         },
+        "notes": {
+          "description": "The lines the runtime said about the session, oldest first: a write that failed, Python state that was lost, a message that was not sent. No message: the model never read one. Absent when there are none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportNote"
+          }
+        },
         "taskAsks": {
           "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
           "type": "array",
@@ -4490,6 +4497,28 @@
         "at",
         "afterMs",
         "dropped"
+      ],
+      "additionalProperties": true
+    },
+    "ExportNote": {
+      "type": "object",
+      "description": "One line the runtime said about a session, with registered secrets masked.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "atStep": {
+          "description": "The newest step that had happened when it was said; 0 is before the first. Agent runs only.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "text",
+        "at"
       ],
       "additionalProperties": true
     },
