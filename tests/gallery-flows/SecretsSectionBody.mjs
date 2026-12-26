@@ -8,6 +8,11 @@ export default async ({ page, tile, shot }) => {
     await shot("page");
     const opener = tile.getByRole("button", { name: "Add secret" });
     const dialog = page.locator(".chat-dialog");
+    // The gallery draws every variant on one page, and the variant run before this one leaves its dialog open over all of them.
+    if (await dialog.count()) {
+        await page.mouse.click(5, 5);
+        await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    }
     await opener.click();
     await dialog.waitFor({ timeout: 5_000 });
     await page.mouse.click(5, 5);   // a press on the backdrop closes it and gives the focus back
