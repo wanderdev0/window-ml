@@ -662,9 +662,8 @@ test("changing device goes back to a new tab, rather than keeping a tab the new 
     await page.close();
 });
 
-// The start page's top bar IS a session's top bar: same markup, same rule under it, the model as the heading. It had
-// been a lone solid pill on an otherwise empty page, which read as a control someone had left behind rather than as
-// the bar's title (AGENTS.md: the phone app and the calm view are one design language).
+// The start page's top bar IS a session's top bar: same markup, same rule under it. It holds the way back alone; a
+// session's bar leads with its model (AGENTS.md: the phone app and the calm view are one design language).
 test("the phone start page's bar is the same bar a session has, with the way back and no model @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
