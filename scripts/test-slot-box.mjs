@@ -17,8 +17,10 @@ export const BOX_SHARDS = ["1", "2", "3", "4"];
 /** A box job's name in every printed line: the job, and for the browser suite its shard. */
 export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} ${shard}/${BOX_SHARDS.length}`);
 
+/** The reason of a run that was still going when this script's own wait ended. */
+const STILL_RUNNING = "still running at this script's limit";
 /** The closed list of box failure reasons; output names one of these and never raw error text. */
-export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state"];
+export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state", STILL_RUNNING];
 
 /** Why a job that never falls back to the laptop (a browser shard, a part of the unit suite) gave no result, beside BOX_REASONS. */
 export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts"];
@@ -546,13 +548,16 @@ export function formatBoxSummary({ job, sha, state, logText = null, shard = null
 /** The notice when a browser shard or a part got no result from the box; the laptop never runs it instead. */
 export const boxNoResultLine = (reason) => `test-slot: box job unavailable (${[...BOX_REASONS, ...NO_RESULT_REASONS].includes(reason) ? reason : "bad reply"}); no result, and nothing runs on the laptop instead`;
 
+/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser shard and a part always, any job that was still running at the limit. */
+export const endsWithoutLaptop = (job, boxed) => job === "e2e" || job === "part" || boxed.fallback === false;
+
 /** The fallback notice; the reason is always one from {@link BOX_REASONS}, never server or transport text. */
 export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); falling back to the laptop queue`;
 
 /**
  * Run one named box job to its end: enqueue it under an id chosen here, poll that run, and download its log. Returns
- * `{ ok: true, state, reply, logText, abandon }`, `{ cancelled: true }`, or `{ ok: false, fallback: true, reason }` with
- * a fixed reason (`enqueueStatus` too when the enqueue itself was answered with an error). Only this run's own id is
+ * `{ ok: true, state, reply, logText, abandon }`, `{ cancelled: true }`, or `{ ok: false, fallback, reason }` with
+ * a fixed reason, `fallback` false only for a run still going at the poll limit (`enqueueStatus` too when the enqueue itself was answered with an error). Only this run's own id is
  * ever stopped. The log text is the caller's to save; it is never printed here.
  */
 export async function runBoxJob({
@@ -608,7 +613,7 @@ export async function runBoxJob({
     const runPath = ownPath;
     const abandon = async (reason) => {
         try { await stopOwn(); } catch { /* best effort; the fixed reason is what the caller sees */ }
-        return { ok: false, fallback: true, reason };
+        return { ok: false, fallback: reason !== STILL_RUNNING, reason };
     };
     if (signal?.aborted) return cancelled();
     let state = "unknown", lastReply = null;
@@ -638,7 +643,7 @@ export async function runBoxJob({
             queuedPolls++;
             if (queuedPolls >= queuedLimit) return abandon("frozen");
         }
-        if (polls >= limit) return abandon("frozen");
+        if (polls >= limit) return abandon(state === "queued" ? "frozen" : STILL_RUNNING);
         await waitForPoll(sleep, pollMs, signal);
         if (signal?.aborted) return cancelled();
     }
@@ -659,13 +664,14 @@ export async function runBoxJob({
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
- * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
+ * deadline; a job left queued/running at the poll limit is stopped by its own id. One that was still running gives no
+ * result with `fallback: false`: the caller starts no second run by itself.
  */
 export async function attemptBoxJob({
     job, sha, shard = null, only = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
-    // 35 min for e2e: past the box's own 30 min limit, so a run over it comes back as the box's time stop.
+    // 50 min for unit and 35 for e2e: past the box's own 44 and 30, so a run over its limit comes back as the box's time stop.
     // A part: usually 30 to 45 s, ended by the box at 10 min, so it is asked every 5 s for at most 15 min, 1 min of it queued.
-    pollMs = job === "part" ? 5_000 : 15_000, maxPolls = job === "part" ? 180 : job === "e2e" ? 140 : 120, maxQueuedPolls = job === "part" ? 12 : 4,
+    pollMs = job === "part" ? 5_000 : 15_000, maxPolls = job === "part" ? 180 : job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = job === "part" ? 12 : 4,
     maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
@@ -701,7 +707,7 @@ export async function attemptBoxJob({
         cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
-    if (!run.ok) return { ok: false, fallback: true, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };
+    if (!run.ok) return { ok: false, fallback: run.fallback, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };
     const { state, reply: lastReply, logText, abandon } = run;
     const name = boxJobName(job, shard);
     let rawLogPath;

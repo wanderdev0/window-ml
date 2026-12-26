@@ -632,14 +632,18 @@ export class ChatStore {
         // place every sender passes through, so no view has to remember it.
         if (this.ui && (command.type === "session.send" || command.type === "agent.start") && !("ui" in command)) command = { ...command, ui: [...this.ui] };
         const r = await this.host.send(command, opts);
-        if (!r.ok && !opts?.quiet && r.error.code !== "aborted") {
-            const { code, message } = r.error;
-            // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
-            const bare = code === "conflict" && WHOLE_REFUSALS.has(message);
-            this.notify(bare ? message : `${FAILURE[code] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
-        }
+        if (!r.ok && !opts?.quiet) this.notifyFailure(r.error);
         if (r.ok && r.note) this.notify(r.note);
         return r;
+    }
+
+    /** The page's notice for a failed command, for a caller that sent it quietly; a command abandoned says nothing. */
+    notifyFailure(error: { code: string; message?: string }): void {
+        const { code, message } = error;
+        if (code === "aborted") return;
+        // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
+        const bare = code === "conflict" && message !== undefined && WHOLE_REFUSALS.has(message);
+        this.notify(bare ? message : `${FAILURE[code as keyof typeof FAILURE] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
     }
 
     /** Show a notice. */
