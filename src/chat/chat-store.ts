@@ -16,6 +16,7 @@ import { parseSessionKey, sessionKey } from "../session/session-host";
 import { FilesRoots } from "./files-roots";
 import { awaitingStart, batchReduce, forgetSessionReduced, onDebug, titleTried } from "../sidebar/debug-reducer";
 import { rev, sessionMap, view } from "../sidebar/store";
+import { forgetUntakenAnswers } from "../sidebar/ui-kit";
 import { SessionFeed } from "./session-feed";
 import type { CachedSession, EventCache } from "./event-cache";
 
@@ -502,6 +503,8 @@ export class ChatStore {
             this.forgetReduced(key);
             this.setEarlier(key, null);
             batchReduce(() => { for (const e of held.events) this.reduce(runtime, e.event); });
+            const s = sessionMap.get(key);
+            if (s) forgetUntakenAnswers(s);
             this.applied.set(key, [...held.events]);
             if (this.seen.has(key)) this.seen.set(key, { events: [...held.events], earlier: null, truncated: false });
             this.setEmpty(key, !sessionMap.has(key));

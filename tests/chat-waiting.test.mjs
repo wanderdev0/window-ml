@@ -15,6 +15,7 @@ const { h, render } = createRequire(import.meta.url)("preact");
 const { ChatStore, WAIT_SLOW_MS, WAIT_SILENT_MS } = await import("../src/chat/chat-store.ts");
 const { SessionWaiting, WAIT_NAME_MAX } = await import("../src/chat/session-waiting.tsx");
 const { sessionMap } = await import("../src/sidebar/store.ts");
+const { decidedSteps, stepKey, askKey } = await import("../src/sidebar/ui-kit.tsx");
 const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 
 const KEY = "laptop:aaaa0001";
@@ -361,6 +362,24 @@ test("reset on screen: live events between `reset` and `backfilled` are applied 
     assert.equal(s.steps[4].awaitingApproval, true);
     assert.deepEqual(s.says.map((x) => x.text), ["old words", "and then"]);
     store.dispose();
+});
+
+test("reset on screen: an answer the runtime did not take is forgotten at the swap, so its controls come back; one it took is kept", (t) => {
+    const nested = (id, state = "pending") => ({ id, kind: "sh", state, facts: {} });
+    const wait = (seq, o = {}) => stp(seq, { pending: true, awaitingApproval: true, result: undefined, ...o });
+    const events = [agentStart, wait(1), wait(2), wait(3, { awaitingApproval: undefined, asks: [nested("a1"), nested("a2")] })];
+    const { l } = onScreen(t, events);
+    const mine = [stepKey(KEY, 1), stepKey(KEY, 2), askKey(KEY, 3, "a1"), askKey(KEY, 3, "a2")], other = stepKey("laptop:aaaa0002", 1);
+    decidedSteps.clear();
+    for (const k of [...mine, other]) decidedSteps.add(k);
+    l(resetTo("e2"));
+    // The new history: the answers to step 2 and to a2 arrived, those to step 1 and to a1 did not.
+    [agentStart, wait(1), stp(2, { approval: "approved", result: "ran" }), wait(3, { awaitingApproval: undefined, asks: [nested("a1"), nested("a2", "approved")] })]
+        .forEach((e, i) => l(evp("e2", i + 1, e, i)));
+    assert.deepEqual([...decidedSteps], [...mine, other], "nothing is forgotten while the history is still coming");
+    l(done("e2"));
+    assert.deepEqual([...decidedSteps].sort(), [mine[1], mine[3], other].sort());
+    decidedSteps.clear();
 });
 
 test("reset on screen: a second `reset` drops what the first one sent", (t) => {
