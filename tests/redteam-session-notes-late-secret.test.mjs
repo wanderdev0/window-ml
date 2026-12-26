@@ -3,8 +3,8 @@
 // already connected to the port that subscribes after registration, the Markdown export and the JSON export. Plus the
 // control that a value registered BEFORE the write is masked on every one of those egresses.
 //
-// Red at 044fc83a1 (the repair's parent); green once every exit runs `forEventEgress`. The worker rows run the real
-// bundle (dist/background.js in node:vm, tests/helpers.js loadBackground).
+// Every exit masks a note as it leaves the worker (`forEventEgress`, sw-scrub.ts), as a session row is masked. The
+// worker rows run the real bundle (dist/background.js in node:vm, tests/helpers.js loadBackground).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -83,8 +83,9 @@ function connected(bg) {
     return { port, events, subscribe, notes: () => events().filter((e) => e.kind === "agent-note").map((e) => e.text) };
 }
 
-// --- control: a value registered before the write is masked on every egress ---
+// --- guards: a value registered before the write is masked on every egress ---
 
+// guards: sw-scrub.ts forEventEgress; sw-sessions.ts live stream and backfill; export.ts and export-json.ts
 test("control: a value registered before the write is masked on the live event, a new subscriber's backfill and both exports", T, async () => {
     const w = await world();
     await addSecret(w.bg);
@@ -105,8 +106,9 @@ test("control: a value registered before the write is masked on the live event, 
     }
 });
 
-// --- the late registration rows (red at 044fc83a1) ---
+// --- guards: a value registered after the note was written is masked at every egress ---
 
+// guards: sw-scrub.ts forEventEgress; sw-sessions.ts backfill for a new subscriber
 test("late: a new subscriber's backfill after registration masks a note written before it", T, async () => {
     const w = await world();
     const pre = client(w.bg, w.hash);   // written and delivered before registration: raw is expected then
@@ -120,6 +122,7 @@ test("late: a new subscriber's backfill after registration masks a note written 
     assert.ok(!JSON.stringify(later.events()).includes(SECRET));
 });
 
+// guards: sw-scrub.ts forEventEgress; session-server.ts backfill for a port that subscribes after registration
 test("late: a client already connected to the port, subscribing after registration, is sent the note masked", T, async () => {
     const w = await world();
     const conn = connected(w.bg);
@@ -133,6 +136,7 @@ test("late: a client already connected to the port, subscribing after registrati
     assert.ok(!JSON.stringify(conn.events()).includes(SECRET));
 });
 
+// guards: sw-scrub.ts forEventEgress; export.ts serializeSession / sessionToHtml
 test("late: the Markdown export of events delivered after registration masks the note", T, async () => {
     const w = await world();
     const pre = client(w.bg, w.hash);
@@ -147,6 +151,7 @@ test("late: the Markdown export of events delivered after registration masks the
     assert.match(out.md, /REDACTED:PW/, "the Markdown export lost the marker");
 });
 
+// guards: sw-scrub.ts forEventEgress; export-json.ts serializeSessionJson
 test("late: the JSON export of events delivered after registration masks the note", T, async () => {
     const w = await world();
     const pre = client(w.bg, w.hash);
