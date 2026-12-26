@@ -55,6 +55,8 @@ export function flatDetail(e: { detail?: RunLogDetail }): Record<string, string 
 // The subsystems and kinds in use today. Both are open by intent, so this is a map rather than a contract:
 //   page  held (reason: navigating) · discarded · reloaded (reason: gone) · recovered · unreachable (reason: asleep|gone|crashed|busy|silent|unadopted) · no-commit (reason: navigate)
 //         answer-capped (reason: rows|columns|cell|cell-type|text|image|result): a page's answer cut to pageRead's caps
+//   python  what the sandbox did under the run: keep · reap · detached · orphaned · dropped · outside-mark · library-added · library-disagreed · pkg-index · pkg-card · pkg-card-mismatch · pkg-install
+//         table-capped (reason: rows|columns|cell|cell-type): a table a cell returned cut to its limits (table-fit.ts)
 //   cdp   attached (reason: already) · refused (reason: permission|busy) · detached
 //   tab   pinned (reason: hosting) · released · replaced
 //   hub   frame-dropped (reason: too-large): a session event that could not be fitted to the hub's limit (fit-event.ts) did not reach a remote reader

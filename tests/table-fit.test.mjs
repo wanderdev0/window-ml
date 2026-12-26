@@ -27,6 +27,8 @@ test("anything else is no table", () => {
         { columns: "x", rows: [[1]] }, { columns: { length: 1, 0: "x" }, rows: [[1]] }, { columns: [1], rows: [[1]] }, { columns: ["x", null], rows: [[1, 2]] },
         { columns: ["x"], rows: "nope" }, { columns: ["x"], rows: { length: 1 } }, { columns: ["x"], rows: ["n"] }, { columns: ["x"], rows: [[1], null] },
         { columns: ["x"], rows: [[1, 2]] }, { columns: ["x"], rows: [[]] },
+        // A hole in the rows or the names: `every` would pass over it.
+        { columns: ["x"], rows: [[1], , [2]] }, { columns: ["x", , "y"], rows: [] },
         ...["lots", null, -1, 1.5, 0, Infinity, NaN, 2 ** 60, [1], {}].map((rowCount) => ({ columns: ["x"], rows: [[9]], rowCount })),
     ]) assert.equal(pythonTable(t), undefined, JSON.stringify(t));
 });
@@ -84,6 +86,12 @@ test("a cut cell is noted, and the preview's own 200 rows are not", () => {
     assert.deepEqual(cuts, []);
     pythonTable({ columns: ["x"], rows: [["x".repeat(PAGE_TABLE_CAPS.cell + 1)]] }, note);
     assert.deepEqual(cuts, [{ field: "rows", what: "cell", from: 1, to: PAGE_TABLE_CAPS.cell }]);
+});
+
+test("a cut column name is noted, once for all of them", () => {
+    const cuts = [], long = "x".repeat(PAGE_TABLE_CAPS.cell + 1);
+    pythonTable({ columns: [long, "ok", long], rows: [[1, 2, 3]] }, (c) => cuts.push(c));
+    assert.deepEqual(cuts, [{ field: "columns", what: "cell", from: 2, to: PAGE_TABLE_CAPS.cell }]);
 });
 
 // --- in a run: what a later cell reads, and where a cut is said ---
