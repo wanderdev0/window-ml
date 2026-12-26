@@ -95,6 +95,7 @@ import { asIsTokens, forBackendFromPage, forPage, forTurn, scanTurn, withAsIs } 
 import { TurnUnreadable } from "./secret-registry";
 import { registryFailure, secretRegistryOp } from "./sw/sw-secret-registry";
 import { addFilesRule, filesHideList, removeFilesRule, signalFilesHideChanges } from "./sw/sw-files-hide";
+import { bookChunk } from "./sw/sw-mount-book";
 import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePythonRun, dropPythonLibraries, pythonReaped, filesAttached, filesSecretForms, filesSpliced, filesQuota, filesLost, pythonStarted, pythonDone } from "./sw/sw-python";
 import { focusLineFor } from "./sw/sw-focus";
 import { chatFileHashFor, chatFileOf, chatHashFor, dropChatFile, holdChatFile, openChatPage } from "./sw/sw-open-chat";
@@ -1276,6 +1277,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "PY_NS_DROPPED") { pythonNamespaceDropped(message, sender); return false; }
     if (message.type === "FILES_ATTACHED") { void Promise.resolve(filesAttached(message, sender)).then(sendResponse); return true; }
     if (message.type === "FILES_SECRET_FORMS") { void filesSecretForms(message, sender).then(sendResponse); return true; }
+    if (message.type === "FILES_BOOK_CHUNK") { void bookChunk(message, sender).then(sendResponse); return true; }
     if (message.type === "FILES_SPLICED") { void filesSpliced(message, sender); return false; }
     if (message.type === "FILES_QUOTA") { void filesQuota(sender).then(sendResponse); return true; }
     if (message.type === "FILES_LOST") { void filesLost(message, sender); return false; }
