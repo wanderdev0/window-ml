@@ -232,8 +232,11 @@ export interface MlTool {
     summary?: string;
     /** Args are model-supplied JSON, so tools may destructure a specific shape
      *  (`run({ selector }: { selector: string })`); typed `any` so those narrower
-     *  signatures stay assignable to this contract. */
-    run: (args: any, ctx?: ToolContext) => string | ToolResult | Promise<string | ToolResult>;
+     *  signatures stay assignable to this contract.
+     *
+     *  Return text, a ToolResult, or any value JSON can carry: the model reads that as JSON. An object with a text
+     *  `content` reads as its `content` only, whatever else it holds. */
+    run: (args: any, ctx?: ToolContext) => unknown;
     requiresApproval: boolean;
     /** e.g. "vision" | "answer" | "meta" ("meta" = self-introspection, answered by the agent loop) */
     capabilities: ("vision"|"answer"|"meta")[];

@@ -1,0 +1,94 @@
+// tool-answer.test.mjs — what a tool's return value reads as, over every shape a `run` can return.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { NO_VALUE, NOT_WRITABLE, valueText, textContent } from "../src/tools/tool-answer.ts";
+import { executeTool } from "../src/tools/tool-exec.ts";
+
+const cycle = () => { const o = { a: 1 }; o.self = o; return o; };
+class Fare { constructor() { this.total = 42; } }
+class Empty {}
+
+/** Every shape a tool may return: its name, a maker (a fresh value per route) and the exact text it reads as. */
+const SHAPES = [
+    ["text", () => "forty-two", "forty-two"],
+    ["empty text", () => "", ""],
+    ["a text content", () => ({ content: "forty-two" }), "forty-two"],
+    ["a text content beside other keys", () => ({ content: "forty-two", total: 42, rows: ["a"] }), "forty-two"],
+    ["a content that is not text", () => ({ content: 42 }), '{"content":42}'],
+    ["an object", () => ({ total: 42, rows: ["a", "b"] }), '{"total":42,"rows":["a","b"]}'],
+    ["an object from another realm", () => vm.runInNewContext("({ total: 42 })"), '{"total":42}'],
+    ["an empty object", () => ({}), "{}"],
+    ["an empty object of another realm", () => vm.runInNewContext("({})"), "{}"],
+    ["an empty object with no prototype", () => Object.create(null), "{}"],
+    ["an array", () => [[1, 2], [3]], "[[1,2],[3]]"],
+    ["an empty array", () => [], "[]"],
+    ["an instance of a class", () => new Fare(), '{"total":42}'],
+    ["a date", () => new Date(0), '"1970-01-01T00:00:00.000Z"'],
+    ["keys JSON leaves out", () => ({ a: 1, b: undefined, c() {} }), '{"a":1}'],
+    ["a number", () => 42, "42"],
+    ["NaN", () => NaN, "NaN"],
+    ["a boolean", () => false, "false"],
+    ["null", () => null, "null"],
+    ["a BigInt", () => 10n, "10"],
+    ["an Error", () => new Error("no fares"), "Error: no fares"],
+    ["an Error of another realm", () => vm.runInNewContext('new TypeError("no fares")'), "TypeError: no fares"],
+    ["nothing", () => undefined, "The tool ran and returned no value."],
+    ["a function", () => () => 1, "The tool ran. It returned no value that can be written as text or JSON."],
+    ["a symbol", () => Symbol("s"), NOT_WRITABLE],
+    ["a cycle", cycle, NOT_WRITABLE],
+    ["an object holding a BigInt", () => ({ n: 10n }), NOT_WRITABLE],
+    ["a getter that throws", () => ({ get total() { throw new Error("page words"); } }), NOT_WRITABLE],
+    ["a content getter that throws", () => ({ get content() { throw new Error("page words"); } }), NOT_WRITABLE],
+    ["a toJSON that throws", () => ({ toJSON() { throw new Error("page words"); } }), NOT_WRITABLE],
+    ["a toJSON that returns nothing", () => ({ toJSON() {} }), NOT_WRITABLE],
+    ["a Map", () => new Map([["a", 1]]), NOT_WRITABLE],
+    ["a Set", () => new Set([1]), NOT_WRITABLE],
+    ["an instance with nothing JSON can see", () => new Empty(), NOT_WRITABLE],
+];
+
+// --- the exact text of every shape ---
+
+test("the two fixed sentences, word for word", () => {
+    assert.equal(NO_VALUE, "The tool ran and returned no value.");
+    assert.equal(NOT_WRITABLE, "The tool ran. It returned no value that can be written as text or JSON.");
+});
+
+test("a top-level call reads every shape as its exact text", async () => {
+    for (const [name, make, text] of SHAPES) {
+        const tool = { name: "fares", description: "", parameters: { type: "object", properties: {} }, run: () => make() };
+        assert.equal((await executeTool(tool, {})).result, text, name);
+    }
+});
+
+test("the shared conversion gives every shape its exact text", () => {
+    for (const [name, make, text] of SHAPES) {
+        const raw = make();
+        assert.equal(textContent(raw) ?? valueText(raw), text, name);
+    }
+});
+
+// --- what is read, and how often ---
+
+test("a value is serialised once, and its content read once before that", () => {
+    const seen = [];
+    const value = { get content() { seen.push("content"); return 1; }, get total() { seen.push("total"); return 42; } };
+    assert.equal(textContent(value) ?? valueText(value), '{"content":1,"total":42}');
+    assert.deepEqual(seen, ["content", "content", "total"]);
+    let n = 0;
+    assert.equal(valueText({ toJSON() { n++; return { n }; } }), '{"n":1}');
+    assert.equal(n, 1);
+});
+
+test("a JSON.stringify that answers something other than text gives the sentence", () => {
+    const real = JSON.stringify;
+    try {
+        for (const bad of [undefined, 7, { toString: () => "x" }]) {
+            JSON.stringify = () => bad;
+            const got = valueText({ a: 1 });
+            JSON.stringify = real;
+            assert.equal(got, NOT_WRITABLE);
+        }
+    } finally { JSON.stringify = real; }
+});

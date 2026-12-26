@@ -7,6 +7,7 @@
 import { makeBackgroundTaskPromise } from "../bridge";
 import { offerStructureError } from "../sw/run-payload-check";
 import { errText } from "../dom/dom";
+import { textContent, valueText } from "../tools/tool-answer";
 
 /** The refusal when the offer cannot be read or posted: it carries no byte of the offer and none of the page's error. */
 const NOT_POSTED = "ml.offerTools refused: tools could not be posted.";
@@ -30,8 +31,7 @@ export async function runOffered(name: string, args: Record<string, unknown>): P
     if (!held) return `Error: ${name} has no run function on this page.`;
     try {
         const raw = await held.run.call(held.on, args);
-        const content = raw && typeof raw === "object" ? (raw as { content?: unknown }).content : undefined;
-        return typeof content === "string" ? content : String(raw);
+        return textContent(raw) ?? valueText(raw);
     } catch (e) { return `Error: ${errText(e)}`; }
 }
 
