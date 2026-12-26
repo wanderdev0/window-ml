@@ -381,6 +381,71 @@ test("a cited formula is typeset: a plain one in the sentence, any other in a pa
     }
 });
 
+/** Pieces of a formula: TeX's own, what readers put together in different ways, and every line end. */
+const FORMULA_PIECES = ["evil", "x", "2", "10", "_", "__", "{", "}", "(", ")", "[", "]", "\\", "\\\\", "^", "|", "!", ":", "]:", "&", "#", "%", "-", "=", ",", "'", "\"", " ", "    ", "\t", "\n", "\r", "\r\r", "\r\n", "\f", "\v", "\u0085", "\u00a0", "\u2003", "\u2028", "\u2029",
+    "# ", "- ", "1. ", ">", "\r---\r", "\r|-|\r", "\\(", "\\)", "\\text", "\\text{x}", "\\frac{1}{2}", "\\alpha", "\\hat{x}", "_{i}", "^{2}"];
+const formulaCited = (said, value) => citing(said, value, { type: "python-out", latex: true, value });
+/** What the export writes from the first mark to the last. */
+const between = (file) => file.slice(file.indexOf("ZZTOP"), file.lastIndexOf("ZZEND", file.indexOf("raw (as the model")));
+/** Whether a formula, cited between words, is written as one. */
+const typeset = (value) => !between(serializeSession(formulaCited(`ZZTOP ${CITED} ZZEND`, value)).md).includes("```");
+/** A formula of the same length and in the same place, a sentence or a paragraph, that no reader acts on. */
+const plainFormula = (value) => (standsInSentence(value) ? neutral(value) : "=".repeat(value.length));
+/** Arrangements around a cited formula that is written as one: the answer with it, and with a plain one in its place. */
+function formulasArranged(count, write) {
+    const { make } = arranger(FORMULA_PIECES), around = arranger(PIECES), out = [];
+    for (let i = 0; i < count; i++) {
+        const value = make(1, 7);
+        if (!typeset(value)) continue;
+        const said = `ZZTOP ${around.make(0, 8)}${CITED}${around.make(0, 5)} ZZEND`;
+        out.push({ value, said, docs: [value, plainFormula(value)].map((v) => between(write(formulaCited(said, v)))) });
+    }
+    assert.ok(out.length > count / 20, `control: ${out.length} were written as formulas`);
+    return out;
+}
+/** Those where the formula makes markup that the plain one does not, as `read` reads them. */
+function formulaMakes(all, read) {
+    const html = read(all.flatMap((x) => x.docs));
+    return all.filter((x, i) => !(standsInSentence(x.value) && UNDRAWN.test(html[2 * i] + html[2 * i + 1])) && markupOf(html[2 * i]) !== markupOf(html[2 * i + 1])).slice(0, 5).map((x) => [x.value, x.said]);
+}
+const inFile = (s) => serializeSession(s).md, inPrint = (s) => { const { warn } = console; console.warn = () => {}; try { return sessionToHtml(s, "run"); } finally { console.warn = warn; } };
+
+// guards: src/sidebar/export/export.ts citedMath
+for (const [shape, values] of Object.entries({
+    "a carriage return": ["x\r# evil", "x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"],
+    "underscores beside braces": ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{}_{6}^{14}C + X_{b}", "{_a\u2028b_}"],
+    "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x"],
+})) test(`a cited formula with ${shape} is a code block, in both exports`, () => {
+    for (const v of values) {
+        const s = formulaCited(`so ${CITED} ok`, v);
+        assert.equal(typeset(v), false, JSON.stringify(v));
+        assert.equal(new JSDOM(inPrint(s)).window.document.querySelectorAll(".katex, .katex-error").length, 0, JSON.stringify(v));
+    }
+    for (const v of ["\\frac{x_{1}}{2}", "x_{i} + y_{j}", "\\sum_{i=0}^{n} a_i", "E = m c^{2}"]) assert.ok(typeset(v), `control: ${v} is a formula`);
+});
+
+// guards: src/sidebar/export/export.ts citedMath, writeAnswer
+test("no arrangement around a cited formula makes markup of it", () => {
+    assert.deepEqual(formulaMakes(formulasArranged(6000, inFile), (docs) => docs.map((d) => new Marked().parse(d))), [], `the Markdown file, seed ${SEED}`);
+    assert.deepEqual(formulaMakes(formulasArranged(3000, inPrint), (docs) => docs), [], `the print document, seed ${SEED}`);
+    assert.ok(formulaMakes([{ value: "a=b", said: "", docs: ["{_x_}", "====="] }], (docs) => docs.map((d) => new Marked().parse(d))).length, "control: a formula that is markup is found");
+});
+
+// guards: src/sidebar/export/export.ts citedMath, writeAnswer
+test("the same arrangements around a cited formula, read by GitHub's reader", { skip: NO_GFM }, () => {
+    assert.deepEqual(formulaMakes(formulasArranged(6000, inFile), readAsGitHub), [], `seed ${SEED}`);
+});
+
+// guards: src/sidebar/format.ts, the typesetter's options
+test("a formula's own commands make no link, picture or style in the print document", () => {
+    for (const v of ["\\href{https:x.example}{x}", "\\href{javascript:alert(1)}{x}", "\\href{x.example}{x}", "\\url{x.example}", "\\includegraphics{x.png}", "\\htmlStyle{color:red}{x}"]) {
+        assert.ok(typeset(v), `control: ${v} is written as a formula`);
+        const doc = new JSDOM(printed(`$${v}$`)).window.document;
+        assert.ok(doc.querySelector(".katex"), `control: ${v} is typeset`);
+        assert.deepEqual([...doc.querySelectorAll("a, img, [href], [src], [style*='color:red']")].map((e) => e.outerHTML), [], v);
+    }
+});
+
 test("a cited value stays in its sentence, and in its table's cell, where nothing before it is open", () => {
     const prose = (said, value = "42") => serializeSession(citing(said, value)).md;
     assert.ok(prose(`It is ${CITED}, as \`x\` said.`).includes("It is `42`, as `x` said."));
