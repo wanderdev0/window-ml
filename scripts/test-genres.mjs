@@ -792,6 +792,16 @@ const GENRES = {
             "test-times.test.mjs",
         ],
     },
+    // The queue's other half: what of it may run on the test box instead of here.
+    "test-box": {
+        about: "sending a test run to the test box: the client, what of a change may go, and which waiting run goes by itself",
+        files: [
+            "box-patch.test.mjs",
+            "test-slot-box.test.mjs",
+            "test-slot-part.test.mjs",
+            "test-slot-place.test.mjs",
+        ],
+    },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,
     // what is reachable from a page, and the `page` policy consumer for the tools a page offers.
     page: {
