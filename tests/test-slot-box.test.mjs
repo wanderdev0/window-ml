@@ -389,7 +389,8 @@ test("a status timeout stops the run this process enqueued before falling back",
 test("the wait for a running job is longer than the box's own limit: 50 minutes for a suite, 35 for a browser shard, 15 for a part", async () => {
     for (const [o, minutes] of [[{ job: "unit" }, 50], [{ job: "e2e", shard: "1" }, 35], [{ job: "build" }, 30], [{ job: "part", only: "core" }, 15]]) {
         const box = await fakeBox((r, res) => {
-            if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+            if (r.path.startsWith("/queues/")) queueReply(res);
+            else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
             else if (r.path.endsWith("/stop")) res.end("{}");
             else res.end(JSON.stringify({ dagRunDetails: { statusLabel: "running" } }));
         });
