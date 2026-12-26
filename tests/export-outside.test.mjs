@@ -164,7 +164,7 @@ const V = "**evil** <b data-evil>", CITED = "![](@tool:abc1234:out)";
 /** Pieces of Markdown that readers put together in different ways. */
 const PIECES = ["`", "``", "```", "~~~", "~~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\n:-:\n", "\\", "x", " ", "\t", "\r", "\r\n", "\n1. ",
     "[a](", ")", "](", " \"", "https://x.example/", "www.x.example/", "<https://a.example/", ">", "[a](https://x.example/b)", "\\[a](/b)", "- ```", "1. ```js\n   ", "\n    ~~~\n    ", "\n```\n", "\n  ```\n", "\n```js\n",
-    "|a|b|\n|---|---|\n|", "[r]:", "][", "$", "$$", "\\(", "\\[", "\u00a0", "\u2003", "\f"];
+    "|a|b|\n|---|---|\n|", "[r]:", "][", "$", "$$", "\\(", "\\[", "\u00a0", "\u2003", "\f", "é", "𝑥", "e\u0301", "＿"];
 const SEED = 7;   // the same arrangements every run; change it to try others
 /** Arrangements of the pieces: `make(least, most)` joins that many. */
 function arranger(pieces) {
@@ -194,9 +194,12 @@ test("the same arrangements, read by GitHub's reader", { skip: NO_GFM }, () => {
 });
 
 /** Values that stand in the sentence, by what a reader could take each for. */
-const PLAIN = ["42", "-5", "+3.14", "1,234.5", "50%", "12:30:45", "2026-12-26", "a_b_c.py", "read-only", "done. ok", "Total: 5, of 7", "ok", "1.5 kg", "naïve"];
+const PLAIN = ["42", "-5", "+3.14", "1,234.5", "50%", "12:30:45", "2026-12-26", "a_b_c.py", "read-only", "done. ok", "Total: 5, of 7", "ok", "1.5 kg", "naïve", "é", "𝑥 1", "x_1"];
 /** Values that do not, each with something a reader could act on. */
-const NOT_PLAIN = [V, "**x**", "a|b", "a`b", "a$b", "$x$", "\\(x\\)", "a\\", "<b>", "[x]", "a[0]", "{\"a\":1}", "(x)", "a/b", "https://x.example", "www.x.example", "see www.x.example", "WWW.x.example", "a--b", "a__b", "nullwww.x", "done.", "-x", "a@b.example", "#1", "> x", "- x", "+ x", "* x", "1. x", "1.", "---", ":-:", "_x_", "__x__", "~x~", "&lt;", "x!", "a=b", "a  b", " a", "a ", "a\nb", "a\tb", "a\rb", "http:x", "@@IS0@@", ":smile:", ""];
+const NOT_PLAIN = [V, "**x**", "a|b", "a`b", "a$b", "$x$", "\\(x\\)", "a\\", "<b>", "[x]", "a[0]", "{\"a\":1}", "(x)", "a/b", "https://x.example", "www.x.example", "see www.x.example", "WWW.x.example", "a--b", "a__b", "é_a", "a_é", "𝑥_a", "x_𝑥b", "²_a", "nullwww.x", "done.", "-x", "a@b.example", "#1", "> x", "- x", "+ x", "* x", "1. x", "1.", "---", ":-:", "_x_", "__x__", "~x~", "&lt;", "x!", "a=b", "a  b", " a", "a ", "a\nb", "a\tb", "a\rb", "http:x", "@@IS0@@", ":smile:", ""];
+
+/** Whether a page has a value as a code span in a line of words. */
+const inSentence = (doc, value) => [...doc.querySelectorAll("code")].some((c) => !c.closest("pre") && c.textContent === value);
 
 test("a plain value stands in the sentence, and any other is a code block of its own, in both exports", () => {
     for (const value of PLAIN) {
@@ -209,6 +212,7 @@ test("a plain value stands in the sentence, and any other is a code block of its
         assert.ok(md.includes(`\nit is \n\n${"`".repeat(3)}\n${value}\n${"`".repeat(3)}\n\n now\n`), JSON.stringify(value));
         const doc = new JSDOM(sessionToHtml(s, "run")).window.document;
         assert.ok([...doc.querySelectorAll("pre.code")].some((c) => c.textContent === value.replace(/\r/g, "\n")), `print: ${JSON.stringify(value)}`);
+        assert.ok(!inSentence(doc, value), `print: ${JSON.stringify(value)}`);
     }
 });
 
@@ -249,6 +253,55 @@ test("no arrangement around a plain value makes markup of it, with its code span
 
 test("the same arrangements around a plain value, read by GitHub's reader", { skip: NO_GFM }, () => {
     assert.deepEqual(valueMakes(citesArranged(6000), (docs) => readAsGitHub(docs.map((d) => withoutTags(d)))), [], `seed ${SEED}`);
+});
+
+/** Letters and marks outside ASCII: with an accent, of two code units, as a combining mark, and an underscore of full width. */
+const WIDE = ["é", "𝑥", "𠮷", "e\u0301", "＿", "²"];
+/** Arrangements with marks of emphasis around a value that stands in the sentence and holds an underscore: the words with it,
+ *  and with a letter in each underscore's place. */
+function underscoresArranged(count) {
+    const { make } = arranger([...PIECES, "_", "_", "__", "*", "**", "~~", "ok"]), inner = arranger(["a", "x", "B", "1", "2.5", "_", "_", "-", " ", ...WIDE]), out = [];
+    while (out.length < count) {
+        const value = inner.make(3, 6);
+        if (!value.includes("_") || !standsInSentence(value)) continue;
+        const before = make(1, 8), after = make(1, 6), forms = (v) => [before + codeSpan(v) + after, `${before}\\\`${v}\\\`${after}`, before + v + after];
+        out.push({ value, parts: [before, value, after], docs: [...forms(value), ...forms(value.replace(/_/g, "z"))] });
+    }
+    return out;
+}
+/** The words of a page, with no tags. */
+const wordsOf = (html) => html.replace(/<[^>]*>/g, "");
+/** The arrangements where a reader takes the value's underscore for a mark: the page has the words with a letter there, and not the value. */
+function underscoreTaken(all, read) {
+    const html = read(all.flatMap((x) => x.docs)).map(wordsOf);
+    return all.filter((x, i) => [0, 1, 2].some((f) => html[i * 6 + 3 + f].includes(x.value.replace(/_/g, "z")) && !html[i * 6 + f].includes(x.value))).slice(0, 5).map((x) => x.parts);
+}
+
+// guards: src/sidebar/export/export-text.ts standsInSentence
+test("an underscore in a plain value stays an underscore, whatever marks stand around it", () => {
+    const all = underscoresArranged(6000);
+    assert.deepEqual(underscoreTaken(all, (docs) => docs.map((d) => new Marked().parse(withoutTags(d)))), [], `the Markdown file, seed ${SEED}`);
+    assert.deepEqual(underscoreTaken(all, (docs) => docs.map(printed)), [], `the print document, seed ${SEED}`);
+    assert.equal(underscoreTaken([{ value: "é_a", parts: ["x"], docs: ["é_a_ ok", "", "", "éza_ ok", "", ""] }], (docs) => docs.map(printed)).length, 1, "control: an underscore taken for a mark is found");
+});
+
+// guards: src/sidebar/export/export-text.ts standsInSentence
+test("the same underscores, read by GitHub's reader", { skip: NO_GFM }, () => {
+    assert.deepEqual(underscoreTaken(underscoresArranged(6000), (docs) => readAsGitHub(docs.map((d) => withoutTags(d)))), [], `seed ${SEED}`);
+});
+
+// guards: src/sidebar/export/export-text.ts standsInSentence
+test("a value with an underscore beside a letter outside ASCII is a code block, in both exports", () => {
+    for (const v of ["é_a", "a_é", "𝑥_a", "x_𝑥b", "²_a", "a＿b", "e\u0301_a"]) {
+        const s = citing(`so ${CITED} ok`, v);
+        assert.ok(serializeSession(s).md.includes(`\nso \n\n\`\`\`\n${v}\n\`\`\`\n\n ok\n`), v);
+        assert.ok(!inSentence(new JSDOM(sessionToHtml(s, "run")).window.document, v), `print: ${v}`);
+    }
+    for (const v of ["a_b", "é", "𝑥 1"]) {
+        const s = citing(`so ${CITED} ok`, v);
+        assert.ok(serializeSession(s).md.includes(`\nso \`${v}\` ok\n`), `control: ${v} stands`);
+        assert.ok(inSentence(new JSDOM(sessionToHtml(s, "run")).window.document, v), `control: ${v} stands in print`);
+    }
 });
 
 /** Every string of a session's JSON export. */
@@ -383,7 +436,7 @@ test("a cited formula is typeset: a plain one in the sentence, any other in a pa
 
 /** Pieces of a formula: TeX's own, what readers put together in different ways, and every line end. */
 const FORMULA_PIECES = ["evil", "x", "2", "10", "_", "__", "{", "}", "(", ")", "[", "]", "\\", "\\\\", "^", "|", "!", ":", "]:", "&", "#", "%", "-", "=", ",", "'", "\"", " ", "    ", "\t", "\n", "\r", "\r\r", "\r\n", "\f", "\v", "\u0085", "\u00a0", "\u2003", "\u2028", "\u2029",
-    "# ", "- ", "1. ", ">", "\r---\r", "\r|-|\r", "\\(", "\\)", "\\text", "\\text{x}", "\\frac{1}{2}", "\\alpha", "\\hat{x}", "_{i}", "^{2}"];
+    "# ", "- ", "1. ", ">", "\r---\r", "\r|-|\r", "\\(", "\\)", "\\text", "\\text{x}", "\\frac{1}{2}", "\\alpha", "\\hat{x}", "_{i}", "^{2}", "é", "𝑥", "𠮷", "e\u0301", "＿"];
 const formulaCited = (said, value) => citing(said, value, { type: "python-out", latex: true, value });
 /** What the export writes from the first mark to the last. */
 const between = (file) => file.slice(file.indexOf("ZZTOP"), file.lastIndexOf("ZZEND", file.indexOf("raw (as the model")));
@@ -416,6 +469,7 @@ for (const [shape, values] of Object.entries({
     "underscores beside braces": ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{}_{6}^{14}C + X_{b}", "{_a\u2028b_}"],
     "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x", "x "],
     "an address or a link's shape": ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"],
+    "a character outside ASCII": ["𝑥_evil_", "𠮷_evil_", "é", "x\u0301", "a＿b", "x − y"],
     "a character Markdown acts on": ["a`b", "a<b", "a$b", "a*b", "a~b", "a@b"],
 })) test(`a cited formula with ${shape} is a code block, in both exports`, () => {
     for (const v of values) {
