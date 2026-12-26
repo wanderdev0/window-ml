@@ -387,8 +387,6 @@ function waitForPoll(sleep, ms, signal) {
 const UNIT_QUEUE = "tests";
 /** The box queues of the browser shards and of the parts of the unit suite. */
 const BROWSER_QUEUE = "browser", PART_QUEUE = "part";
-/** While this many whole suites run, the box has room for one browser shard; it does not enforce that itself. */
-const SUITES_FOR_ONE_SHARD = 3;
 
 /** A queue reply's slot counts when all three fields are non-negative integers, else null. */
 function parseQueueCounts(reply) {
@@ -543,11 +541,11 @@ export function parseBrowserCounts(logText) {
     return seen ? counts : null;
 }
 
-/** Whether another browser shard fits: not beside a running one while three whole suites run. A box that does not answer
+/** Whether another browser shard fits: not beside a running one while every place for a whole suite is taken. A box that does not answer
  *  is not a no; the job itself reports that. */
 export async function browserShardFits({ configDir = boxConfigDir(), read = readBoxQueue } = {}) {
     const [suites, shards] = await Promise.all([read({ queue: UNIT_QUEUE, configDir }), read({ queue: BROWSER_QUEUE, configDir })]);
-    return !(suites && shards && suites.running >= SUITES_FOR_ONE_SHARD && shards.running + shards.queued >= 1);
+    return !(suites && shards && suites.running >= suites.slots && shards.running + shards.queued >= 1);
 }
 
 /** The one safe output line for a box result: job, sha, state and, for unit, part and e2e, the summary counts. */

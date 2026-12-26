@@ -2623,8 +2623,8 @@ test("the CLI checks a part's names against the table of the checkout it runs in
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("the CLI sends no second browser shard while three whole suites run", async () => {
-    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.includes("tests") ? 3 : 1, maxConcurrency: 3 }));
+test("the CLI sends no second browser shard while every place for a whole suite is taken", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: 1, maxConcurrency: r.path.includes("tests") ? 1 : 2 }));
     try {
         const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
         assert.equal(r.code, 4, r.stderr);
@@ -2634,10 +2634,13 @@ test("the CLI sends no second browser shard while three whole suites run", async
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("a browser shard is not sent beside another while three whole suites run", async () => {
+test("a browser shard is not sent beside another while every place for a whole suite is taken, however many the box has", async () => {
     const at = (suites, shards) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (queue === "tests" ? suites : shards) });
-    const q = (running, queued = 0) => ({ running, queued });
-    for (const [suites, shards, fits] of [[q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true]]) {
+    const q = (running, queued = 0, slots = 3) => ({ running, queued, slots });
+    for (const [suites, shards, fits] of [
+        [q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true],
+        [q(1, 0, 1), q(1), false], [q(1, 0, 1), q(0), true], [q(0, 0, 1), q(1), true], [q(1, 0, 2), q(1), true], [q(2, 0, 2), q(1), false],
+    ]) {
         assert.equal(await at(suites, shards), fits, JSON.stringify([suites, shards]));
     }
     const box = await oneRunBox("succeeded");
