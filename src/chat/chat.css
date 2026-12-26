@@ -2985,6 +2985,10 @@ button.fp-tile.fp-file { cursor: pointer; }
 .fp-more-btn svg { width: 14px; height: 14px; }
 .fp-row-wrap:hover .fp-more-btn, .fp-row-wrap:focus-within .fp-more-btn, .fp-more-btn.on { opacity: 1; }
 @media (pointer: coarse) { .fp-more-btn { opacity: 1; } }
+/* A row just cleared draws no ⋮ either, as it draws no ring, unless the pointer is on it. Touch rows always show theirs. */
+@media not all and (pointer: coarse) {
+    :is(.fp-lrow, .fp-tilewrap, .fp-row-wrap):is([data-quiet], :has([data-quiet])):not(:hover) .fp-more-btn:not(.on) { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .fp-more-btn { transition: none; } }
 .fp-menu { position: fixed; z-index: 60; }
 

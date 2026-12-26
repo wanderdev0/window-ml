@@ -602,7 +602,8 @@ roots". What to keep when changing it:
 
 The row a "go to" asked for is marked (`fp-target`) until the person acts in the panel: selecting a row, clearing the
 selection, Escape or a click on empty space (`onAct`, `files-pointer.tsx`). A click on empty space also clears the
-selection. A row left focused by X or Escape draws no ring until the next key press (`data-quiet`).
+selection. A row left focused by X or Escape draws no ring and no `⋮` until the next key press
+(`data-quiet`); a pointer on it, and touch, show the `⋮`.
 
 ### The files panel's rename, move, delete and download
 

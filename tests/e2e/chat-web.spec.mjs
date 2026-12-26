@@ -7547,10 +7547,11 @@ test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the f
 
 // --- the "go to" mark ends when the person acts, and a cleared selection leaves no row looking selected ---
 
-/** What `name`'s row draws: the fill and the outline of the row, its wrap and its cells. An outline that is not drawn is "none". */
+/** What `name`'s row draws: the fill and the outline of the row, its wrap and its cells, and how visible its `⋮` is. An outline that is not drawn is "none". */
 const rowLook = (page, name) => page.locator(".fp-body [data-sel]", { hasText: name }).evaluate((row) => {
     const of = (el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.outlineStyle === "none" ? "none" : `${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`]; };
-    return [row, row.parentElement.closest(".fp-row-wrap, .fp-tilewrap") ?? row, ...row.querySelectorAll(":scope > td")].map(of);
+    const wrap = row.parentElement.closest(".fp-row-wrap, .fp-tilewrap") ?? row;
+    return [...[row, wrap, ...row.querySelectorAll(":scope > td")].map(of), getComputedStyle(wrap.querySelector(".fp-more-btn")).opacity];
 });
 
 for (const mode of ["tree", "list", "grid"]) {
@@ -7598,6 +7599,14 @@ for (const mode of ["tree", "list", "grid"]) {
         await page.keyboard.press("a");
         await expect(row).toHaveCSS("outline-style", "solid");
         await expect(row).toHaveCSS("outline-width", "2px");
+        await expect.poll(async () => (await rowLook(page, "report.csv")).at(-1), "the ⋮ comes back with the ring").toBe("1");
+
+        // a pointer on a cleared row still brings its ⋮
+        await row.click();
+        await page.keyboard.press("Escape");
+        await plain("after Escape again");
+        await row.hover();
+        await expect.poll(async () => (await rowLook(page, "report.csv")).at(-1)).toBe("1");
 
         // Escape with nothing selected, on a row only marked
         await goTo();

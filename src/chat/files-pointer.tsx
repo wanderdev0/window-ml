@@ -29,7 +29,7 @@ const CLICK_SLOP_PX = 8;
 /** Something over the panel that Escape belongs to first. */
 const OVER_THE_PANEL = ".chat-menu:not(.leaving), .chat-dialog, .chat-lightbox";
 
-/** Draw no focus ring on `row` until the next key press in the panel, or until it loses the focus (chat.css, `data-quiet`). */
+/** Draw no focus ring and no `⋮` on `row` until the next key press in the panel, or until it loses the focus (chat.css, `data-quiet`). */
 function quiet(row: HTMLElement): void {
     row.setAttribute("data-quiet", "");
     row.addEventListener("blur", () => row.removeAttribute("data-quiet"), { once: true });
