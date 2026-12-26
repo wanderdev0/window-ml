@@ -236,6 +236,10 @@ more workers. The grant line prints the command as it is run (`runs as:`); the t
 `limit`. A `sh -c` chain is not reached. Neither is a script that starts `node --test` itself: its author passes
 `--test-concurrency=$TEST_SLOT_JOBS` on.
 
+**Runs of named test files are priced by how many they name**: 1, 2 to 3, 4 to 6, or more, each from its own last 40
+runs once there are 8. Two runs of one file cost alike whatever the file, so a file never run before does not wait for
+a suite's memory. `--files`, `npm test -- --files` and `node --test` count the same.
+
 **Python test files are priced by the worker.** A run of named files with one or more from the `python` genre (class
 `files:python`) costs 1.5 GB a worker and no base: a first price, about the p90 of 159 runs of one such file. After 8 runs
 of the class recorded by version 9 or later, their p90 of peak / workers replaces it; an older record can name fewer
