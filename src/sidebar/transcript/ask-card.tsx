@@ -153,17 +153,22 @@ const LEAVE_MS = 520;
 const ASK_HAS_ANSWER: ReadonlySet<string> = new Set<StepAsk["state"]>(["pending", "allowed", "denied", "moved"]);
 
 /**
- * A step's asks by where they are drawn: `waiting` for the person ({@link askWaiting}), `unanswered` for those that ended
- * because nobody answered (every other state, one this build does not know included), and `answered` for the rest. Each
- * list keeps the order the asks were raised in.
+ * A step's asks by where they are drawn: `waiting` for the person ({@link askWaiting}); `shownClosed`, whose line a closed
+ * step still shows because nothing else on it says so (ended because nobody answered, in any state this build does not
+ * know too, or denied in a step that did not fail); and `openOnly`, drawn in the opened step alone. Each list keeps the
+ * order the asks were raised in.
  * @param asks the step's asks
  * @param hash the run, absent where the run cannot be answered from here
  * @param seq the step's seq
+ * @param stepFailed whether the step is drawn as failed
  * @returns the three lists
  */
-export function splitAsks(asks: readonly StepAsk[], hash: string | undefined, seq: number | undefined): { waiting: StepAsk[]; unanswered: StepAsk[]; answered: StepAsk[] } {
-    const out = { waiting: [] as StepAsk[], unanswered: [] as StepAsk[], answered: [] as StepAsk[] };
-    for (const a of asks) out[askWaiting(a, hash, seq) ? "waiting" : ASK_HAS_ANSWER.has(a.state) ? "answered" : "unanswered"].push(a);
+export function splitAsks(asks: readonly StepAsk[], hash: string | undefined, seq: number | undefined, stepFailed: boolean): { waiting: StepAsk[]; shownClosed: StepAsk[]; openOnly: StepAsk[] } {
+    const out = { waiting: [] as StepAsk[], shownClosed: [] as StepAsk[], openOnly: [] as StepAsk[] };
+    for (const a of asks) {
+        const closed = !ASK_HAS_ANSWER.has(a.state) || (a.state === "denied" && !stepFailed);
+        out[askWaiting(a, hash, seq) ? "waiting" : closed ? "shownClosed" : "openOnly"].push(a);
+    }
     return out;
 }
 

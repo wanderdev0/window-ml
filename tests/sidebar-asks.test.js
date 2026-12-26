@@ -336,17 +336,16 @@ test("by: a denied ask that carries a `by` keeps the denied word on its line and
     await w.dispatch(agentStart("askbyd", "read the page"));
     await w.dispatch(running("askbyd", [ask({ kind: "fetch", facts: { url: "https://site.example/a" }, state: "denied", answeredAt: 4000, by: { policy: "no fetches" } })]));
     await open(w);
-    await openStep(w);
     const done = w.shadow.querySelector(".astep-ask-done");
     assert.ok(done, "positive control: the answered ask draws its line");
     assert.match(done.textContent, /: denied after 3 s/);
     assert.doesNotMatch(done.textContent, /policy|no fetches/);
 });
 
-// --- where a step's ask lines are drawn: answered in the opened body, unanswered under a closed step too ---
+// --- where a step's ask lines are drawn: in the opened body, and under a closed step those its dot does not tell ---
 
 /** A settled step of a tool that holds no code, so nothing opens it by itself. */
-const settled = (hash, asks) => agentStep(hash, 1, { seq: 1, approval: "user", tool: "add_item", arguments: { name: "x" }, result: "done", asks });
+const settled = (hash, asks, result = "done") => agentStep(hash, 1, { seq: 1, approval: "user", tool: "add_item", arguments: { name: "x" }, result, asks });
 const fetchAsk = (over = {}) => ask({ kind: "fetch", facts: { url: "https://site.example/a" }, answeredAt: 4000, ...over });
 const toolStep = (w) => w.shadow.querySelector(".astep.tool");
 const lines = (w) => [...toolStep(w).querySelectorAll(".astep-ask-done")];
@@ -358,7 +357,7 @@ async function toggleStep(w) {
 test("an answered ask's line is hidden under a closed step and drawn inside the opened step's body", async () => {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart("where1", "add it"));
-    await w.dispatch(settled("where1", [fetchAsk({ state: "allowed" }), fetchAsk({ id: "a1123456789abcdef01234567", state: "denied" })]));
+    await w.dispatch(settled("where1", [fetchAsk({ state: "allowed" }), fetchAsk({ id: "a1123456789abcdef01234567", state: "moved" })]));
     await open(w);
     sameNodeLoose(toolStep(w).querySelector(".astep-body"), null, "positive control: the step is closed");
     assert.equal(lines(w).length, 0, "no line under a closed step");
@@ -412,3 +411,54 @@ test("a detached cell's lines follow the same rule: answered ones in the opened 
     const body = toolStep(w).querySelector(".astep-body");
     assert.ok([...toolStep(w).querySelectorAll(".task-ask-line, .task-ask-refused")].every((el) => body.contains(el)), "all inside the body");
 });
+
+// --- a denial: a closed step tells it, by its failed dot or else by the ask's own line ---
+
+for (const [label, over] of [["a person", {}], ["a policy", { by: { policy: "no fetches" } }]]) {
+    test(`an ask denied by ${label} in a step that did not fail keeps its line under the closed step, once when opened`, async () => {
+        const w = await loadSidebarWorld();
+        const hash = `deny1${label.length}`;
+        await w.dispatch(agentStart(hash, "add it"));
+        await w.dispatch(settled(hash, [fetchAsk({ state: "denied", ...over })]));
+        await open(w);
+        sameNodeLoose(toolStep(w).querySelector(".astep-body"), null, "positive control: the step is closed");
+        sameNodeLoose(toolStep(w).querySelector(".dot.err"), null, "positive control: the step is not drawn as failed");
+        assert.equal(lines(w).length, 1, "visible while closed");
+        await toggleStep(w);
+        assert.equal(lines(w).length, 1, "drawn once");
+        assert.ok(toolStep(w).querySelector(".astep-body").contains(lines(w)[0]), "inside the body");
+    });
+}
+
+test("an ask denied in a step that failed has no line under the closed step: the dot says it, and the line is in the body", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("deny2", "add it"));
+    await w.dispatch(settled("deny2", [fetchAsk({ state: "denied" })], "Error: the fetch was refused"));
+    await open(w);
+    sameNodeLoose(toolStep(w).querySelector(".astep-body"), null, "positive control: the step is closed");
+    assert.ok(toolStep(w).querySelector(".dot.err"), "the step is drawn as failed");
+    assert.equal(lines(w).length, 0, "no line while closed");
+    await toggleStep(w);
+    assert.equal(lines(w).length, 1);
+    assert.ok(toolStep(w).querySelector(".astep-body").contains(lines(w)[0]), "inside the body");
+});
+
+for (const failed of [false, true]) {
+    test(`a detached cell's denied asks ${failed ? "are in the opened body only when its step failed" : "stay under its closed step when it did not fail"}`, async () => {
+        const w = await loadSidebarWorld();
+        const hash = `deny3${failed}`;
+        await w.dispatch(agentStart(hash, "add it"));
+        await w.dispatch(settled(hash, [], failed ? "Error: the cell could not start" : "detached: running as task t1"));
+        const task = { id: "t1", step: 1, localStep: 1, seq: 7, detachedAt: 1000 };
+        const taskAsk = (id, over) => ({ kind: "agent-task-ask", id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ask: fetchAsk({ id, task, state: "denied", ...over }) });
+        await w.dispatch(taskAsk("a0123456789abcdef01234567", {}));
+        await w.dispatch(taskAsk("a1123456789abcdef01234567", { by: { policy: "no fetches" } }));
+        await open(w);
+        const count = () => toolStep(w).querySelectorAll(".task-ask-line").length;
+        sameNodeLoose(toolStep(w).querySelector(".astep-body"), null, "positive control: the step is closed");
+        assert.equal(count(), failed ? 0 : 2);
+        await toggleStep(w);
+        assert.equal(count(), 2, "both in the opened step, once each");
+        assert.ok([...toolStep(w).querySelectorAll(".task-ask-line")].every((el) => toolStep(w).querySelector(".astep-body").contains(el)));
+    });
+}

@@ -42,7 +42,7 @@ import { FoldRail } from "./fold-rail";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskCards, AskLines, pausedSites, splitAsks } from "./ask-card";
-import { TaskAskStepLines, unansweredTaskAsks } from "./task-ask-card";
+import { TaskAskStepLines, taskAsksShownClosed } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
@@ -586,8 +586,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // reads the runtime's index signal, which would otherwise memoize the step on a `st` that is mutated in place.
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
-    // Which ask lines a closed step still shows: those nobody answered, which its dot does not say.
-    const asked = splitAsks(st.asks ?? [], hash ?? undefined, st.seq);
+    // Which ask lines a closed step still shows: those its dot does not tell (nobody answered, or a refusal it did not fail on).
+    const asked = splitAsks(st.asks ?? [], hash ?? undefined, st.seq, stepFailed);
     const taskAsks = hash ? (sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step) : [];
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
@@ -757,12 +757,12 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 : null}
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). A card for
                 each waiting, below the step, open or not, like the step's own gate. A closed step also shows here the lines of
-                those nobody answered; an open one draws every line in its body. */}
+                those its dot does not tell (`splitAsks`); an open one draws every line in its body. */}
             <AskCards st={st} hash={hash ?? undefined} live={live} />
-            {open ? null : <AskLines asks={asked.unanswered} />}
+            {open ? null : <AskLines asks={asked.shownClosed} />}
             {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx),
-                in the body when it is open, and here for the unanswered when it is closed. */}
-            {open ? null : <TaskAskStepLines asks={unansweredTaskAsks(taskAsks)} live={live} />}
+                in the body when it is open, and here when it is closed for those its dot does not tell. */}
+            {open ? null : <TaskAskStepLines asks={taskAsksShownClosed(taskAsks, stepFailed)} live={live} />}
         </div>
     );
 }
