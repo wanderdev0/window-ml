@@ -5,6 +5,8 @@ import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
+import { RangedReader } from "../src/session/ranged-reader.ts";
+import { filesListServer } from "../src/session/files-list-serve.ts";
 
 const dom = new JSDOM("<body></body>", { pretendToBeVisual: true, url: "https://chat.test/" });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, ShadowRoot: dom.window.ShadowRoot, KeyboardEvent: dom.window.KeyboardEvent,
@@ -146,6 +148,20 @@ test("a name holding markup is text, in the chip and in the button's name", asyn
 test("a direction override in a name is shown as a mark in the button's name", async () => {
     await setup([entry("a000001", "a‮txt.exe")]);
     assert.equal(button().getAttribute("aria-label").includes("‮"), false);
+});
+
+// --- the runtime's own answer for `attached/<id>`, which the press reads ---
+
+test("the real listing of a handle folder is that one file, hidden where a rule hides it, and not-found where there is none", async () => {
+    const source = { attached: async () => [{ handle: "a000001", name: "a.txt", key: "k", bytes: 10, sha256: "s", attachedMs: 5000, turn: 1 }], deleted: async () => [], secretForms: async () => [], blob: async () => { throw new Error("a listing reads no bytes"); } };
+    const serve = (hidden) => {
+        const reader = new RangedReader({ source, hidden, now: () => 1 });
+        return filesListServer({ open: () => reader.openChannel("files"), attachedCount: async () => 1 });
+    };
+    const list = (path, hidden = () => false) => serve(hidden).list("s1", path, { detail: true });
+    assert.deepEqual((await list("attached/a000001")).ok.entries.map((e) => [e.name, e.kind, e.hidden]), [["a.txt", "file", false]]);
+    assert.deepEqual((await list("attached/a000001", (_s, p) => p.endsWith("/a.txt"))).ok.entries.map((e) => [e.name, e.hidden]), [["a.txt", true]]);
+    assert.equal((await list("attached/a999999")).fail, "not-found");
 });
 
 // --- what a press opens ---
