@@ -1061,6 +1061,35 @@ test("UPGRADE: a step stored before this keeps its In as stored, in both exports
 
 // --- the files the sandbox held unreadable: their names are strings of the answer like any other ---
 
+test("a call a policy refused is scrubbed in the step's record, its argv and the policy's label, and never reaches the model from there", T, async () => {
+    const shRefused = [{ call: "ml.sh", argv: ["curl", `--token=${VALUE}`], policy: `No ${VALUE}`, at: 1 }];
+    const loop = async (stored) => {
+        let turn = 0;
+        const emits = [], sent = [];
+        await runAgentLoop("go", { tools: [{ name: "exec" }], maxSteps: () => 3, tokenStore: new TokenStore(), toolTokens: true, runHash: "abc12345" }, {
+            callModel: async () => (turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { js: "1" } }] } : { content: "done", tool_calls: [] }),
+            approve: async () => true, autoApprove: () => null,
+            buildMessages: (task) => [{ role: "user", content: task }],
+            pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+            runTool: async () => ({ result: "fine", shRefused, shRefusedMore: 2 }),
+            pushToolResult: (m, call, content) => { m.push({ role: "tool", tool_call_id: call.id, content }); sent.push(content); },
+            emit: (ev) => emits.push(ev),
+            forModel: async (_n, t) => (await forModel(t)).text,
+            scrubText: (t, live) => (live ? forLive(t) : forPerson(t)),
+            scrubStored: stored,
+        });
+        return { done: emits.find((e) => e.tool === "exec" && e.result != null), sent };
+    };
+    const { done, sent } = await loop(forStored);
+    const [r] = done.shRefused;
+    assert.ok(!leaks(JSON.stringify(done)), "nothing of the value is on the step");
+    assert.ok(r.argv[1].includes(MARK) && r.policy.includes(MARK), JSON.stringify(r));
+    assert.equal(done.shRefusedMore, 2);
+    assert.ok(sent.length && sent.every((c) => !/curl|refused|No /.test(c)), `the model reads the script's own answer: ${sent[0]}`);
+    const failed = await loop(async () => { throw new Error("no scrub"); });
+    assert.equal(failed.done.shRefused, undefined, "a record the scrub cannot take is dropped");
+});
+
 test("a held file whose name holds a registered value is scrubbed in the answer the model reads, the step's span, and both exports", T, async () => {
     const held = [`/w/s0/${VALUE}/.env`, "/w/s0/.netrc"];
     const host = fakeNativeHost({ hiddenSecrets: held, done: () => ({ out: "", err: "", code: 0 }) });

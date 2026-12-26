@@ -1510,3 +1510,54 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
     storedUnderived('(c) => c.argv.join(" ") === "mytool build"'));
 test("upgrade: a stored sh proposed record that names the resource kind api is judged by its source and marked not derived", WK_T, () =>
     storedUnderived('(c) => c.argv[0] === "mytool" && (c.argv[1] === "build" || c.effects.writes.some((r) => r.kind === "api"))'));
+
+// --- a call a policy refuses leaves a sign, whatever the script does with the error ---
+
+const { shEntries: wkEntries } = await import("../src/shell/sh-entries.ts");
+const WK_DENY = { id: "d1", scope: "global", consumer: "sh", effect: "deny", source: '(c) => c.argv?.[0] === "mytool" || !!c.put', label: "No mytool", origin: "person", createdAt: 1 };
+const wkPutCall = (path) => `ml.sh.put(${JSON.stringify(`@file:${wkFileId(WK_RUN, 1)}`)}, ${JSON.stringify(path)})`;
+/** An exec that makes one call and says nothing of its error, or (`caught` false) lets it end the script. */
+const wkQuiet = (call, caught = true) => ({ name: "exec", args: { js: caught ? `(async () => { try { await ${call}; } catch (e) {} return "fine"; })()` : `(async () => { await ${call}; return "fine"; })()` } });
+const wkDenied = async (w) => (await w.runLog()).filter((e) => e.subsystem === "policy" && e.kind === "deny");
+const wkLast = (r) => r.events.filter((e) => e.tool === "exec" && !e.pending).at(-1);
+
+test("a deny on ml.sh.run or ml.sh.put leaves one log record and one line under the step, whether or not the script catches the error", WK_T, async () => {
+    for (const [tool, call, argv] of [["ml.sh", wkSh("mytool", "x"), ["mytool", "x"]], ["ml.sh.put", wkPutCall("sub/.env"), ["ml.sh.put", `@file:${wkFileId(WK_RUN, 1)}`, "sub/.env"]]]) for (const caught of [true, false]) {
+        const at = `${tool}, ${caught ? "caught" : "not caught"}`;
+        const w = wkWorker({ host: wkPutHost(), fixedRun: true, files: [WK_PDF], local: { ml_policies_global: [WK_DENY] } });
+        const r = await w.run([wkQuiet(call, caught)]);
+        assert.ok(!w.host.calls.some((c) => c.call === "start" || c.call === "commit"), `${at}: control: nothing ran`);
+        assert.equal(r.results[0].includes("No mytool"), !caught, `${at}: control: only an uncaught refusal is in the result`);
+        const log = await wkDenied(w);
+        assert.deepEqual(log.map((e) => e.detail), [{ policy: "d1", label: "No mytool", scope: "global", tool }], `${at}: the record names the policy and nothing the call held`);
+        const st = wkLast(r);
+        assert.equal(st.shCalls, undefined, `${at}: it is not among the calls that ran`);
+        assert.deepEqual(st.shRefused.map(({ at: t, ...x }) => [typeof t, x]), [["number", { call: tool, argv, policy: "No mytool" }]], at);
+        assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'refused by the policy "No mytool"']], at);
+    }
+});
+
+test("a deny that lands after the person allowed the call and before it starts leaves a record, and the ask reads as refused", WK_T, async () => {
+    for (const [tool, call] of [["ml.sh", wkSh("mytool", "x")], ["ml.sh.put", wkPutCall("inbox/old.pdf")]]) for (const caught of [true, false]) {
+        const at = `${tool}, ${caught ? "caught" : "not caught"}`;
+        const { id: _i, scope: _s, origin: _o, createdAt: _c, ...rule } = WK_DENY;
+        // The rule is saved one step after the answer: before it, the waiting card would be answered by the rule itself.
+        const w = wkWorker({ host: wkPutHost(), fixedRun: true, files: [WK_PDF], ask: () => { void (async () => { await null; await w.bg.send({ type: "POLICIES", payload: { op: "add", ...rule } }, WK_EXT); })(); return true; } });
+        const r = await w.run([wkQuiet(call, caught)]);
+        const st = wkLast(r);
+        assert.deepEqual(st.asks.map((a) => [a.state, a.answeredBy, a.by]), [["allowed", undefined, undefined]], `${at}: control: the person's answer stood`);
+        assert.ok(!w.host.calls.some((c) => c.call === "start" || c.call === "commit"), `${at}: control: nothing ran`);
+        assert.deepEqual((await wkDenied(w)).map((e) => [e.detail.label, e.detail.tool]), [["No mytool", tool]], at);
+        assert.deepEqual(st.shRefused.map((x) => [x.call, x.ask]), [[tool, st.asks[0].id]], at);
+        assert.deepEqual(wkEntries(st).map((e) => [e.verdict, e.said]), [["denied", 'allowed, then refused by the policy "No mytool"']], at);
+    }
+});
+
+test("a script that tries a refused call in a loop lists the first 50 and counts the rest, each with its log record", WK_T, async () => {
+    const w = wkWorker({ local: { ml_policies_global: [WK_DENY] } });
+    const r = await w.run([{ name: "exec", args: { js: `(async () => { for (let i = 0; i < 53; i++) { try { await ml.sh.run(["mytool", String(i)]); } catch (e) {} } return "fine"; })()` } }, wkQuiet(wkSh("mytool", "next"))]);
+    const [first, next] = r.events.filter((e) => e.tool === "exec" && !e.pending);
+    assert.deepEqual([first.shRefused.length, first.shRefused.at(-1).argv[1], first.shRefusedMore], [50, "49", 3]);
+    assert.deepEqual([next.shRefused.length, next.shRefusedMore], [1, undefined], "a later step holds its own alone");
+    assert.equal((await wkDenied(w)).length, 54);
+});
