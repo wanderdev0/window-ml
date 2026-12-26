@@ -196,7 +196,7 @@ and is never sent to a tab the run has left.
   stopped all runs." or "Your message was not sent: you stopped this session." The typed text stays in the composer, the
   message is in no model request and no export as sent, and the run stays as the Stop left it. A message sent after the
   Stop is delivered as usual. Continue counts as a message here: "The run was not continued: you stopped …". A move
-  queued behind such a message is still made.
+  queued behind such a message is still made. A page's cancel of its own run takes back no message.
 
 What the person reads, and when:
 

@@ -855,7 +855,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const sameSite = !("refused" in g) && rec?.origin === g.origin;
             const owner = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
             const ownsStart = startingOwnedBy(runId, sender.tab?.id);
-            if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id && sameSite) || (ownsStart && (!rec || sameSite)))) cancelBackgroundRun(runId);
+            if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id && sameSite) || (ownsStart && (!rec || sameSite)))) cancelBackgroundRun(runId, { byPage: true });
         });
         return;
     }
@@ -1829,13 +1829,14 @@ chrome.runtime.onConnect.addListener(serveSessionsPort);
 
 /**
  * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
- * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ * @param o `levelLost`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place; `byPage`:
+ *   the page that built the run cancels it, which takes back no message of the person's
  */
-function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean }): boolean {
+function cancelBackgroundRun(runId: string, o?: { levelLost?: boolean; byPage?: boolean }): boolean {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
-    // A message on its way is taken back; a site losing its agent level is not a Stop of the person's.
-    const taken = o?.levelLost ? 0 : stopSends("session", runId);
+    // A message on its way is taken back; a site losing its agent level, or a page's own cancel, is not the person's Stop.
+    const taken = o?.levelLost || o?.byPage ? 0 : stopSends("session", runId);
     const starting = abortStart(runId);
     const ctl = runControllers.get(runId);
     if (ctl) ctl.abort();

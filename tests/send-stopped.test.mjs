@@ -233,3 +233,25 @@ test("a page's cancel of the run it built, and of a run it did not build, takes 
     assert.equal(answer.sent, true, answer.said);
     assert.equal(w.turns().slice(before).filter((b) => userCount(b, TEXT)).length, 1);
 });
+
+test("a page's cancel of the run it built takes back no message of the person's on its way to that run: it is delivered and its turn starts", T, async () => {
+    const { w, hash } = await pageBuilt();
+    // The page's side of the relay, played: its handle starts the turn from its tab.
+    w.hooks.onToPage = (msg, tab) => {
+        void w.bg.send({ type: "RESUME_RUN", payload: { runId: hash, task: msg.text } }, pageOn(tab));
+        return { outcome: "turn" };
+    };
+    const gate = held();
+    let reading = false;
+    w.hooks.onTabsGet = async (id) => { if (id === 7 && !reading) { reading = true; await gate.promise; } };
+    const before = w.turns().length;
+    const sending = chatSend(w, hash, TEXT);
+    assert.ok(await until(() => reading), "the message is on its way: the worker is asking what the run's tab shows");
+    await w.bg.send({ type: "PAGE_CANCEL_RUN", payload: { runId: hash } }, pageOn(7));
+    await ticks(50);
+    gate.release();
+    const answer = await answered(w, hash, sending);
+    assert.equal(answer.sent, true, answer.said);
+    assert.deepEqual(w.turns().slice(before).map((b) => userCount(b, TEXT)), [1]);
+    assert.ok(!JSON.stringify([w.events(hash), w.turns(), w.port.messages, answer]).includes("you stopped"), "no word of a Stop anywhere");
+});
