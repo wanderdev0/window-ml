@@ -269,12 +269,12 @@ test("a note leaves masked by the values registered when it is sent: a new subsc
     c.port.send({ type: "cmd", id: 9, command: { type: "session.backfill", session: { runtime: "local", hash: w.hash } } });
     const page = () => c.port.messages.find((m) => m.type === "result" && m.id === 9)?.result;
     assert.ok(await until(() => page()), "the page of history is answered");
-    assert.deepEqual(page().data?.events?.filter((e) => e.kind === "agent-note").map((e) => e.text) ?? page(), [want]);
+    assert.deepEqual([...page().data.events].filter((e) => e.kind === "agent-note").map((e) => e.text), [want]);
     const panel = w.bg.connect("ml-devtools");
     panel.send({ type: "ml-devtools-init", tabId: 7 });
     const replayed = () => panel.messages.find((m) => m.replay)?.replay;
     assert.ok(await until(() => replayed()), "the panel is sent the tab's ring");
-    assert.deepEqual(replayed().filter((e) => e.kind === "agent-note").map((e) => e.text), [want]);
+    assert.deepEqual([...replayed()].filter((e) => e.kind === "agent-note").map((e) => e.text), [want]);
     for (const [name, text] of Object.entries(exportsOf(c.events()))) {
         assert.match(text, /REDACTED:PW\\?\]\.pdf: This PDF is encrypted/, name);
         assert.ok(!text.includes(`${SECRET}.pdf: This PDF`), name);
