@@ -174,7 +174,7 @@ export function spanStands(before: string, after: string, value: string, whole: 
     if (/[`\\]$/.test(words) || after.startsWith("`") || (table && value.includes("|"))) return false;
     const last = words.slice(words.lastIndexOf("\n") + 1);
     // The value's own line is not blank, whatever stands before it.
-    return !read(`${words}x`, table).open && !TAKES.test(last.replace(WHOLE, "")) && !(last.includes("$") && last.includes("`"));
+    return !read(`${words}x`, table).open && !TAKES.test(last.replace(WHOLE, ""));
 }
 
 /**

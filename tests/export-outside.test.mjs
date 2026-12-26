@@ -8,6 +8,7 @@ import { Marked } from "marked";
 import { sameNode } from "./same-node.mjs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
+const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
 const { codeSpan, spanStands, withoutTags } = await import("../src/sidebar/export/export-text.ts");
 const ts = (await import("@ts-morph/common")).ts;
 import { readFileSync, readdirSync } from "node:fs";
@@ -193,6 +194,13 @@ test("no arrangement around a cited value that stands in the sentence makes mark
     assert.deepEqual(bad, [], `seed ${SEED}`);
 });
 
+/** Every string of a session's JSON export. */
+function jsonStrings(s) {
+    const out = [], walk = (v) => { if (typeof v === "string") out.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+    walk(JSON.parse(serializeSessionJson(s)));
+    return out;
+}
+
 /** Words where readers part on what is code, or where a character before a tag belongs to something else; `T` is the tag. */
 const EDGES = (T) => ({
     "a fence on a list item's own line": "- ```js\n  a()\n  ```\n  Then " + T + " here:\n  ```js\n  b()\n  ```",
@@ -212,7 +220,11 @@ const EDGES = (T) => ({
     "a backslash and a tag after a bare address": "https://x.example/\\" + T,
     "a fence line that is a reference's address": "[a]:\n```js\n" + T + "\n```",
     "a backtick in a reference's name": "[x][r`f] " + T + " `\n\n[r`f]: /u",
-    "a closing fence with a tab after it": "```js\n```\t\n" + T + "\n```",
+    "a backslash before a backtick": "a \\` " + T + " `",
+    "a backtick in a mail address with a dot": "<a.b`c@d.example> " + T + " `",
+    "a pipe after two backslashes, in a table": "| a | b |\n|---|---|\n| `x \\\\| " + T + " ` |",
+    "a closing fence with a tab after it": "```js\n```\t\n```\n" + T,
+    "a fence closed outside its list item": "- a\n  ```\n  x\n```\n```\n" + T,
     "a closing fence with other fence characters after it": "~~~\n~~~``\n" + T + "\n~~~",
     "a line that only looks blank": "a ` b\n\u00a0\nx ` " + T + " `",
     "a line with a pipe before a table": "a | ` y\nx ` " + T + " `\n\n|---|",
@@ -221,6 +233,16 @@ for (const [edge, said] of Object.entries(EDGES("<b data-evil>"))) test(`a tag o
     const { md } = serializeSession(run({ summary: said }));
     assert.deepEqual(madeBy(parse(md)), []);
     assert.deepEqual(rawBlocks(md), { "Answer · raw (as the model wrote it)": said });
+    assert.ok(jsonStrings(run({ summary: said })).includes(said), "the JSON export holds the words as they were");
+});
+
+test("a reference in one place's words and its definition in another's: the tag between them is text", () => {
+    const { md } = serializeSession(step({ thought: "[x][r`f] <b data-evil> `" }, { summary: "[r`f]: /u" }));
+    assert.deepEqual(madeBy(parse(md)), []);
+});
+
+test("a stated limit: text between two dollar signs of a line is written as it is, so a reader that typesets it does", () => {
+    assert.ok(serializeSession(step({ argIssues: ["$x$ and $y$"] })).md.includes("arg issues: $x$ and $y$"));
 });
 
 // --- a cited value in a sentence of the answer ---
@@ -247,8 +269,16 @@ const GLUED = {
 for (const [where, said] of Object.entries(GLUED)) for (const [kind, value, out] of [["a value", V], ["a value with a pipe", `p | ${V} | q`], ["a formula", `x ${V}`, { type: "python-out", latex: true, value: `x ${V}` }]]) test(`a cited result is text: ${kind} ${where}`, () => {
     const s = citing(said, value, out), { md } = serializeSession(s);
     assert.ok(md.split("**evil**").length > 1, "control: the value is in the export");
+    assert.deepEqual(rawBlocks(md)["Answer · raw (as the model wrote it)"], said, "the answer as it was, beside it");
+    assert.ok(jsonStrings(s).includes(said) && jsonStrings(s).includes(value), "the JSON export holds the answer and the value as they were");
     assert.deepEqual(madeBy(parse(md)), [], "the Markdown file");
     assert.deepEqual(madeBy(new JSDOM(sessionToHtml(s, "run")).window.document), [], "the print document");
+});
+
+test("a cited value's own block is fenced by one backtick more than the longest run in the value", () => {
+    const value = "a ```` b **evil**", { md } = serializeSession(citing(`it\`s ${CITED}`, value));
+    assert.ok(md.includes(`\n\`\`\`\`\`\n${value}\n\`\`\`\`\`\n`), md);
+    assert.deepEqual(madeBy(parse(md)), []);
 });
 
 test("a cited value stays in its sentence, and in its table's cell, where nothing before it is open", () => {
@@ -265,7 +295,9 @@ test("a cited value stays in its sentence, and in its table's cell, where nothin
 
 test("a code block the model's words leave open ends with them: what follows in the file reads as it would alone", () => {
     for (const said of ["```\nx", "```js\nx", "  ```\nx", "~~~~\nx", "- ```\n  x", "1. a\n\n    ```\n    x", "- a\n```\nx\n  ```\n    ```", "a\r```\rx"]) for (const place of ["thought", "reasoning"]) {
-        const doc = parse(serializeSession(step({ [place]: said, arguments: undefined, result: V })).md);
+        const s = step({ [place]: said, arguments: undefined, result: V }), { md } = serializeSession(s), doc = parse(md);
+        assert.deepEqual(rawBlocks(md), { [`${place === "thought" ? "Thought" : "Thinking"} · raw (as the model wrote it)`]: said });
+        assert.ok(jsonStrings(s).includes(said), "the JSON export holds the words as they were");
         assert.deepEqual(madeBy(doc), [], JSON.stringify(said));
         assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent.trim() === V), `the result is a code block of its own: ${JSON.stringify(said)}`);
     }
