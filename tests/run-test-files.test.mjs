@@ -38,10 +38,17 @@ test("the files start in the order given, not by name", (t) => {
     assert.deepEqual(s.go([RUNNER, "--jobs=1"], order).order, order);
 });
 
+test("a file named twice, by one path or two, runs once, as with node --test", (t) => {
+    const s = sample(t), again = path.relative(process.cwd(), s.paths(["a"])[0]);
+    assert.deepEqual(s.go([RUNNER, "--jobs=1", again], ["c", "a", "c"]).order, ["a", "c"]);
+});
+
 test("the printed lines and the exit code are those of node --test: passed, failed, crashed late, exited early", (t) => {
     const s = sample(t);
     for (const [names, code] of [[["c", "a", "d", "b"], 0], [["fails", "a"], 1], [["late"], 1], [["exits", "a"], 1]]) {
-        const ours = s.go([RUNNER, "--jobs=1"], names), node = s.go(["--test", "--test-concurrency=1"], names);
+        // Relative paths, as test.mjs gives them: a file that dies is printed by the name it was given.
+        const relative = s.paths(names).map((p) => path.relative(process.cwd(), p));
+        const ours = s.go([RUNNER, "--jobs=1", ...relative], []), node = s.go(["--test", "--test-concurrency=1", ...relative], []);
         assert.deepEqual([ours.code, node.code], [code, code], names.join());
         assert.deepEqual(lines(ours.out), lines(node.out), names.join());
         assert.match(ours.out, /^ℹ tests \d+$/m);

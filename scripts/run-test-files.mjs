@@ -3,18 +3,19 @@
 //   node [--import …] scripts/run-test-files.mjs --jobs=<n> [--times=<file>] <test files…>
 //
 // `node --test` sorts its files by name before it starts them, so a long file late in the alphabet runs on alone at the
-// end. `run()` of node:test keeps the order. What the command adds to `run()` is done here: the spec reporter on stdout
+// end. `run()` of node:test keeps the order. A file named twice runs once. What the command adds to `run()` is done here: the spec reporter on stdout
 // (and scripts/test-times-reporter.mjs into `--times`), exit code 1 for a failed run, and on SIGINT or SIGTERM the end of
 // every test file still running. The `--import` flags of this process reach each file's process.
 
 import { createWriteStream } from "node:fs";
+import path from "node:path";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import times from "./test-times-reporter.mjs";
 
 const args = process.argv.slice(2);
 const value = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const files = args.filter((a) => !a.startsWith("--")), concurrency = Number(value("jobs"));
+const given = args.filter((a) => !a.startsWith("--")), files = given.filter((f, i) => given.findIndex((g) => path.resolve(g) === path.resolve(f)) === i), concurrency = Number(value("jobs"));
 if (!files.length || !Number.isInteger(concurrency) || concurrency < 1) {
     console.error("usage: run-test-files.mjs --jobs=<n> [--times=<file>] <test files…>");
     process.exit(2);
