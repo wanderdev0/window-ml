@@ -42,7 +42,7 @@ test("atGrant: a command the parser does not read is started as it was submitted
     const rows = [
         ["sh", "-c", `node --test ${A} ${B}`], ["bash", "loop.sh"], ["python3", "mutants.py", A], ["npm", "test"], ["npx", "tsx", "--test", A],
         ["node", "scripts/test.mjs", "core"], ["node", "--test"], ["node", "--test", "tests/*.test.mjs"], ["node", "--test", "--unknown", A], ["node", "--test", A, "--test-concurrency=8"],
-        ["node", "--test", "--test-concurrency=0", A], ["node", "build.mjs"], ["timeout", "60", "node", "--test", A],
+        ["node", "--test", "--test-concurrency=0", A], ["node", "build.mjs"], ["timeout", "60", "node", "--test", A], ["deno", "--test", A],
     ];
     for (const cmd of rows) {
         const r = atGrant(cmd, 2);
@@ -119,6 +119,7 @@ test("submit: named files with one from the python genre are a class of their ow
     assert.equal(cls(["node", "--test", A, PY], "batch"), PYTHON_CLASS);
     assert.equal(cls(["node", "scripts/test.mjs", "--files", PY]), PYTHON_CLASS);
     assert.equal(cls(["node", "--test", A, B]), "files");
+    assert.equal(cls(["python3", "mutants.py", PY], "batch"), undefined, "a script that is only told the file's name");
     assert.equal(cls(["node", "scripts/test.mjs", "python"]), "suite:python", "the runner's genre keeps its own history");
 });
 
