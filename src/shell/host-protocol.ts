@@ -59,6 +59,10 @@ export interface HostHello {
      *  state folder). Absent from an older host. Settings words it (`heldNotice`, held-notice.ts); nothing the model
      *  reads carries it. */
     held?: { kept: boolean; why?: "unreadable" | "corrupt" | "newer" | null };
+    /** That `dev`, `ino` and `mtimeNs` are decimal strings in a basis and a `list` entry ({@link HostInt}): true on a
+     *  native connection, false over the hub. Absent from an older host, which sends numbers. Nothing branches on it: the
+     *  three go back as they came in either form. */
+    basisStrings?: boolean;
 }
 
 /** Whether this host binds a spawn by its `hideList`: `hello.hideList` is exactly `true`. */
