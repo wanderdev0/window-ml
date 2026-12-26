@@ -1254,6 +1254,7 @@ test("a proposed allow leaves an abbreviated option, an unlisted flag and an unk
 });
 
 test("the hold follows the policy's origin through an edit, a removed proposed allow is not named as the reason, and a name is drawn on one line", async () => {
+    (await import("../src/sw/sw-secret-registry.ts"))._setRegistryForTest([]);   // read, and none registered
     const { shFacts } = await import("../src/shell/sh-call.ts");
     const P = await import("../src/sw/sw-policies.ts");
     await P.policiesReady;
@@ -1510,6 +1511,14 @@ test("a stored sh proposed record whose source the current lifter refuses is jud
     storedUnderived('(c) => c.argv.join(" ") === "mytool build"'));
 test("upgrade: a stored sh proposed record that names the resource kind api is judged by its source and marked not derived", WK_T, () =>
     storedUnderived('(c) => c.argv[0] === "mytool" && (c.argv[1] === "build" || c.effects.writes.some((r) => r.kind === "api"))'));
+
+test("upgrade: a run policy whose stored label ends in a cut is read as it was stored", WK_T, async () => {
+    const url = `https://card.example/${"n".repeat(300)}`, label = `${`fetch ${url}`.slice(0, 199)}…`;
+    const old = wkRec("r-old", "run", "fetch", "allow", `(c) => c.url === ${JSON.stringify(url)}`, label, "card");
+    const w = wkWorker({ fixedRun: true, local: { ml_policies_run: { [WK_RUN]: [old] } } });
+    const r = await w.run([{ name: "exec", args: { js: "JSON.stringify(ml.current.policies.map((p) => [p.effect, p.label]))" } }]);
+    assert.ok(r.results[0].startsWith(JSON.stringify([["allow", label]])), r.results[0].slice(0, 300));
+});
 
 // --- a call a policy refuses leaves a sign, whatever the script does with the error ---
 
