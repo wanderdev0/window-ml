@@ -269,8 +269,8 @@ export function defaultIsAncestor(cwd, sha, headSha) {
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, `e2e` and no other job
  * names a shard, the sha is full, the tree
  * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
- * from one of that remote's pushed branch heads. With `change` (a part and its uncommitted change) the tree may be dirty
- * and the commit may be an ancestor of HEAD, since everything after it goes as the diff (`unpushed` marks a refusal for that last reason). Every dependency is injectable so tests never touch the network or
+ * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). With `change` (a part and its uncommitted change) the tree may be dirty
+ * and the commit may be an ancestor of HEAD, since everything after it goes as the diff. Every dependency is injectable so tests never touch the network or
  * the user's config.
  */
 export function boxRefusal({

@@ -59,7 +59,7 @@ test("new files are listed and refused without the flag, go with it, and the che
     r.put("tests/new.test.mjs", "new\n");
     r.put("tests/empty.txt", "");
     r.put("ignored/secret.txt", "never\n");
-    const before = git(r.cwd, "status", "--porcelain");
+    const before = git(r.cwd, "status", "--porcelain"), objects = git(r.cwd, "count-objects", "-v");
     const no = r.change();
     assert.match(no.refused, /^2 new file\(s\) in no commit are not sent without --with-untracked: "tests\/empty\.txt", "tests\/new\.test\.mjs"$/);
     const yes = r.change({ withUntracked: true });
@@ -67,6 +67,7 @@ test("new files are listed and refused without the flag, go with it, and the che
     assert.doesNotMatch(yes.patch.toString(), /never|ignored/);
     assert.equal(applied(r, yes.patch)["tests/new.test.mjs"], "new\n");
     assert.equal(git(r.cwd, "status", "--porcelain"), before);
+    assert.equal(git(r.cwd, "count-objects", "-v"), objects, "no object is left in the checkout's store");
 });
 
 test("a person's git settings do not change the diff's form", (t) => {
