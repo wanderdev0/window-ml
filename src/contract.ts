@@ -172,9 +172,10 @@ export interface MlTasks {
  *  Underscore-prefixed members are internal plumbing exposed for debugging;
  *  they are NOT part of the stable public API and may change. */
 export interface MlApi {
-    /** The agent's persistent JS scratchpad — a plain object, also injected into every `exec` body as the
-     *  lexical `state` variable. Stash reusable functions/results across `exec` calls (the Jupyter/kernel
-     *  paradigm). Page-lifetime, shared across runs; read-only binding (mutate its properties). */
+    /** The page's JS scratchpad: a plain object, bound as `state` in an `exec` that runs in the page's world. Stash
+     *  reusable functions and results on it across `exec` calls. It lasts until the page changes and is shared by every
+     *  run in the tab; the binding is read-only (mutate its properties). An `exec` outside the page's world has a `state`
+     *  of its own and no `ml.state`; a read-only `exec` that runs unasked cannot read either. */
     readonly state: Record<string, unknown>;
     /** YOUR OWN RUN, as data: the context the next model call gets (`messages`, verbatim), what is known about each
      *  message (`meta`: ids, times, tokens, which tool), the run (`run`), its execution log (`log`, with `log.text`
