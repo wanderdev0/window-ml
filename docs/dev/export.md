@@ -65,8 +65,12 @@ A cited value is text. It stands in the sentence, as a code span, only when it i
 characters on one line, made of letters, digits, single spaces and `. , : % + -`, with an underscore only inside a word
 and a colon only after a word or inside a time. It ends in a letter, a digit or `%`, and is neither a numbered item's
 start nor a `www.` address. Such a value makes no markup even where the words around it take its span apart. Every other
-value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}` leaves its sentence. A cited
-formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own.
+value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}` leaves its sentence.
+
+A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. One that Markdown
+could read as something else is a code block (`citedMath`): it holds a character Markdown acts on, an address, a link's
+shape, a line end, a space at either end, or two underscores that stand as emphasis would, so
+`\hat{x}_{1} + \hat{y}_{2}` is shown as code.
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows

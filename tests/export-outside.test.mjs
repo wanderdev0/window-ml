@@ -414,7 +414,9 @@ const inFile = (s) => serializeSession(s).md, inPrint = (s) => { const { warn } 
 for (const [shape, values] of Object.entries({
     "a carriage return": ["x\r# evil", "x\r- evil", "x\r\r    evil", "a|b\r-|-\rc|d"],
     "underscores beside braces": ["{_evil_}", "\\text{_evil_}", "{__evil__}", "{}_{6}^{14}C + X_{b}", "{_a\u2028b_}"],
-    "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x"],
+    "a space at an end": [" _evil_ ", "^'_^)__ ", "\t_x_", " x", "x "],
+    "an address or a link's shape": ["https://x.example", "www.x.example", "[x](y)", "[x][y]", "[x] [y]"],
+    "a character Markdown acts on": ["a`b", "a<b", "a$b", "a*b", "a~b", "a@b"],
 })) test(`a cited formula with ${shape} is a code block, in both exports`, () => {
     for (const v of values) {
         const s = formulaCited(`so ${CITED} ok`, v);
