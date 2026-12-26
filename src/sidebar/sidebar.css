@@ -3448,9 +3448,6 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-add.site-add .test-btn { align-self: stretch; flex: none; }
 @container (width < 560px) {
     .perm-add.site-add .perm-input { flex-basis: 100%; }
-    /* The placeholder shrinks with the row, so its sentence is drawn whole on a narrow phone. It is set in a face whose widths
-       are the same everywhere (Arial, or Liberation Sans on Linux): the system face is wider on some systems and would cut it. */
-    .perm-add.site-add .perm-input::placeholder { font-family: Arial, "Liberation Sans", sans-serif; font-size: min(.88em, 3.9cqi); }
 }
 /* The list of sites that may use window.ml (site-rows.tsx), measured by its own width: narrow stacks each site, wide puts it on one line. */
 .perm-sites { container-type: inline-size; }

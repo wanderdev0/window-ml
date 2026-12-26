@@ -112,7 +112,7 @@ test("wide: a site is one line with columns shared between rows, and a locked se
 
 // --- the filter and its Allow button ---
 
-/** The filter field and Allow, and how much room the placeholder has against the width its text takes in its own face. */
+/** The hint the filter field draws, the face it is drawn in, its room against its width, and where Allow is. */
 const filterRow = (page) => page.evaluate(() => {
     const input = document.querySelector(".site-add input"), allow = document.querySelector(".site-add button");
     const own = getComputedStyle(input), held = getComputedStyle(input, "::placeholder");
@@ -120,29 +120,36 @@ const filterRow = (page) => page.evaluate(() => {
     pen.font = `${held.fontWeight} ${held.fontSize} ${held.fontFamily}`;
     const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, height: r.height }; };
     return {
+        hint: input.placeholder, face: `${held.fontFamily} ${held.fontSize}`,
         text: pen.measureText(input.placeholder).width, room: input.clientWidth - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight),
         input: box(input), allow: box(allow),
     };
 });
+const FULL_HINT = "Filter sites, or type one to allow (example.com)…";
+const SHORT_HINT = "Filter or add a site…";
 
-test("the site filter's placeholder is drawn whole: narrow puts Allow below the field at the right, wide puts them on one line", async () => {
-    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+test("the site filter's hint is drawn whole in its own face: short under 560px of row, Allow below; the full sentence on one line when wide", async () => {
+    const { ext, page } = await open(TOUCH, { width: 1100, height: 860 });
     try {
-        for (const width of [390, 360]) {
+        const field = page.locator(".site-add input");
+        const wide = await filterRow(page);
+        expect(wide.hint).toBe(FULL_HINT);
+        expect(wide.text).toBeLessThanOrEqual(wide.room);
+        near(wide.allow.top, wide.input.top, "Allow is level with the field when wide");
+        near(wide.allow.height, wide.input.height, "Allow is as tall as the field");
+        await expect(field).toHaveAccessibleName(FULL_HINT);
+        for (const width of [390, 360, 320]) {
             await page.setViewportSize({ width, height: 844 });
+            await field.waitFor();
+            await expect(field, `the hint at ${width}`).toHaveAttribute("placeholder", SHORT_HINT);
+            await expect(field).toHaveAccessibleName(FULL_HINT);
             const m = await filterRow(page);
-            expect(m.text, `the placeholder fits at ${width}`).toBeLessThanOrEqual(m.room);
+            expect(m.face, `the hint's face at ${width}`).toBe(wide.face);
+            expect(m.text, `the hint fits at ${width}: ${m.text} in ${m.room}`).toBeLessThanOrEqual(m.room);
             expect(m.allow.top, `Allow starts below the field at ${width}`).toBeGreaterThanOrEqual(m.input.bottom);
             near(m.allow.right, m.input.right, `Allow is at the field's right edge at ${width}`);
             expect(m.allow.height).toBeGreaterThanOrEqual(43.5);
         }
-        await page.setViewportSize({ width: 1100, height: 860 });
-        await page.locator(".set-pills [role=tab]", { hasText: "Permissions" }).click();
-        await page.locator(".site-add input").waitFor();
-        await expect.poll(async () => { const m = await filterRow(page); return Math.abs(m.allow.top - m.input.top); }, { message: "Allow is level with the field when wide" }).toBeLessThanOrEqual(1);
-        const wide = await filterRow(page);
-        near(wide.allow.height, wide.input.height, "Allow is as tall as the field");
-        expect(wide.text).toBeLessThanOrEqual(wide.room);
     } finally { await ext.close(); }
 });
 

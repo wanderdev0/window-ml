@@ -4,7 +4,7 @@
 // with the popup. Text fields persist on change (blur) to avoid chatty writes; the
 // signal updates on input for a responsive UI + the utility-field enable gating.
 import { SITE_ACCESS_KEYS, levelsFor, originFromInput, uncoveredApprovals, type SiteEdit, type SiteLists } from "../../site-access";
-import { SiteRows } from "./site-rows";
+import { SiteFilter, SiteRows } from "./site-rows";
 import { HideRuleDialog, PolicyDialog, type HideRuleValues, type PolicyValues } from "./policy-dialog";
 import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { mentionsApi } from "../../effects";
@@ -906,12 +906,8 @@ function SiteApprovals() {
                 <SettingLbl k="siteRequests" />
             </label>
             <div class="set-hint">{SITE_REQUESTS_HINT_NODE}</div>
-            <div class="perm-add site-add">
-                <input class="perm-input" type="text" placeholder="Filter sites, or type one to allow (example.com)…" value={query}
-                    onInput={(e: any) => setQuery(e.target.value)}
-                    onKeyDown={(e: any) => { if (e.key === "Enter" && origin) { e.preventDefault(); edit({ op: "allow", origin, scope: "always" }); setQuery(""); } }} />
-                <button class="test-btn" disabled={!origin} onClick={() => { if (origin) { edit({ op: "allow", origin, scope: "always" }); setQuery(""); } }}>Allow</button>
-            </div>
+            <SiteFilter query={query} canAllow={!!origin} onQuery={setQuery}
+                onAllow={() => { if (origin) { edit({ op: "allow", origin, scope: "always" }); setQuery(""); } }} />
             {rows.length
                 ? <SiteRows rows={rows.map((o) => {
                     const lv = levelsFor(lists, o);

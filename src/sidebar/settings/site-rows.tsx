@@ -1,6 +1,8 @@
 // site-rows.tsx — the rows of "Sites that may use window.ml": each allowed site's address, how long it is allowed, whether it may start agents, and its revoke.
 
+import { useRef } from "preact/hooks";
 import { cursorTipOn, cursorTipPlain } from "../ui-kit";
+import { useNarrow } from "../use-narrow";
 import type { AgentLevel } from "../../site-access";
 
 /** The agent levels a row offers, in the order the select lists them. */
@@ -54,6 +56,35 @@ export function SiteRows({ rows, onScope, onAgents, onRevoke }: { rows: SiteRowS
                     </div>
                 ))}
             </div>
+        </div>
+    );
+}
+
+/** The row width below which the filter's hint is the short one and Allow sits under the field (sidebar.css `.site-add`). */
+const ADD_ROW_NARROW_PX = 560;
+/** The filter's whole sentence: its accessible name at every width, and its hint where the row is wide. */
+const FILTER_LABEL = "Filter sites, or type one to allow (example.com)…";
+
+/**
+ * The box that filters the sites and allows a typed one, with its Allow button. The hint is shortened where the row is
+ * narrow, so it is drawn whole in the field's own size.
+ * @group settings
+ * @gallery empty {"query": "", "canAllow": false}
+ * @gallery typed {"query": "example.com", "canAllow": true}
+ * @param query what the box holds
+ * @param canAllow whether that names a site
+ * @param onQuery takes what is typed
+ * @param onAllow allows the typed site
+ */
+export function SiteFilter({ query, canAllow, onQuery, onAllow }: { query: string; canAllow: boolean; onQuery: (q: string) => void; onAllow: () => void }) {
+    const row = useRef<HTMLDivElement>(null);
+    const narrow = useNarrow(row, ADD_ROW_NARROW_PX);
+    return (
+        <div class="perm-add site-add" ref={row}>
+            <input class="perm-input" type="text" placeholder={narrow ? "Filter or add a site…" : FILTER_LABEL} aria-label={FILTER_LABEL} value={query}
+                onInput={(e: any) => onQuery(e.target.value)}
+                onKeyDown={(e: any) => { if (e.key === "Enter" && canAllow) { e.preventDefault(); onAllow(); } }} />
+            <button class="test-btn" disabled={!canAllow} onClick={() => { if (canAllow) onAllow(); }}>Allow</button>
         </div>
     );
 }
