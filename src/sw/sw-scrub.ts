@@ -485,7 +485,7 @@ export interface ScanSpan { start: number; end: number; name: string; token: str
  */
 export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanSpan[][]; off?: true }> {
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(true, false, true); }
     if (cfg.scrubPersonInput === false) return { spans: texts.map(() => []), off: true };
     try { await registryReady(); } catch { throw new TurnUnreadable(true, registryNeedsRepair()); }
     const subs = turnSubs(cfg, (n) => `[REDACTED:${n}]`);
@@ -520,7 +520,7 @@ export async function scanTurn(texts: readonly string[]): Promise<{ spans: ScanS
 export async function forTurn(opts: { site?: boolean; off?: boolean; asIs?: readonly string[] } = {}): Promise<TurnScrub> {
     const site = !!opts.site;
     let cfg: MlConfig;
-    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site); }
+    try { cfg = await getConfig(); } catch { throw new TurnUnreadable(!site, false, true); }
     if (!site && (opts.off || cfg.scrubPersonInput === false)) return AS_IS;
     try { await registryReady(); } catch { throw new TurnUnreadable(!site, registryNeedsRepair()); }
     const all = turnSubs(cfg, (name) => (site ? "[REDACTED]" : `[REDACTED:${name}]`));
@@ -598,6 +598,33 @@ export function withAsIs<T extends { typed: string; context: unknown[] }>(displa
 export function forPerson(text: string, loose = false): string {
     if (!registryIsReady()) { void registryReady().catch(() => {}); return REGISTRY_NOT_READ; }
     return scrubRegistry(text, registrySubsNow(), loose).text;
+}
+
+/**
+ * One line the worker says about a session (an `agent-note`), masked before any surface, store or client has it: the
+ * registered values taken out, as {@link forPerson} does. Said in this tick once the registry is read, so the line keeps
+ * its place among the session's events; before that it waits for the read rather than being stored as a placeholder, and
+ * a registry that cannot be read drops it.
+ * @param text the line as composed
+ * @param say what to do with the masked line
+ */
+export function forNote(text: string, say: (masked: string) => void): void {
+    if (registryIsReady()) { say(forPerson(text)); return; }
+    void registryReady().then(() => { if (registryIsReady()) say(forPerson(text)); }).catch(() => {});
+}
+
+/**
+ * A session event as it leaves the worker, live, held, replayed or paged: an `agent-note`'s text by registered value once
+ * more, so a note kept from before a value was registered leaves masked too, as a row does ({@link forRow}). Synchronous
+ * and fails closed ({@link forPerson}). Every other kind is returned as it is: its text is masked where it is written.
+ * @param event the event as a ring or the store holds it, left unchanged
+ * @returns the event a client may read
+ */
+export function forEventEgress<T>(event: T): T {
+    const e = event as { kind?: unknown; text?: unknown } | null;
+    if (!e || e.kind !== "agent-note" || typeof e.text !== "string") return event;
+    const text = forPerson(e.text);
+    return text === e.text ? event : { ...event, text };
 }
 
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */

@@ -19,7 +19,7 @@ import type { PreRead } from "../pointers/named-reads";
 import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
-import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
+import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
 import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { resolveOutputCap } from "../contract/contract-pointers";
@@ -224,7 +224,12 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
             }
             const n = own(opts, "name");
             const name = n === undefined || n === null ? [] : [typeof n === "string" ? n : typeof n === "number" ? String(n) : false];
-            const r = typeof template !== "string" ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewTemplate)})) : many ? Promise.reject(new TypeError(${JSON.stringify(ISO_REFUSED.viewOneHandle)})) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            // A refusal made here is reported to the worker too, by its key alone: a script that does not await the call never sees it.
+            const refuse = (key, text) => { __chanAsk({ op: "view", call: "refused", args: [key] }).catch(() => {}); return Promise.reject(new TypeError(text)); };
+            const r = typeof template !== "string" ? refuse("viewTemplate", ${JSON.stringify(ISO_REFUSED.viewTemplate)}) : many ? refuse("viewOneHandle", ${JSON.stringify(ISO_REFUSED.viewOneHandle)}) : __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data), ...name] });
+            // A call nobody awaited is told in the exec's result (sw-view-compile.ts unreadErrorsNote), so it raises no
+            // uncaught rejection as well; a script that awaits it still gets the refusal.
+            r.catch(() => {});
             // A promise prints as {}, which reads as an empty view.
             return Object.defineProperty(r, "toJSON", { value: () => ${JSON.stringify(ISO_REFUSED.viewAwait)} });
         },
@@ -294,14 +299,15 @@ export function returnLastExpression(code: string): string {
     return `${code.slice(0, last.start)}return (${code.slice(last.expression.start, last.expression.end)});${code.slice(last.end)}`;
 }
 
-/** What a script that writes a view's template as bare JSX is told beside the engine's syntax error. */
-export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole ({ data }) => ... .";
+/** What a script that writes a view's template as bare JSX, in a form {@link execSource} does not read as a string, is told
+ *  beside the engine's syntax error. */
+export const VIEW_JSX_HINT = "JSX is not JavaScript here. ml.view.compile takes the template as a string, so put quotes or backticks around the whole arrow function.";
 
 /** Whether a script failed to parse because of JSX outside quotes: the engine's error is a syntax error, which one path
  *  reports by its message alone ("Unexpected token '<'"), and the source stops parsing at a `<`. */
 export function unquotedJsx(code: string, error: string): boolean {
     if (!/syntax ?error|unexpected token/i.test(error)) return false;
-    const src = expandPointers(code).code;
+    const src = execSource(code, false).code;   // the script as written, its pointers expanded
     try { parse(src, { ecmaVersion: "latest", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); return false; }
     catch (e) { const at = (e as { pos?: number }).pos; return typeof at === "number" && src[at] === "<"; }
 }
@@ -542,7 +548,7 @@ export async function runIsolatedExec(o: {
     /** The call's record of page tool answers cut before the script received them, told after the result's own cut. */
     cuts?: AnswerCuts;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
-    const renderIn = execCodeIn(o.js);
+    const renderIn = execIn(o.js, true);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
     const refused = async (): Promise<{ result: string; renderIn: RenderDescriptor } | null> =>
         await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
@@ -557,7 +563,7 @@ export async function runIsolatedExec(o: {
             if (c && "error" in c) b.currentError = c.error; else if (c) b.current = c.value;
         } catch (e) { b.currentError = `ml.current could not be read (${(e as Error)?.message || e}).`; }
     }
-    const code = expandPointers(o.js).code;
+    const { code, templates } = execSource(o.js, true);
     const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.tasks || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}), ...(o.stopped ? { stopped: o.stopped } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
@@ -565,10 +571,11 @@ export async function runIsolatedExec(o: {
     // cannot be, from outside; the CDP world ends when gate 2 lets go of the debugger), but nothing it found reaches the run.
     const after = await refused();
     if (after) return after;
-    const note = `(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
+    const note = `${templates.length ? `${TEMPLATE_AS_STRING_NOTE}\n` : ""}(Ran in an isolated world because ${WHY[o.reason]}: it shares the page's DOM (clicks and reads work), but the page's own scripts and globals are not visible there; ml has only ${isolatedMembers(b).map((m) => `ml.${m}`).join(", ")}, and ml.queryAll does not cross closed shadow roots. If the page behaved differently, read what you need in a read-only exec and act in the next.)`;
     // A page global's miss, where the call could have run in the page's world: the one line that says how.
     const hint = "error" in r ? pageGlobalHint({ where: "isolated", reason: o.reason }, r.error) : "";
-    const jsx = "error" in r && b.view && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
+    // Not where the templates were read as strings: such a script parsed, and an error like this one is its own.
+    const jsx = "error" in r && b.view && !templates.length && unquotedJsx(o.js, r.error) ? `\n${VIEW_JSX_HINT}` : "";
     const cuts = o.cuts?.text();
     const cutLines = cuts ? `\n\n${cuts}` : "";
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}${jsx}${cutLines}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };

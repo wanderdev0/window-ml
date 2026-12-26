@@ -350,6 +350,24 @@ test("an ml.sh call that ran without asking exports a note with the argv the hos
     assert.equal(md.match(/ran without asking/g).length, 1, "a span with no unasked record is not a line");
 });
 
+test("an ml.sh call a policy refused exports a note that names it and the policy, and one allowed first does not read as allowed", () => {
+    const at = (steps) => ({ hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t", steps, answers: [] });
+    const one = { step: 1, seq: 1, ts: 1, tool: "exec", arguments: { js: "x" }, result: "0", approval: "user",
+        asks: [{ id: "a1", kind: "sh", state: "allowed", raisedAt: 0, answeredAt: 2000, facts: { argv: ["git", "push"] } }] };
+    const shRefused = [{ call: "ml.sh", argv: ["rm", "a b"], policy: "Never delete", id: "pid-1", scope: "global", at: 1 }, { call: "ml.sh", argv: ["git", "push"], policy: "No pushes", at: 3, ask: "a1" },
+        { call: "ml.sh.put", argv: ["ml.sh.put", "@file:abc", "sub/.env"], policy: "No files", at: 4 }];
+    const { md } = serializeSession(at([{ ...one, shRefused, shRefusedMore: 12 }]));
+    assert.match(md, /refused by the policy "Never delete" \(sh\): `\["rm","a b"\]`/);
+    assert.match(md, /refused by the policy "No files" \(put\): `\["ml\.sh\.put","@file:abc","sub\/\.env"\]`/);
+    assert.match(md, /asked \(sh: git push\): allowed, then refused by the policy "No pushes"/);
+    assert.equal(md.match(/refused by the policy/g).length, 3, "the ask's call has one line");
+    assert.doesNotMatch(md, /pid-1/, "the note names the policy by its label alone");
+    assert.match(md, /and 12 more ml\.sh calls refused by a policy/);
+    const before = serializeSession(at([one])).md;
+    assert.match(before, /asked \(sh: git push\): allowed by user after 2 s/, "a step without the field reads as it did");
+    assert.doesNotMatch(before, /refused by/);
+});
+
 test("an ml.sh call that ran without asking exports a Held line for each file the sandbox held unreadable", () => {
     const shCalls = [{ program: "ls", durationMs: 4, unasked: { by: "default", argv: ["ls"], hiddenSecrets: ["/w/.env", "/w/.netrc"], outcome: { ran: "host-sandbox", envelope: null, protectedChanged: [] } } }];
     const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",

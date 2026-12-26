@@ -608,6 +608,29 @@ test("the person's read of a queued cell says what it waits for, then that it ha
     } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
 });
 
+test("a tail of a queued cell sent to the sandbox and not yet started there says it has not started yet", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        tailAnswer = { running: false };
+        assert.equal(await taskAction(run.runId, { op: "tail", id }), "It has not started yet.");
+    } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+});
+
+test("a tail of a queued cell that started, and that the sandbox no longer holds, says it has just ended", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        run.start("b()");
+        tailAnswer = { running: false };
+        assert.equal(await taskAction(run.runId, { op: "tail", id }), "It has just ended; its result arrives on its own.");
+    } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+});
+
 test("the detached text says one more cell can wait", () => {
     assert.ok(pyDetachedText("tabc123", 15_000, null, "").includes(" Until it ends, one more python_exec in this run can wait behind it; any after that is refused. "));
 });

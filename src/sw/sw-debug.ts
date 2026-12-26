@@ -4,6 +4,7 @@
 
 import { activeRuns, tabHasBgRun } from "./sw-runs";
 import { isNoTab } from "./no-tab";
+import { forEventEgress } from "./sw-scrub";
 
 // The in-page overlay receives __mlDebug via window-messages; a DevTools panel can't, so
 // the content-script shell also forwards each event here (ML_DEBUG_EVENT). We buffer per
@@ -81,7 +82,7 @@ export function pageMayRead(entry: unknown, reader: PageReader, worker: (event: 
  * @returns the buffered events, oldest first
  */
 export function ringEvents(tabId: number): unknown[] {
-    return (debugBuffer.get(tabId) || []).map((e) => e.event);
+    return (debugBuffer.get(tabId) || []).map((e) => forEventEgress(e.event));
 }
 
 const DEBUG_BUFFER_CAP = 500;   // drop-oldest ring; screenshots are big, so keep it modest

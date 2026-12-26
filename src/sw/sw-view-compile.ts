@@ -19,6 +19,7 @@ import { errorLine } from "../view/view-outline";
 import { bindTable, tableTotals, viewTooWide, VIEW_MAX_COLUMNS, type Totals } from "../view/view-table";
 import { VIEW_MAX_CHARS, VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled, ViewRecord } from "../contract/contract-view";
+import type { IsoAnswer } from "./iso-channel";
 import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { type ViewMint, viewId } from "../view/view-id";
 import { VIEW_NAME_NOT_KEPT, viewNameOf } from "../view/view-name";
@@ -173,6 +174,48 @@ export function compileAnswerText(r: ViewCompileResult): string {
     if ("view" in r) return `compiled ${r.view} for ${r.handle}\n${r.name ? `name ${r.name}, embed it with ![caption](@view:${r.name})\n` : r.note ? `${r.note}\n` : ""}requires ${r.requires}\ndraws ${r.draws}`;
     const total = r.errors.length + r.more;
     return [`not compiled, ${total} error${total === 1 ? "" : "s"}`, ...r.errors.map(errorLine), ...(r.more ? [`+${r.more} more`] : [])].join("\n");
+}
+
+/** The most text of a compile's errors the note below quotes; an error past it is left out whole, never cut. */
+const UNREAD_ERRORS_CHARS = 600;
+
+/**
+ * The line an exec's result ends with when a compile in it failed or was refused and the result does not say so: a
+ * failed compile returns `{ errors }`, and a refused call that is not awaited rejects unseen, so either script reads as
+ * one that made its view. A failure is not repeated when the result already shows any of its errors, as printed or
+ * inside a JSON string. One parenthesised line, so `withoutModelNotes` takes it off again where a view reads the exec's result
+ * as JSON.
+ * @param {(ViewCompileResult | { error: string })[]} answers What each compile of the exec answered, in order; `{ error }` for a refused call.
+ * @param {string} result The exec's result, as the model gets it.
+ * @returns {string} The note, or "" when every failure is in the result.
+ */
+export function unreadErrorsNote(answers: (ViewCompileResult | { error: string })[], result: string): string {
+    const unread = answers.map((r): ViewCompileResult => "error" in r ? { errors: [{ line: 0, col: 0, text: r.error }], more: 0 } : r).filter((r): r is ViewNotCompiled => !compiled(r) && !r.errors.some(e => result.includes(e.text) || result.includes(JSON.stringify(e.text).slice(1, -1))));
+    if (!unread.length) return "";
+    const lines: string[] = [];
+    let used = 0;
+    for (const line of unread.flatMap(r => r.errors.map(errorLine))) {
+        if (line.includes("\n") || used + line.length > UNREAD_ERRORS_CHARS) continue;
+        lines.push(line);
+        used += line.length;
+    }
+    const n = unread.length;
+    return `(${n === 1 ? "An ml.view.compile call" : `${n} ml.view.compile calls`} in this exec did not compile and made no view${lines.length ? `: ${lines.join("; ").replace(/\.$/, "")}` : ""}. Use return await ml.view.compile(...) to see its answer.)`;
+}
+
+/**
+ * An exec's channel server that also keeps the answer of each `ml.view` request, for {@link unreadErrorsNote}: a
+ * request is kept when it arrives, so one the script did not wait for can still be waited for after it ends.
+ * @param {Promise<IsoAnswer>[]} into Where the answers are kept.
+ * @param {(req: unknown) => Promise<IsoAnswer>} serve The exec's server.
+ * @returns {(req: unknown) => Promise<IsoAnswer>} The same server.
+ */
+export function noteViewAsks(into: Promise<IsoAnswer>[], serve: (req: unknown) => Promise<IsoAnswer>): (req: unknown) => Promise<IsoAnswer> {
+    return (req) => {
+        const a = serve(req);
+        if ((req as { op?: unknown } | null)?.op === "view") into.push(a.catch((e) => ({ error: (e as Error)?.message || String(e) })));
+        return a;
+    };
 }
 
 /** Whether a result compiled. */

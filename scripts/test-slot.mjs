@@ -11,7 +11,7 @@
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //   node scripts/test-slot.mjs run --box e2e --shard 1..4 --commit SHA   one browser shard of a pushed commit on the box, never on the laptop
-//   node scripts/test-slot.mjs run --box part --commit SHA -- <test files or genres>   a part of the unit suite on the box, never on the laptop
+//   node scripts/test-slot.mjs run --box part --commit SHA [--with-changes [--with-untracked]] -- <test files or genres>   a part of the unit suite on the box, never on the laptop
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
 // them, and the laptop swapped 27 GB; a suite that takes 40 s alone ran for ten minutes. A rule each lane had to
@@ -118,7 +118,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, browserShardFits, partOnly, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { uncommittedChange } from "./box-patch.mjs";
+import { NEVER_LEAVES, PART_COST, PART_MARGIN_MS, boxMark, partNames, partOnBox, partPlan, trackedClean } from "./test-slot-part.mjs";
+import { autoPartsEnabled, autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, browserShardFits, partOnly, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -263,7 +265,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 10;
+export const SCRIPT_VERSION = 11;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -433,16 +435,28 @@ export function shapeOf(cmd, clone, max = SHAPE_MAX) {
     return `${kept.join(" ")} …+${dropped.length} #${createHash("sha256").update(dropped.join(" ")).digest("hex").slice(0, 8)}`;
 }
 
-/** The class of a command shape: `suite` or `suite:<genre>` for the runner (`scripts/test.mjs [genre]`, `npm test`, `npm run test:<genre>`),
- *  `files` when it runs named test files (`--test` and `tests/…` paths), else null. Commands of a class cost alike though no two are the same shape. */
+/** The class of a command shape: `suite` or `suite:<genre>` for the runner (`scripts/test.mjs [genre]`, `npm test [-- genre]`, `npm run test:<genre>`),
+ *  `files` when it runs named test files (the runner's `--files`, or `--test` and `tests/…` paths), else null. Commands of a class cost alike though no two are the same shape. */
 export function classOf(shape) {
     if (!shape) return null;
     const t = String(shape).split(/\s+/), at = t.findIndex((a) => /(^|\/)scripts\/test\.mjs$/.test(a));
-    if (at >= 0) { const rest = t.slice(at + 1), g = rest.find((a, i) => !a.startsWith("-") && !/^--jobs$/.test(rest[i - 1] ?? "") && !/^\d+$/.test(a)); return g ? `suite:${g}` : "suite"; }
-    if (t[0] === "npm" && t[1] === "test") return "suite";
+    const npm = t[0] === "npm" && (t[1] === "test" ? 2 : t[1] === "run" && t[2] === "test" ? 3 : 0);
+    if (at >= 0 || npm) { const rest = t.slice(at >= 0 ? at + 1 : npm); if (rest.includes("--files")) return "files"; const g = rest.find((a, i) => !a.startsWith("-") && !/^--jobs$/.test(rest[i - 1] ?? "") && !/^\d+$/.test(a)); return g ? `suite:${g}` : "suite"; }
     if (t[0] === "npm" && t[1] === "run" && /^test:./.test(t[2] ?? "")) return `suite:${t[2].slice(5)}`;
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
 }
+
+/** The class of a footprint line. A copy from before runs were priced by file count recorded a run of the runner's `--files` as a suite named after its first file, and every
+ *  `npm test -- …` as the whole suite: those are read from their shape again. */
+const classOfFootprint = (f) => (f.class == null || (/^suite/.test(f.class) && /\s--files(\s|$)|^npm (run )?test --\s/.test(f.shape ?? "")) ? classOf(f.shape) : f.class);
+
+/** How many test files a shape names, those a long shape dropped (`…+<n>`) included, or null when it names none. */
+export function filesIn(shape) {
+    const named = new Set(String(shape ?? "").match(/[\w./-]+\.test\.[cm]?[jt]s\b/g) ?? []).size;
+    return named ? named + Number(/…\+(\d+) #/.exec(shape)?.[1] ?? 0) : null;
+}
+/** Runs of named files that cost alike, by how many they name: 1, 2 to 3, 4 to 6, or more. */
+const filesBucket = (n) => (n == null ? null : n <= 1 ? 1 : n <= 3 ? 3 : n <= 6 ? 6 : Infinity);
 
 /** This repo's test runner and the test-file argument shapes a unit job may name. A file is an allowlist of
  *  characters, so a glob or extglob (`@(a|b).test.mjs`) is refused and the shape falls back to unknown. */
@@ -596,7 +610,8 @@ function fitSlope(points) {
 /**
  * The price of a run of `kind` and `shape` from the footprint lines `footprints` (every kind, oldest first):
  * `{ base, slope, measured, from }`. The sample is the shape's last FOOTPRINTS_USED footprints when there are at least
- * SHAPE_MIN (`from: "shape"`), else those of the same CLASS (`classOf`: `suite:core`, `suite`, `files`) when there are at least
+ * SHAPE_MIN (`from: "shape"`), else, for a run that names test files, those of the runs that name about as many
+ * ({@link filesBucket}) when there are at least SLOPE_MIN_POINTS (`"files"`, always with SLOPE_DEFAULT), else those of the same CLASS (`classOf`: `suite:core`, `suite`, `files`) when there are at least
  * SHAPE_MIN (`"class"`), else, for a run that names test files, the defaults (the kind's history is dominated by suites), else the
  * kind's last FOOTPRINTS_USED (`"kind"`; a footprint from before shapes counts only
  * here), else the defaults (`"default"`); a batch kind with none of its own takes the unit sample, `measured: 0`. The
@@ -608,7 +623,7 @@ function fitSlope(points) {
  * PYTHON_CLASS is priced by the worker, with no base: PYTHON_FIRST_PRICE until SLOPE_MIN_POINTS runs of the class, unit
  * or batch, were recorded from LIMIT_VERSION on (`"first"`), then the p90 of their peak per worker (`"class"`).
  */
-export function priceFor(footprints, { kind, shape = null, cls: given } = {}) {
+export function priceFor(footprints, { kind, shape = null, cls: given, files = null } = {}) {
     const usable = (f) => f && Number.isFinite(f.peakRss) && f.peakRss > 0 && Number.isFinite(f.jobs) && f.jobs > 0;
     const of = (k, keep = () => true) => footprints.filter((f) => f?.kind === k && usable(f) && keep(f)).slice(-FOOTPRINTS_USED);
     // The class read from the whole command at submit, when known: a long shape may have lost the paths classOf reads.
@@ -620,19 +635,22 @@ export function priceFor(footprints, { kind, shape = null, cls: given } = {}) {
     }
     let sample = [], from = "default";
     const mine = shape ? of(kind, (f) => f.shape === shape) : [];
-    const sameClass = cls ? of(kind, (f) => (f.class ?? classOf(f.shape)) === cls) : [];
+    const sameClass = cls ? of(kind, (f) => classOfFootprint(f) === cls) : [];
+    const bucket = cls === "files" ? filesBucket(files ?? filesIn(shape)) : null;
+    const alike = bucket == null ? [] : of(kind, (f) => classOfFootprint(f) === cls && filesBucket(f.files ?? filesIn(f.shape)) === bucket);
     if (mine.length >= SHAPE_MIN) { sample = mine; from = "shape"; }
+    else if (alike.length >= SLOPE_MIN_POINTS) { sample = alike; from = "files"; }
     else if (sameClass.length >= SHAPE_MIN) { sample = sameClass; from = "class"; }
     else if (cls === "files") from = "default";
     else if (of(kind).length) { sample = of(kind); from = "kind"; }
     else if (kind === "batch") return { ...priceFor(footprints, { kind: "unit" }), measured: 0 };
     if (!sample.length) return { base: BASE_DEFAULT, slope: SLOPE_DEFAULT, measured: 0, from };
-    const fitted = fitSlope(sample), slope = fitted == null ? SLOPE_DEFAULT : Math.min(SLOPE_MAX, Math.max(SLOPE_MIN, fitted));
+    const fitted = from === "files" ? null : fitSlope(sample), slope = fitted == null ? SLOPE_DEFAULT : Math.min(SLOPE_MAX, Math.max(SLOPE_MIN, fitted));
     return { base: p90(sample.map((f) => Math.max(0, f.peakRss - slope * f.jobs))), slope, measured: sample.length, from };
 }
 
 /** The price of a run of a kind and shape from this queue's footprints file (see `priceFor`). */
-export const priceIn = (kind, shape, dir = slotDir(), cls = undefined) => priceFor(readFootprints(dir), { kind, shape, cls });
+export const priceIn = (kind, shape, dir = slotDir(), cls = undefined, files = null) => priceFor(readFootprints(dir), { kind, shape, cls, files });
 
 /** Every parsable line of the footprints file, oldest first. */
 function readFootprints(dir) {
@@ -686,7 +704,7 @@ const isHeld = (job, now) => job.hold != null && Date.parse(job.hold.until) > no
 /** A unit price is floored so its one-worker booking is never below what a node:test tree measures (`UNIT_ONE_WORKER_MIN`); base carries whatever the slope leaves. */
 const floorUnit = (price) => ({ ...price, base: Math.max(price.base, Math.max(0, UNIT_ONE_WORKER_MIN - price.slope)) });
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
-const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
+const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class, job.files); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
 /** A test's injected figure as a price: `price`, or `perWorker` (a base of 0 and that a worker). */
 const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap: k.cap });
 /** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
@@ -1279,7 +1297,7 @@ export function startNext(state, dir, deps = {}) {
     state.waiting = null;
     // A pass may end before it judges a job: what an earlier pass said of it is no longer known to hold.
     // `fits` is what the pass says of a full suite's room here; one it never reaches does not start either (placeWaiting).
-    for (const j of queued) { delete j.why; if (j.full) j.fits = false; }
+    for (const j of queued) { delete j.why; if (j.full || j.part) j.fits = false; }
     if (!queued.length) return [];
     const running = state.jobs.filter((j) => j.state === "running");
     const m = (deps.memory ?? readMemory)();
@@ -1303,7 +1321,7 @@ export function startNext(state, dir, deps = {}) {
         const room = above - promised;
         const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap, job.full);
         const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts, full: !!job.full });
-        if (job.full) job.fits = a.jobs > 0;
+        if (job.full || job.part) job.fits = a.jobs > 0;
         if (job.full && isHeld(job, now)) { job.why = "held for the box, where it should finish first"; state.waiting ??= { ticket: job.ticket, why: job.why }; continue; }
         // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
         // queued for the next pass.
@@ -1424,7 +1442,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
         const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: since ?? new Date().toISOString(),
-            ...(boxJobFor({ cmd, cwd, kind }) === "unit" ? { full: true } : {}),
+            ...(boxJobFor({ cmd, cwd, kind }) === "unit" ? { full: true } : mode === "attached" && partNames({ cmd, cwd, repo: REPO, kind }) ? { part: true } : {}),
             ...(run.files != null ? { files: run.files } : {}), ...(workerCap != null ? { workerCap } : {}),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
@@ -1462,7 +1480,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         try { fs.appendFileSync(path.join(dir, "short-runs.jsonl"), `${JSON.stringify({ at: rec.endedAt, ticket: rec.ticket, waitMs: Date.parse(rec.grantedAt) - Date.parse(rec.submittedAt), durationMs: rec.durationMs, state: rec.state, exit: rec.exit, ...(rec.capMs ? { capMs: rec.capMs } : {}), ...(rec.shape ? { shape: rec.shape } : {}) })}\n`); } catch { /* unlogged */ }
     }
     if (!overCap && rec?.kind !== "short" && rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
-        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), sv: SCRIPT_VERSION, runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
+        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), ...(rec.files != null ? { files: rec.files } : {}), sv: SCRIPT_VERSION, runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
 }
@@ -1665,7 +1683,8 @@ export function autoRouteCandidate({ cmd, cwd = process.cwd(), kind = "unit", en
  * prints the fixed fallback line first. Never sends command text to the box: only the job name and the checked-out
  * commit sha. Refuses before reading or writing the queue when this copy is below the queue's script-version floor,
  * and does nothing when environment variables that alter the tests are set. A commit the box may not run at all (one
- * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer.
+ * that is not pushed, say) is told to `onRefused` with the reason: asking again gets the same answer. So is a worktree
+ * whose `testslot.box` is `never`, before any request.
  */
 export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log = (s) => console.error(s), out = (s) => console.log(s), env = process.env, signal = null, onRefused = () => {}, deps = {} }) {
     const boxJob = boxJobFor({ cmd, cwd, kind });
@@ -1677,6 +1696,7 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     const dir = slotDir(env);
     const floor = readFloor(dir, log);
     if (floor > SCRIPT_VERSION) throw Object.assign(new Error(`test-slot: refused: ${versionRefusal(floor)}`), { code: "TEST_SLOT_REFUSED" });
+    if ((deps.boxMark ?? boxMark)(cwd) === "never") { onRefused(NEVER_LEAVES); return null; }
     const sha = (deps.headSha ?? deps.boxAttemptOptions?.headSha ?? defaultHeadSha)(cwd);
     const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
         job: boxJob, sha, cwd, configDir, logDir: boxLogDir(env), signal,
@@ -1690,13 +1710,38 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
         return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
     if (boxed.busy) return null;
+    if (boxed.fallback === false) {   // it ran there to this script's limit: the session decides, not a second whole run
+        log(boxNoResultLine(boxed.reason));
+        return { jobs: null, ticket: null, supervised: true, code: BOX_NO_RESULT_EXIT, box: true, noResult: true };
+    }
     if (boxed.refused) onRefused(boxed.refused); else log(boxFailureLine(boxed.reason));
+    return null;
+}
+
+/**
+ * Send a waiting run of named tests to the box, as `plan` ({@link partPlan}) says: the box result, or null when there is
+ * none, after one line that says so. `onRefused` is told when asking again would get the same answer.
+ */
+async function routePart({ plan, cwd, log, out, env, signal, onRefused, deps }) {
+    const boxed = await (deps.attemptBoxJob ?? attemptBoxJob)({
+        job: "part", sha: plan.sha, only: plan.only, change: plan.change, cwd, configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), logDir: boxLogDir(env), signal,
+        ...(deps.boxAttemptOptions ?? {}), cleanTree: trackedClean,
+    });
+    if (boxed.cancelled) throw signal?.reason ?? new Error("test-slot: box job cancelled");
+    if (boxed.ok) {
+        out(boxed.summary);
+        for (const title of boxed.failing ?? []) out(`  ✖ ${title}`);
+        if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, stopped: !!(boxed.memoryStopped || boxed.timedOut) };
+    }
+    if (boxed.refused) onRefused(boxed.refused);
+    else { log(`test-slot: no result from the box (${boxed.reason}); this run is back in its old place in the laptop queue`); onRefused(null); }
     return null;
 }
 
 /** {@link routeToBox} with this process's signals: one that arrives while the box run is awaited stops that run and
  *  resolves supervised with the signal's exit code. Null when the box did not take the run. */
-async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps }) {
+async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps, plan = null, shape = null }) {
     const dir = slotDir(env), at = Date.now();
     const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }, handlers = {};
     let boxSignal = signal, ownAbort = null, caught = null;
@@ -1710,8 +1755,9 @@ async function tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused, deps }
     }
     const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
     try {
-        const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
-        if (boxed && !caught) recordBoxRun(dir, boxed, Date.now() - at);
+        const boxed = plan ? await routePart({ plan, cwd, log, out, env, signal: boxSignal, onRefused, deps }) : await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, onRefused, deps });
+        if (boxed && !caught && !plan) recordBoxRun(dir, boxed, Date.now() - at);
+        if (boxed && !caught && plan && !boxed.stopped) appendLine(dir, "part-runs.jsonl", { at: new Date().toISOString(), shape, durationMs: Math.max(1_000, Date.now() - at - PART_COST.setup - PART_COST.poll) });
         return boxed ?? (caught ? stopped() : null);
     } catch (e) {
         if (caught) return stopped();
@@ -1726,7 +1772,7 @@ function appendLine(dir, name, record) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, name), `${JSON.stringify(record)}\n`); } catch { /* measurement only */ }
 }
 /** Whether a box run measures how long a full suite takes there: not stopped or cancelled, and not over too soon. */
-const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
+const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.noResult && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
 /** Keep a box run's duration for the next estimates, when it is one ({@link boxMeasured}). */
 export function recordBoxRun(dir, boxed, tookMs) {
     if (boxMeasured(boxed, tookMs)) appendLine(dir, "box-runs.jsonl", { at: new Date().toISOString(), durationMs: tookMs - HANDLERS.box.setup - HANDLERS.box.poll });
@@ -1746,6 +1792,16 @@ const USUAL_MS = { unit: 180_000, e2e: 120_000, batch: 120_000, short: 5_000 };
  * shows: until the first running job ends at the least, and as long again as it has waited already.
  */
 export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
+    const est = { laptop: laptopFinish({ job, state, dir, now, maxRuns }).finish };
+    if (box) {
+        const durations = boxDurations(dir), one = durationOn("box", durations);
+        est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
+    }
+    return { chosen: choose(est, job.hold ? "box" : "laptop"), est };
+}
+
+/** The laptop's side of a waiting run's estimate: `{ finish, here }`, in ms from now, with `here` the recorded durations of its shape. */
+function laptopFinish({ job, state, dir, now, maxRuns }) {
     const footprints = readFootprints(dir);
     const took = (j) => footprints.filter((f) => f.kind === j.kind && f.shape && f.shape === j.shape).map((f) => f.durationMs);
     const usual = (j) => { const d = took(j); return d.length || j.full ? durationOn("laptop", d) : USUAL_MS[j.kind] ?? USUAL_MS.unit; };
@@ -1754,12 +1810,23 @@ export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(
     const ahead = queued.slice(0, Math.max(0, queued.findIndex((j) => j.ticket === job.ticket))).filter((j) => !(j.full && isHeld(j, now))).map(usual);
     const noRoom = job.fits === false && running.length < maxRuns;
     const wait = Math.max(slotWait(maxRuns, running, ahead), ...(noRoom ? [running.length ? Math.min(...running) : 0, now - Date.parse(job.submittedAt)] : []));
-    const est = { laptop: finishOn("laptop", { wait, durations: took(job) }) };
-    if (box) {
-        const durations = boxDurations(dir), one = durationOn("box", durations);
-        est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
-    }
-    return { chosen: choose(est, job.hold ? "box" : "laptop"), est };
+    const here = took(job);
+    return { finish: wait + (job.full ? durationOn("laptop", here) : usual(job)), here };
+}
+
+/**
+ * Where a waiting run of named test files or genres should run: `{ chosen, est }` as {@link placeWaiting}, with the box
+ * offered only while its queue for parts has a free slot. It is never held for the box.
+ */
+export function placePart({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
+    const { finish, here } = laptopFinish({ job, state, dir, now, maxRuns });
+    const onBox = partOnBox({ box, onBox: partDurations(dir, job.shape), here, median: (d) => durationOn("laptop", d) });
+    const est = { laptop: finish, ...(onBox == null ? {} : { box: onBox }) };
+    return { chosen: choose(est, "laptop", PART_MARGIN_MS), est };
+}
+/** How long parts of this shape ran on the box, oldest first, less what PART_COST adds. */
+function partDurations(dir, shape) {
+    try { return fs.readFileSync(path.join(dir, "part-runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.shape === shape).map((r) => r.durationMs); } catch { return []; }
 }
 
 /** Hold a queued full suite for the box until `until` (ms), or drop its hold with null. */
@@ -1833,6 +1900,10 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         const readBox = deps.readBox ?? (() => readBoxQueue({ configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
         let box = null, reading = false, readAt = Date.now();
         const boxReadMs = deps.boxReadMs ?? BOX_READ_MS;
+        // A waiting run of named tests is read for at once: it is short, and it was not offered to the box before it queued.
+        let partDone = false, partReadAt = 0;
+        const partsOn = () => !autoRouteEnvRefusal(env).length && (deps.autoPartsEnabled ? deps.autoPartsEnabled() : autoPartsEnabled(deps.autoRouteConfigDir ?? autoRouteConfigDir()));
+        const readParts = deps.readParts ?? (() => readBoxQueue({ queue: "part", configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
         for (;;) {
             const q = look(ticket, { dir, deps: deps.queue });
             sayReaped(q.reaped);
@@ -1875,6 +1946,28 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 const until = q.job.hold ? Date.parse(q.job.hold.until) : null;
                 if (place.chosen === "box") { if (until == null || until - now < HOLD_MS - boxReadMs / 2) holdTicket(ticket, now + HOLD_MS, dir); }
                 else if (until != null) { holdTicket(ticket, null, dir); continue; }
+            }
+            if (q.job.part && !partDone && partsOn()) {
+                const now = Date.now();
+                if (!reading && now - partReadAt >= boxReadMs) {
+                    reading = true;
+                    partReadAt = now;
+                    Promise.resolve().then(readParts).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; });
+                }
+                const at = placePart({ job: q.job, state: q.state, box, dir, now });
+                if (at.chosen === "box") {
+                    const names = partNames({ cmd, cwd, repo: REPO, kind });
+                    const plan = (deps.partPlan ?? partPlan)({ names, cwd, table: genreTable(path.join(cwd, "scripts", "test-genres.mjs")) });
+                    if (plan.stays) { partDone = true; log(`test-slot: this run stays on the laptop: ${plan.stays}`); }
+                    else if (withdraw(ticket, dir)) {
+                        const since = q.job.submittedAt;
+                        partDone = true;   // one try: whatever the box answers, the run is not offered again
+                        const boxed = await tryBox({ cmd, cwd, kind, log, out, env, signal, onRefused: (why) => { if (why) onRefused(why); }, deps, plan, shape: q.job.shape });
+                        if (boxed) return boxed;
+                        ticket = enter(since);
+                        continue;
+                    }
+                }
             }
             if (Date.now() - lastSaid >= 30_000) { log(waitingLine(q)); lastSaid = Date.now(); }
             await sleep(pollMs(env));
@@ -2106,6 +2199,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const shardArg = opts.includes("--shard") ? opts[opts.indexOf("--shard") + 1] ?? "" : null;
     const boxShard = op === "run" && boxArg === "e2e"; // a browser shard is named, so it takes no command
     const boxPart = op === "run" && boxArg === "part"; // what follows `--` names test files or genres, not a command
+    const withChanges = opts.includes("--with-changes"), withUntracked = opts.includes("--with-untracked");
     const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
     const wArg = opts.includes("--workers") ? opts[opts.indexOf("--workers") + 1] ?? "" : null;
     const workers = wArg == null ? 1 : /^\d+$/.test(wArg) ? Number(wArg) : 0;
@@ -2129,18 +2223,26 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
             const capNote = shortCommandFor(cmd) ? `\ncap:  ${Math.round((maxTime ?? SHORT_CAP_MS) / 60_000)} min (a short build or type check is stopped over its 2 min cap; not requeued)` : kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : "";
             console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${capNote}`);
         } else {
+            if ((withChanges || withUntracked) && !boxPart) { console.error("test-slot.mjs: refused: --with-changes and --with-untracked are for --box part only"); process.exit(2); }
             if (boxArg != null || commitArg != null || shardArg != null) {
                 if (boxArg == null || commitArg == null) {
                     console.error("test-slot.mjs: refused: --box <build|unit|e2e|part> and --commit <full sha> must be given together");
                     process.exit(2);
                 }
-                let only = null;
+                let only = null, change = null;
                 if (boxPart) {
                     // The table of the checkout whose commit is sent, which may be another clone than this script's.
                     const table = genreTable(path.join(process.cwd(), "scripts", "test-genres.mjs")) ?? genreTable();
                     const named = table ? partOnly(cmd, table) : { refused: "cannot read scripts/test-genres.mjs" };
                     if (named.refused) { console.error(`test-slot.mjs: refused: ${named.refused}`); process.exit(2); }
                     only = named.only;
+                    if (withUntracked && !withChanges) { console.error("test-slot.mjs: refused: --with-untracked goes with --with-changes"); process.exit(2); }
+                    if (withChanges) {
+                        if (boxMark(process.cwd()) === "never") { console.error("test-slot.mjs: refused: testslot.box is never in this worktree; an uncommitted change does not leave it"); process.exit(2); }
+                        change = /^[0-9a-f]{40}$/.test(commitArg) ? uncommittedChange({ cwd: process.cwd(), commit: commitArg, withUntracked }) : { refused: "commit must be a full 40-character sha" };
+                        if (change.refused) { console.error(`test-slot.mjs: refused: ${change.refused}`); process.exit(2); }
+                        console.error(`test-slot: sending the change of ${change.files.length} file(s), ${change.patch.length} bytes; nothing private may be in it:\n${change.files.map((f) => `  ${f}`).join("\n")}`);
+                    }
                 }
                 const ac = new AbortController();
                 let signalName = null;
@@ -2151,7 +2253,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 process.once("SIGTERM", onTerm);
                 let boxed;
                 try {
-                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, shard: shardArg, only, shardRoom: browserShardFits, cwd: process.cwd(), signal: ac.signal });
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, shard: shardArg, only, change, shardRoom: browserShardFits, cwd: process.cwd(), signal: ac.signal });
                 } finally {
                     process.removeListener("SIGINT", onInt);
                     process.removeListener("SIGTERM", onTerm);
@@ -2163,10 +2265,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 if (boxed.refused) { console.error(`test-slot.mjs: refused: ${boxed.refused}`); process.exit(2); }
                 if (boxed.ok) {
                     console.log(boxed.summary);
+                    for (const title of boxed.failing ?? []) console.log(`  ✖ ${title}`);
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }
-                if (boxShard || boxPart) { console.error(boxNoResultLine(boxed.reason)); if (boxed.rawLogPath) console.error(`raw log: ${boxed.rawLogPath}`); process.exit(BOX_NO_RESULT_EXIT); }
+                if (endsWithoutLaptop(boxArg, boxed)) { console.error(boxNoResultLine(boxed.reason)); if (boxed.rawLogPath) console.error(`raw log: ${boxed.rawLogPath}`); process.exit(BOX_NO_RESULT_EXIT); }
                 console.error(boxFailureLine(boxed.reason));
             }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });

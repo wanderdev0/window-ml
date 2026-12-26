@@ -114,3 +114,43 @@ test("by, the upgrade: an ask with no by, or a malformed one, reads as before", 
         assert.equal(e.said, "allowed after 3 s", JSON.stringify(by));
     }
 });
+
+// --- a call a policy refused never ran, and says so ---
+
+const refusal = (over = {}) => ({ call: "ml.sh", argv: ["rm", "-rf", "build"], policy: "Never delete", at: 1500, ...over });
+
+test("a call a policy refused outright is a denied entry that names the policy, in its place among the calls, and is not counted as one that ran free", () => {
+    const st = { asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [free(["ls"], { endedAt: 1200 }), { program: "git", durationMs: 7, endedAt: 3000 }],
+        shRefused: [refusal(), refusal({ call: "ml.sh.put", argv: ["ml.sh.put", "@file:abc", "in/new.pdf"], policy: "No files", at: 4000 })] };
+    const out = shEntries(st);
+    assert.deepEqual(out.map((e) => [e.program, e.verdict, e.how, e.said]), [
+        ["ls", "ran", "free", "ran without asking (the built-in default)"], ["rm", "denied", "refused", 'refused by the policy "Never delete"'],
+        ["git", "ran", "asked", "allowed after 1 s"], ["ml.sh.put", "denied", "refused", 'refused by the policy "No files"']]);
+    assert.deepEqual(shSummary(out), { calls: 4, asked: 1, free: 1, denied: 2, warns: 0 });
+    assert.deepEqual([shSummary(out, 12).calls, shSummary(out, 12).denied], [16, 14], "the refusals counted and not listed are in the footer's counts");
+});
+
+test("a call allowed and then refused by a policy is that ask's one entry, denied, and takes no other call's time", () => {
+    for (const stamps of [true, false]) {
+        const out = shEntries({
+            asks: [ask("a", "allowed", { answeredAt: 2000 }), ask("b", "allowed", { raisedAt: 3000, answeredAt: 4000, facts: { argv: ["ls"] } })],
+            shCalls: [{ program: "ls", durationMs: 900, ...(stamps ? { endedAt: 5000 } : {}) }],
+            shRefused: [refusal({ argv: ["git", "status"], policy: "No git", at: 2001, ask: "a" })],
+        }).sort((x, y) => (x.key < y.key ? -1 : 1));
+        assert.deepEqual(out.map((e) => [e.key, e.verdict, e.how, e.durationMs]), [["a", "denied", "asked", undefined], ["b", "ran", "asked", 900]], `stamps ${stamps}`);
+        assert.equal(out[0].said, 'allowed, then refused by the policy "No git"');
+    }
+});
+
+test("a call allowed and then refused stands where it was refused, after a call that ended between the answer and the refusal", () => {
+    const out = shEntries({ asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [free(["ls"], { endedAt: 2200 })], shRefused: [refusal({ at: 2500, ask: "a" })] });
+    assert.deepEqual(out.map((e) => [e.key, e.verdict]), [["free0", "ran"], ["a", "denied"]]);
+});
+
+test("a step stored before refusals were kept reads as it did, and a refusal of another shape breaks nothing", () => {
+    const old = { asks: [ask("a", "allowed", { answeredAt: 2000 })], shCalls: [{ program: "git", durationMs: 7, endedAt: 3000 }] };
+    const was = [["a", "ran", "allowed after 1 s", 7]];
+    for (const shRefused of [undefined, null, [], "x", {}, [null], [{ policy: "p" }]]) {
+        assert.deepEqual(shEntries({ ...old, shRefused }).map((e) => [e.key, e.verdict, e.said, e.durationMs]), was, JSON.stringify(shRefused));
+    }
+});

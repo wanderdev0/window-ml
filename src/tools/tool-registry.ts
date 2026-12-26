@@ -31,16 +31,17 @@ export type FormLanguage = "js" | "py";
 /** The tool that runs code in each language: a function form is reachable only where that tool is offered. */
 export const FORM_HOST: Readonly<Record<FormLanguage, string>> = Object.freeze({ js: "exec", py: "python_exec" });
 
-/** A setting a tool's leaving the offer depends on (docs/spec/FUNCTION_SURFACE.md). A closed set: each one is a field
+/** A fact of the run a tool's leaving the offer depends on (docs/spec/FUNCTION_SURFACE.md). A closed set: each one is a field
  *  of {@link OfferFacts}, so a new condition is added there and here together. */
-export type DropCondition = "autoApproveReadonly";
+export type DropCondition = "autoApproveReadonly" | "hasCurrent";
 
 /** The tool's job done from code: what lets the function surface (docs/spec/FUNCTION_SURFACE.md) take the tool out of
  *  the offer. Declared once, here, and read only by {@link dropsFromOffer}. */
 export interface FunctionForm {
     /** The languages the form is written in. */
     languages: readonly FormLanguage[];
-    /** The setting that must be on for the tool to leave the offer: with it off, the code would ask where the tool does not. */
+    /** What must hold for the tool to leave the offer: without it, the code would ask where the tool does not, or have
+     *  nothing to read. */
     when: DropCondition;
 }
 
@@ -116,7 +117,7 @@ defineBuiltinTool({ name: "type", factories: ["src/tools/builtin-tools.ts"], gat
 defineBuiltinTool({ name: "navigate", factories: ["src/ml/ml-tool-factories.ts"], gated: true, citable: false, realm: "page",
     cardLine: (f) => (f.crossOrigin ? "Open other pages in this tab, on any site" : "Open other pages of this site in this tab") });
 defineBuiltinTool({ name: "fetch_url", factories: ["src/ml/ml-tool-factories.ts"], gated: true, citable: true, realm: "worker", direct: true, cardLine: "Read other websites (it asks you before each new one)" });
-defineBuiltinTool({ name: "chat_metadata", factories: ["src/ml/ml-tool-factories.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: null });
+defineBuiltinTool({ name: "chat_metadata", factories: ["src/ml/ml-tool-factories.ts"], gated: false, citable: false, realm: "page", direct: true, cardLine: null, fn: { languages: ["js"], when: "hasCurrent" } });
 defineBuiltinTool({ name: "python_exec", factories: ["src/python/python-tool.ts"], gated: true, citable: true, realm: "worker", cardLine: "Run Python" });
 // propose_policy asks the person for a run policy: always a card, and the worker adds the policy only from its answer.
 defineBuiltinTool({ name: "propose_policy", factories: ["src/tools/propose-policy-tool.ts"], gated: true, citable: false, realm: "worker", cardLine: null });
@@ -198,6 +199,10 @@ export const WORKER_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.realm ==
  *  model-facing hint checks against the run's offer before naming them (survey-hints.ts). */
 export const hasFunctionForm = (name: string): boolean => !!registry.get(name)?.fn;
 
+/** Whether a builtin is one of the page-survey tools whose job a read-only `exec` does: dropping one of those is what
+ *  makes the prompt say to survey in code. */
+export const isPageSurvey = (name: string): boolean => registry.get(name)?.fn === SURVEY_JS;
+
 /** The facts of a run that decide whether a tool with a function form leaves its offer. */
 export interface OfferFacts {
     /** The function-surface setting (`functionSurface`): off, every tool stays offered. */
@@ -206,6 +211,9 @@ export interface OfferFacts {
     names: readonly string[];
     /** `autoApproveReadonly`: a read-only survey runs without asking. */
     autoApproveReadonly: boolean;
+    /** A survey of this run reads `ml.current` without asking: `selfIntrospection` and `autoApproveReadonly` both on, the
+     *  value the prompt's `ml.current` clause goes by. */
+    hasCurrent: boolean;
 }
 
 /**

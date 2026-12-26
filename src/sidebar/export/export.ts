@@ -44,7 +44,7 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 // commit in a log is trustworthy only when it's absent) — the same provenance the agent reads via agent_api_docs.
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
-import { askOutcomeLines, unaskedCalls, unaskedLines } from "../../shell/sh-call";
+import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { type StepEdits } from "../../session/step-edits";
@@ -54,6 +54,7 @@ import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
+import { templateSources } from "../code/code-templates";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -185,6 +186,11 @@ function prefixTable(d: Sink, columns: string[], rows: (string | number | boolea
 }
 const fmtRows = (n: number): string => n.toLocaleString("en-US");
 
+/** The model's source of each unquoted JSX template, beside the code that runs, under the panel's label. */
+function emitTemplates(desc: { templates?: { start: number; end: number; from: string }[] }, d: Sink): void {
+    for (const t of templateSources(desc.templates)) d.block(t.label, t.from, "jsx");
+}
+
 // A BLOCK citation: the cited step's In/Out as a real table / image / code.
 function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
@@ -192,7 +198,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
     if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
-    if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); return; }
+    if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
     if (desc?.type === "python-out" && desc.df) { prefixTable(d, desc.df.columns, desc.df.rows, desc.df.rowCount); return; }
     if (desc?.type === "python-out" && desc.image) { d.image(desc.image, base, "returned image"); return; }
@@ -438,6 +444,8 @@ function writeAgent(s: Session, d: Sink): void {
             ts: r.ts,
             resume: r,
         })),
+        // The worker's own lines about the session, after the step that had happened when each was said, as the panel draws them.
+        ...(s.notes || []).map((n) => ({ pos: n.atStep, ts: n.ts, workerNote: n.text })),
     ].sort((a, b) => (a.pos - b.pos)
         // At the SAME step (a turn that ran no tool steps keeps the prior step count), TIME is authoritative —
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
@@ -467,6 +475,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
         }
+        if ("workerNote" in x) { d.note(x.workerNote); return; }
         // A resume names what it LOST as well as where it went: the divider is a seam a reader will stop at, and
         // "earlier references no longer hold" is the whole reason it is drawn. A static export cannot hover, so
         // what the panel puts in a tooltip is written out here.
@@ -510,7 +519,7 @@ function writeAgent(s: Session, d: Sink): void {
         if (st.approval) d.note(approvalNote(st.approval));
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
-            d.note(askNote(a));
+            d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
             // Once an allowed call ran, what it reported: the same lines as the card under the step.
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
@@ -521,6 +530,9 @@ function writeAgent(s: Session, d: Sink): void {
             d.note(["ran without asking (sh): ", { code: JSON.stringify(u.argv) }]);
             for (const l of unaskedLines(u)) d.note(`${l.label}: ${l.value}`);
         }
+        // Each ml.sh call a policy refused: it never ran, and the script may have caught the error and said nothing.
+        for (const r of refusedOutright(st.shRefused)) d.note([`${refusedSaid(r)} (${r.call === "ml.sh.put" ? "put" : "sh"}): `, { code: JSON.stringify(r.argv) }]);
+        if (st.shRefusedMore) d.note(`and ${Number(st.shRefusedMore)} more ml.sh calls refused by a policy`);
         // What the cell did, as the worker recorded it; a step without the object prints nothing (absent is unknown).
         if (st.cell) d.note(`cell: ${cellFactsLine(st.cell)}`);
         if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!), false, `Thinking · ${RAW_MODEL}`));
@@ -561,6 +573,7 @@ function writeAgent(s: Session, d: Sink): void {
             });
             else {
                 d.block("In", shown(ri.text), lang);
+                emitTemplates(ri, d);
                 cardNoteBlock(ri.note, d);
             }
             renderedIn = true;
@@ -747,6 +760,9 @@ function writeChat(s: Session, d: Sink): void {
     d.meta(meta);
     d.head("Options");
     d.code(annotatedConfig(s.config), "javascript");
+    // The worker's own lines about the session, each after the turns that had begun when it was said.
+    const workerNotes = (begun: number) => { for (const n of s.notes || []) if (Math.min(n.atTurn ?? Infinity, s.turns.length) === begun) d.note(n.text); };
+    workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
         if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
@@ -771,6 +787,7 @@ function writeChat(s: Session, d: Sink): void {
         if (t.status === "err") d.inline("Error", t.error || "(unknown)");
         else d.speech("Assistant", t.model || resolveModel(t.reqModel, t.extend), answerWords(t.assistant || "(no reply)"), !t.assistant, `Answer · ${RAW_MODEL}`);
         if (t.sources && t.sources.length) d.block(`Sources (${t.sources.length})`, pretty(t.sources), "json");
+        workerNotes(i + 1);
     });
 }
 
@@ -817,10 +834,12 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
 /**
  * The export's line for one nested ask: what kind of call, what it would run when the facts say, and how it ended.
  * @param a the ask
+ * @param refused the policy's refusal, when the call was allowed here and then refused
  */
-export function askNote(a: import("../../contract").StepAsk): string {
+export function askNote(a: import("../../contract").StepAsk, refused?: import("../../contract").ShPolicyRefusal): string {
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    if (refused && a.state === "allowed") return `asked ${askSubject(a)}: ${refusedSaid(refused)}${askNoteTail(a)}`;
     const outcome = policy !== undefined ? `allowed by the policy "${policy}"` : (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
 }

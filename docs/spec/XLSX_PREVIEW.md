@@ -1,7 +1,7 @@
 # Spec: an `.xlsx` file in the file overlay, as a table of its cell values
 
-**Status: design ACCEPTED by the coordinator (2026-12-24). Slices 1 and 2 built; slice 3 is not,** and its condition is
-under "Slices". Written from the code at main b5133dac. It extends the file preview
+**Status: design ACCEPTED by the coordinator (2026-12-24). Slices 1, 2 and 3 built.** Written from the code at
+main b5133dac. It extends the file preview
 ([FILE_ATTACHMENTS.md](FILE_ATTACHMENTS.md), "The preview, as built" and "The overlay"); every rule there holds unless
 this file says otherwise.
 
@@ -43,11 +43,13 @@ workbook in the repo: any later use takes this module.
    3). It gets no session, no path and no registered value. It is killed at the deadline, and a crash fails that
    preview only (the shape `src/image-workers.ts` has).
 3. **Mask, then cut.** The offscreen document masks every string that will be shown: sheet names, text, and the
-   renderings of numbers, dates, booleans and errors. It is the function a text preview's bytes go through
-   (`fakeSecretBytes` in `src/secret-fake.ts`, by its text form) with the same session's forms, so a value reads the
-   same in a workbook as in a text file: the session's stand-in of the same length, or `*`. The worker returns each
+   renderings of numbers, dates, booleans and errors. Each is masked as
+   served text (`fakeServedText` in `src/secret-fake.ts`), JSON text in a cell per string literal, with the session's
+   forms: a value reads as the session's stand-in of the same length, or `*`. The worker returns each
    string cut at the shown length PLUS the reader's own overlap (the larger of `fakeOverlap` and `maskOverlap`), so a
-   value that crosses the cut is whole when it is masked; the document then cuts to the shown length.
+   value that crosses the cut is whole when it is masked; the document then cuts to the shown length. A value written
+   with JSON escapes can be longer than that overlap, so in a string the worker cut, the start of a value at its end is
+   masked with `*`.
 4. **Answer.** Only masked strings leave the offscreen document. If the registered forms cannot be read, the answer is
    `unavailable`, never unmasked cells.
 
@@ -108,9 +110,8 @@ type Cell = string
   from the file. It goes where the rest of the answer goes, to the extension page that asked, and to no model, log,
   export, run record or hub client.
 - `sheet` past the last sheet listed, of another type, or sent for a file that is not a workbook, is `invalid` with a
-  fixed sentence that repeats nothing from the file or the request. So is any `sheet` sent for a file on a mount, while
-  the same file asked for with no `sheet` keeps "Not a text file" until slice 3. The row is "the command passes a sheet
-  on, refuses one that is no place, and refuses any for a folder on disk" (`tests/xlsx-preview.test.mjs`).
+  fixed sentence that repeats nothing from the file or the request. A file on a mount answers the same way (below, "A
+  file in a folder on disk").
 - A chart sheet is listed. Choosing it answers no rows, and its part is not read. With no `sheet`, the first worksheet
   not hidden is answered, or the first sheet when there is none.
 - `max` bounds the text of a text file only.
@@ -260,6 +261,38 @@ Written by a red-team session and not by the builder, before the build lands:
 - a hidden file is refused with no byte read, a hub client is refused, and a page cannot send `sheet`;
 - a cell holding markup, a `javascript:` link or direction-changing characters is inert text.
 
+## A file in a folder on disk
+
+A workbook in a folder listed through the host opens as one in `/files/` does: the same reader, bounds, answer and
+table. What differs is how its bytes are read and masked (`src/session/files-mounts.ts`, `src/sw/sw-mount-book.ts`,
+`src/session/mount-book-serve.ts`).
+
+- **Judged first, as any file there.** `.git`, the session's hide rules, the host's `secret` and `protected` marks and
+  symlinks are refused before a byte is read, with a `sheet` or without. Each chunk is read against the file as it was
+  judged. One that changes meanwhile is judged and read again once, and then refused: no table mixes two versions.
+- **What is read.** For a name ending `.xlsx`, 4 bytes. If they start a zip of at most 16 MiB, the whole file is read;
+  a larger one is the binary answer, and any other content is read as the text or binary file it is.
+- **The bytes are pulled.** The parser runs in the offscreen document. A message from the service worker is delivered to
+  every extension page that listens, so none holds the file's bytes. The worker sends a random ticket, and the offscreen
+  document asks for one chunk of 512 KiB at a time. The worker answers only that document, only for a live ticket and
+  only for the next offset. A wrong offset, a failed read, the last chunk, the deadline and the end of the request each
+  end the ticket. A page cannot send either message.
+- **Masked in the offscreen document,** by the code and the session's forms that mask a workbook in `/files/`, before
+  the sheet is answered. When the forms cannot be read no chunk is asked for, and the answer is `unavailable`.
+- **One at a time.** One workbook from disk is read at a time per runtime, and up to 8 wait. Past that the answer is
+  `unavailable`, with no call to the host. The 10 s covers the wait, the host, the parse and the mask together, counted
+  from the ask. Past it nothing more is read.
+
+Two differences from other files that a person can see:
+
+- **A masked value is drawn differently from a text file's in the same folder.** Text from a mount shows
+  `[REDACTED:<NAME>]`; a workbook's cell shows the session's stand-in or `*`, as one in `/files/` does. A second masking
+  path for one table was the other choice.
+- **A registered value in a part the zip stores uncompressed.** In `/files/` the file's bytes are masked before the zip
+  is read, so that part no longer matches its CRC, and the answer is "Not a text file". Bytes from a mount are not
+  masked on their way to the parser, so the workbook is read and the value is masked in its cell. Neither shows the
+  value.
+
 ## Slices
 
 1. BUILT: the zip half of `pkg-archive.ts` moved to a shared module, `src/zip-reader.ts`. No behaviour change.
@@ -269,8 +302,10 @@ Written by a red-team session and not by the builder, before the build lands:
    extension on a laptop, from opening the file to the grid drawn, five opens each, 20,000 rows by 10 columns:
    314 to 336 ms with inline strings (openpyxl, 0.9 MB) and 317 to 330 ms with shared strings (xlsxwriter, 1.2 MB),
    against the 10 s bound. `XLSX_MEASURE=<file>` on `tests/e2e/xlsx-preview.spec.mjs` repeats it.
-3. The same for a file in a folder on disk, whose bytes come through the host (`src/session/files-mounts.ts`). Its own
-   plan goes to the coordinator before any code. Until then it keeps "Not a text file".
+3. BUILT: the same for a file in a folder on disk, whose bytes come through the host ("A file in a folder on disk").
+   Measured as slice 2 was, five opens each, with host 0.14.0, whole-second file times and no registered secret, median
+   and longest: 247 and 314 ms for 20,000 rows by 10 columns (1.3 MB), and 956 and 1,000 ms for a 16.6 MB file just
+   under the 16 MiB bound. The 10 s stays.
 
 ## Ruled (2026-12-24)
 

@@ -68,6 +68,7 @@ const run = ({ hash, t0, token, ms }) => ({
     ],
     answers: [{ text: `The total is 1840.55 (see @tool:${token}, from session ${hash})`, ts: t0 + 9000, atStep: 3, status: "ok" }],
     summary: "1840.55",
+    notes: [{ text: "Not saved: 1 event of this session could not be written to disk (full).", ts: t0 + 2500, atStep: 1 }],
 });
 
 const A = { hash: "abc12345", t0: 1_700_000_000_000, token: "a39f599", ms: 41 };

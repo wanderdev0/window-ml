@@ -37,7 +37,7 @@
  */
 
 import type { TokenUsage } from "./contract/contract-chat";
-import type { PersistGrant, ReusedGrant, ShCallSpan } from "./contract/contract-agent";
+import type { PersistGrant, ReusedGrant, ShCallSpan, ShPolicyRefusal } from "./contract/contract-agent";
 import type { RenderDescriptor, ToolFeedback } from "./contract/contract-render";
 import type { SubcallUsage, DebugAgentConfig, DebugSessionConfig, DebugPageTools, StepAsk, AskWhy } from "./contract/contract-debug";
 import type { CellFacts } from "./agent/cell-facts";
@@ -191,6 +191,9 @@ export interface ExportSession {
      *  was, which is the ordinary case. A differ should read these before concluding two runs diverged:
      *  everything before a resume describes a page that was no longer there, and the model was told so. */
     resumes?: ExportResume[];
+    /** The lines the runtime said about the session, oldest first: a write that failed, Python state that was lost, a
+     *  message that was not sent. No message: the model never read one. Absent when there are none. */
+    notes?: ExportNote[];
     /** A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written
      *  ({@link ExportedAsk}), with `task` naming its task and the step it was detached from. On the session, never on a
      *  step. A waiting one (`state` "pending") has its facts withheld; whether it can still be answered is the reader's
@@ -233,6 +236,14 @@ export interface ExportResume {
     /** What the run's Python namespace kept, as the divider says it ("Python: kept 12 names", "Python: started fresh at
      *  <ISO>, because …"). Absent when the run has no Python, or the resume was recorded before this was. */
     python?: string;
+}
+
+/** One line the runtime said about a session, with registered secrets masked. */
+export interface ExportNote {
+    text: string;
+    at: IsoTimestamp;
+    /** The newest step that had happened when it was said; 0 is before the first. Agent runs only. */
+    atStep?: number;
 }
 
 export interface ExportPage {
@@ -459,6 +470,10 @@ export interface ExportStep {
     /** The `ml.sh` calls this step made, in the order they finished: what the host measured of each, and for a call no
      *  one was asked about, what allowed it, the argv the host got and what it reported (`unasked`). */
     shCalls?: ShCallSpan[];
+    /** The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none. */
+    shRefused?: ShPolicyRefusal[];
+    /** How many more were refused than `shRefused` lists. Absent when it lists them all. */
+    shRefusedMore?: number;
     /** What the cell (exec / python_exec) did, recorded by the worker: where it ran, why it was not inside the dialect,
      *  the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside
      *  (docs/spec/CELL_FACTS.md). */
@@ -671,6 +686,7 @@ export const VOLATILE_FIELDS: readonly string[] = [
     "session.lastAt",
     "session.totals.wallMs",
     "session.messages[].at",
+    "session.notes[].at",
     // A message carries the same TokenUsage a step does, and a CHAT export is all messages and no
     // steps — so omitting these left that whole session kind with nothing stripped but the envelope.
     "session.messages[].usage.genMs",
