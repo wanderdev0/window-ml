@@ -4305,6 +4305,8 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
    handed (named `<bundle>__<fn>`), not the bundle. */
 .srv-fn { margin-left: 10px; gap: 6px; }
 .srv-fn code { color: var(--fg); }
+/* A function's name, with its description under it, beside the function's switch. */
+.srv-fn-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
 .srv-fn .hint { min-width: 0; overflow-wrap: anywhere; }
 
 /* A fixed slot, so "playing" and "paused" are the same width and the button does not move under the cursor
