@@ -54,6 +54,7 @@ import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
+import { templateSources } from "../code/code-templates";
 import { asMarkdown, codeSpan, fence, mdLine, plainLine, spansOf, standsInSentence, withoutTags, type Markdown, type Text } from "./export-text";
 
 type Sidecar = { name: string; bytes: Uint8Array };
@@ -185,6 +186,11 @@ function prefixTable(d: Sink, columns: string[], rows: (string | number | boolea
 }
 const fmtRows = (n: number): string => n.toLocaleString("en-US");
 
+/** The model's source of each unquoted JSX template, beside the code that runs, under the panel's label. */
+function emitTemplates(desc: { templates?: { start: number; end: number; from: string }[] }, d: Sink): void {
+    for (const t of templateSources(desc.templates)) d.block(t.label, t.from, "jsx");
+}
+
 // A BLOCK citation: the cited step's In/Out as a real table / image / code.
 function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     const desc = slot === "in" ? step.renderIn : step.renderOut;
@@ -192,7 +198,7 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     if (desc?.type === "image") { d.image(desc.src, base, desc.label || `step ${step.step}`); return; }
     if (desc?.type === "look") { d.image(desc.image, base, desc.label || "look"); return; }
     if (desc?.type === "table") { prefixTable(d, desc.columns, desc.rows, desc.rowCount, desc.truncated === true); return; }
-    if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); return; }
+    if (desc?.type === "code") { d.code(desc.format ? beautifyJs(desc.text) : desc.text, desc.lang || "javascript"); emitTemplates(desc, d); return; }
     if (desc?.type === "python-in") { d.code(desc.code, "python"); return; }   // just the code, not the input table
     if (desc?.type === "python-out" && desc.df) { prefixTable(d, desc.df.columns, desc.df.rows, desc.df.rowCount); return; }
     if (desc?.type === "python-out" && desc.image) { d.image(desc.image, base, "returned image"); return; }
@@ -438,6 +444,8 @@ function writeAgent(s: Session, d: Sink): void {
             ts: r.ts,
             resume: r,
         })),
+        // The worker's own lines about the session, after the step that had happened when each was said, as the panel draws them.
+        ...(s.notes || []).map((n) => ({ pos: n.atStep, ts: n.ts, workerNote: n.text })),
     ].sort((a, b) => (a.pos - b.pos)
         // At the SAME step (a turn that ran no tool steps keeps the prior step count), TIME is authoritative —
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
@@ -467,6 +475,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
         }
+        if ("workerNote" in x) { d.note(x.workerNote); return; }
         // A resume names what it LOST as well as where it went: the divider is a seam a reader will stop at, and
         // "earlier references no longer hold" is the whole reason it is drawn. A static export cannot hover, so
         // what the panel puts in a tooltip is written out here.
@@ -561,6 +570,7 @@ function writeAgent(s: Session, d: Sink): void {
             });
             else {
                 d.block("In", shown(ri.text), lang);
+                emitTemplates(ri, d);
                 cardNoteBlock(ri.note, d);
             }
             renderedIn = true;
@@ -747,6 +757,9 @@ function writeChat(s: Session, d: Sink): void {
     d.meta(meta);
     d.head("Options");
     d.code(annotatedConfig(s.config), "javascript");
+    // The worker's own lines about the session, each after the turns that had begun when it was said.
+    const workerNotes = (begun: number) => { for (const n of s.notes || []) if (Math.min(n.atTurn ?? Infinity, s.turns.length) === begun) d.note(n.text); };
+    workerNotes(0);
     s.turns.forEach((t, i) => {
         d.head(`Turn ${i + 1} · ${fullStamp(t.ts)}`);
         if (!t.display) d.speech("User", null, personWords(t.user || ""), false, RAW_TYPED);
@@ -771,6 +784,7 @@ function writeChat(s: Session, d: Sink): void {
         if (t.status === "err") d.inline("Error", t.error || "(unknown)");
         else d.speech("Assistant", t.model || resolveModel(t.reqModel, t.extend), answerWords(t.assistant || "(no reply)"), !t.assistant, `Answer · ${RAW_MODEL}`);
         if (t.sources && t.sources.length) d.block(`Sources (${t.sources.length})`, pretty(t.sources), "json");
+        workerNotes(i + 1);
     });
 }
 

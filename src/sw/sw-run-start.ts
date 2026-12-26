@@ -29,12 +29,12 @@ import { pyMediaFor } from "./worker-media";
 import { hostRun } from "./sw-run-host";
 import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, holdForSend, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
 import { attachFiles, attachPaste, readPdfOffscreen } from "./sw-attach";
-import { asIsTokens, cutSnapshot, forPerson, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
+import { asIsTokens, cutSnapshot, forNote, forPerson, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
 import type { FilePointer } from "../pointers/file-pointer";
 import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
-import { ingestSessionEvent, keepSession } from "./sw-sessions";
+import { ingestSessionEvent, keepSession, noteSession } from "./sw-sessions";
 import { forgetAgentFiles, seedAgentFilesForTest } from "./sw-agent-files";
 import { workerMl } from "./worker-ml";
 import { noteWorkerVision } from "./run-vision";
@@ -316,21 +316,26 @@ export function noteRefusedTurn(hash: string, why: string, onTab?: number): void
     const runTab = bgRuns.get(hash)?.tabId ?? runInboxes.get(hash)?.tabId;
     if (onTab == null || onTab === runTab) { noteRunLine(hash, text); return; }
     const tabId = onTab;
-    const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text };
     // Typed on a tab the run is not on (one it was moved off): said there only, never into the run's own history.
-    toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, BY_WORKER, event);
+    // Masked like every other note: the sentence can quote a file's name or a store's error.
+    forNote(text, (masked) => {
+        const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked };
+        toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
+        relayDebugEvent(tabId, BY_WORKER, event);
+    });
 }
 
 /**
  * Say one line in a run's step list, in the worker's own voice (an `agent-note`): for something that happened to the
- * run with no turn running to say it, such as the idle reap of its Python namespace. Nothing when the run has no tab.
+ * run with no turn running to say it, such as the idle reap of its Python namespace. Masked before anything has it. A run
+ * this worker holds on no tab has only the session's other clients to tell (`noteSession`).
  * @param hash the run
  * @param text the line
  */
 export function noteRunLine(hash: string, text: string): void {
     const tabId = bgRuns.get(hash)?.tabId ?? runInboxes.get(hash)?.tabId;
-    if (tabId != null) announce(tabId, { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text });
+    if (tabId == null) { noteSession(hash, text); return; }
+    forNote(text, (masked) => announce(tabId, { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked }));
 }
 
 /** A person's message to a run whose turn is still starting (its page being adopted): held until the turn's inbox opens,

@@ -141,7 +141,7 @@ export function startingOwnedBy(runId: unknown, tabId: number | undefined): bool
 // finish-then-follow-up flow); an evicted run reports an actionable error and the caller starts fresh.
 // `moved`: the note a move between turns left for the model (move-run.ts), taken by the next turn's first call;
 // `leftTabs`: the tabs the person moved it off, so a message from one is told where the session went.
-export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
+export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; usages?: import("../agent/current-usage").UsageSample[]; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
 /**
  * Whether a run offers a tool by name, as its payload lists it: the settled run's, or during its first turn the live one's.
  * @param runId the run
@@ -176,6 +176,12 @@ defineState({
     id: "run.sub", scope: "session", realm: "worker", audience: "model", lostOn: ["worker-eviction"],
     describe: "What the run's delegated sub-calls (vision, grounding) have spent.",
     read: ({ runId }) => (runId ? bgRuns.get(runId)?.sub : undefined),
+});
+
+defineState({
+    id: "run.usages", scope: "run", realm: "worker", audience: "model", lostOn: ["turn-end"],
+    describe: "The token counts and times of each model call the turn had made when its snapshot was last written, so a turn cut by a worker restart goes on counting where it was.",
+    read: ({ runId }) => (runId ? bgRuns.get(runId)?.usages : undefined),
 });
 
 /** Runs the WORKER assembled (sw-run-start.ts) whose first turn has not settled yet: `bgRuns` holds a run only once a
@@ -377,7 +383,7 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // turn is told so (no-tab.ts `resumedNoTabNote`).
 // `browser`: the token of the browser session that wrote it (browser-session.ts): a snapshot naming a tab, stamped by any
 // other session or by none, is restored with no tab. Stamped at the write, stripped at the restore, never in memory.
-type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
+type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; usages?: import("../agent/current-usage").UsageSample[]; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
 
 const BGRUN_KEY = (runId: string): string => `ml_bgrun_${runId}`;
 defineState({
@@ -824,7 +830,7 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
 /** The live turn's context snapshot per background-hosted run (the loop's `contextSink`): what `ml.current` and the
  *  state inspector read while a turn runs. A per-TURN closure like `derefByRun`, dropped with it in `untrackRun`;
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
-export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
+export const contextByRun = new Map<string, (extra?: import("../agent/current-context").CurrentExtra) => CurrentSnapshot>();
 
 /** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
  *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in

@@ -77,6 +77,8 @@ const PLACES = {
     "the address a navigate reached": step({ tool: "navigate", arguments: { url: T } }),
     "the address a resume left": run({ resumes: [{ id: "r1", ts: 5, url: T, fromUrl: T, afterMs: 1, dropped: ["d"] }] }),
     "what a resume lost and kept": run({ resumes: [{ id: "r1", ts: 5, url: "u", afterMs: 1, dropped: [T], kept: [T] }] }),
+    "a note on a run": run({ notes: [{ text: T, ts: 5, atStep: 0 }] }),
+    "a note on a chat": chat({}, { notes: [{ text: T, ts: 5, atStep: 0, atTurn: 1 }] }),
     "a run's error": run({ answers: [{ text: "", error: T, ts: 5, atStep: 0, status: "err" }] }),
     "a citation's caption": cite("OUTSIDE <b data-evil>x</b> **evil**", { type: "code", text: "1" }),
     "a cited cell's error": cite("n", { type: "exec-out", error: T }),

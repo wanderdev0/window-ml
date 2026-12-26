@@ -203,8 +203,10 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         rev.value++;
         return;
     } else if (ev.kind === "agent-wait") s.siteWait = { prompt: ev.prompt, site: ev.site, ts: ev.ts };
-    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s) }];
-    s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
+    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), atTurn: s.turns.length }];
+    // A worker's note is no activity: the exports' "Finished", `lastAt` and `wallMs` read `lastTs`.
+    if (ev.kind !== "agent-note") s.lastTs = Math.max(s.lastTs, ev.ts);
+    rev.value++;
 }
 
 /** THE REDUCER: one `__mlDebug` event → the session model the whole panel reads. Must CONVERGE whatever

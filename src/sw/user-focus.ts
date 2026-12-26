@@ -9,6 +9,8 @@
 // a run no page can read, which today is none, and a headless agent would be. Never a full URL (a query string
 // carries tokens), never anything about a private window, and always the moment it was read, since focus moves.
 
+import type { CurrentFocus } from "../agent/current-context";
+
 /** What the worker knows about the user's focus at one moment. */
 export interface FocusSnapshot {
     /** Is a browser window focused at all? False when the user is in another application. */
@@ -57,24 +59,40 @@ function siteOf(url: string): string | null {
 }
 
 /**
+ * Where the user is relative to the run, in the words any run may be told, or null when there is nothing to say: they
+ * are on the agent's own tab, or the snapshot is missing. The one decision behind {@link userFocusLine} and
+ * `ml.current.focus`: null for both reasons, so a covered tab cannot be told from the agent's own.
+ */
+export function focusWhere(f: FocusSnapshot | null, c: Omit<FocusContext, "detail">): CurrentFocus["where"] | null {
+    if (!f) return null;
+    if (!f.browserFocused) return "away";
+    const t = f.tab;
+    if (!t) return "no-tab";
+    if (c.agentTabId != null && t.tabId === c.agentTabId) return null;
+    const chat = chatPageSession(t.url, c.chatPageUrl);
+    if (chat !== undefined) return chat && chat.hash === c.runHash ? "chat-this-session" : "chat-other";
+    // A private window and a browser page are "another tab" too: that a private window is open is itself something the
+    // page has no business learning.
+    return "other-tab";
+}
+
+/** Each place as `chat_metadata` words it. */
+const FOCUS_WORDS: Record<CurrentFocus["where"], string> = {
+    away: "away from the browser", "no-tab": "no tab in view", "other-tab": "another tab",
+    "chat-this-session": "the chat page, reading this conversation", "chat-other": "the chat page, not on this conversation",
+};
+
+/**
  * The `user focus` line for `chat_metadata`, or null when there is nothing to say: the user is on the agent's own
  * tab, or the snapshot is missing. Dense on purpose (a model reads it and pays for every character).
  */
 export function userFocusLine(f: FocusSnapshot | null, c: FocusContext): string | null {
-    if (!f) return null;
+    const where = focusWhere(f, c);
+    if (!f || !where) return null;
     const when = `(as of ${clock(f.at)})`;
-    if (!f.browserFocused) return `user focus: away from the browser ${when}`;
     const t = f.tab;
-    if (!t) return `user focus: no tab in view ${when}`;
-    if (c.agentTabId != null && t.tabId === c.agentTabId) return null;
-    const chat = chatPageSession(t.url, c.chatPageUrl);
-    if (chat !== undefined) {
-        const here = chat && chat.hash === c.runHash;
-        return `user focus: the chat page, ${here ? "reading this conversation" : "not on this conversation"} ${when}`;
-    }
-    // Coarse (every run with a page behind it, today) folds these into "another tab": that a private window is open
-    // is itself something the page has no business learning.
-    if (c.detail === "coarse") return `user focus: another tab ${when}`;
+    // Coarse: every run with a page behind it, today.
+    if (where !== "other-tab" || !t || c.detail === "coarse") return `user focus: ${FOCUS_WORDS[where]} ${when}`;
     if (t.incognito) return `user focus: a private window ${when}`;
     const site = siteOf(t.url);
     if (!site) return `user focus: another tab (a browser page) ${when}`;

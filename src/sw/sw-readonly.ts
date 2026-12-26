@@ -19,7 +19,7 @@
 
 import { evalReadonly, NeedsPage, NotInDialect, Denied, ResourceStop, STOP_BOUND, newCellMeter, type CellMeter } from "../readonly-exec";
 import type { CellNote } from "../agent/cell-facts";
-import { expandPointers, execCodeIn } from "../pointers/pointer-macro";
+import { execIn, execSource } from "./exec-source";
 import { formatReadonlyExec } from "../agent/approval";
 import { descriptorFor } from "../tools/render-descriptor";
 import { outputCapEscalated } from "../contract/contract-pointers";
@@ -46,12 +46,14 @@ export interface WorkerReadonlyDeps {
     /** The run's Stop: the survey is not resumed after it aborts (`evalReadonly`'s `signal`). */
     signal?: AbortSignal;
     /** The run's `exec` tool, whose `render` draws the step's In. Absent: the same code view the page's `exec` draws
-     *  (`execCodeIn`), so a step answered here looks like one answered there. */
+     *  (`execIn`), so a step answered here looks like one answered there. */
     tool?: MlTool;
     /** The call's live output (the loop's `LiveOutput`): console lines stream into it as they print, after a short
      *  hold (`WORKER_STREAM_HOLD_MS`). On `needs-page`, `refused` and a budget trip it is taken back here, so the page's retry, or the
      *  approved run, streams from empty. */
     live?: LiveOutput;
+    /** The worker built the run: an unquoted JSX template in the script is read as a string (exec-source.ts). */
+    byWorker?: boolean;
     /** The run is offered `ml.sh` (the prompt's shell clause: the run's `shell`, set from `shellOffered` at its start): a budget trip names it. */
     shell?: boolean;
     /** Where the scrub after the call would cut each clip of the result (sw-scrub.ts `cutSnapshot`): absent, the clips
@@ -124,11 +126,11 @@ function heldLive(live: LiveOutput | undefined): { push: (line: string) => void;
 /** Evaluate one `exec` call's script in the worker. */
 export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: WorkerReadonlyDeps): Promise<WorkerReadonlyOutcome> {
     if (typeof args.js !== "string") return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "js" } }, refusal: "\"js\" must be a string" };
-    const codeIn = execCodeIn(args.js);
+    const codeIn = execIn(args.js, !!deps.byWorker);
     // A raised output cap is a request the human has to grant, wherever the script would run.
     if (outputCapEscalated("exec", args)) return { kind: "refused", cell: { realm: "worker", why: { kind: "argument", name: "maxChars" } }, refusal: "a raised output cap (`maxChars`) is the person's to grant" };
     // `@tool:` is not JavaScript, so the macro expands it to `ml.dereference(…)` before the tokenizer sees it.
-    const { code } = expandPointers(args.js);
+    const { code } = execSource(args.js, !!deps.byWorker);
     // The snapshot is a copy of the whole context, so it is made only for a script that says `current`. A cost
     // decision, never a security one: a script that reaches `current` without the word (a computed key) finds no
     // such member, which in the worker defers to the page, where there is none either, so it reaches the human.

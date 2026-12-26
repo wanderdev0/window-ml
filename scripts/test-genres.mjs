@@ -132,6 +132,7 @@ const GENRES = {
             "view-render.test.mjs",
             "view-table.test.mjs",
             "view-tsx-parity.test.mjs",
+            "view-unquoted-jsx.test.mjs",
             "view-value.test.mjs",
         ],
     },
@@ -289,7 +290,7 @@ const GENRES = {
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.
     export: {
         about: "a session's exports: the Markdown file and the print document, what is text and what is Markdown in them, the JSON export and its schema",
-        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs"],
+        files: ["export.test.mjs", "export-outside.test.mjs", "export-json.test.mjs", "export-schema.test.mjs", "export-volatile.test.mjs", "session-notes-export.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -528,6 +529,9 @@ const GENRES = {
             "session-commands.test.mjs",
             "session-host.test.mjs",
             "session-index.test.mjs",
+            "session-notes-worker.test.mjs",
+            "session-notes-mask.test.mjs",
+            "session-notes.test.mjs",
             "session-publisher.test.mjs",
             "session-relay.test.mjs",
             "session-storage-stats.test.mjs",
