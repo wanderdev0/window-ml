@@ -391,3 +391,24 @@ for (const state of ["timeout", "unattended", "limit", "ended", "cancelled", "a-
         assert.ok(toolStep(w).querySelector(".astep-body").contains(lines(w)[0]), "inside the body");
     });
 }
+
+test("a detached cell's lines follow the same rule: answered ones in the opened body, unanswered and refused ones closed too", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("where4", "add it"));
+    await w.dispatch(settled("where4", []));
+    const task = { id: "t1", step: 1, localStep: 1, seq: 7, detachedAt: 1000 };
+    const taskAsk = (id, over) => ({ kind: "agent-task-ask", id: "where4", ts: Date.now(), save: true, session: { hash: "where4", turn: 0 }, ask: fetchAsk({ id, task, ...over }) });
+    await w.dispatch(taskAsk("a0123456789abcdef01234567", { state: "allowed" }));
+    await w.dispatch(taskAsk("a1123456789abcdef01234567", { state: "timeout" }));
+    await w.dispatch(taskAsk("a2123456789abcdef01234567", { state: "denied", refused: "limit", note: "refused" }));
+    await open(w);
+    const text = () => [...toolStep(w).querySelectorAll(".task-ask-line, .task-ask-refused")].map((el) => el.textContent.trim());
+    sameNodeLoose(toolStep(w).querySelector(".astep-body"), null, "positive control: the step is closed");
+    assert.equal(text().length, 2, text().join(" | "));
+    assert.ok(!text().includes("Approved."), "an answered one waits for the step to be opened");
+    await toggleStep(w);
+    assert.equal(text().length, 3, text().join(" | "));
+    assert.equal(text()[0], "Approved.", "in the order they were raised");
+    const body = toolStep(w).querySelector(".astep-body");
+    assert.ok([...toolStep(w).querySelectorAll(".task-ask-line, .task-ask-refused")].every((el) => body.contains(el)), "all inside the body");
+});

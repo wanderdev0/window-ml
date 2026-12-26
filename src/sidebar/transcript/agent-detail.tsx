@@ -42,7 +42,7 @@ import { FoldRail } from "./fold-rail";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskCards, AskLines, pausedSites, splitAsks } from "./ask-card";
-import { TaskAskStepLines } from "./task-ask-card";
+import { TaskAskStepLines, unansweredTaskAsks } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
@@ -588,6 +588,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     const live = !hash || services().stillLive(hash);
     // Which ask lines a closed step still shows: those nobody answered, which its dot does not say.
     const asked = splitAsks(st.asks ?? [], hash ?? undefined, st.seq);
+    const taskAsks = hash ? (sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step) : [];
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -713,6 +714,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {st.token && surface.value !== "card" ? <TokenChip token={st.token} /> : null}
                     {/* The line of every ask that no longer waits, in the order raised. */}
                     <AskLines asks={(st.asks ?? []).filter((a) => !asked.waiting.includes(a))} />
+                    <TaskAskStepLines asks={taskAsks} live={live} />
                 </div>
                 : null}
             {/* On-demand plain-English gloss for a code step — CARD's Show-work trace only (the debug panel
@@ -758,8 +760,9 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 those nobody answered; an open one draws every line in its body. */}
             <AskCards st={st} hash={hash ?? undefined} live={live} />
             {open ? null : <AskLines asks={asked.unanswered} />}
-            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
-            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
+            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx),
+                in the body when it is open, and here for the unanswered when it is closed. */}
+            {open ? null : <TaskAskStepLines asks={unansweredTaskAsks(taskAsks)} live={live} />}
         </div>
     );
 }

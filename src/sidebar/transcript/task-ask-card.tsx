@@ -29,6 +29,16 @@ export function taskAskWaiting(asks: readonly HeldTaskAsk[] | undefined, hash: s
 }
 
 /**
+ * A step's task asks whose line a closed step still shows: every one except those the person was shown and that were then
+ * allowed or denied. A call refused without a card was never put to anyone, so it stays.
+ * @param asks the run's held task asks at this step
+ * @returns them, in the order given
+ */
+export function unansweredTaskAsks(asks: readonly HeldTaskAsk[]): HeldTaskAsk[] {
+    return asks.filter((a) => !!a.refused || (a.state !== "allowed" && a.state !== "denied"));
+}
+
+/**
  * A step's task asks once they no longer wait: the settled line of each the person was shown (the worker's own state, in
  * the spec's words), a waiting one whose run is not live as lost, and one counted line per cause for the calls refused
  * without a card. On the step that detached the cell, where the Markdown export prints them too.
