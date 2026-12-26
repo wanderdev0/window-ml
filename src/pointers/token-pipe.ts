@@ -432,7 +432,8 @@ export const parseLabel = (ref: string): string | null => parseRef(ref).label ??
 const TOOL_NAME = new RegExp(`^${TOOL_NAME_SRC}$`);
 
 /** Whether a string is exactly ONE pointer in its plain spelling, `@tool:"a label"`, `@tool:<id>` or `@tool:<tool>`, so a
- *  line of our own may show it without quotes around it. {@link parseRef} alone does not say this: it reads everything
+ *  line of our own may show it without quotes around it. It is for writing a name into text the model reads, and is no
+ *  second parser: {@link parseRef} says what a reference means. {@link parseRef} alone does not say this: it reads everything
  *  between the first and the last quote as the label, so `@tool:"a" (9×9). "b"` is one label to it. A label holding a
  *  quote, a backslash or a control character is not plain. */
 export function isPlainPointer(s: string): boolean {
