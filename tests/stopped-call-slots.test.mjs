@@ -7,8 +7,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
+import { MAX_TABLE_ROWS } from "../src/table/table-data.ts";
 
-const { streamResponse } = createRequire(import.meta.url)("./helpers");
+const { jsonResponse, streamResponse } = createRequire(import.meta.url)("./helpers");
 
 const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -175,4 +176,64 @@ test("a stopped fetch that ends while the next one is on its way leaves that one
     const control = await fetchAfterStop(false);
     assert.equal(typeof control, "number", "control: with nothing overlapping, the detached fetch names its step");
     assert.equal(await fetchAfterStop(true), control);
+});
+
+// --- the stored table an approved script named ---
+
+/** One row more than a fetch parses, so the table is put in the value store and its pointer names a key. */
+const STORED_ROWS = MAX_TABLE_ROWS + 1;
+
+/**
+ * A run that fetched a table, whose first script naming it is stopped while the page runs it, and whose next turn's
+ * script names it too and reads a column. No isolated world is available, so both run in the approved page's own.
+ * @param endThere whether the stopped script ends while the next one runs (else before the next turn starts)
+ * @returns what the page was answered for the column the second script reads
+ */
+async function columnsAfterStop(endThere) {
+    const URL_ = "https://data.example/table.csv";
+    const csv = `region,total\n${"n,1\n".repeat(STORED_ROWS)}`;
+    let hash, endFirst, turns = 0, scripts = 0, answer;
+    const firstEnds = new Promise((r) => { endFirst = r; });
+    const { bg } = await wireRun(async () => {}, {
+        local: { ml_site_always: ["https://site.example"] }, configExtra: { cdp: false }, store: true,
+        onEvent: (e) => { hash ??= e?.id; },
+        stopped: () => scripts > 0,
+        respond: (c) => {
+            if (c.url === URL_) return Object.defineProperty(new Response(csv, { status: 200, headers: { "content-type": "text/csv" } }), "url", { value: URL_ });
+            if (!c.url.includes("/chat/completions")) return undefined;
+            const n = turns++;
+            if (n > 2) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            const call = n === 0 ? { name: "fetch_url", args: { url: URL_ } } : { name: "exec", args: { js: `const t = await ml.dereference("@tool:fetch_url"); document.title = "${n}" + t.length;` } };
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] } }] });
+        },
+        pageAnswer: async (msg, worker) => {
+            const p = msg.payload;
+            if (p?.name !== "exec" || p.renderOnly || p.precheck || p.readonlyTry) return { result: "" };
+            if (++scripts === 1) { await firstEnds; return { result: "first" }; }
+            if (endThere) { endFirst(); await sleep(100); }
+            const key = p.reads?.find((r) => r.meta?.table)?.meta.value;
+            if (!key) { answer = { error: `control: the script was sent no table key: ${JSON.stringify(p.reads)?.slice(0, 600)}` }; return { result: "second" }; }
+            answer = JSON.parse(JSON.stringify(await worker.send({ type: "VALUE_COLUMNS", runId: hash, key, names: ["total"] }, { tab: { id: SITE.id, url: SITE.url }, url: SITE.url, frameId: 0 })));
+            return { result: "second" };
+        },
+    });
+    try {
+        await until(() => scripts === 1, "the page runs the first script");
+        void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
+        await until(() => !bg.context.__mlRunStateForTest().controllers.includes(hash), "the turn ended with its script still running");
+        if (!endThere) { endFirst(); await sleep(100); }
+        assert.equal(await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }), "turn");
+        await until(() => answer !== undefined, "the page read the column");
+        return answer;
+    } finally { endFirst(); await bg.context.__mlCancelAllRunsForTest(); }
+}
+
+test("control: the stopped script ended before the next turn, and the next script reads the stored table it named", { timeout: 60000 }, async () => {
+    const got = await columnsAfterStop(false);
+    assert.equal(got.columns?.total?.length, STORED_ROWS, `the page was answered: ${got.error}`);
+});
+
+test("a stopped script that ends while the next one runs leaves that one the stored table it named", { timeout: 60000 }, async () => {
+    const got = await columnsAfterStop(true);
+    assert.equal(got.columns?.total?.length, STORED_ROWS, `the page was answered: ${got.error}`);
 });
