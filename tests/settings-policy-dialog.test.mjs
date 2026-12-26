@@ -249,3 +249,96 @@ test("after a card's draft is cancelled, Add policy opens the plain dialog", T, 
     assert.equal(control(u, "Rule").value, STARTER);
     assert.equal(adds(u).length, 0);
 });
+
+// --- what a closed dialog, a late answer and the lists leave behind ---
+
+const POLICY2 = { ...POLICY, id: "p2", label: "other", source: "(c) => true" };
+const HIDE = { id: "f1", scope: "global", consumer: "files", effect: "hide", source: "*.env", label: "envfiles", origin: "person", created: 1 };
+const view = (global) => ({ data: { ...VIEW.data, global } });
+/** Edit on the stored policy with this id. */
+const editOf = async (u, id) => {
+    button(await u.el(`.pol-row[data-policy-id="${id}"]`), "Edit").click();
+    await u.el(".chat-dialog");
+};
+
+test("a card's draft is used once: cancelled, Settings left and opened again, no dialog is drawn", T, async () => {
+    const u = await asking(RULE);
+    await fromCard(u);
+    button(dialog(u), "Cancel").click();
+    await settled(u);
+    (await u.el("button.nav")).click();
+    await settled(u);
+    assert.equal(u.$$("#root .pol-open").length, 0, "Settings is left");
+    (await u.el("button[aria-label='Settings']")).click();
+    await u.button("Add policy");
+    await settled(u);
+    assert.equal(dialog(u) === null, true);
+});
+
+for (const [said, answer] of [["taken", VIEW], ["refused", { error: "late refusal" }]]) {
+    test(`an Add cancelled before its answer: the answer (${said}) leaves the next Add dialog open, with no error`, T, async () => {
+        let answerAdd;
+        const u = await plain((m) => (m.payload.op === "add" ? new Promise((r) => { answerAdd = r; }) : VIEW));
+        button(dialog(u), "Add").click();
+        button(dialog(u), "Cancel").click();
+        await settled(u);
+        (await u.button("Add policy")).click();
+        await u.el(".chat-dialog");
+        await u.type(control(u, "Label"), "second");
+        answerAdd(answer);
+        await settled(u);
+        assert.equal(dialog(u) !== null, true, "the new dialog stays open");
+        assert.equal(dialog(u).querySelector(".warn-card") === null, true, "and says nothing of the first");
+        assert.equal(control(u, "Label").value, "second");
+    });
+
+    for (const [which, next] of [["another policy", "p2"], ["the same policy", "p1"]]) {
+        test(`a Save cancelled before its answer: the answer (${said}) leaves the Edit dialog of ${which} open, with what was typed`, T, async () => {
+            const stored = view([POLICY, POLICY2]);
+            let answerEdit;
+            const u = await settings("Permissions", { answer: (m) => (m.type !== "POLICIES" ? undefined : m.payload.op === "edit" ? new Promise((r) => { answerEdit = r; }) : stored) });
+            await editOf(u, "p1");
+            await u.type(control(u, "Label"), "first");
+            button(dialog(u), "Save").click();
+            button(dialog(u), "Cancel").click();
+            await settled(u);
+            await editOf(u, next);
+            await u.type(control(u, "Label"), "second");
+            answerEdit(answer === VIEW ? stored : answer);
+            await settled(u);
+            assert.equal(u.$$(".chat-dialog").length, 1, "one dialog, the new one");
+            assert.equal(dialog(u).querySelector(".warn-card") === null, true, "which says nothing of the first");
+            assert.equal(control(u, "Label").value, "second");
+        });
+    }
+}
+
+test("a global hiding rule is drawn once, under Hiding rules, and a policy once, above it", T, async () => {
+    const u = await settings("Permissions", { answer: (m) => (m.type === "POLICIES" ? view([POLICY, HIDE]) : undefined) });
+    await u.el('.pol-row[data-policy-id="f1"]');
+    await settled(u);
+    const heading = u.$(".pol-sub");
+    for (const [id, after] of [["p1", false], ["f1", true]]) {
+        const rows = u.$$(`.pol-row[data-policy-id="${id}"]`);
+        assert.equal(rows.length, 1, `${id} is drawn once`);
+        assert.equal(Boolean(heading.compareDocumentPosition(rows[0]) & 4), after, `${id}: which side of "Hiding rules"`);
+    }
+});
+
+test("a site in the always list that approves its own actions keeps its Access select, with a sentence for Agents", T, async () => {
+    const site = "https://self.example";
+    const u = await settings("Permissions", { siteLists: { always: [site], session: [], denied: [], agents: {}, selfApprove: [site] }, answer: (m) => (m.type === "POLICIES" ? VIEW : undefined) });
+    const row = await u.el(`.perm-row[data-origin="${site}"]`);
+    assert.equal(row.querySelectorAll("select.perm-scope").length, 1);
+    assert.equal(row.querySelectorAll("select.perm-agents-select").length, 0);
+    assert.match(row.querySelector(".perm-locked-agents").textContent, /^Starts agents without asking/);
+});
+
+test("\"Applies to\" cannot be changed in an edit, and can in an add", T, async () => {
+    const u = await plain();
+    assert.equal(control(u, "Applies to").disabled, false);
+    button(dialog(u), "Cancel").click();
+    await settled(u);
+    await editOf(u, "p1");
+    assert.equal(control(u, "Applies to").disabled, true);
+});
