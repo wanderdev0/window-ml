@@ -505,11 +505,14 @@ id or name, no text of anything typed, and no count that tells two devices of th
 What `chat_metadata` reports and `ml.current` did not hold. Each comes from the state the tool reads, so the two agree.
 
 - **`usage`** (`current-usage.ts`): `calls`, `contextTokens`, `inTokens`, `outTokens`, `tokensPerSec`, `rateBasis`,
-  `estimatedSystemTokens`, `estimatedToolTokens`, `vision`. **Each figure is true or null.** A sum is null when any
+  `estimatedSystemTokens`, `estimatedToolTokens`, `subcalls`. **Each figure is true or null.** A sum is null when any
   call it covers reported nothing, since the sum of the others would read as the whole. The counts are THIS TURN's,
-  because the loop's counters restart with each turn; the tool's text says "this turn" too, and that the counts are
-  unknown where they are null here; `vision` alone is kept on the run's record and covers the conversation. A tally
-  stored without its single calls cannot show that each one reported, so its tokens read null.
+  because the loop's counters restart with each turn, and a turn cut by a worker eviction goes on from the counts
+  stored with the run (`run.usages`). The tool's text says "this turn" too, and that the counts are unknown where they
+  are null here. `subcalls` alone is kept on the run's record and covers the conversation: every model call a tool made,
+  a vision reader's and `fetch_url`'s `ask` alike. A tally stored without its single calls cannot show that each one
+  reported, so its tokens read null. A limit of the upgrade: a cut turn stored before `run.usages` existed reads null
+  sums, and its `calls` is the number of replies since the last user message, too low when one was sent mid-turn.
 - **`run.backend`**: the label `chat_metadata` prints (`backendLabel`), never an address.
 - **`focus`**: `{ where }`, one of `chat-this-session`, `chat-other`, `other-tab`, `no-tab`, `away`. Coarse only: no
   site, title or word about a private window. There is no key when the person is on the run's own tab, when

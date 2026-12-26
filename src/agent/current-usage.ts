@@ -7,6 +7,26 @@ import { runStats, usageTokens, type TokenUsage } from "../contract/contract-cha
 import type { SubcallUsage } from "../contract/contract-debug";
 import type { CurrentUsage } from "./current-context";
 
+/** One model call of a turn as `usageOf` reads it: its usage, or null when the call reported none. */
+export type UsageSample = TokenUsage | null;
+
+/** A call's usage as it is kept and stored with the run: the counts and times only, never the provider's raw reply. */
+export function usageSample(u: unknown): UsageSample {
+    if (!u) return null;
+    const { prompt, completion } = usageTokens(u), { evalMs, genMs } = u as TokenUsage;
+    return { promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion, ...(evalMs != null ? { evalMs } : {}), ...(genMs != null ? { genMs } : {}) };
+}
+
+/**
+ * The samples a turn cut by a worker restart goes on from: the ones stored with it. A run stored without them has one
+ * unreported call per reply since the last user message, so its sums read null.
+ */
+export function carriedUsages(stored: { usages?: readonly UsageSample[]; messages: readonly { role?: string }[] }): UsageSample[] {
+    if (Array.isArray(stored.usages)) return [...stored.usages];
+    const from = stored.messages.map((m) => m.role).lastIndexOf("user");
+    return stored.messages.slice(from + 1).filter((m) => m.role === "assistant").map(() => null);
+}
+
 /** The estimated size of what every request carries besides the conversation (chat-meta.ts `overheadTokens`). */
 export interface OverheadTokens { systemTokens: number; toolTokens: number }
 
@@ -20,8 +40,8 @@ function sumsOf(calls: readonly { prompt: number; completion: number }[], expect
     return { inTokens: calls.reduce((n, c) => n + c.prompt, 0), outTokens: calls.reduce((n, c) => n + c.completion, 0) };
 }
 
-/** The vision sub-calls, from the session's tally: a sum only where each single call behind it is held and reported. */
-function visionOf(sub: SubcallUsage): NonNullable<CurrentUsage["vision"]> {
+/** The tools' own model calls, from the session's tally: a sum only where each single call behind it is held and reported. */
+function subcallsOf(sub: SubcallUsage): NonNullable<CurrentUsage["subcalls"]> {
     const each = sub.calls_ ?? [];
     return {
         calls: sub.calls, ...sumsOf(each, sub.calls),
@@ -32,7 +52,7 @@ function visionOf(sub: SubcallUsage): NonNullable<CurrentUsage["vision"]> {
 /**
  * The usage of a turn so far.
  * @param samples one entry per model call this turn, in order: its usage, or null/undefined when it reported none
- * @param sub the session's vision sub-call tally, when the host keeps one
+ * @param sub the session's sub-call tally, when the host keeps one
  * @param overhead the host's estimate of the fixed part of each request
  */
 export function usageOf(samples: readonly (TokenUsage | null | undefined)[], sub?: SubcallUsage, overhead?: OverheadTokens): CurrentUsage {
@@ -46,6 +66,6 @@ export function usageOf(samples: readonly (TokenUsage | null | undefined)[], sub
         rateBasis: rate.tokPerSec ? rate.genBasis : null,
         estimatedSystemTokens: overhead?.systemTokens ?? null,
         estimatedToolTokens: overhead?.toolTokens ?? null,
-        ...(sub?.calls ? { vision: visionOf(sub) } : {}),
+        ...(sub?.calls ? { subcalls: subcallsOf(sub) } : {}),
     };
 }

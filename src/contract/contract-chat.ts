@@ -223,7 +223,7 @@ export function runStats(usages: readonly (TokenUsage | null | undefined)[]): Ru
 }
 
 /** The tok/s rate as a short display string ("42 tok/s" / "6.3 tok/s"), or null when no timing was captured. */
-export function fmtTokPerSec(s: RunStats): string | null {
+export function fmtTokPerSec(s: Pick<RunStats, "tokPerSec">): string | null {
     if (s.tokPerSec == null) return null;
     return `${s.tokPerSec >= 100 ? Math.round(s.tokPerSec) : s.tokPerSec.toFixed(1)} tok/s`;
 }

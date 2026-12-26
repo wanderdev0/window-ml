@@ -177,6 +177,42 @@ test("a run evicted while a call ran: the model is sent the resume's result for 
     assert.ok(later.every((e) => e.step > 3 && (e.seq == null || e.seq > 4)), JSON.stringify(later.map((e) => [e.step, e.seq])));
 });
 
+const META = { name: "chat_metadata", requiresApproval: false, description: "", parameters: {}, capabilities: ["meta"] };
+/** A turn cut after one model call, resurrected: its next call asks for chat_metadata. What the tool said, and the snapshot stored when the call after it went out. */
+async function metaAfterEviction(runId, over) {
+    const seed = snap(runId, 7, over);
+    seed.p.tools = [NOOP, META];
+    const events = [];
+    let n = 0, said, stored;
+    const bg = loadBackground({
+        config: config(), manifestVersion: "9.9.9", local: { [`ml_bgrun_${runId}`]: seed },
+        onFetch: (call) => {
+            if (++n === 1) return jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("m1", "chat_metadata")] } }], usage: { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180 } });
+            said = call.body.messages.find((m) => m.role === "tool" && m.tool_call_id === "m1")?.content;
+            stored = structuredClone(bg.localStore[`ml_bgrun_${runId}`]);
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: (_t, msg) => { if (msg?.type === "ML_DEBUG_TO_PAGE") events.push(msg.event); },
+    });
+    await bg.send({ type: "CONTENT_READY", payload: {} }, { tab: { id: 7 } });
+    void bg.send({ type: "RUN_READOPTED", payload: { runId } }, { tab: { id: 7 } });
+    await settle(() => events.some((e) => e?.kind === "agent-result"));
+    return { said, stored };
+}
+
+test("a turn cut by an eviction goes on counting where it was: the calls stored with it are in the turn's figures, and stored again", async () => {
+    const { said, stored } = await metaAfterEviction("ev-usage", { usages: [{ promptTokens: 100, completionTokens: 10, totalTokens: 110 }] });
+    assert.match(said, /generated this turn: 40 tokens over 2 model calls/);
+    assert.match(said, /cumulative tokens this turn: 250 in \+ 40 out/);
+    assert.deepEqual(stored.usages.map((u) => [u.promptTokens, u.completionTokens]), [[100, 10], [150, 30]], "a second eviction loses neither");
+});
+
+test("UPGRADE: a cut turn stored without its calls' usage says its tokens are unknown, never the sum since the eviction", async () => {
+    const { said } = await metaAfterEviction("ev-usage-old");
+    assert.match(said, /tokens this turn: unknown \(2 model calls, not all with a reported count\)/);
+    assert.doesNotMatch(said, /generated this turn|cumulative tokens/);
+});
+
 test("the resume's result is stored with the history, and the mark is not: a second eviction writes nothing again", async () => {
     let during;
     const events = [];

@@ -2497,7 +2497,7 @@ test("chat_metadata: reports a PER-MODEL breakdown of delegated vision sub-calls
     } }, { tab: { id: 11 } });
 
     const joined = (metaMessages || []).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
-    assert.match(joined, /delegated vision sub-calls this session: 2200 tokens over 2 calls/, "the aggregate line");
+    assert.match(joined, /delegated sub-calls this conversation: 2200 tokens over 2 calls/, "the aggregate line");
     assert.match(joined, /qwen3-vl:30b — 1 call, ~1200 tokens/, "per-model line: the bigger spender");
     assert.match(joined, /gemma4:31b — 1 call, ~1000 tokens/, "per-model line: the smaller spender");
     // Biggest spender first.

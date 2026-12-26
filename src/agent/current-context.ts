@@ -104,7 +104,7 @@ export interface CurrentRun {
 }
 
 /** What this turn's model calls cost, as the engine counted it. EVERY FIGURE IS TRUE OR NULL: null means a call did not
- *  report it, never zero. The counts restart when a new message starts a turn, as `run.step` does; only `vision` covers
+ *  report it, never zero. The counts restart when a new message starts a turn, as `run.step` does; only `subcalls` covers
  *  the whole conversation. The context window's size is not here: `ml.ps()` has it for a local model, as `contextLength`. */
 export interface CurrentUsage {
     /** Model calls finished this turn when the exec started. */
@@ -117,7 +117,7 @@ export interface CurrentUsage {
     inTokens: number | null;
     /** Tokens generated this turn, thinking included. */
     outTokens: number | null;
-    /** Generation speed over the calls that reported a time. */
+    /** Generation speed over the calls that reported a time and their generated tokens. */
     tokensPerSec: number | null;
     /** What that time was: `eval` the engine's own generation time, `wall` the whole call, network and queue included,
      *  `mixed` some of each. */
@@ -125,9 +125,10 @@ export interface CurrentUsage {
     /** The system prompt's size and the tool list's, which every request carries, ESTIMATED from their characters. */
     estimatedSystemTokens: number | null;
     estimatedToolTokens: number | null;
-    /** Calls to a vision model made for you (`locate`, or `look` when you cannot see), over the whole conversation. They
-     *  are a separate cost: none of it is in the figures above or in your context. Absent when there were none. */
-    vision?: { calls: number; inTokens: number | null; outTokens: number | null; byModel: { model: string; calls: number; inTokens: number | null; outTokens: number | null }[] };
+    /** Model calls your tools made (`locate`, a `verify`, `look` when you cannot see, `fetch_url` with `ask`), over the
+     *  whole conversation. They are a separate cost: none of it is in the figures above or in your context. Absent when
+     *  there were none. */
+    subcalls?: { calls: number; inTokens: number | null; outTokens: number | null; byModel: { model: string; calls: number; inTokens: number | null; outTokens: number | null }[] };
 }
 
 /** Where the person is, when they are known to be somewhere other than your tab, read as the exec starts:
