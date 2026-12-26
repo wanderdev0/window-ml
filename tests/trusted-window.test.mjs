@@ -378,6 +378,16 @@ test("a type or a command nobody named is a decision, and a read is one only wit
     close();
 });
 
+test("the Access tab's read of a session's policies goes on after the agent's key or click, and a change of one does not", () => {
+    for (const kind of ["key", "pointer"]) {
+        const t = tab(), close = openInput(t.tabId, kind);
+        const refused = (payload) => inputMadeDecision({ type: "POLICIES", payload }, t.card);
+        assert.equal(refused({ op: "session", hash: "h1" }), false, kind);
+        for (const op of ["add", "edit", "remove", "addFiles", "removeFiles", "removeChecked"]) assert.equal(refused({ op, hash: "h1", id: "p1", confirm: true }), true, `${kind}: ${op}`);
+        close();
+    }
+});
+
 test("the list of reads holds nothing that answers, starts, stops, stores or sends", () => {
     for (const type of ["SET_APPROVAL", "SET_START_APPROVAL", "USER_START_RUN", "USER_RUN_ACTION", "CANCEL_RUN", "CANCEL_ALL_RUNS", "TASK_CANCEL", "MAY_DECIDE", "RELOAD_CRASHED", "PRINT_SESSION"])
         assert.equal(isRead({ type }), false, type);

@@ -18,14 +18,14 @@ import { WarnCard } from "./settings-row";
  * @param startName the name to fill in; with one, the value field takes the focus
  * @param refusal why the form's own check refuses an entry, or null
  * @param add sends the entry to the worker; null when it could not be asked
- * @param onLateRefusal told of an add refused after the dialog closed
+ * @param onLateRefusal told why an add was refused after the dialog closed
  * @param onClose takes the dialog away. Only the first render's is called by Escape, so it must read nothing that changes.
  */
 export function AddSecretDialog({ startName, refusal, add, onLateRefusal, onClose }: {
     startName: string;
     refusal: (name: string, value: string) => string | null;
     add: (name: string, value: string) => Promise<{ view?: unknown; error?: string } | null>;
-    onLateRefusal: (name: string, why: string) => void;
+    onLateRefusal: (why: string) => void;
     onClose: () => void;
 }) {
     const [name, setName] = useState(startName);
@@ -56,10 +56,9 @@ export function AddSecretDialog({ startName, refusal, add, onLateRefusal, onClos
         running.current = true;
         setBusy(true);
         setError(null);
-        const sentName = name;
-        void add(sentName, value).then((r) => {
+        void add(name, value).then((r) => {
             const failed = r?.view ? null : r?.error ?? "The extension could not be reached.";
-            if (!open.current) { if (failed) onLateRefusal(sentName, failed); return; }
+            if (!open.current) { if (failed) onLateRefusal(failed); return; }
             if (!failed) { close(); return; }
             running.current = false;
             setBusy(false);

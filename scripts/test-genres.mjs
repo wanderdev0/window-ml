@@ -462,6 +462,8 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: [
+            "access-late-session.test.mjs",
+            "access-tab-read.test.mjs",
             "chat-core.test.mjs",
             "chat-layout.test.mjs",
             "chat-open-address.test.mjs",
@@ -473,6 +475,7 @@ const GENRES = {
             "drafts.test.mjs",
             "local-host.test.mjs",
             "native-bridge.test.mjs",
+            "session-access.test.mjs",
             "session-groups.test.mjs",
             "task-rows.test.mjs",
         ],
@@ -771,6 +774,12 @@ const GENRES = {
         "trusted-window-ui-settings.test.mjs",
         "trusted-window-ui.test.mjs",
         "trusted-window.test.mjs",
+    ] },
+    "tool-calls": { about: "one tool by itself: running a call, what its return value reads as, its short and full description, the timing protocol of a remote one", files: [
+        "tool-answer.test.mjs",
+        "tool-details.test.mjs",
+        "tool-exec.test.mjs",
+        "tool-protocol.test.mjs",
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
