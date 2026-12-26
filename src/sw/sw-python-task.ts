@@ -11,10 +11,11 @@
 import { moveStepAsks } from "./sw-asks";
 import { onAskOf, onAskSentence } from "./sw-on-ask";
 import { detachTask, firstLine, levelLossMark, notRunText, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, TASK_NOT_STARTED, taskStarted, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
-import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
+import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, keptPyCell, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
 import { TURN_STOPPED, turnSignal, type StopCheck } from "./sw-call-dispatch";
+import { PERSON_TAIL_CHARS, type KeptRead } from "./task-person-read";
 import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
@@ -173,13 +174,14 @@ export function blocksNext(task: string, status: TaskOutcome["status"], cancelle
 
 /**
  * A cell's `tail`, for its task: the offscreen document's kept output, cut like the cell's own and, when asked for and
- * cut, the whole of it stored for a pointer.
+ * cut, the whole of it stored for a pointer; a sentence when the document does not have the cell.
  * @param cell the cell's id
+ * @param started whether the cell has started, for one that was sent and may not have; absent: it has
  */
-function pyTail(cell: string): TaskExecutor["tail"] {
+function pyTail(cell: string, started: () => boolean = () => true): TaskExecutor["tail"] {
     return async (n, asked): Promise<string | TailAnswer | null> => {
         const ring = await tailPyCell(cell);
-        if (ring === null) return "It has just ended; its result arrives on its own.";
+        if (ring === null) return started() ? "It has just ended; its result arrives on its own." : "It has not started yet.";
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
         const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
@@ -187,6 +189,23 @@ function pyTail(cell: string): TaskExecutor["tail"] {
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${cell}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
+    };
+}
+
+/** A sentence in place of a cell's output, for the person's detail. */
+const keptNotice = (notice: string): KeptRead => ({ rev: notice, parts: [{ notice }] });
+
+/**
+ * A cell's output for the person's detail: all the offscreen document keeps of it, with its line times, or a sentence
+ * when it does not have the cell.
+ * @param cell the cell's id
+ * @param started whether the cell has started, for one that was sent and may not have; absent: it has
+ */
+function pyKept(cell: string, started: () => boolean = () => true): () => Promise<KeptRead> {
+    return async () => {
+        const k = await keptPyCell(cell);
+        if (!k) return keptNotice(started() ? "It has just ended; its result arrives on its own." : "It has not started yet.");
+        return { rev: String(k.total), parts: [{ ...k, label: "stdout", cap: PERSON_TAIL_CHARS }] };
     };
 }
 
@@ -205,7 +224,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
         cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return cancelDone(answer); },
-        tail: pyTail(cell), tailAbsent: "", settled,
+        tail: pyTail(cell), kept: pyKept(cell), tailAbsent: "", settled,
     } };
 };
 
@@ -283,7 +302,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
                 cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return cancelDone(answer); },
-                tail: pyTail(o.cell),
+                tail: pyTail(o.cell), kept: pyKept(o.cell),
                 tailAbsent: "", settled,
             } });
             // What the cell is waiting on the person for goes on waiting as the task's, before the step's DONE.
@@ -408,7 +427,8 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
                 if (answer.how !== "ended") cancelled = answer;
                 return cancelDone(answer);
             },
-            tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
+            tail: async (n, asked) => (sent ? pyTail(o.cell, () => started)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
+            kept: () => (sent ? pyKept(o.cell, () => started)() : keptNotice(`It has not started: it is queued behind task ${me.holder}.`)),
             tailAbsent: "", settled,
         } });
     // Cancelled as it was made (its site lost the agent level meanwhile): it is out of the queue already.

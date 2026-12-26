@@ -10,7 +10,7 @@ import { defineState } from "./state-registry";
 import { pageRaster, withDecoded, type Raster } from "./raster";
 
 /**
- * The agent's persistent JS scratchpad — a plain object injected into every `exec` body as the lexical
+ * The agent's persistent JS scratchpad — a plain object bound in every `exec` that runs in this page's world as the lexical
  * `state` variable, and exposed read-only as `ml.state`. Because the page has a live JS heap, an agent can
  * stash reusable functions/results here and pick them up on a later `exec` call — the Jupyter/kernel
  * paradigm, versus stateless one-shot tool calls. PAGE-LIFETIME + shared across runs (a run can be resumed

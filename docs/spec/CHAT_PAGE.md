@@ -578,7 +578,8 @@ the runtime's sessions, as it is; the tab's empty state stays "No background tas
 **A task's detail.** The chevron at a row's right opens it in place, one at a time; a second click, or opening another, closes it.
 It shows the whole summary and the row's fields with labels: the task's id and tool, started, elapsed, the run's step, the lifetime's note, what Stop costs, "Result not read
 yet", the exit code once ended; then the output:
-- running: the task's tail, asked again every 1 s;
+- running: the last part of the task's output, asked again 1 s after each answer; when an answer took over 100 ms to
+  arrive, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
 Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
@@ -586,13 +587,34 @@ document is visible; it stops when the detail closes, when the document is hidde
 read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
 
 **The data: `TASK_TAIL`.** A new extension-page message beside `TASK_LIST` (`src/sw/sw-task-feed.ts`), as
-`services().taskTail(session, run, id)`, absent where `tasks` is: `{ session, run, id }` answers `{ status, text: string
-| null, absent?: string }`.
+`services().taskTail(session, run, id, rev?)`, absent where `tasks` is: `{ session, run, id, rev? }` answers
+`{ status, text: string | null, absent?, earlier?, marks?, rev? }`, or `{ status, same: true }` when the task is running
+and `rev` is the revision the asker already holds.
 - It reads the task the triple names, and only when the three belong together: another session's task is not readable
   by naming its id. It restores the run's table first (`hydrateTasks`), as `TASK_LIST` does.
-- A running task: the executor's small tail (`tail(lines, false)`: no stored whole, no `@tool:` pointer), the read
-  `ml.current.tasks` makes. An ended task: its stored result text. Both pass through `forModel`, so a registered value
-  is never sent: the person sees what the model reads, in both cases.
+- A running task: the last part of the output that is kept, at most 49,152 characters for a Python cell or an `exec`, and
+  24,576 per stream for `ml.sh`. A fetch prints nothing until it ends and answers `absent`. An ended task: its stored
+  result text. What the model reads is unchanged: `task tail`, `ml.current.tasks` and the detach message keep their own
+  smaller read. The person's box may show more of the same output. A value that is masked for the model
+  is masked here too: every text passes through `forModel`.
+- **A front that is missing.** When the kept output does not start where the task's output started, its first M characters
+  are read by the scrub and never shown, M being the longest form a masked value can take now (the margin of
+  `src/secret-registry.ts`, `SECRET_HANDLES.md`). `earlier: true` says that output before `text` is not in the answer, and
+  the box then says "Earlier output is not shown.". When nothing is left to show, `text` is empty and `earlier` is set.
+- **Line times.** `marks` is `[offset, time]` pairs, offsets in UTF-16 units of `text`, ascending. The time is epoch
+  milliseconds on this computer's clock, taken where the output was made: in the sandbox's worker as a Python cell prints,
+  in the script's own world as an `exec` logs (so on a page it is as
+  trustworthy as the text beside it, no more). Output that arrives with no finite time drops the marks before it, so its
+  lines have none instead of an earlier line's. At most 2,000 are kept; past that the oldest go, and the lines before the first
+  mark have no time. A mark goes with the text it describes, and each cut or heading moves the rest by its exact length.
+  There are no marks for `ml.sh`, a fetch, an ended task or a covered run, nor when the scrub changed anything in the text.
+  A reader takes them as absent unless every entry is a pair of finite numbers that fits the text; it never moves one.
+  They are in no run log, export or stored result.
+- **The revision.** `rev` is a running task's, opaque: compare it for equality and send it back, nothing else. It changes
+  with new output, with a change to the configured or registered secrets, and when the worker restarts. It never says which,
+  nor whether the secrets could be read. Each answer that carries a text REPLACES the one before it.
+- **Phones.** The answer does not cross a hub and the hub's schema has no form of it. A hub form, when one is designed,
+  sends only what was added since the asker's revision, never the whole read.
 - It is READ-ONLY. It never marks a result read, never claims or delivers it, never mints a pointer or a value, never
   starts a turn, never extends a task's lifetime, resets its sweep or keeps a result from being evicted.
 - Extension pages only, like `TASK_LIST`: not in `HANDLE_MAP`, refused from every page-world sender (a tab-hosted one

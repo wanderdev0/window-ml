@@ -1209,7 +1209,7 @@ const DECIDES_NOTHING = [
     ["shell.ts: chrome.runtime.sendMessage({ type: \"ML_DEBUG_RESET\" }).catch(() => {}); } catch { /* conte", PLUMBING],
     ["shell.ts: chrome.runtime.sendMessage({ type: \"SHELL_LISTENING\" }).catch(() => {}); } catch { /* cont", PLUMBING],
     ["task-feed-client.ts: chrome.runtime.sendMessage({ type: \"TASK_LIST\" }, (resp: { data?: TaskFeed } | undefined)", READ],
-    ["task-feed-client.ts: chrome.runtime.sendMessage({ type: \"TASK_TAIL\", payload: { session, run, id } }, (resp: {", READ],
+    ["task-feed-client.ts: chrome.runtime.sendMessage({ type: \"TASK_TAIL\", payload: { session, run, id, ...(rev !== u", READ],
     ["vram-bench.tsx: chrome.storage.local.set({ [BENCH_H_KEY]: benchH.value }); } catch { /* no extension stora", PREF],
     ["vram-bench.tsx: chrome.storage.local.set({ [BENCH_DOCK_KEY]: \"full\" });", PREF],
     ["vram-bench.tsx: chrome.storage.local.set({ [BENCH_OPEN_KEY]: false });", PREF],

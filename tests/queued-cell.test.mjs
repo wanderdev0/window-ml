@@ -15,7 +15,7 @@ globalThis.indexedDB = new IDBFactory();
 const T = { timeout: 20000 };
 const EXT = "ext-id";
 const sent = [], answers = new Map(), session = {};
-let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, onLocal = null, namespace = { held: true };
+let sync = {}, local = {}, cancelHow = "interrupted", onSend = null, onLocal = null, namespace = { held: true }, tailAnswer = { running: true, text: "" };
 globalThis.chrome = {
     runtime: {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
@@ -23,7 +23,7 @@ globalThis.chrome = {
             sent.push(JSON.parse(JSON.stringify(m)));
             await onSend?.(m);
             if (m.type === "PY_CANCEL") return { how: cancelHow };
-            if (m.type === "PY_TAIL") return { running: true, text: "" };
+            if (m.type === "PY_TAIL") return tailAnswer;
             if (m.type === "PY_HAS_RUN") return namespace;
             if (m.type === "PY_RESULT") return { result: null };
             if (m.type === "PY_RUN") return new Promise((r) => answers.set(m.cell, r));
@@ -44,7 +44,7 @@ globalThis.chrome = {
 };
 const { pyKernelBusy, pyQueueFull, pyDetachedText, blocksNext, dropPyTaskMemory, rehydratePyTask } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonNamespace } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, taskStarted, withTasks, taskRowsOf, LEVEL_LOST, PERSON_STOPPED } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, openTasks, hydrateTasks, dropAllTaskMemory, cancelLevelLostTasks, stopTaskByPerson, taskStarted, taskOutputOf, withTasks, taskRowsOf, LEVEL_LOST, PERSON_STOPPED } = await import("../src/sw/sw-tasks.ts");
 const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
 const { taskRowOf, personCancel } = await import("../src/sw/sw-task-feed.ts");
 const { runControllers, runInboxes, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
@@ -583,6 +583,52 @@ test("await, tail and ml.current.tasks say a waiting cell has not started, and b
         const row = Object.fromEntries(tasks.columns.map((c, i) => [c, tasks.rows.find((r) => r[0] === id)[i]]));
         assert.deepEqual([row.status, row.started, row.elapsed_ms], ["queued", null, null]);
     } finally { await run.done(); }
+});
+
+test("the person's read of a queued cell says what it waits for, then that it has not started yet, then its printed lines", T, async () => {
+    const run = newRun(), holder = await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        const reads = () => sent.filter((m) => m.type === "PY_TAIL").length;
+        let before = reads();
+        const queued = await taskOutputOf(run.runId, id);
+        assert.deepEqual([queued.status, queued.text], ["running", `It has not started: it is queued behind task ${holder}.`]);
+        assert.equal(reads(), before, "a cell that was not sent was asked for its output");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        tailAnswer = { running: false };
+        before = reads();
+        assert.equal((await taskOutputOf(run.runId, id)).text, "It has not started yet.");
+        assert.equal(reads(), before + 1);
+        run.start("b()");
+        tailAnswer = { running: true, text: "one\ntwo\n", marks: [], dropped: false, total: 8 };
+        const printed = await taskOutputOf(run.runId, id);
+        assert.equal(printed.text, "stdout (2 lines so far):\none\ntwo");
+        assert.equal(typeof printed.rev, "string");
+    } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+});
+
+test("a tail of a queued cell sent to the sandbox and not yet started there says it has not started yet", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        tailAnswer = { running: false };
+        assert.equal(await taskAction(run.runId, { op: "tail", id }), "It has not started yet.");
+    } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
+});
+
+test("a tail of a queued cell that started, and that the sandbox no longer holds, says it has just ended", T, async () => {
+    const run = newRun(); await hold(run);
+    try {
+        const { id } = await queue(run, "b()");
+        run.end("hold()");
+        await until(() => run.sent("b()").length === 1);
+        run.start("b()");
+        tailAnswer = { running: false };
+        assert.equal(await taskAction(run.runId, { op: "tail", id }), "It has just ended; its result arrives on its own.");
+    } finally { tailAnswer = { running: true, text: "" }; await run.done(); }
 });
 
 test("the detached text says one more cell can wait", () => {
