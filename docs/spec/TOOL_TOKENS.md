@@ -256,8 +256,9 @@ every run because it's only true when the flag is set, matching the `SELF_CLAUSE
 - **Mint + carry:** `tool-exec.ts` (or the loop's `emitStep`) mints the id (`hash(runHash:seq)`) per
   call; it rides the `agent-step` event next to `seq`/`renderIn`/`renderOut`. Per tool step is not the only mint
   today: an `ml.sh` stream made inside a step mints its own (`keep`, `src/sw/sw-shell-call.ts`). Minting at every
-  primitive `ml.*` call, with the call as origin, is PROPOSED in [`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md),
-  "Where origin attaches".
+  primitive `ml.*` call, with the call as origin, was proposed in [`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md),
+  "Where origin attaches". That is superseded by [`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md): a call inside a script
+  returns a value and mints nothing, and the `ml.sh` mint is to go.
 - **Surface:** when `toolTokens`, append the token line to the result the model sees (in the loop,
   where the tool envelope becomes the `{ role: "tool" }` message).
 - **Flag threading:** `AgentOptions.toolTokens` → `StartRunPayload.toolTokens` → agent-options log;
