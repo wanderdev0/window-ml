@@ -314,6 +314,15 @@ test("a server call from code exports as its card's sentence and, once it ran, i
     assert.deepEqual(exportedAsks([ran]).map((a) => a.outcome), [{ server: { ms: 120, chars: 42 } }], "the JSON export carries the span");
 });
 
+test("askNote: a fetch, a sheet and a page's tool are named on the export's line, as on the panel's", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const a = (kind, facts) => askNote({ id: "a1", kind, facts, state: "allowed", raisedAt: 0, answeredAt: 2000 });
+    assert.match(a("fetch", { url: "https://site.example/a" }), /^asked \(fetch: https:\/\/site\.example\/a\): allowed/);
+    assert.match(a("sheet", { sheet: "https://docs.google.com/spreadsheets/d/abc/edit", id: "abc" }), /^asked \(sheet: https:\/\/docs\.google\.com\/spreadsheets\/d\/abc\/edit\): allowed/);
+    assert.match(a("page", { tool: "add_to_cart", origin: "https://shop.example" }), /^asked \(page: add_to_cart from https:\/\/shop\.example\): allowed/);
+    assert.match(a("fetch", {}), /^asked \(fetch\): allowed/);
+});
+
 test("a waiting ask's facts are left out of the Markdown export too: the note says it waits, and no registered value is written", () => {
     const a = { id: "a1", kind: "sh", facts: { argv: ["curl", "-H", "Authorization: Bearer tok-9f8e7d6c5b4a3210"] }, state: "pending", raisedAt: 1000 };
     const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "running", turns: [], task: "t",
