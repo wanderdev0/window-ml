@@ -49,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, redactedNote, forRow, forRowText, forStored } from "./sw-scrub";
+import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -80,8 +80,8 @@ import { captureOwnTab, NOT_SHOWING } from "./sw-capture";
 import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutdated, hostRecordNotKept, SHELL_KEYS } from "./sw-shell";
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
-import { onRegistryChanged } from "./sw-secret-registry";
-import { coveredBy, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
+import { onRegistryChanged, registryStateNow } from "./sw-secret-registry";
+import { coveredBy, coveredNow, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
 import { approvalFor } from "./sw-start-approval";
@@ -365,9 +365,9 @@ export function configureSessionCommands(run: RunDeps): void {
     // says why that is not the double-feed AGENTS.md warns about).
     configureBackgroundChats({
         emit: (event) => ingestSessionEvent(event, { trusted: true }),
-        call: async (req, signal) => await fetchLLM(req, signal) as import("../contract").LlmResult,
+        call: async (req, signal, check) => await fetchLLM(req, signal, check) as import("../contract").LlmResult,
         // Streamed, so a chat started from the chat page shows its answer as it is written, as an agent run does.
-        stream: async (req, onDelta, signal) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning })),
+        stream: async (req, onDelta, signal, check) => await streamLLM(req, (content) => onDelta({ content }), signal, (reasoning) => onDelta({ reasoning }), check),
         load: async (hash) => {
             const key = `ml_session_${hash}`;
             try { return ((await chrome.storage.local.get(key)) as Record<string, never>)[key] ?? null; } catch { return null; }
@@ -410,9 +410,10 @@ export function configureSessionCommands(run: RunDeps): void {
             const caps = target ? await modelCapabilities(config, target) : null;
             return Array.isArray(caps) && caps.includes("tools");
         },
-        callTools: async (req, onLive, signal) => await streamAgentTurn(
+        callTools: async (req, onLive, signal, check) => await streamAgentTurn(
             { messages: req.messages, ...(req.tools ? { tools: req.tools } : {}), model: req.model, think: req.think, hint: req.hint },
-            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal),
+            (acc) => onLive({ content: acc.content, reasoning: acc.reasoning }), signal, check),
+        masking: { now: registryStateNow, since: (under) => historyCheck(under, { held: turnHeld }) },
         readHeld: (key, session) => readStoredText(key, session),
         scrubResult: async (text) => { const r = await forModel(text); return r.text + redactedNote(r.counts); },
     });
@@ -722,10 +723,13 @@ export function configureSessionCommands(run: RunDeps): void {
         runPolicyLabels: (hash) => runPolicies(hash).map((p) => p.label),
         archivedPolicyLoss,
         noteResumed: (hash, tabId, note) => {
+            // On a covered tab the row takes the tab and no address, as a move onto one does (`placeOnTab`).
+            const covered = tabId != null && coveredNow(tabId);
             ingestSessionEvent(
-                { kind: "session-resumed", ts: Date.now(), save: false, session: { hash, turn: 0 }, ...note },
+                { kind: "session-resumed", ts: Date.now(), save: false, session: { hash, turn: 0 }, ...note, ...(covered ? { url: undefined } : {}) },
                 { tabId, trusted: true },
             );
+            if (covered) { const row = sessionServer.onTab(hash, tabId, {}); if (row?.saved) sessionStore?.putSummary(row); }
         },
         openTab: async (url) => {
             // Privacy mode, "all tabs" (gate 7): no run opens a tab, a resume's included.
@@ -1657,6 +1661,7 @@ export async function refilePageStart(origin: string, runId: string, tabId: numb
     if (!HASH_RE.test(runId) || runId.startsWith(PAGE_KEY_PREFIX)) return;
     const key = await pageSessionKeyCached(origin, runId);
     const row = sessionServer.index.get(key);
+    if (coveredNow(tabId)) return;   // the row stays where it is, with no page shown
     if (!row || row.origin !== origin || row.saved) return;
     const held = sessionServer.index.heldEvents(key)?.events ?? [];
     sessionServer.remove(row.id);

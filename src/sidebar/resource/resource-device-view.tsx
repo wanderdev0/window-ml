@@ -6,7 +6,7 @@
 
 import { useMemo } from "preact/hooks";
 import { segments } from "../../resource/resource-axis";
-import { type Band, OTHER_BAND_NOTE, hostReservationLines } from "../../resource/resource-bands";
+import { type Band, OTHER_BAND_NOTE, MAPPED_NOTE, hostReservationLines } from "../../resource/resource-bands";
 import { ribbonSpans } from "../../resource/resource-gens";
 import { formatBytes, type ResourceSample, formatShare } from "../../resource/resource-model";
 import { type ResourceEvent } from "../../resource/resource-timeline";
@@ -365,26 +365,31 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
             </div>
             <div class="rc-legend">
                 {bands.filter((b) => b.kind === "other" && b.bytes > 0).map((b) => (
-                    <span class="rc-key tt" key={b.key}>
+                    <span class="rc-key tt" tabIndex={0} key={b.key}>
                         <i class="rc-swatch rc-swatch-other" style={b.of ? { background: bandFill(b.key, undefined, b.of) } : undefined} /> {b.label} {formatBytes(b.bytes)}
                         {/* The label is kept compact, so the SHARE of the pool — the thing that says whether a
                             figure matters — lives in the hover text. */}
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} — {b.note ?? OTHER_BAND_NOTE}</span>
                     </span>
                 ))}
-                {/* A model's host reservation (§4.11), one line each under the "other" keys: what its mapped pages claim and how
-                    much of that is in RAM, then the runner's swap as a warning, only above zero. Nothing from an old server. */}
-                {/* On a new server the model's row leads with its band's own figure, "in use", and the lines follow
-                    under it (the §4.11 mock). An old server's track lists no model here, as before: its models are named
-                    in the panel's model list. */}
-                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model) && hostReservationLines(b).length).flatMap((b) => [
-                    <span class="rc-key rc-key-resv rc-key-resv-head" key={`${b.key}:head`}>
-                        <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {formatBytes(b.bytes)} in use
-                    </span>,
-                    ...hostReservationLines(b).map((l) => (
-                        <span class={`rc-key rc-key-resv rc-key-resv-sub${l.warn ? " warn" : ""}`} key={`${b.key}:${l.text}`}>{l.text}</span>
-                    )),
-                ])}
+                {/* A model's host reservation (§4.11): its band's own figure, "in use", on the legend's line, with what its mapped pages
+                    claim in the hover text; the runner's swap stays visible as a warning, only above zero. Nothing from an old server,
+                    whose track lists no model here: its models are named in the panel's model list. A tap or keyboard focus opens
+                    the same tip. */}
+                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model) && hostReservationLines(b).length).flatMap((b) => {
+                    const lines = hostReservationLines(b), mapped = lines.filter((l) => !l.warn);
+                    return [
+                        <span class={`rc-key rc-key-resv rc-key-resv-head${mapped.length ? " tt" : ""}`} tabIndex={mapped.length ? 0 : undefined} key={`${b.key}:head`}>
+                            <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {formatBytes(b.bytes)} in use
+                            {mapped.length
+                                ? <span class="tt-pop left above wrap" role="tooltip">{mapped.map((l) => l.text).join(" ")}. {MAPPED_NOTE}</span>
+                                : null}
+                        </span>,
+                        ...lines.filter((l) => l.warn).map((l) => (
+                            <span class="rc-key rc-key-resv rc-key-resv-sub warn" key={`${b.key}:${l.text}`}>{l.text}</span>
+                        )),
+                    ];
+                })}
                 {bands.filter((b) => b.kind === "free").map((b) => (
                     <span class="rc-key tt" key={b.key}><i class="rc-swatch rc-swatch-free" /> free {formatBytes(b.bytes)}
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} of this pool is unused.</span>

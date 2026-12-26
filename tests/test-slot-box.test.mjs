@@ -15,7 +15,7 @@ import {
     attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
-    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue,
+    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue, browserShardFits, partOnly,
 } from "../scripts/test-slot-box.mjs";
 import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
@@ -2271,4 +2271,287 @@ test("a signal during a box attempt that then falls back returns cancelled with 
     assert.equal(r.jobs, null);
     assert.equal(fs.existsSync(path.join(queueDir, "queue.json")), false, "no laptop queue ticket is written");
     assert.equal(process.listenerCount("SIGINT"), beforeSIGINT.size);
+});
+
+// --- one browser shard (`--box e2e --shard k`): what is sent, what is printed, and no laptop fallback ---
+
+const BROWSER_LOG = "  ✓    1 tests/e2e/a.spec.mjs:3:1 › SECRET-TITLE (1.0s)\n\n  1 failed\n  2 flaky\n  3 skipped\n  \x1b[32m225 passed\x1b[39m (6.2m)\n";
+const GREEN_BROWSER_LOG = BROWSER_LOG.replace("  1 failed\n", "");
+/** A box that answers one run with `state` and `log`, and records what it was sent. */
+const oneRunBox = (state, log = state === "succeeded" ? GREEN_BROWSER_LOG : BROWSER_LOG, reply = {}) => fakeBox((r, res) => {
+    if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+    else if (r.path.endsWith("/log/download")) res.end(log);
+    else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state, ...reply } }));
+});
+
+test("a browser shard sends the commit and the shard and nothing else, under the job's own name", async () => {
+    const box = await oneRunBox("succeeded");
+    try {
+        const r = await attempt(box, { job: "e2e", shard: "2" });
+        assert.equal(r.exit, 0);
+        assert.equal(r.summary, `box e2e 2/4 ${SHA}: succeeded; passed 225, failed 0, flaky 2, skipped 3, did not run 0`);
+        const [enq] = box.requests;
+        assert.equal(enq.path, "/dags/e2e/enqueue");
+        const body = JSON.parse(enq.body);
+        assert.deepEqual(Object.keys(body).sort(), ["dagRunId", "params"]);
+        assert.deepEqual(JSON.parse(body.params), { commit: SHA, shard: "2" });
+        assert.ok(box.requests.at(-1).path.endsWith("/steps/e2e/log/download"));
+        assert.ok(!r.summary.includes("SECRET-TITLE"), "no log text in the printed line");
+    } finally { await box.close(); }
+});
+
+test("the unit and build jobs still send the commit alone", async () => {
+    for (const job of ["unit", "build"]) {
+        const box = await oneRunBox("succeeded", "ℹ tests 1\nℹ pass 1\nℹ fail 0\nℹ skipped 0\n");
+        try {
+            await attempt(box, { job });
+            assert.deepEqual(JSON.parse(JSON.parse(box.requests[0].body).params), { commit: SHA }, job);
+        } finally { await box.close(); }
+    }
+});
+
+test("a browser shard is refused without a shard from 1 to 4, and another job is refused with one, before any request", async () => {
+    const box = await fakeBox();
+    try {
+        for (const shard of [null, undefined, "", "0", "5", "1/4", " 1", "1 ", "01", "1;ls", 1, ["1"]]) {
+            const r = await attempt(box, { job: "e2e", shard });
+            assert.match(r.refused ?? "", /^e2e needs --shard, one of: 1, 2, 3, 4$/, JSON.stringify(shard));
+        }
+        for (const job of ["unit", "build"]) {
+            assert.match((await attempt(box, { job, shard: "1" })).refused ?? "", /--shard is for --box e2e only/, job);
+        }
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("a failed browser shard keeps its counts, a stopped one is named a stop, and a log without counts says so", async () => {
+    const step = (code) => ({ nodes: [{ statusLabel: "failed", error: `exit status ${code}` }] });
+    const cases = [
+        [BROWSER_LOG, step(1), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0"],
+        ["npm error\n", step(1), "failed; test counts not found in log"],
+        [`${BROWSER_LOG}  ✘  9 tests/e2e/a.spec.mjs:9:1 › a run is stopped: out of memory\n`, {}, "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0"],
+        [BROWSER_LOG, step(124), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0; stopped: out of time on the box after the counts"],
+        [BROWSER_LOG, step(80), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0; stopped: out of memory on the box after the counts"],
+        ["", step(124), "failed; stopped: out of time on the box, not a test result"],
+        ["", step(80), "failed; stopped: out of memory on the box, not a test result"],
+    ];
+    for (const [log, reply, want] of cases) {
+        const box = await oneRunBox("failed", log, reply);
+        try {
+            const r = await attempt(box, { job: "e2e", shard: "4" });
+            assert.equal(r.exit, 1, want);
+            assert.equal(r.summary, `box e2e 4/4 ${SHA}: ${want}`);
+        } finally { await box.close(); }
+    }
+});
+
+test("a succeeded browser shard whose log does not show a pass is a bad reply, not a result", async () => {
+    for (const log of ["", "npm error\n", BROWSER_LOG, "  3 skipped\n", "  2 did not run\n  9 passed (1.0m)\n"]) {
+        const box = await oneRunBox("succeeded", log);
+        try {
+            const r = await attempt(box, { job: "e2e", shard: "1" });
+            assert.deepEqual([r.ok, r.reason, r.summary], [false, "bad reply", undefined], JSON.stringify(log));
+        } finally { await box.close(); }
+    }
+});
+
+test("no browser command is ever routed to the box by itself", () => {
+    for (const cmd of [["npm", "run", "test:e2e"], ["npx", "playwright", "test"], ["node", "scripts/e2e-shards.mjs", "list", "1/4"]]) {
+        for (const kind of ["unit", "e2e", "batch"]) assert.equal(boxJobFor({ cmd, kind }), null, `${kind}: ${cmd.join(" ")}`);
+    }
+});
+
+test("the CLI refuses a browser shard it cannot validate, or one with a command, before any request", async () => {
+    const box = await fakeBox();
+    const dir = configFor(box.base);
+    try {
+        const cases = [
+            [["run", "--box", "e2e", "--commit", SHA], /e2e needs --shard/],
+            [["run", "--box", "e2e", "--shard", "9", "--commit", SHA], /e2e needs --shard/],
+            [["run", "--box", "e2e", "--shard", "1"], /given together/],
+            [["run", "--box", "e2e", "--shard", "1", "--commit", SHA, "--", "npm", "run", "test:e2e"], /takes no command/],
+            [["run", "--box", "e2e", "--shard", "1", "--commit", SHA, "--"], /takes no command/],
+            [["run", "--box", "unit", "--shard", "1", "--commit", SHA, "--", process.execPath, "-e", ""], /for --box e2e only/],
+            [["run", "--shard", "1", "--", process.execPath, "-e", ""], /given together/],
+            [["submit", "--shard", "1", "--", process.execPath, "-e", ""], /for run only/],
+        ];
+        for (const [args, why] of cases) {
+            const r = await runCli(args, { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP() });
+            assert.equal(r.code, 2, args.join(" "));
+            assert.match(r.stderr, why, args.join(" "));
+        }
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("the CLI prints a browser shard's line, and without a result exits 4 and queues nothing on the laptop", async () => {
+    const repo = makeGitRepo();
+    try {
+        // Each box starts in its own turn: one left open by a failed assertion keeps the file from ending.
+        for (const [start, code, out, err] of [
+            [() => oneRunBox("succeeded"), 0, new RegExp(`^box e2e 3/4 ${repo.head}: succeeded; passed 225, `), /raw log: /],
+            [() => oneRunBox("succeeded", BROWSER_LOG), 4, /^$/, /box job unavailable \(bad reply\); no result, and nothing runs/],
+            [() => fakeBox((r, res) => { res.statusCode = 401; res.end("no"); }), 4, /^$/, /box job unavailable \(unauthorized\); no result, and nothing runs on the laptop instead/],
+        ]) {
+            const slot = TMP(), box = await start();
+            try {
+                const r = await runCli(["run", "--box", "e2e", "--shard", "3", "--commit", repo.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, repo.repo);
+                assert.equal(r.code, code, r.stderr);
+                assert.match(r.stdout, out);
+                assert.match(r.stderr, err);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                assert.deepEqual(fs.readdirSync(slot).filter((f) => /^\d{8}T/.test(f)), [], "no laptop ticket");
+            } finally { await box.close(); }
+        }
+    } finally { repo.cleanup(); }
+});
+
+// --- a part of the unit suite (`--box part`): what is sent, what counts as a result, and no laptop fallback ---
+
+const TABLE = { ALL: ["a.test.mjs", "b.test.js", "live.test.js"], GENRES: { core: {}, panel: {}, live: {} } };
+const PART_LOG = "PART OF THE SUITE ONLY: tests/a.test.mjs\n✔ SECRET-TITLE (1ms)\nℹ tests 3\nℹ pass 3\nℹ fail 0\nℹ skipped 0\n";
+const RED_PART_LOG = PART_LOG.replace("pass 3", "pass 2").replace("fail 0", "fail 1");
+/** A box whose `part` queue has a free slot and that ends the one run with `state`, `log` and `reply`. */
+const partBox = (state, log = PART_LOG, reply = {}, slots = {}) => fakeBox((r, res) => {
+    if (r.path.startsWith("/queues/")) queueReply(res, slots);
+    else if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+    else if (r.path.endsWith("/log/download")) res.end(log);
+    else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state, ...reply } }));
+});
+const stepExit = (code) => ({ nodes: [{ statusLabel: "failed", error: `exit status ${code}` }] });
+
+test("partOnly takes listed test files or genres by name, and nothing else", () => {
+    assert.deepEqual(partOnly(["tests/a.test.mjs", "b.test.js", "a.test.mjs"], TABLE), { only: "tests/a.test.mjs tests/b.test.js" });
+    assert.deepEqual(partOnly(["core", "panel", "core"], TABLE), { only: "core panel" });
+    for (const [names, why] of [
+        [[], /needs test files or genres/],
+        [["core", "a.test.mjs"], /not both/],
+        [["live.test.js"], /live tests/], [["tests/live.test.js"], /live tests/], [["live"], /live tests/],
+        ...["--test-name-pattern=x", "npm", "node", "2", "", "core panel", "a.test.mjs;ls", "../a.test.mjs", "tests/tests/a.test.mjs", "/tests/a.test.mjs", "tests/e2e/a.spec.mjs", "constructor", "missing.test.mjs"].map((n) => [[n], /not a test file or genre/]),
+    ]) assert.match(partOnly(names, TABLE).refused ?? "", why, JSON.stringify(names));
+});
+
+test("a part sends the commit and the names and nothing else, after its own queue shows a free slot", async () => {
+    const box = await partBox("succeeded");
+    try {
+        const r = await attempt(box, { job: "part", only: "tests/a.test.mjs" });
+        assert.deepEqual([r.exit, r.summary], [0, `box part ${SHA}: succeeded; tests 3, pass 3, fail 0, skipped 0`]);
+        assert.deepEqual(box.requests.slice(0, 2).map((x) => x.path), ["/queues/part", "/dags/part/enqueue"]);
+        assert.deepEqual(JSON.parse(JSON.parse(box.requests[1].body).params), { commit: SHA, only: "tests/a.test.mjs" });
+        assert.ok(box.requests.at(-1).path.endsWith("/steps/part/log/download"));
+    } finally { await box.close(); }
+});
+
+test("a part without names, and names for another job, are refused before any request", async () => {
+    const box = await fakeBox();
+    try {
+        for (const o of [{ job: "part" }, { job: "part", only: "" }, { job: "part", only: ["core"] }, { job: "unit", only: "core" }, { job: "e2e", shard: "1", only: "core" }]) {
+            assert.match((await attempt(box, o)).refused ?? "", /for --box part/, JSON.stringify(o));
+        }
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("a full part queue answers busy and sends nothing", async () => {
+    const box = await partBox("succeeded", PART_LOG, {}, { runningCount: 2 });
+    try {
+        const r = await attempt(box, { job: "part", only: "core" });
+        assert.deepEqual([r.ok, r.reason], [false, "busy"]);
+        assert.ok(!box.requests.some((x) => x.method === "POST"));
+    } finally { await box.close(); }
+});
+
+test("a part is a result only when its counts fit its state; a stop is named; everything else is no result", async () => {
+    const line = (rest) => `box part ${SHA}: failed; ${rest}`;
+    for (const [state, log, reply, want] of [
+        ["failed", RED_PART_LOG, stepExit(1), line("tests 3, pass 2, fail 1, skipped 0")],
+        ["failed", PART_LOG.replace("pass 3", "pass 2").replace("skipped 0", "cancelled 1\nℹ skipped 0"), stepExit(1), line("tests 3, pass 2, fail 0, cancelled 1, skipped 0")],
+        ["succeeded", PART_LOG.replace("skipped 0", "cancelled 1\nℹ skipped 0"), {}, "no test counts"],
+        ["failed", "", stepExit(80), line("stopped: out of memory on the box, not a test result")],
+        ["failed", "", stepExit(124), line("stopped: out of time on the box, not a test result")],
+        ["failed", "no such file\n", stepExit(1), "no test counts"],
+        ["failed", PART_LOG, stepExit(1), "no test counts"],
+        ["failed", "", stepExit(78), "no test counts"],
+        ["failed", "", stepExit(2), "refused by the box"],
+        ["failed", "", stepExit(77), "refused by the box"],
+        ["aborted", PART_LOG, {}, "stopped on the box"],
+        ["succeeded", "", {}, "no test counts"],
+        ["succeeded", RED_PART_LOG, {}, "no test counts"],
+        ["succeeded", PART_LOG.replace("tests 3", "tests 0"), {}, "no test counts"],
+    ]) {
+        const box = await partBox(state, log, reply);
+        try {
+            const r = await attempt(box, { job: "part", only: "core" });
+            assert.deepEqual(r.ok ? [r.exit, r.summary] : [r.reason], r.ok ? [1, want] : [want], JSON.stringify([state, log, reply]));
+        } finally { await box.close(); }
+    }
+});
+
+test("no part of the unit suite is ever routed to the box by itself", () => {
+    for (const cmd of [["npm", "run", "test:core"], ["npm", "test", "--", "core"], ["node", "scripts/test.mjs", "--files", "tests/a.test.mjs"], ["node", "--test", "tests/a.test.mjs"]]) assert.equal(boxJobFor({ cmd, kind: "unit" }), null, cmd.join(" "));
+});
+
+test("the CLI refuses names it cannot send, and without a result exits 4 and queues nothing on the laptop", async () => {
+    const g = makeGitRepo();
+    try {
+        for (const [start, names, code, out, err] of [
+            [() => partBox("succeeded"), ["tests/relay.test.js"], 0, /^box part [0-9a-f]{40}: succeeded; tests 3, /, /raw log: /],
+            [() => partBox("succeeded"), ["--jobs", "2"], 2, /^$/, /not a test file or genre/],
+            [() => partBox("succeeded"), [], 2, /^$/, /usage/],
+            [() => partBox("succeeded", PART_LOG, {}, { runningCount: 2 }), ["core"], 4, /^$/, /box job unavailable \(busy\); no result, and nothing runs/],
+            [() => partBox("failed", "", stepExit(1)), ["core"], 4, /^$/, /\(no test counts\); no result[^\n]*\nraw log: /],
+            [() => fakeBox((r, res) => { if (r.path.startsWith("/queues/")) return queueReply(res); res.statusCode = 400; res.end("no"); }), ["core"], 4, /^$/, /\(refused by the box\); no result/],
+        ]) {
+            const slot = TMP(), box = await start();
+            try {
+                const r = await runCli(["run", "--box", "part", "--commit", g.head, "--", ...names], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+                assert.equal(r.code, code, r.stderr);
+                assert.match(r.stdout, out);
+                assert.match(r.stderr, err);
+                if (code === 2) assert.equal(box.requests.length, 0);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                assert.deepEqual(fs.readdirSync(slot).filter((f) => /^\d{8}T/.test(f)), [], "no laptop ticket");
+            } finally { await box.close(); }
+        }
+    } finally { g.cleanup(); }
+});
+
+test("the CLI checks a part's names against the table of the checkout it runs in", async () => {
+    const g = makeGitRepo(), box = await partBox("succeeded");
+    try {
+        fs.mkdirSync(path.join(g.repo, "scripts"));
+        fs.writeFileSync(path.join(g.repo, "scripts", "test-genres.mjs"), 'export const ALL = ["only-there.test.mjs"];\nexport const GENRES = { core: { files: ALL } };\n');
+        gitIn(g.repo, ["add", "scripts/test-genres.mjs"]);
+        gitIn(g.repo, ["commit", "-q", "-m", "a table"]);
+        gitIn(g.repo, ["push", "-q", "origin", "main"]);
+        const run = (name) => runCli(["run", "--box", "part", "--commit", gitIn(g.repo, ["rev-parse", "HEAD"]), "--", name], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: TMP() }, g.repo);
+        const r = await run("only-there.test.mjs");
+        assert.equal(r.code, 0, r.stderr);
+        assert.match(JSON.stringify(box.requests.find((q) => q.path.endsWith("/enqueue")).body), /tests\/only-there\.test\.mjs/);
+        assert.equal((await run("relay.test.js")).code, 2, "a file only this repository has");
+    } finally { await box.close(); g.cleanup(); }
+});
+
+test("the CLI sends no second browser shard while three whole suites run", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.includes("tests") ? 3 : 1, maxConcurrency: 3 }));
+    try {
+        const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+        assert.equal(r.code, 4, r.stderr);
+        assert.match(r.stderr, /\(busy\); no result/);
+        assert.deepEqual(box.requests.filter((q) => q.path.endsWith("/enqueue")), []);
+        assert.deepEqual(new Set(box.requests.map((q) => q.path)).size, 2, "both queues were read");
+    } finally { await box.close(); g.cleanup(); }
+});
+
+test("a browser shard is not sent beside another while three whole suites run", async () => {
+    const at = (suites, shards) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (queue === "tests" ? suites : shards) });
+    const q = (running, queued = 0) => ({ running, queued });
+    for (const [suites, shards, fits] of [[q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true]]) {
+        assert.equal(await at(suites, shards), fits, JSON.stringify([suites, shards]));
+    }
+    const box = await oneRunBox("succeeded");
+    try {
+        const r = await attempt(box, { job: "e2e", shard: "1", shardRoom: async () => false });
+        assert.deepEqual([r.ok, r.reason, box.requests.length], [false, "busy", 0]);
+    } finally { await box.close(); }
 });

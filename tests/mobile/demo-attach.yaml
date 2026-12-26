@@ -3,7 +3,8 @@
 # answers. The photo picker is the system's, so its text and layout depend on the OS image. `flows` pushes
 # tests/mobile/photo-*.png into the library first (a fresh emulator has none, and Maestro's `addMedia` cannot reach a
 # fixture when several flows run). On Android the picker is driven by its photos' accessible names (`Photo taken on …`)
-# and its confirm button (`Done`, `Add` on older images), never by the picker's own title; on iOS, by position.
+# and its confirm button (`Done`, or `Add (2)` in the older picker), never by the picker's own title; on iOS, by
+# position. One system image can open either picker, so the steps hold for both.
 # Needs the demo world's sessions, so it fails on a real build: name it when you run `flows`.
 appId: dev.wander.windowml
 ---
@@ -25,15 +26,17 @@ appId: dev.wander.windowml
       - extendedWaitUntil:
           visible: "Photo taken on.*"
           timeout: 15000
-      # Index 0 both times: a selected photo's accessible name no longer starts "Photo taken on", so the first
-      # UNSELECTED photo is always index 0 (with only the two seeded photos, index 1 does not exist after one tap).
+      # The first UNSELECTED photo, both times. The newer picker renames a selected photo, so index 1 does not exist
+      # after one tap; the older one keeps the name and only marks it selected, so index 0 alone would unselect it.
       - tapOn:
           text: "Photo taken on.*"
           index: 0
+          selected: false
       - tapOn:
           text: "Photo taken on.*"
           index: 0
-      - tapOn: "Done|Add"
+          selected: false
+      - tapOn: "Done|Add( \\(\\d+\\))?"
 - runFlow:
     when:
       platform: iOS

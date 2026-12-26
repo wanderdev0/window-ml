@@ -3,6 +3,7 @@
 // This is design A, and it is the whole of it: the router in background.ts only hands a START_RUN / RESUME_RUN
 // over and keeps the channel open until the run finishes.
 
+import { authoredFrom, withoutAuthor } from "../agent/message-author";
 import { SURVEY_HINTS } from "../tools/survey-hints";
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent, resumableHistory, turnUserMessage, type TurnFailure } from "../agent/agent-host";
@@ -20,8 +21,8 @@ import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
-import { registryNeedsRepair, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
-import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
+import { registryNeedsRepair, registryReady, registryStateNow, SECRETS_NEED_REPAIR } from "./sw-secret-registry";
+import { cutSnapshot, forHistory, forModel, forModel as scrubForModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, historyCheck, redactedNote, REQUEST_HELD, stepHeld, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -133,7 +134,7 @@ import { approvalFor, cancelReasons, dropRevoked, gatePageTurn, noteRunEnd, note
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
+import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
@@ -377,7 +378,10 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         if (workerHeld()) { await refund?.(); answer({ error: WORKER_RUN_REFUSED }); return; }
         if (running()) { await refund?.(); answer({ error: RUNNING }); return; }
         endStarting();
-        hostRun(s.message, tabId, sendResponse, undefined, s.site, undefined, s.note);
+        // A covered tab reads as no page in the turn's context (gate 6). This must stay after the last wait before the turn is built.
+        const given = s.message.payload;
+        const message = site && given?.pageContext && coveredNow(tabId) ? { ...s.message, payload: { ...given, pageContext: workerPageContext("", undefined) } } : s.message;
+        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note);
     };
     // Bounded, and closed when the bound is hit: judged against maps not yet restored, a run the worker holds would
     // read as nobody's. A restore that never settles answers the page with an error rather than never.
@@ -454,6 +458,9 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             }
             if (running()) { answer({ error: RUNNING }); return; }
             const p = pageStartPayload(message.payload, sender, cfg) as StartRunPayload;
+            // A history an extension surface supplies says nothing of who wrote it: that is read from what this worker holds of
+            // the run. A page's is replaced below by the worker's own, marks included.
+            if (!origin && Array.isArray(p?.resumeMessages)) p.resumeMessages = authoredFrom(p.resumeMessages, bgRuns.get(p.runId)?.messages ?? []);
             if (!origin || !p || typeof p !== "object" || typeof p.runId !== "string" || !Array.isArray(p.tools)) return hostScrubbed({ ...message, payload: p });
             // A fork claim names its parent in the page's own origin's namespace, as a page's events do (docs/dev/state.md).
             if (typeof p.forkOf === "string" && HASH_RE.test(p.forkOf)) p.forkOf = await pageParentKey(origin, p.forkOf, (h) => sessionServer.index.get(h)?.origin === origin);
@@ -1518,7 +1525,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             task: resurrected ? (resumeOriginalTask ?? p.task) : firstUserTurn(turnTask, resumeMessages ? undefined : p.pageContext), model: p.model, maxSteps: p.maxSteps,
             ...(p.display && !resurrected && p.builtBy === "worker" ? { display: p.display }
                 : !resurrected && !resumeMessages && (p.pageContext || modelTask !== p.task) ? { display: { typed: p.task, context: [] } } : {}),
-            pageUrl: p.pageUrl, pageTitle: p.pageTitle,
+            // Built and sent in one go, so every surface, ring and replay gets the start as the switch stands now: a covered tab's
+            // names no page (PRIVACY_MODE.md, "Session rows").
+            ...(coveredNow(tabId) ? {} : { pageUrl: p.pageUrl, pageTitle: p.pageTitle }),
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
             // Named field by field, never a spread: the offer's id stays in the worker. Beside `config`, which an `agent-config` replaces.
             ...(p.pageTools && p.pageToolsShown ? { pageTools: { origin: p.pageToolsShown.origin, tools: p.pageToolsShown.tools } } : {}),
@@ -1589,6 +1598,18 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             }, (doc, selector, index, media) => workerAnswerMedia(runId, tabId, doc, selector, index, media, { stopped: turnStopped }));
         }
         let historyScrubbed = false;   // the resumed history has crossed `forModel` (callModel's first call)
+        // Each request's history, masked again when the registry changed since the last one (`historyCheck`). A resumed one was
+        // masked under a list nobody kept, so its first request masks it. Run right before every send, retries included.
+        let stepAsked = 0;   // the step whose request is being sent
+        // One that cannot be masked ends the turn as a failed model call does, so Retry asks the same step again; a page is
+        // told only that nothing was sent.
+        const checkHistory = historyCheck(resumeMessages?.length ? null : registryStateNow(), {
+            masked: (count) => recordRunLog(runId, { subsystem: "secrets", kind: "history-masked", detail: { step: stepAsked, messages: count } }),
+            held: () => {
+                recordRunLog(runId, { level: "warn", subsystem: "secrets", kind: "step-held", reason: "registry-unreadable", detail: { step: stepAsked } });
+                return p.builtBy === "worker" ? stepHeld() : REQUEST_HELD;
+            },
+        });
         /**
          * A python_exec cell, tried INSIDE the read-only dialect before the gate (docs/spec/PYTHON_DIALECT.md, "Membership
          * replaces `mode`"): run under the fork's gate in the worker, it is the call's result with no card. Refused (a
@@ -1831,6 +1852,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
             {
                 callModel: async (messages, opts) => {
+                    stepAsked = stepBase + ((opts?.step as number) || 0);
+                    // A worker just started has not read the registry yet, which is not one that cannot be read.
+                    await registryReady().catch(() => { /* the check below says what that means for this send */ });
+                    // First of all, before the resumed history's own scrub below withholds results it cannot check: a held step
+                    // leaves the history as it was, for the Retry after the repair. The send checks again.
+                    checkHistory(messages);
                     // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
                     // before each request, so the step's synchronous reads find it.
                     if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");
@@ -1893,13 +1920,13 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 // throttled; they are continuous.
                                 if (acc.phaseChanged) emitTurn(rawStep, acc.phases);
                                 if (Date.now() - last >= STREAM_EMIT_MS) flush(acc);
-                            }, abortCtl.signal);
+                            }, abortCtl.signal, checkHistory);
                         // Final: land the last delta even if throttled. The calls as last written go too, so the preview holds until
                         // the step that runs them replaces it rather than blinking out in the gap before it.
                         flush({ reasoning: r.reasoning || "", content: r.content || "", ...(calls ? { calls } : {}) });
                         return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                     }
-                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
+                    const r = await fetchLLM({ messages, tools: toolDefs, model: modelNow(), think: p.think, ...(p.sampling ? { sampling: p.sampling } : {}), raw: true, hint }, abortCtl.signal, checkHistory) as { content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null };
                     return { content: r.content, tool_calls: r.tool_calls, reasoning: r.reasoning, usage: r.usage };
                 },
                 // Every result crosses into the model's context here, without the config's secrets; the text as the tool
@@ -2973,7 +3000,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 drainInbox: () => {   // a.say() steering (INJECT_MESSAGE); draining flips the "seen" indicator
                     // A task's result is drawn as the model reads it: here, never when it was queued. One an await
                     // already answered is dropped, so the model never reads it twice.
-                    const items = (runInboxes.get(runId)?.queue || []).splice(0).filter((it) => !it.task || taskDrained(runId, it.task, it.text));
+                    // A task's result and a notice are masked as they join the history (`forHistory`), before either is drawn.
+                    const items = (runInboxes.get(runId)?.queue || []).splice(0).map(forHistory).filter((it) => !it.task || taskDrained(runId, it.task, it.text));
                     for (const it of items) if (it.id) fanEvent({ kind: "agent-say-seen", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, sayId: it.id });
                     // The discarded writes' line is drawn as the model reads it, as the worker's; its entries leave storage at the
                     // step's checkpoint, once the snapshot holds the line (sw-files-lost.ts `filesLostHeld`).
@@ -3053,7 +3081,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 // A turn the page started whose run was handed to the worker meanwhile (a revoke, nav-handover.ts): the page
                 // waiting on this answer is the one that lost the run, so it is told so and given nothing the worker did.
                 if (handedThisTurn()) { sendResponse({ error: HANDED_ANSWER }); return; }
-                sendResponse({ data: { ...res, answerMedia }, messages, stepCount: runMaxStep, seqCount: runMaxSeq },
+                sendResponse({ data: { ...res, answerMedia }, messages: messages.map(withoutAuthor), stepCount: runMaxStep, seqCount: runMaxSeq },
                     // The page that would tell our surfaces how the turn ended is refused it, so the worker does, and that
                     // page tells no end of the run from now on (`endWithheld`). Told already, it is the same end by its key, and still
                     // says to the page's shell that the page was refused.

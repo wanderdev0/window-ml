@@ -27,6 +27,7 @@ file` finds the path:
 | `python/`, `resource/`, `session/`, `log/` | the Pyodide sandbox; the box's memory and events; the session store; run and housekeeping logs |
 | `hub/` (+ `hub/runtime/`), `pairing/`, `archive/`, `chat/`, `native/`, `proto/` | as named; `hub/runtime/` is this browser AS a runtime |
 | `sidebar/` (+ `resource/`, `transcript/`, `card/`, `code/`, `export/`, `settings/`) | the panel, by view |
+| `popup/` | the toolbar popup's views (`popup.ts` is its entry) |
 | `gallery/` | the component gallery's page (`gallery.mjs`, the `gallery` skill) |
 | `shell/` | what describes a call to `ml.sh`: program manifests (`manifests/<program>.json`) and `describeCall`; the process host itself is [window-ml-host](https://github.com/wanderdev0/window-ml-host) |
 | `pdf/` | reading a PDF page by page with pdf.js: the measurements, the classifier, the reader, the worker the offscreen document starts (`pdf-*`) |
@@ -106,7 +107,7 @@ it was learned by shipping the wrong version first.
 | the Pyodide core built from the restricted-mode fork: the pin, the recipe, `fetch-pyodide`, the release | `docs/dev/pyodide-build.md` (+ the `pyodide-build` skill) |
 | `ml.sh` from the extension's side: the native port to the process host, its Settings, the shell capabilities | `docs/dev/shell.md` (+ `docs/spec/SHELL.md`) |
 | streamed tool output, the output cell, line maps, tracebacks, code-block buttons, retry diffs | `docs/dev/output-and-code.md` |
-| `@tool:` pointers, `dereference`, the pipe dialect, the pointer macro | `docs/dev/pointers.md` (+ `docs/POINTER-IDENTIFIERS.md`) |
+| `@tool:` pointers, `dereference`, the pipe dialect, the pointer macro | `docs/dev/pointers.md` (+ `docs/POINTER-IDENTIFIERS.md`, `docs/spec/SPECIAL_OBJECTS.md`) |
 | the Markdown/PDF export, the JSON export and its schema, which run artifact to reach for | `docs/dev/export.md` |
 | `ml.fetch` Markdown negotiation, protobuf streaming, tables, the live token count, sources/reasoning plumbing | `docs/dev/wire-and-fetch.md` |
 | the housekeeping log (`ml.__housekeeping()`), or anything that evicts, sweeps or restarts on its own | `docs/dev/housekeeping.md` (+ `docs/spec/HOUSEKEEPING_LOG.md`) |
@@ -260,8 +261,9 @@ code-review its diff in full: the PR's reviewer gives it its one full review.
 - **RULE — a clone or worktree you CREATED for a topic, you REMOVE once its PR has merged**, after checking it holds
   nothing unpushed. One you did not create is never removed without asking; `~/git/window-ml` and
   `~/git/window-ml-hub` never.
-- **Six absences are silent:** `node_modules`, `pyodide-wheels/`, `pyodide-core/` (stock Pyodide; ~320 real-CPython
-  tests skip), `.env`, the `wmlhub` binary (`npm run fetch-hub`) and the `wmlhost` binary (`npm run fetch-host`).
+- **Seven absences are silent:** `node_modules`, `pyodide-wheels/`, `pyodide-core/` (stock Pyodide; ~320 real-CPython
+  tests skip), `.env`, the `wmlhub` binary (`npm run fetch-hub`), the `wmlhost` binary (`npm run fetch-host`) and
+  `gfm-reader/` (`npm run fetch-gfm-reader`).
 - **Coverage: `npm run coverage`** (the `coverage` skill). **End-to-end** only for what jsdom/`node:vm` cannot
   represent; factor pure logic out into a fast `*.test.mjs` instead.
 

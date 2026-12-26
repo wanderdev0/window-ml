@@ -5,7 +5,7 @@
 //
 //   • A DENOMINATOR. "18 GiB in use" answers nothing without "of 94.97". The ceiling comes from /api/info.
 //   • ATTRIBUTION. A device splits into per-model bands, then the residual, then free — never a single total.
-//     The residual is named by magnitude (driver overhead vs unattributed), because an idle card still holds
+//     The residual is named by magnitude (driver overhead vs other), because an idle card still holds
 //     ~0.55 GiB of ollama's discovery context and calling that "other processes" invents a process.
 //   • HONEST GAPS. Polling is gated on the panel being open, so history is discontinuous. A line drawn across
 //     a ten-minute hole is a confident claim about memory nobody measured; `segments` breaks it instead.

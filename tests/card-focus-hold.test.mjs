@@ -715,6 +715,7 @@ const FOCUSERS = {
     "export/print-frame.ts": 1,            // the print frame, from a press on export
     "print.ts": 1,                         // the print window, from a press on export
     "resource/fold-badges.tsx": 1,         // Escape in a badge's list, back to its chip
+    "seg.tsx": 1,                          // an arrow, Home or End pressed in a segmented choice, to the option it moves to
     "settings/secrets-section.tsx": 1,     // the value box of a form a press opened
     "shell.ts": 6,                         // the ask above, the composer and "Add to current run" (hotkey, menus), and the page's element given back
     "transcript/render-panel.tsx": 2,      // the find box, by its key, and Escape in it

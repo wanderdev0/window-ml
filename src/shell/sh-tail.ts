@@ -8,6 +8,7 @@ import { bytesOf, type HostPeek, type HostPeekStream } from "./host-protocol";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
 import { tailLines } from "../agent/output-clip";
 import type { RawCut } from "../dom/dom";
+import type { KeptPart } from "../sw/task-person-read";
 
 /** The most bytes a `peek` may ask for: the host clamps to this (PROTOCOL.md), so asking for more buys nothing. */
 export const PEEK_MAX_BYTES = 512 * 1024;
@@ -44,6 +45,24 @@ function withoutPartialTail(b: Uint8Array): Uint8Array {
     return b;
 }
 
+/**
+ * One peeked stream as text: a character the host cut at either end is dropped, and `dropped` says the data does not
+ * start where the stream does. Its first line may then be a part of one.
+ * @param s what `peek` answered for it
+ */
+export function streamDecoded(s: HostPeekStream): { text: string; dropped: boolean } {
+    let b = bytesOf(s.data);
+    const dropped = s.size > b.length;
+    // The host cut at a byte, not a character: drop a half character at the front when the data is not the stream's start.
+    if (dropped) { let i = 0; while (i < b.length && i < 3 && (b[i] & 0xc0) === 0x80) i++; b = b.subarray(i); }
+    return { text: new TextDecoder().decode(withoutPartialTail(b)), dropped };
+}
+
+/** What a stream's heading says after its name: its size, how much of it is shown, and the host's cap when it is past it. */
+function streamHead(label: string, s: HostPeekStream, last: number | null): string {
+    return `${label} (${s.size} B so far${last !== null ? `, last ${last} lines` : ""}${s.truncated ? "; passed the host's output cap, later output is not kept" : ""})`;
+}
+
 /** One stream as shown, and as the whole peeked stream: `cut` is true when the character cap shortened what is shown. */
 interface StreamParts { text: string; whole: string; cut: boolean }
 
@@ -56,23 +75,19 @@ interface StreamParts { text: string; whole: string; cut: boolean }
  * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
  */
 function streamText(label: string, s: HostPeekStream, lines: number, cap: number, cut?: RawCut): StreamParts {
-    let b = bytesOf(s.data);
-    const fromStart = s.size <= b.length;
-    if (b.length === 0) { const t = s.size === 0 ? `${label}: empty` : `${label} (${s.size} B so far): nothing readable`; return { text: t, whole: t, cut: false }; }
-    // The host cut at a byte, not a character: drop a half character at the front when the data is not the stream's start.
-    if (!fromStart) { let i = 0; while (i < b.length && i < 3 && (b[i] & 0xc0) === 0x80) i++; b = b.subarray(i); }
-    b = withoutPartialTail(b);
-    let text = new TextDecoder().decode(b);
+    if (bytesOf(s.data).length === 0) { const t = s.size === 0 ? `${label}: empty` : `${label} (${s.size} B so far): nothing readable`; return { text: t, whole: t, cut: false }; }
+    const { text: decoded, dropped } = streamDecoded(s);
+    let text = decoded;
     // The first line is partial when the data does not start the stream: drop it, but keep a lone fragment (a long line
     // with no newline yet) rather than say nothing.
     let note = "";
-    if (!fromStart) {
+    if (dropped) {
         const nl = text.indexOf("\n");
         if (nl >= 0) text = text.slice(nl + 1); else note = " (start of the line cut)";
     }
     // The cap counts UTF-16 units: a character outside the BMP cut in two leaves its low half, which tailLines drops.
     const t = tailLines(text, lines, cap, cut);
-    const head = `${label} (${s.size} B so far${t.total > t.kept ? `, last ${t.kept} lines` : ""}${s.truncated ? "; passed the host's output cap, later output is not kept" : ""})${note}`;
+    const head = `${streamHead(label, s, t.total > t.kept ? t.kept : null)}${note}`;
     if (!text) { const e = `${head}: no complete line yet`; return { text: e, whole: e, cut: false }; }
     return { text: `${head}:\n${t.body}`, whole: `${head}:\n${t.whole}`, cut: t.capped };
 }
@@ -101,4 +116,19 @@ export function peekDetail(p: HostPeek, lines: number, cap: number = OUTPUT_CAP.
  */
 export function peekText(p: HostPeek, lines: number, cap: number = OUTPUT_CAP.exec.default): string {
     return peekDetail(p, lines, cap).text;
+}
+
+/**
+ * A `peek` answer for the person's detail: each stream raw, with whether its front is missing, or the sentence for one
+ * with nothing to read.
+ * @param p the host's answer
+ * @param cap characters per stream
+ */
+export function peekParts(p: HostPeek, cap: number): KeptPart[] {
+    const part = (label: string, s: HostPeekStream): KeptPart => {
+        if (s.size === 0) return { notice: `${label}: empty` };
+        const { text, dropped } = streamDecoded(s);
+        return { label, text, dropped, cap, head: (last) => streamHead(label, s, last) };
+    };
+    return [p.stdout ? part("stdout", p.stdout) : { notice: "stdout: feeds the next pipeline stage, not readable" }, part("stderr", p.stderr)];
 }

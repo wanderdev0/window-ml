@@ -176,6 +176,12 @@ A feed outlives its subscription: reopening a session resumes from `position`, s
 The test for that counts what the host re-sent, because the reducer absorbs a repeated step by `seq` and the
 transcript alone cannot tell a resume from a full replay.
 
+**A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
+for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
+the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
+connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
 `session.backfill { before: from }` quietly (a failure is kept on the state, drawn where the page would be). A page
@@ -792,15 +798,16 @@ run has nowhere to live. It is also exactly when `session.send` would end at a c
 the composer rather than sitting beside it: two ways to continue one run is one too many, and one of them would
 always fail.
 
-**A run with no tab says so, in the resume bar's place.** When the row's `background.noTab` is set (the worker holds
-the run with no open tab, ASYNC_CALLS.md "A session with no tab shows it"), a banner replaces the "tab closed" bar:
-`noTabText` (`src/chat/no-tab.ts`) says it has no tab, what is still running or waiting (`taskMarkText`, the HUD
-card's words), and that a result is read at its next turn. Two gates, each on what is actually there. "Bring it here"
-opens the resume form above and asks the `session.resume` grant directly (`mayBringHere`), not `resumableHere`, which
-is false for such a run once the worker holds it (the composer reaches it). The sentence "A message sent here starts
-its next turn, with no page" is added only when the composer is drawn under the banner, so the banner never points at
-a composer that is not there. The banner's buttons are a row at its end, where the release's Stop will sit. The phone
-draws the same banner from `SessionChrome.noTabText`/`canBringHere`.
+**A run with no tab gets a banner only when it has something to say.** When the row's `background.noTab` is set (the
+worker holds the run with no open tab, ASYNC_CALLS.md "A session with no tab shows it"), the "tab closed" bar is not
+drawn. An idle run with no tab says so in the page pick where one exists, and in the line "This run has no tab." where
+none does. The line is a banner (`noTabText`, `src/chat/no-tab.ts`) in the bar's place; with tasks running or waiting it
+is drawn either way, counts them (`taskMarkText`, the HUD card's words) and says when their results are read. On a
+runtime with no page pick the banner also carries "Bring it here", for a device that may resume the run.
+That button opens the resume form above and asks the `session.resume` grant directly (`mayBringHere`), not
+`resumableHere`, which is false for such a run once the worker holds it (the composer reaches it). The banner's buttons
+are a row at its end, where the release's Stop will sit. The phone draws the same banner from
+`SessionChrome.noTabText`/`canBringHere`.
 
 **A runtime that resumes with no tab keeps the composer** (`capabilities.detachedResume`, TABLESS_RUN.md §As built,
 part 4). There the "tab closed" bar is not drawn and the banner has no "Bring it here": a run whose tab closed keeps
