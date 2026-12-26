@@ -88,8 +88,10 @@ test("--times writes the timing lines beside the printed ones", (t) => {
 
 test("SIGTERM and SIGINT end the test files still running, and the run fails", { timeout: 60_000 }, async (t) => {
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    const until = async (done) => { while (!done()) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); } };
+    const until = async (done) => { while (!done()) { t.signal.throwIfAborted(); await new Promise((r) => setTimeout(r, 20)); } t.signal.throwIfAborted(); };
     for (const signal of ["SIGTERM", "SIGINT"]) {
+        // Past the time limit `t.after` has run: a runner started now would have nothing to end it.
+        t.signal.throwIfAborted();
         const s = sample(t), child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["hangs"])], { env: s.env, stdio: "ignore" });
         const ended = new Promise((r) => child.on("exit", (code, sig) => r([code, sig])));
         let pid = 0;
