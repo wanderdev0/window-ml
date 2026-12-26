@@ -461,6 +461,8 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: [
+            "access-late-session.test.mjs",
+            "access-tab-read.test.mjs",
             "chat-core.test.mjs",
             "chat-layout.test.mjs",
             "chat-open-address.test.mjs",
@@ -472,6 +474,7 @@ const GENRES = {
             "drafts.test.mjs",
             "local-host.test.mjs",
             "native-bridge.test.mjs",
+            "session-access.test.mjs",
             "session-groups.test.mjs",
             "task-rows.test.mjs",
         ],
@@ -783,9 +786,10 @@ const GENRES = {
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        about: "the test runner's own tools: the start of the test files, the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: [
             "live-rows.test.mjs",
+            "run-test-files.test.mjs",
             "test-cover.test.mjs",
             "test-index.test.mjs",
             "test-slot.test.mjs",

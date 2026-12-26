@@ -119,6 +119,35 @@ test("the keys said not to act alone write nothing in the worker, and one that a
     assert.notEqual(JSON.stringify(bg.localStore), before, "control: a key that acts is seen to write");
 });
 
+// --- the two reads of POLICIES: no op, and `session` ---
+
+test("POLICIES: only no op and the exact word `session` are reads; every other op its handler knows, or does not, is a decision", () => {
+    const ops = new Set();
+    walk(branchOf("POLICIES"), (n) => { const m = ts.isBinaryExpression(n) && /^p\.op [!=]== "(\w+)"$/.exec(n.getText()); if (m) ops.add(m[1]); });
+    assert.deepEqual([...ops].sort(), ["add", "addFiles", "edit", "list", "remove", "removeChecked", "removeFiles", "session"], "an op that is new here: say whether it writes, and class it in READS");
+    const beside = Object.fromEntries(KEYS.POLICIES.rest.map((k) => [k, "x"]));
+    const read = (payload) => isRead({ type: "POLICIES", payload });
+    for (const more of [{}, { hash: "h1" }, beside, { ...beside, confirm: true }]) {
+        assert.equal(read({ ...more }), true, "no op");
+        for (const op of ops) assert.equal(read({ ...more, op }), op === "session", op);
+        for (const op of [false, null, "", 0, true, ["session"], { toString: () => "session" }, new String("session"), "Session", "session ", "a_new_op"]) assert.equal(read({ ...more, op }), false, `${typeof op} ${String(op)}`);
+    }
+    for (const type of ["MANIFESTS", "LIBRARIES", "SECRET_REGISTRY"]) assert.equal(isRead({ type, payload: { op: "session" } }), false, type);
+});
+
+test("POLICIES: neither read touches storage, whatever stands beside it", async () => {
+    const saved = { id: "g1", scope: "global", consumer: "fetch", effect: "deny", source: "(c) => true", label: "saved", origin: "person", created: 1 };
+    const bg = loadBackground({ local: { ml_policies_global: [saved] } });
+    const ours = { url: "chrome-extension://test/sidebar.html", tab: { id: 1 }, frameId: 3 };
+    const before = await started(bg);
+    const beside = { hash: "h1", id: "g1", confirm: true, effect: "allow", source: "(c) => true", label: "x", consumer: "fetch" };
+    const list = await bg.send({ type: "POLICIES", payload: beside }, ours), one = await bg.send({ type: "POLICIES", payload: { ...beside, op: "session" } }, ours);
+    assert.ok(list.data.global.some((p) => p.id === "g1") && one.data.rows.some((r) => r.entry.id === "g1"), "control: both answer");
+    assert.equal(JSON.stringify(bg.localStore), before);
+    await bg.send({ type: "POLICIES", payload: { ...beside, op: "removeChecked" } }, ours);
+    assert.notEqual(JSON.stringify(bg.localStore), before, "control: another op with the same payload writes");
+});
+
 // --- a text to the model and its answer ---
 
 /** Send one message to a worker whose backend answers, and report what it asked of the backend and what else it did. */

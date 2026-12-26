@@ -456,6 +456,8 @@ async function holderControl(ns) {
 async function matrixRun(t, ns, label, calls) {
     const failures = [];
     for (const { site, holder, code, expected } of calls) {
+        // A row past its time limit stops here: its cells and the next row's would share the one interpreter.
+        t.signal.throwIfAborted();
         py.runPython("hits.clear()", { globals: ns });
         const r = await runIn(ns, code);
         const hits = JSON.parse(String(py.runPython("json.dumps(hits)", { globals: ns })));
@@ -518,26 +520,23 @@ test("every fixed builtin callable runs as a caller's callable over plain data",
 
 // --- two levels of nesting ---
 
-test("every ordered pair of nesting-capable holders is refused at one builtin and one pandas site", { timeout: 300000 }, async (t) => {
+// One row per site: both together are 1,800 cells, up to 287 s on a CI runner.
+for (const [site, title, call] of [
+    ["builtin map", "one builtin site", (expr) => `r = list(map(${expr}, [1]))`],
+    ["pandas agg", "one pandas site", (expr) => `r = df.agg(${expr})`],
+]) test(`every ordered pair of nesting-capable holders is refused at ${title}`, { timeout: 300000 }, async (t) => {
     if (!ready(t)) return;
-    const builtin = liveSites.find((s) => s.name === "builtin map");
-    const pandas = liveSites.find((s) => s.name === "pandas agg");
-    assert.ok(builtin && pandas, "the two fixed sites are on the product lists");
+    const live = liveSites.find((s) => s.name === site);
+    assert.ok(live, "the fixed site is on the product lists");
     const ns = await kernel(HOLDER_PRE);
     await holderControl(ns);
     const calls = [];
     for (const [oname, outer] of NESTING) for (const [iname, inner] of NESTING) {
         const expr = `${outer}(${inner}(spy))`;
-        calls.push({
-            site: `builtin map / ${oname} > ${iname}`, holder: expr, code: `r = list(map(${expr}, [1]))`,
-            expected: nestRefusal(builtin, outer, inner),
-        });
-        calls.push({
-            site: `pandas agg / ${oname} > ${iname}`, holder: expr, code: `r = df.agg(${expr})`,
-            expected: nestRefusal(pandas, outer, inner),
-        });
+        calls.push({ site: `${site} / ${oname} > ${iname}`, holder: expr, code: call(expr), expected: nestRefusal(live, outer, inner) });
     }
-    await matrixRun(t, ns, "nesting", calls);
+    assert.strictEqual(calls.length, NESTING.length ** 2);
+    await matrixRun(t, ns, `nesting, ${site}`, calls);
 });
 
 test("a seeded sample of site x outer x inner triples across all caller sites is refused", { timeout: 300000 }, async (t) => {
@@ -1337,6 +1336,7 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
     const hostPlanted = [];
     let insideCells = 0;
     const row = async (kind, name, full) => {
+        t.signal.throwIfAborted();
         const label = `${kind === "global" ? "G" : "M"}:${name}`;
         const { ns, thrown } = await approvedCell(full);
         // The wrapper reads _out after the cell (`_stdout = _out.getvalue()`), so an approved cell that shadows
@@ -1744,6 +1744,7 @@ json.dumps({"methods": out, "dropped": dropped})
     const counts = { refused: 0, error: 0, ran: 0, unrestricted: 0, restricted: 0 };
     const failures = [];
     for (const c of calls) {
+        t.signal.throwIfAborted();
         removeIn(ns, HOOK);
         const r = await runIn(ns, c.code);
         const file = asFile(onlyTag(fileIn(ns, HOOK), "spy"));
