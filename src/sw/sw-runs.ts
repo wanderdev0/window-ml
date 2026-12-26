@@ -201,6 +201,17 @@ defineState({
     read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
 });
 
+/**
+ * Whether a run has `ml.current` (docs/spec/CURRENT_CONTEXT.md, "A run a page built has no `ml.current`"): one the worker started for the
+ * person. A run a page built has none, and a hand-over to the worker does not give it one, since `startedBy` is never
+ * written there. The prompt, `agent_api_docs`, a survey and an isolated exec all go by this.
+ * @param p the run's payload as the worker holds it (a page's START_RUN has `startedBy` stripped)
+ */
+export const readsCurrent = (p: Pick<StartRunPayload, "startedBy"> | undefined): boolean => p?.startedBy === "person";
+
+/** {@link readsCurrent} of a run by its id: its running turn's payload, or the settled run's. */
+export const runReadsCurrent = (runId: string): boolean => readsCurrent(turnByRun.get(runId)?.().payload ?? bgRuns.get(runId)?.p);
+
 /** Every payload held for a run now: the settled run's, and the one its running turn was hosted with (each later snapshot is written from that one). */
 const heldPayloads = (runId: string): StartRunPayload[] => [...new Set([bgRuns.get(runId)?.p, turnByRun.get(runId)?.().payload])].filter((q) => q !== undefined);
 

@@ -77,6 +77,8 @@ export const extensionServices: SidebarServices = {
     cancelTask,
     taskTail,
     tasksRuntime: THIS_BROWSER_RUNTIME,
+    // Every session these frames show is this browser's own.
+    detachClock: () => ({ capMin: config.value.detachedTaskMaxMin }),
     // Without a utility model, `extend: "utility"` falls back to the (expensive) main model, and someone who has not
     // set one has not asked for glosses.
     sideCalls: () => !!config.value.utilityModel.trim(),

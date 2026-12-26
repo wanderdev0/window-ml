@@ -109,7 +109,10 @@ export type MlWireErrorCode = "Absent" | "Refused" | "SecretHandle" | "Denied" |
     | "Detached"
     /** Inside the read-only dialect, the call needs the person (`ml.table` of an unapproved Sheet): the cell raises
      *  `NotInDialect` and goes to them whole (docs/spec/ML_TABLE.md). Never answered to an approved cell, which asks. */
-    | "Asks";
+    | "Asks"
+    /** `ml.tasks`: the run holds no task of that id; the wait ran out while the task (`error.task`) runs on; the code's own
+     *  end came during its wait (docs/spec/ASYNC_CALLS.md "(b)"). */
+    | "UnknownTask" | "StillRunning" | "Aborted";
 
 /** A value too big to cross: it stays in the run's store under `token`, and a narrower read (a pipe) fetches part of it. */
 export interface MlWirePointer { token: string; label: string; size: number }

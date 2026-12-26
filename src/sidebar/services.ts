@@ -191,6 +191,10 @@ export interface SidebarServices {
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
     taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    /** Set for a session on THIS browser's own runtime and build, whose detach limits are this bundle's constants
+     *  (step-limit.ts); `capMin` is the `detachedTaskMaxMin` setting where the surface has it. Null or absent: nobody
+     *  here knows the limit, and a running step draws none. */
+    detachClock?: ((session: string) => { capMin?: number } | null) | null;
     /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
     tasksRuntime?: string | null;
     /** persist a display preference (the bench's state, and the like) */
