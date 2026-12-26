@@ -61,7 +61,7 @@ const main = async () => {
         task, followup, start, tools, approve,
         python: !!process.env.PYTHON,
         toolTokens: !!process.env.TOOLTOKENS,
-        // SHARED_WATCHES='["ml.current.run.step"]' → watches shared with the model before the run starts.
+        // SHARED_WATCHES='["ml.current.run.step"]' → watches shared with the model before the run starts (needs SURFACE: a console run has no `ml.current`).
         sharedWatches: process.env.SHARED_WATCHES ? JSON.parse(process.env.SHARED_WATCHES) : [],
         // POLICIES='[{"consumer":"fetch","effect":"allow","source":"(c) => ...","label":"..."}]' → GLOBAL policies in place before the run (runOnce `policies`).
         ...(process.env.POLICIES ? { policies: { global: JSON.parse(process.env.POLICIES) } } : {}),

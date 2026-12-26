@@ -4,6 +4,7 @@
 //
 // Pure: no chrome, no I/O. The bytes and the read document live in the value store; a pointer holds their keys.
 
+import { quotedPath } from "../python/files-reader";
 import type { PdfDoc } from "../pdf/pdf-read";
 import { escapePageText, pageRanges } from "../pdf/pdf-frame";
 import { toolToken } from "../util";
@@ -49,6 +50,42 @@ export interface FilePointer {
     scans: number[];
     /** Why not every page was read, as the reader said it. */
     truncated?: string;
+}
+
+/** What is kept of an attached file the person deleted (FILE_MANAGE.md, "A deleted attachment that history still shows"):
+ *  no byte and no hash of it. On the run's payload beside its files, and on the {@link FileShelf}. */
+export interface DeletedFile {
+    /** The pointer id it had, which no later file takes ({@link FileShelf.nextNumber}). */
+    id: string;
+    name: string;
+    /** Bytes, as attached. */
+    size: number;
+    /** The turn it was attached in, 1-based. */
+    turn: number;
+    /** When it was deleted, epoch ms. */
+    at: number;
+    /** Who deleted it. A run cannot until the `files-edit` grant is built. */
+    by: "person";
+}
+
+/** The record a delete of `f` leaves. */
+export const deletedRecord = (f: FilePointer, at: number): DeletedFile => ({ id: f.id, name: f.name, size: f.bytes, turn: f.turn, at, by: "person" });
+
+/** The path code opens an attached file at, or undefined when its name cannot be one path segment. */
+export const attachedPath = (f: Pick<FilePointer, "id" | "name">): string | undefined =>
+    f.name.includes("/") || f.name === "." || f.name === ".." ? undefined : `/files/attached/${f.id}/${f.name}`;
+
+/**
+ * What a read of a deleted file is told, by pointer, name or path: "'/files/attached/…/a.csv' was deleted at 2026-12-25
+ * 14:03 UTC by the person; its contents are gone."
+ * @param d the record; its own `name` is the stored one, which may hold a secret, and is never said
+ * @param shown the name as the model is shown it, or undefined when that cannot be told now: the sentence then names the file by its id alone
+ */
+export function deletedSaid(d: DeletedFile, shown: string | undefined): string {
+    const at = new Date(d.at).toISOString();
+    const path = shown === undefined ? undefined : attachedPath({ id: d.id, name: shown });
+    // Quoted as every other path the model reads in an error: a name can neither start a line nor leave its quote.
+    return `${path ? quotedPath(path) : `${fileRef(d)}${shown === undefined ? "" : ` ${quoteName(shown)}`}`} was deleted at ${at.slice(0, 10)} ${at.slice(11, 16)} UTC by the person; its contents are gone.`;
 }
 
 /** The id of a run's `n`th attached file: a pointer id in its own domain, so it never collides with a tool output's. */
@@ -191,12 +228,13 @@ export function fileSections(doc: PdfDoc): string {
 const nameKey = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** How a reference to an attached file resolved: the file, or the sentence saying why not. */
-export type FileResolution = { file: FilePointer; error?: undefined } | { file?: undefined; error: string };
+export type FileResolution = { file: FilePointer; error?: undefined; deleted?: undefined } | { file?: undefined; error: string; /** The person deleted it, and `error` says so ({@link deletedSaid}). */ deleted?: true };
 
 /** The files a run's session holds, by id. Unbounded and never evicted: they are the person's attachments, few, and
  *  held in the value store for the session's life, so a pointer to one must not lapse while its bytes are kept. */
 export class FileShelf {
     private byId = new Map<string, FilePointer>();
+    private gone = new Map<string, DeletedFile>();
 
     /** A stored name as the model is shown it, its secrets masked; undefined when that cannot be told now. The worker's
      *  shelf gets the real one (sw-runs.ts `sessionTokens`); with none, a file is named by its id alone. */
@@ -214,6 +252,19 @@ export class FileShelf {
     drop(ids: readonly string[]): void {
         for (const id of ids) this.byId.delete(id);
     }
+
+    /** A file the person deleted: off the shelf, its record kept, so a read says so and its id is never given again. */
+    noteDeleted(d: DeletedFile): void {
+        this.byId.delete(d.id);
+        this.gone.set(d.id, d);
+    }
+
+    /** The records of deleted files, in the order deleted. */
+    deleted(): DeletedFile[] { return [...this.gone.values()].sort((a, b) => a.at - b.at); }
+
+    /** The number of the next file attached ({@link fileId}), counting the deleted ones: a count of the held files alone
+     *  would give a new file the id of one still held or of one deleted. */
+    get nextNumber(): number { return this.byId.size + this.gone.size + 1; }
 
     /** The earliest other file held under `name`, for a second file's outline. */
     firstNamed(name: string, except?: string): FilePointer | undefined {
@@ -234,27 +285,35 @@ export class FileShelf {
         const bare = String(ref).trim().replace(/^@file:/, "");
         const quoted = /^["'](.*)["']$/s.exec(bare);
         if (quoted) {
-            const want = nameKey(quoted[1].replace(/\\(["'\\])/g, "$1"));
+            // A sentence here says the name as it was asked for, never the stored one, which may hold a secret.
+            const typed = quoted[1].replace(/\\(["'\\])/g, "$1"), want = nameKey(typed);
             const hits = this.all().filter((g) => nameKey(g.name) === want);
             if (hits.length === 1) return { file: hits[0] };
             if (hits.length > 1) {
                 const list = hits.map((g) => `  - ${fileRef(g)} (${fileSizeSaid(g)}, attached in turn ${g.turn})`).join("\n");
-                return { error: `${hits.length} attached files are named ${quoteName(hits[0].name)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
+                return { error: `${hits.length} attached files are named ${quoteName(typed)}:\n${list}\nRead one by its id, or ask the person which one they meant.` };
             }
+            // Only once no held file has the name: a file attached again under a deleted one's name is the one meant.
+            const gone = this.deleted().filter((g) => nameKey(g.name) === want || nameKey(this.nameShown(g.name) ?? g.name) === want).pop();
+            if (gone) return { error: deletedSaid(gone, this.nameShown(gone.name)), deleted: true };
             return { error: this.fault(bare) };
         }
         const hit = isTokenShape(bare) ? this.byId.get(bare) : undefined;
         if (hit) return { file: hit };
+        const gone = isTokenShape(bare) ? this.gone.get(bare) : undefined;
+        if (gone) return { error: deletedSaid(gone, this.nameShown(gone.name)), deleted: true };
         const named = this.all().find((g) => nameKey(g.name) === nameKey(bare));
-        if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(named.name)}, or by id ${fileRef(named)}.` };
+        if (named) return { error: `'${FILE_PREFIX}${bare}' is a file NAME, and a name must be quoted: ${FILE_PREFIX}${quoteName(bare)}, or by id ${fileRef(named)}.` };
         return { error: this.fault(bare) };
     }
 
-    /** The sentence for a reference that names no attached file, listing those there are. */
+    /** The sentence for a reference that names no attached file, listing those there are, each name as the model is shown
+     *  it, or the id alone while that cannot be told. */
     private fault(bare: string): string {
         const head = `MemoryFault: '${FILE_PREFIX}${bare}' is not a file attached to this session.`;
         if (!this.byId.size) return `${head}\nThe person has attached no file here.`;
-        const list = this.all().map((g) => `  - ${fileRef(g)} ${quoteName(g.name)} (${fileSizeSaid(g)}, turn ${g.turn})`).join("\n");
+        const said = (g: FilePointer): string => { const shown = this.nameShown(g.name); return shown === undefined ? "" : ` ${quoteName(shown)}`; };
+        const list = this.all().map((g) => `  - ${fileRef(g)}${said(g)} (${fileSizeSaid(g)}, turn ${g.turn})`).join("\n");
         return `${head}\nAttached files:\n${list}`;
     }
 }

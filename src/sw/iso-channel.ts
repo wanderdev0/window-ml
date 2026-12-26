@@ -88,7 +88,13 @@ export const ISO_REFUSED = {
     fsReadOnly: "ml.fs: the session's files are read-only in this exec.",
     noView: "ml.view is not available in this exec: the approved script did not name it.",
     // A value from code is bound by the embed (PROVENANCE_TEMPLATES.md, slice 1's PR 6), where it draws COMPUTED.
-    viewHandle: "ml.view.compile takes a handle: an @tool:<id> string, or a result object with a token field.",
+    viewHandle: "ml.view.compile takes a handle, never the data itself: an @tool:<id> string, or a result object with a token field. Have one call return the data as JSON, then compile against that call's @tool:<id>.",
+    // Thrown in the world for a list of strings that is not one handle; a list holding data gets viewHandle.
+    viewOneHandle: "ml.view.compile takes exactly one handle: pass \"@tool:<id>\", or a list with only that string in it. To show two outputs, compile a view for each.",
+    // Thrown in the world, before anything is asked: JSX outside quotes does not parse (VIEW_JSX_HINT), and a function's source is not a template.
+    viewTemplate: "ml.view.compile takes the template as a string, not a function: ml.view.compile('({ data }) => <Text>{data.name}</Text>', \"@tool:<id>\").",
+    // What a compile nobody awaited prints as, in place of {}.
+    viewAwait: "not awaited: ml.view.compile returns a promise, so write await ml.view.compile(...)",
     viewSize: `That template is longer than an isolated exec sends the worker (${ISO_VIEW_TEMPLATE_MAX.toLocaleString("en-US")} characters).`,
 } as const;
 

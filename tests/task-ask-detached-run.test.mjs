@@ -115,8 +115,12 @@ test("between turns a detached cell's ml.fetch of another site raises its task's
 // moves to the task at the detach (ASYNC_CALLS.md, (A)), under the same id, and still waits; a call after the detach is the task's from the start.
 
 test("a call the cell raised before its detach moves to its task with the same id and still waits; a call after the detach is the task's", T, async () => {
-    let early;
-    const run = await detachedRun({ beforeStart: (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); } });
+    let early, asked = false;
+    const run = await detachedRun({
+        onEvent: (e) => { asked ||= e.kind === "agent-step" && (e.asks ?? []).some((a) => a.kind === "fetch" && a.state === "pending"); },
+        // The cell starts once its early ask waits: started sooner, it can detach before the ask, which is then the task's from the start.
+        beforeStart: async (wire, bg) => { early = wireCall(bg, wire, "fetch", [OTHER]); await until(() => asked); },
+    });
     try {
         const stepCopy = () => run.stepAsks().flatMap((e) => e.asks).filter((a) => a.kind === "fetch").at(-1);
         await until(() => stepCopy()?.state === "moved");

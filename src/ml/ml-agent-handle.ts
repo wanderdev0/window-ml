@@ -151,7 +151,7 @@ export const _adoptRun = function(this: MlApi, runId: string, rebuild: RebuildCo
     setCdpEnabled(!!rebuild.cdp);
     const toolset = this._rebuildToolset(rebuild);
     const model = rebuild.model ?? null, driverSees = !!rebuild.driverSees, visionModel = rebuild.visionModel ?? null;
-    registerRun(runId, toolset, model, driverSees, visionModel);
+    registerRun(runId, toolset, model, driverSees, visionModel, rebuild.builtBy === "worker");
     // A run the WORKER built is driven from the worker only (sw-run-start.ts), which refuses a turn from a page: a
     // resume handle here would be a path that can never work.
     if (rebuild.builtBy === "worker") return;

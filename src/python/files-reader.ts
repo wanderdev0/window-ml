@@ -46,8 +46,9 @@ export interface FsError {
     path?: string;
     message: string;
     /** Which rule an EACCES is: a hidden file, a name two entries share, or a reserved name; `name` on an EINVAL is a new
-     *  name with a refused character. For code beside the reader; no wire carries it. */
-    why?: "hidden" | "shared" | "reserved" | "name";
+     *  name with a refused character; `deleted` on an ENOENT is an attached file the person deleted, and `message` is then
+     *  the sentence saying so. For code beside the reader; only `deleted` crosses Python's wire (files-wire.ts). */
+    why?: "hidden" | "shared" | "reserved" | "name" | "deleted";
 }
 
 /** The error codes the reader answers with; each maps one to one onto an errno in the Python mount. */

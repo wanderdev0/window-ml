@@ -208,6 +208,8 @@ test("the DevTools panel's settings hold no switch; its on/off rows are plain ch
     for (const id of ["connection", "models", "appearance", "advanced", "permissions"]) {
         [...w.shadow.querySelectorAll(".set-tab")].find((b) => b.textContent.trim().toLowerCase() === id).click();
         await w.flush();
+        // Its section draws nothing until the worker has answered with the site lists.
+        if (id === "permissions") await until("the row for sites that ask", () => w.shadow.querySelector('[data-setting="siteRequests"]'));
         assert.equal(w.shadow.querySelectorAll('[role="switch"], .switch').length, 0, `${id}: no switch`);
         for (const row of w.shadow.querySelectorAll("[data-setting]:not([data-section])")) {
             const box = row.querySelector(':scope > input[type="checkbox"]');

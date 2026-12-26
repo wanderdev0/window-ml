@@ -89,6 +89,9 @@ export interface AssemblyOptions {
     answer?: boolean;
     /** the person turned `ml.sh` on (the worker sets it for a run it builds): the prompt says terminal access may exist */
     shell?: boolean;
+    /** The run has `ml.current` (`readsCurrent`, sw-runs.ts): the WORKER sets it, for a run it starts for the person. A page's
+     *  run never does, so its prompt does not name the member. */
+    current?: boolean;
     /** The person turned `functionSurface` on. The WORKER sets it, from the settings, for a run it builds; a page's run
      *  never does. Tools whose registry `fn` form the run can call from code leave the offer (`dropsFromOffer`). */
     functionSurface?: boolean;
@@ -133,7 +136,7 @@ export interface AssembledRun {
  * @param opts what the run should contain
  * @returns the assembled run
  */
-export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, functionSurface = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
+export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, current = false, functionSurface = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
     let toolset = [...(tools || ml.domTools || []), ...extraTools];
     // `answer` is for a CALLER that wants elements or a curated block back (`AgentResult.elements`), not for a person
     // reading the reply, which embeds outputs inline. So the default kit leaves it out unless asked; a `tools` list
@@ -313,7 +316,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     const systemPrompt = composeSystemPrompt({
         system, systemAppend, names, vision: hasCap("vision"), toolTokens, answer: !!byName.answer, pierceClosed,
         pipe: toolset.some(t => !!(t.parameters?.properties as Record<string, unknown> | undefined)?.pipe),
-        current: !!(selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
+        current: !!(current && selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
     });
 
     return {

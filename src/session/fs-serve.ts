@@ -18,10 +18,10 @@ export const FS_IDLE_MS = 10 * 60 * 1000;
 /** The most exec channels open at once; past it the least recently used closes. */
 export const FS_CHANNELS_MAX = 32;
 
-/** An answer: the reader's data, or its errno code, with ENOSPC's line beside it. */
+/** An answer: the reader's data, or its errno code, with ENOSPC's line or a deleted file's sentence beside it. */
 export type FsServeAnswer = { ok: unknown } | { code: string; hint?: string };
 
-/** The longest ENOSPC line passed to the worker: the reader's, with a path in it, is far shorter. */
+/** The longest line passed to the worker: the reader's, with a path in it, is far shorter. */
 export const FS_HINT_MAX = 2000;
 
 /** Every op this server answers. */
@@ -105,9 +105,11 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;
                 // ENOSPC's own line (files-txn.ts `noSpace`, `browserFull`), for the worker to append once to the
-                // exec's result: the one text that leaves here, never sent on into the world (sw-fs-call.ts).
+                // exec's result: text that leaves here never sent on into the world (sw-fs-call.ts).
                 const msg = (e as { message?: unknown })?.message;
                 if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };
+                // The sentence for a file the person deleted, by the same way.
+                if (code === "ENOENT" && (e as { why?: unknown }).why === "deleted" && typeof msg === "string" && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 return { code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
             }
         },

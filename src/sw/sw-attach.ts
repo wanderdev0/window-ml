@@ -6,7 +6,7 @@
 import { FilesRefused, isPdfFile, lineCount, sentWhole, type FramedFile } from "../attached-files";
 import type { SentFile } from "../contract/contract-run";
 import { FETCH_PREVIEW_CHARS } from "../ml/ml-tool-factories";
-import { cleanFileName, fileId, fileOutline, fileRef, pageKinds, quoteName, textOutline, type FilePointer, type FileShelf } from "../pointers/file-pointer";
+import { attachedPath, cleanFileName, fileId, fileOutline, fileRef, pageKinds, quoteName, textOutline, type FilePointer, type FileShelf } from "../pointers/file-pointer";
 import { ValueTooLarge, sha256Hex, type ValueFormat, type ValueRow } from "../pointers/value-store";
 import { type PdfMessage, type PdfReadReply, type PdfRenderReply } from "../pdf/pdf-wire";
 import { b64ToBytes, bytesToB64 } from "../contract/bytes-b64";
@@ -66,8 +66,8 @@ export interface AttachDeps {
  * @param scrub the turn's scrub, if any
  */
 export function openablePath(p: Pick<FilePointer, "id" | "name">, scrub?: Pick<TurnScrub, "again">): string | undefined {
-    if (p.name.includes("/") || p.name === "." || p.name === "..") return undefined;
-    const path = `/files/attached/${p.id}/${p.name}`;
+    const path = attachedPath(p);
+    if (!path) return undefined;
     return !scrub || scrub.again(path) === path ? path : undefined;
 }
 
@@ -108,7 +108,7 @@ async function holdText(runId: string, f: { name: string; type: string; text: st
         doc = read === f.text ? data : await d.store(new Blob([read]), "text", name, runId);
     } catch (e) { throw new FilesRefused(keepRefusal(name, e)); }
     const p = d.shelf.note({
-        id: fileId(runId, d.shelf.size + 1), name, type: f.type || "text/plain", bytes: blob.size, lines: lineCount(read),
+        id: fileId(runId, d.shelf.nextNumber), name, type: f.type || "text/plain", bytes: blob.size, lines: lineCount(read),
         pages: 0, read: 0, turn, doc: doc.key, data: data.key, sha256, chars: read.length, figures: [], scans: [],
     });
     added.push(p);
@@ -171,7 +171,7 @@ async function attachEach(runId: string, files: readonly SentFile[], turn: numbe
             } catch (e) { throw new FilesRefused(keepRefusal(name, e)); }
             const { figures, scans } = pageKinds(r.doc);
             p = d.shelf.note({
-                id: fileId(runId, d.shelf.size + 1), name, type: "application/pdf", bytes: bytes.length, pages: count(r.doc.pageCount),
+                id: fileId(runId, d.shelf.nextNumber), name, type: "application/pdf", bytes: bytes.length, pages: count(r.doc.pageCount),
                 read: r.doc.pages.length, turn, doc: doc.key, data: data.key, sha256,
                 chars: r.doc.pages.reduce((n, pg) => n + pg.text.length, 0), figures, scans,
                 ...(r.doc.truncated ? { truncated: r.doc.truncated.sentence } : {}),

@@ -201,10 +201,10 @@ const mine = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "
 /** Poll until `ok()` holds; rejects after ten seconds with what it waited for. */
 const until = async (what, ok) => { for (let i = 0; i < 500; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`never: ${what}`); };
 /** Start the waiting run; it is given up when the test ends, so a row that fails ends too and does not poll on. */
-const start = (t, dir, deps) => {
+const start = (t, dir, deps, log = () => {}) => {
     const ac = new AbortController();
     t.after(() => ac.abort(new Error("the test is over")));
-    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log: () => {}, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
+    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac };
 };
@@ -238,6 +238,25 @@ test("a box that refuses the run at the last moment gives it back its old place"
     assert.equal(now.submittedAt, was.submittedAt);
     ac.abort(new Error("enough"));
     await assert.rejects(got, /enough/);
+});
+
+test("a commit the box refuses is offered once: it says why, keeps one ticket, and is never held for the box", { timeout: 30_000 }, async (t) => {
+    // Refused before it queues here, and refused only on the second offer, after it was held.
+    for (const answers of [["no"], ["busy", "no"]]) {
+        const dir = fullLaptop(), said = [];
+        let asks = 0, reads = 0;
+        const { got, ac } = start(t, dir, { readBox: async () => { reads++; return { free: true, running: 0, queued: 0, slots: 2 }; }, attemptBoxJob: async () => (answers[asks++] === "busy" ? BUSY : { refused: "commit is not pushed" }) }, (s) => said.push(s));
+        await until("refused, and waiting here", () => asks === answers.length && mine(dir).some((j) => j.state === "queued"));
+        const before = reads, looks = said.length;
+        await new Promise((r) => setTimeout(r, 400));   // some twenty polls, and as many box reads as boxReadMs allows
+        assert.equal(asks, answers.length, "not offered again");
+        assert.equal(reads, before, "and the box is not read for it");
+        const tickets = mine(dir);
+        assert.deepEqual(tickets.map((j) => [j.state, !!j.hold]).sort(), answers.length === 1 ? [["queued", false]] : [["boxed", false], ["queued", false]].sort());
+        assert.deepEqual(said.filter((s) => /stays on the laptop/.test(s)), ["test-slot: this run stays on the laptop: commit is not pushed"], `${looks} lines`);
+        ac.abort(new Error("enough"));
+        await assert.rejects(got, /enough/);
+    }
 });
 
 test("a run that comes back from the box stands before the jobs submitted after it, and behind the earlier ones", () => {

@@ -43,7 +43,8 @@ export interface FilesMountDeps {
 }
 
 /**
- * Python's half of a refusal's words: `open`, `io.open` and `os.open` wrapped so a `PermissionError` under `/files`
+ * Python's half of a refusal's words: `open`, `io.open` and `os.open` wrapped so a `PermissionError` under `/files`, or
+ * the `FileNotFoundError` of a file the person deleted,
  * gets the reader's message as its `strerror` (so `str(e)` and the traceback say why), read through `take(path)`.
  * Defined at boot by our own code. `switch(on)` puts the wrappers in for a cell outside the dialect and the originals
  * back for one inside, so the dialect's gate only ever judges the real `open` (an inside cell's refusal under `/files`
@@ -62,7 +63,7 @@ def _ml_files_install(take):
             return
         k = os.path.normpath(os.path.join(os.getcwd(), f))
         if k == "/files" or k.startswith("/files/"):
-            m = take(k)
+            m = take(k, isinstance(e, FileNotFoundError))
             if m:
                 e.strerror = str(m)
     def wrap(real):
@@ -70,7 +71,7 @@ def _ml_files_install(take):
         def opener(*a, **kw):
             try:
                 return real(*a, **kw)
-            except PermissionError as e:
+            except (PermissionError, FileNotFoundError) as e:
                 words(e)
                 raise
         return opener
@@ -136,6 +137,8 @@ export function makeFilesMount(deps: FilesMountDeps) {
     // reader said the file is hidden, and the model acts on the text. The mount keeps the reader's message by the
     // Python path the call named, for the cell's RAISE hook (`refusal`), emptied every cell.
     const refusals: Array<{ path: string | null; message: string }> = [];   // state: cache — this cell's refusals, newest first
+    // THE READER'S WORDS FOR A DELETED FILE, kept the same way: the errno alone says the file never was.
+    const gone: Array<{ path: string; message: string }> = [];   // state: cache — this cell's deleted files, newest first
     // THE READER'S ENOSPC LINE: the quota or the browser full, and the ways out, which "OSError: [Errno 51] No space left on
     // device" does not say. The newest of this cell's, emptied with the refusals at every cell's start (`remount`), so a
     // later cell never shows an older one; `inWords` appends it once to a cell that failed on it.
@@ -150,6 +153,10 @@ export function makeFilesMount(deps: FilesMountDeps) {
                 if (e.code === "EACCES") {
                     refusals.unshift({ path: typeof args[0] === "string" ? (args[0] ? `${FILES_AT}/${args[0]}` : FILES_AT) : null, message: e.message });
                     refusals.length = Math.min(refusals.length, REFUSALS_KEPT);
+                }
+                if (e.deleted && typeof args[0] === "string") {
+                    gone.unshift({ path: `${FILES_AT}/${args[0]}`, message: e.message });
+                    gone.length = Math.min(gone.length, REFUSALS_KEPT);
                 }
                 if (e.code === "ENOSPC" && e.message.startsWith("ENOSPC: ")) noSpace = e.message;
                 throw new FS.ErrnoError(ERRNO_CODES[e.code] ?? ERRNO_CODES.EIO);
@@ -444,6 +451,7 @@ export function makeFilesMount(deps: FilesMountDeps) {
     function remount() {
         dropCache();
         refusals.length = 0;
+        gone.length = 0;
         noSpace = undefined;
         try { FS.unmount(FILES_AT); } catch { /* not mounted yet */ }
         FS.mkdirTree(FILES_AT);
@@ -460,6 +468,18 @@ export function makeFilesMount(deps: FilesMountDeps) {
         return hit?.message;
     }
     /**
+     * The reader's sentence when `path` (an absolute Python path) is a file the person deleted. Python resolves a path a
+     * folder at a time and stops at the deleted file's own folder, so a longer path is asked of the reader whole: a wrong
+     * name in that folder is no file, and is not called deleted.
+     */
+    function deletedSaid(path: string | null | undefined): string | undefined {
+        if (!path || !gone.some((g) => path === g.path || path.startsWith(`${g.path}/`))) return undefined;
+        const known = gone.find((g) => g.path === path);
+        if (known) return known.message;
+        try { call("stat", [path.slice(FILES_AT.length + 1)]); } catch (e) { if (e instanceof FilesReplyError && e.deleted) return e.message; }
+        return undefined;
+    }
+    /**
      * A failed cell's error text with each `PermissionError` the mount caused in the reader's words (the fallback for
      * a refusal no wrapped `open` saw: a read through a descriptor opened before the file was hidden), and the reader's
      * ENOSPC line after a cell that failed on it.
@@ -472,13 +492,17 @@ export function makeFilesMount(deps: FilesMountDeps) {
         const last = out.trimEnd().split("\n").pop() ?? "";
         return noSpace && last.startsWith(`OSError: [Errno ${ERRNO_CODES.ENOSPC}] `) && !out.includes(noSpace) ? `${out.trimEnd()}\n${noSpace}` : out;
     }
-    /** {@link inWords}'s first part: each PermissionError the mount caused, in the reader's words. */
-    function withReaderRefusals(error: string): string {
+    /** {@link inWords}'s first part: each PermissionError the mount caused, and each FileNotFoundError of a deleted file, in the reader's words. */
+    function withReaderRefusals(raw: string): string {
+        const error = !gone.length ? raw : raw.replace(/(FileNotFoundError: \[Errno \d+\] )No such file or directory: '([^']*)'/g, (all, head: string, file: string) => {
+            const message = deletedSaid(file);
+            return message ? `${head}${message}: '${file}'` : all;
+        });
         if (!refusals.length) return error;
         return error.replace(/(PermissionError: \[Errno \d+\] )Permission denied(?:: '([^']*)')?/g, (all, head: string, file?: string) => {
             const message = refusal(file && file.startsWith(FILES_AT) ? file : null);
             return message ? `${head}${message}${file ? `: '${file}'` : ""}` : all;
         });
     }
-    return { type, remount, stats, flush, refusal, inWords };
+    return { type, remount, stats, flush, refusal, deletedSaid, inWords };
 }

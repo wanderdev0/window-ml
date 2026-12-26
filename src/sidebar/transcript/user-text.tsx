@@ -6,14 +6,16 @@
 // It folds by the DRAWN height, measured, not by a character count: forty short lines and one long paragraph are both
 // long, and whether a line wraps depends on the width it is drawn at, which a count cannot know.
 
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { IconChevron, IconCheck, IconCompose, IconCopy, IconFile, IconInfo } from "../icons";
 import { clearHighlight, ClickableImg, cursorTipOn, cursorTipPlain, highlightEl, openCtxMenu } from "../ui-kit";
 import { useCopy } from "../copy-hash";
 import type { ElementContext } from "../../contract";
-import type { PromptContext } from "../../contract/contract-run";
+import type { AttachedFileInfo, PromptContext } from "../../contract/contract-run";
 import { fileSentTip, fileSummary } from "../../attached-files";
 import { truncate } from "../format";
+import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import type { SessionAttachments } from "../../session/session-host";
 import { useJustArrived } from "./history-paint";
 import { FileScanButton, type FileScanView } from "./turn-scan-ui";
 import { API_KEY_MARK, sentAsIsNames, splitCuts } from "./turn-scan";
@@ -216,12 +218,25 @@ export function ElementPill({ ctx, onRemove }: { ctx: ElementContext; onRemove?:
  * @param refusal why this file is refused, when it is
  * @param onRemove the × (the composer's chip only)
  * @param scan the registered values the scan found in the file, with the control to send them as is (the composer's chip only)
+ * @param deleted the line saying the file was deleted (`deletedLine`): the chip is then the dimmed summary and that line, with no control
+ * @gallery deleted {"summary": "server.log · text, 412 lines", "deleted": "Deleted Dec 25, 2026, 3:03 PM by you."}
+ * @gallery deleted, long name {"summary": "quarterly-measurements-of-the-north-reactor-coolant-loop-after-the-second-recalibration-final-v7.csv · text, 12840 lines", "deleted": "Deleted Dec 25, 2026, 3:03 PM by you."}
  * @gallery {"summary": "server.log · text, 412 lines", "tip": "Sent to the model in full."}
  * @gallery scanned {"summary": "notes.txt · text, 12 lines", "scan": {"count": 2, "names": ["PLUG_PASSWORD"], "on": false, "onToggle": null}}
  * @gallery scanned-as-is {"summary": "notes.txt · text, 12 lines", "scan": {"count": 1, "names": ["PLUG_PASSWORD"], "on": true, "onToggle": null}, "onRemove": null}
  * @group sidebar/transcript
  */
-export function FilePill({ summary, tip, refusal, onRemove, scan }: { summary: string; tip?: string; refusal?: string | null; onRemove?: () => void; /** registered values found in it: a count, with "send as is" (the composer's chip only) */ scan?: FileScanView | null }) {
+export function FilePill({ summary, tip, refusal, onRemove, scan, deleted }: { summary: string; tip?: string; refusal?: string | null; onRemove?: () => void; /** registered values found in it: a count, with "send as is" (the composer's chip only) */ scan?: FileScanView | null; deleted?: string }) {
+    if (deleted) return (
+        <span class="el-pill file-pill deleted">
+            {/* The icon and the name are one item, so a long name is cut beside its icon and the line takes the next row. */}
+            <span class="file-pill-what">
+                <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
+                <span class="el-pill-txt" {...cursorTipPlain(summary)}>{summary}</span>
+            </span>
+            <span class="file-pill-gone">{deleted}</span>
+        </span>
+    );
     return (
         <span class={`el-pill file-pill${refusal ? " refused" : ""}`}>
             <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
@@ -234,18 +249,41 @@ export function FilePill({ summary, tip, refusal, onRemove, scan }: { summary: s
     );
 }
 
+/** The chips of what was attached to a sent message, given what is known of the session's files: a file among the
+ *  deleted says so in its place.
+ *  @group sidebar/transcript
+ *  @gallery held beside deleted {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61, "id": "a000001"}}, {"kind": "file", "file": {"name": "old-readings.csv", "type": "text/csv", "bytes": 900, "lines": 20, "id": "b000001"}}], "attachments": {"held": [], "deleted": [{"id": "b000001", "name": "old-readings.csv", "size": 900, "turn": 1, "at": 1798207380000, "by": "person"}]}}
+ *  @gallery held beside deleted, long name {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61, "id": "a000001"}}, {"kind": "file", "file": {"name": "quarterly-measurements-of-the-north-reactor-coolant-loop-after-the-second-recalibration-final-v7.csv", "type": "text/csv", "bytes": 900, "lines": 12840, "id": "b000001"}}], "attachments": {"held": [], "deleted": [{"id": "b000001", "name": "x", "size": 900, "turn": 1, "at": 1798207380000, "by": "person"}]}} */
+export function SentChips({ context, turn, attachments }: { context: readonly PromptContext[]; /** the message's turn, 1-based, where the caller knows it for certain: a file stored with no id is matched by it */ turn?: number; attachments?: SessionAttachments }) {
+    const goneLine = (file: AttachedFileInfo): string | undefined => {
+        const d = attachments && slotDeleted(file, turn, attachments.held, attachments.deleted, attachments.partial);
+        return d ? deletedLine(d) : undefined;
+    };
+    return (
+        <div class="sent-ctx">
+            {context.map((c, i) => c.kind === "element" ? <ElementPill key={i} ctx={c.element} />
+                : c.kind === "file" ? <FilePill key={i} summary={fileSummary(c.file)} tip={fileSentTip(c.file)} deleted={goneLine(c.file)} /> : null)}
+        </div>
+    );
+}
+
+/** Tell the host that a view showing this session's files is mounted (`SidebarServices.watchAttachments`). */
+export function useAttachmentsWatch(session: string | undefined, hasFile: boolean): void {
+    useEffect(() => (session && hasFile ? services().watchAttachments?.(session) : undefined), [session, hasFile]);
+}
+
+/** Whether a message's context names an attached file. */
+export const hasFileContext = (context?: readonly PromptContext[] | null): boolean => !!context?.some((c) => c.kind === "file");
+
 /** What was ATTACHED to a sent message as context rather than typed (a right-clicked element), as chips under its
  *  images: the rendered half of a message whose model-facing text had it folded in (`PromptDisplay`).
  *  @group sidebar/transcript
  *  @gallery {"context": [{"kind": "file", "file": {"name": "server.log", "type": "text/plain", "bytes": 4210, "lines": 61}}]} */
-export function SentContext({ context }: { context?: readonly PromptContext[] | null }) {
+export function SentContext({ context, session, turn }: { context?: readonly PromptContext[] | null; /** the session's key, by which a deleted file is known */ session?: string; turn?: number }) {
+    const hasFile = hasFileContext(context);
+    useAttachmentsWatch(session, hasFile);
     if (!context?.length) return null;
-    return (
-        <div class="sent-ctx">
-            {context.map((c, i) => c.kind === "element" ? <ElementPill key={i} ctx={c.element} />
-                : c.kind === "file" ? <FilePill key={i} summary={fileSummary(c.file)} tip={fileSentTip(c.file)} /> : null)}
-        </div>
-    );
+    return <SentChips context={context} turn={turn} attachments={hasFile && session ? services().sessionAttachments?.(session) : undefined} />;
 }
 
 /** The RENDERED ⇄ RAW switch: a view drawn for a person, or exactly what the model sent or got. One control for a tool

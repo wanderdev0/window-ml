@@ -65,6 +65,8 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         },
     } : null;
     return {
+        // The store keeps it from the same root answer as the files count, and re-asks on `files-changed`.
+        sessionAttachments: (key) => store.attachments.value.get(key as SessionKey),
         sideCalls: (key) => {
             const id = idOf(key);
             // Reads the runtimes signal, so a render that asks stays subscribed to the answer changing.

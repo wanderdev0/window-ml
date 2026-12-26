@@ -593,7 +593,8 @@ from the event: the rows are held by the panel from dragstart, and the event mus
 Nothing is updated optimistically: `files-changed` re-lists.
 
 Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one file is that file, though its key is the
-folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
+folder's. Delete on an attached file is about the drawn file too: the command takes `attached/<handle>/<name>`, and the row
+keeps the folder's key, so focus goes back to it. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
 is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
 
 A save in which registered values were replaced (`masked` on the download) leaves a note in the panel of the

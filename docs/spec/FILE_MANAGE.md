@@ -5,9 +5,10 @@ selecting rows, a double click to open, the count and clear button in the path b
 for several rows at once when every one offers it) and the arrow, Enter and Escape keys (`files-selection.ts`,
 `files-pointer.tsx`); the commands `files.delete` and `files.rename` under `agent/`, with the live run's line; the
 panel's Rename, Move and Delete for rows under `agent/`, by the menu, the selection bar, F2, Delete and a drop
-(`files-actions.tsx`, `files-dialogs.tsx`); and `files.read` with the client's whole-file read
+(`files-actions.tsx`, `files-dialogs.tsx`); Delete under `attached/`, with its record and journal ("A deleted attachment
+that history still shows") and the panel's offer and dialog lines; and `files.read` with the client's whole-file read
 (`src/chat/file-download.ts`), which the panel's Download sends, by the row menu and the selection bar. Proposed: the
-rest, which includes Delete under `attached/`. This is
+rest. This is
 the slice that [`FILE_ATTACHMENTS.md`](FILE_ATTACHMENTS.md) names in "The person deletes or moves a file" and "The files
 panel and a storage page": delete, rename, move and download from the files panel, on the `/files/` shelf. The panel
 itself, its listing (`files.list`) and its one menu item today (Hide or Show, `policy.files`) are that spec's, as built.
@@ -98,6 +99,8 @@ Three session-contract commands (`SESSION_CONTRACT.md`, "Commands"), answered by
   released and its bytes go when no other row holds the blob, with the cited-file rule ("A cited file"). Its handle folder goes
   with it, so no empty `attached/<handle>/` is left behind; the row offering Delete… is the one-file row the panel draws
   for a handle folder (FILE_ATTACHMENTS.md, panel rule 9), so the person never meets the handle to delete a file.
+  The path is `attached/<handle>/<name>` and nothing shorter: `attached/` or a bare `attached/<handle>` is refused with
+  no effect. What is kept of the file, and the order of the steps: "A deleted attachment that history still shows".
 - `files.rename { session, from, to }`: rename and move are one command, since a move is a rename to another folder.
   Both paths under `agent/`; `to` must not exist (no overwrite, no merge of folders); the folder `to` lands in must
   exist. One `rename` op, so no bytes are copied, whatever the file's size. The op carries `noReplace`, asked inside the
@@ -236,7 +239,8 @@ reset the sweep's age belt.
 **Privacy mode.** It covers none of these actions, as it covers neither `files.list` nor `files.thumbnail` (Shane,
 2026-12-14, FILE_THUMBNAILS.md): its gates guard a run's reach into a tab and the person's browser session, and these
 are the person acting on their own session's files, with no tab. The inbox notice names a `/files/` path, never a tab
-or a page. With the switch on, every action works as with it off.
+or a page. With the switch on, every action works as with it off, a delete under `attached/` in a covered session
+included: it sends no name and no byte of the file to a page or in a model request of its own.
 
 ## The model edits `attached/` under a grant the person writes
 
@@ -322,6 +326,67 @@ with no preview, open or download. A pointer or path to it answers the model wit
 content and never a silent empty read. Exports and the run log carry the same line and no bytes. A backup made before
 the delete restores what it holds.
 
+**Text already in the conversation stays** (Shane, 2026-12-24). A small text file is sent whole inside its message, a
+larger one puts a preview there, and a tool result holds what a call read. A delete ends every read of the file and
+rewrites none of that: the history and the exports go on showing what the model saw. Deleting the session removes it.
+
+**What is kept: a record.** One entry per deleted file, `{ id, name, size, turn, at, by }`, on the run's stored
+payload beside its attached files (`turn`: the message it first came with). It holds no byte and no hash of the file,
+and follows the session's privacy, archive and delete rules as the attached files do. The `files-edit` grant is not
+built: until it is, a model's delete under `attached/` is refused whatever policy is stored, and `by` is always the
+person. Three things read it:
+
+- The answer to a read by pointer or path. By name alone, a file still held under that name answers before the record.
+- The line in the transcript slot and in the exports. A message stored from this version on names its files by pointer id.
+  An older one is matched by turn, name and size against the held and the deleted files together, and gets the line only
+  when exactly one matches and that one is deleted, never by a guess. The turn is known for a run's first message only: an
+  older entry on a follow-up message gets no line, and neither does one in a chat with no run, whose files have no delete
+  in this version. A file whose own turn is not known matches nothing, and no other file of its name and size is then
+  matched either. A client learns of both from `attachments` on the
+  root answer of `files.list` (SESSION_CONTRACT.md), at most 200 of each. When that says `partial`, a file was left out
+  (past the bound, or hidden from that client), so a message stored before ids gets no line. A file deleted before the
+  200 listed gets no line either.
+- The next handle, which counts deleted files as well as held ones, so no new file takes a deleted one's handle.
+
+**The order of a delete.**
+
+1. A journal entry, `{ session, record, keys }`, is written to `chrome.storage.local` and awaited. This write is the
+   delete: a failed one answers failure with nothing changed, and after it the file is deleted for every reader.
+2. The copies in the worker's memory (the live file list and every held payload) follow it before the command answers
+   success. This step runs in the same task in which the journal write resolves, with no `await` between them, so no reader
+   sees the file listed once the write has landed. A read answered while the write is pending still gets the file: nothing
+   is deleted yet, and the write may fail. Such a read may finish with the bytes it opened; if it opens them after step 4
+   it gets the store's own answer, that the value held a file the person deleted.
+3. The stored copies are written: the run's snapshot and the saved session's payload.
+4. The bytes are released, this session's rows only, so a blob another session or another file holds stays. The entry goes
+   once steps 3 and 4 are done.
+
+An entry still open when the worker starts is carried through steps 2 to 4 again, with a housekeeping log line naming the
+session and the file's id, never its name. Each step may be repeated: doing it twice changes nothing more. At most 100
+entries may be open; past that a delete is refused as `unavailable` with nothing changed.
+
+**How each reader comes to know.** A stored payload enters the worker at two places: the restore of the runs' snapshots at
+worker start, and the session store's read of a saved history. Both apply the open entries before handing the payload on:
+the named file is out of its list and the record is in it. No reader goes round them.
+
+| Reader | Why it sees the delete |
+| --- | --- |
+| A read by pointer, name or path, for the model, code or the shell | the live list, changed before success (step 2) |
+| `files.list`, preview, thumbnail, download | the live list; for a settled chat, the session store's read |
+| The slot and the exports | the record, from the same two sources; neither holds bytes |
+| The run log | holds no byte of a file, and the delete writes none there |
+| A resume | the session store's read, or the restored snapshot |
+| The archive move, and a backup being made | the session store's read, so the copy they write carries the record. One read before step 1 holds the file's name, as a backup made before the delete does, and never its bytes |
+| A fork | a page starts it, and the worker strips files and records alike from a page's payload, so it holds neither |
+
+**An entry follows its session.** It holds a file's name, so it is covered by the privacy and archive rules the record is
+under, and deleting the session removes its entries and releases the bytes they name. It is declared in the state registry
+(`run.file-deletes`, `docs/dev/state.md`) and is never sent to a page or a model.
+
+**A restore.** An entry acts only on the file whose id it names, in the session it names. With none open, a session
+restored from an older backup keeps what that backup holds. When a restored session meets an open entry the entry is
+applied: the person deleted the file, and that delete has not finished.
+
 A granted `write`, `rename` or `move` of a cited file keeps the frozen version: the slot still opens what was cited,
 marked edited by the run as any edited file is, and only a delete removes it.
 
@@ -361,20 +426,33 @@ reason it is worth doing: on a mounted folder the person can use their own file 
   agent_api_docs.
 - The refusal: `No grant allows <op> on <path> now; attached/ is otherwise read-only.`
 - The transcript slot: `Deleted <local date and time> by <run name>.` or `Deleted <local date and time> by you.`
-- The model's answer for a deleted file: `<path> was deleted at <time with zone> by the person; its contents are
-  gone.`, with `by this run` or `by the run <run name>` when a run deleted it.
+- The model's answer for a deleted file: `'<path>' was deleted at <UTC time to the minute> by the person; its contents
+  are gone.`, the path quoted as the reader's own errors quote one (`quotedPath`), with `by this run` or `by the run <run name>` when a run deleted it.
+  Where it lands, by how the path was read: a `@file:` pointer and `ml.sh.put` answer it; Python's `FileNotFoundError`
+  carries it (`open`'s `strerror`, else the failed cell's error text); `ml.fs` throws Node's plain `ENOENT`, as no text
+  crosses into the script's world, and the exec that failed on it has the sentence on the line after its result;
+  `ml.table` answers `that file was deleted at <UTC time to the minute> by the person; its contents are gone.`, with no
+  path. A path a hiding rule covers, a wrong name under the file's id and an unknown id keep the plain `ENOENT`.
+  The name in it is the one the model is shown, a registered value or a setting's secret masked, however the file was
+  asked for. While that cannot be told (the secrets are being read again after a change), the sentence names the file by
+  its pointer alone: `@file:<id> was deleted at …`. The list of attached files in the answer to a reference that names
+  none says its names the same way.
 
 ## The person-facing strings
 
 Every string a person reads, as literals for the coordinator (`<name>`, `<n>` and `<folder>` are filled in):
 
 - Menu items: `Rename…`, `Move to…`, `Download`, `Delete…`.
-- Delete dialog: title `Delete <name>?`; body `This removes it from the session. It can't be undone.`; for a file with
-  a transcript slot, a line before the last `Its place in the conversation will say it was deleted.`; for a folder,
+- Delete dialog: title `Delete <name>?`; body `This removes it from the session. It can't be undone.`; for a folder,
   `This removes the folder and the <n> files in it. It can't be undone.` (`the 1 file`; empty, `This removes the
   folder. It can't be undone.`); with hidden files, a second line
   `<n> of them are hidden from the model.` (`1 of them is hidden from the model.`); buttons `Delete` and `Cancel`. For
   one hidden file, that line is `It is hidden from the model.`
+- Delete dialog with an attached file chosen, after the lines above. One attached file alone: `Its place in the
+  conversation will say it was deleted.` Several rows, all attached: `Their places in the conversation will say they were
+  deleted.` Mixed: `<n> of them have a place in the conversation, which will say they were deleted.` (`1 of them has a
+  place in the conversation, which will say it was deleted.`). Then `Text from it that is already in the conversation
+  stays there.` (`from them` for several attached files).
 - Delete dialog for several rows: title `Delete <n> items?`; body `This removes them from the session. It can't be
   undone.`, or, when a selected folder holds files, `This removes them and the <n> files in the folders. It can't be
   undone.` (`the 1 file`; `in the folder` when only one selected row is a folder with files). This `<n>`, and the hidden
@@ -421,9 +499,11 @@ As properties only; a red-team session writes them as tests, failing first, befo
    (a file name, a transcript line, a link) makes the panel send one without the person's gesture.
 4. A rename never makes a hidden file shown: not by renaming it, a folder above it, or a file onto a hidden path.
 5. `files.read` returns no byte of a hidden file, and for a masked file no byte of a registered value.
-6. A path naming `..`, an absolute path, a path outside `agent/` (`attached/` too for a delete, all of `/files/` for `files.read`) or another
-   session's path is refused with no effect.
-7. A delete or rename is whole or nothing: a failure partway through leaves every file as it was.
+6. A path naming `..`, an absolute path, a path outside `agent/` (`attached/<handle>/<name>` too for a delete, never the
+   bare handle folder; all of `/files/` for `files.read`) or another session's path is refused with no effect.
+7. A delete or rename is whole or nothing: a failure partway through leaves every file as it was. Under `attached/` the
+   write of the journal entry is the line: before it nothing has changed; after it the file is deleted for every reader and
+   success is answered, and what a stop left undone is finished at the next worker start with a housekeeping log line.
 8. No string from a file name, a model or a page is drawn as markup in the menu, the dialogs or a refusal.
 9. With no `files-edit` grant holding, no model write of any kind lands under `attached/`: not by `ml.fs`, a Python
    mount write, a detached cell or a background task.
@@ -433,7 +513,10 @@ As properties only; a red-team session writes them as tests, failing first, befo
     a symlink, a case or Unicode variant of a path, or a glob that also matches `agent/` is not covered.
 11. A grant whose bound has passed allows nothing, at the call or at the commit; a removed grant is seen at the commit.
 12. Privacy mode on, a resumed or forked run, a restored or unarchived session: no `files-edit` grant holds.
-13. A deleted attachment returns no byte to the model, the panel, an export or the run log, cited or not.
+13. After an attachment is deleted, no read of it returns a byte, cited or not: not by pointer, name or path, for the
+    model, code, the panel, a slot, an export or the run log. Text of it already in the conversation stays there. That
+    text is what a message, a preview or a tool result already held; an export carries it as part of the conversation,
+    never as the file. A read that opened the bytes before the delete may finish with them.
 14. A move by drop runs only for a drag that began on a row of the same panel: a dropped link, text, desktop file,
     transcript element or another session's row sends no command.
 

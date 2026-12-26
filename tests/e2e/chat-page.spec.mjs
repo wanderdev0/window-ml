@@ -954,7 +954,9 @@ test("a watch shared from the Run state panel reaches the model: its survey of m
         const site1 = await ext.context.newPage();
         await site1.goto(site.url + "/");
         await waitForMl(site1);
-        void site1.evaluate(() => window.ml.agent("what am I watching?", { env: false, approvalRouting: "both" })).catch(() => {});
+        // Started as the person's run: a run a page built has no `ml.current`.
+        const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "what am I watching?", hud: "quiet", surface: "overlay" }, { approvalRouting: "both" }), tabId);
         // Answered without a gate (a read-only survey of the run's own context, in the worker), so the second call comes.
         await expect.poll(() => fake.calls().length, { timeout: 15000 }).toBe(2);
         const sent = fake.calls()[1].messages.find((m) => m.role === "tool").content;

@@ -9,6 +9,8 @@ export interface CardFocusGate {
     onConnect(port: chrome.runtime.Port): void;
     /** The card asks for the focus unprompted: whether to leave it where it is. */
     putOff(): boolean;
+    /** Whether a hold is open: the worker is typing or clicking in this tab. */
+    held(): boolean;
 }
 
 /**
@@ -32,5 +34,6 @@ export function cardFocusGate(mayAsk: () => void): CardFocusGate {
             port.postMessage({ held: true });
         },
         putOff: () => { if (holds.size) asked = true; return holds.size > 0; },
+        held: () => holds.size > 0,
     };
 }

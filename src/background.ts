@@ -4,6 +4,7 @@
 // shared contract types.
 import { dropTabInput, inputMadeDecision, inputMarkBack } from "./sw/trusted-window";
 import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
+import { finishOpenFileDeletes } from "./sw/sw-files-manage";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { storedSessionOf } from "./session/stored-session-shape";
 import { HASH_RE } from "./contract/contract-run";
@@ -151,6 +152,7 @@ void hydrationDone.then(() => reconcileTabPins());
 setReleaseAtReader(releaseAtOf);
 void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
+void finishOpenFileDeletes();   // the attached files whose delete the last worker did not finish
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
 // The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
 startFilesSweep({

@@ -14,6 +14,7 @@ import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/con
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
 import { PlacementRefused } from "../privacy-placement";
+import { TurnRefused } from "./turn-refused";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
@@ -31,7 +32,7 @@ import { inMount, isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 import { isPreviewMax, isPreviewSheet, previewRefusal, type FilesPreviewAnswer } from "./files-preview-serve";
 import { PREVIEW_SENTENCE } from "./files-preview";
-import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
+import { isAgentPath, isAttachedFilePath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
 import { SESSIONS_UNREAD } from "./readback";
@@ -184,6 +185,9 @@ export interface CommandDeps {
     /** one page of one directory of a session's `/files/`, under its shown names, read in the offscreen document
      *  (files-list-serve.ts); the command's own failure with its sentence, or the page */
     listFiles?(hash: string, path: string, opts: { cursor?: string; limit?: number; detail?: boolean }): Promise<{ ok: FilesListing } | { fail: "invalid" | "not-found"; message: string }>;
+    /** is a page of this session one privacy mode covers? A hub client's root listing then names no attachment held or
+     *  deleted; absent, or a throw, counts as covered */
+    sessionCovered?(hash: string): Promise<boolean>;
     /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
      *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
     thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
@@ -473,6 +477,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
+            // Refused before a turn was hosted: it did not arrive, so it is not marked `handedOn` and can be sent again.
+            if (e instanceof TurnRefused) return fail("conflict", e.message);
             // Anything else threw while it was being handed on: it may have arrived (send-dedupe.ts `handedOn`).
             return handedOn(fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)"));
         }
@@ -1067,6 +1073,11 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             catch { return fail("unavailable", "the session's files could not be read"); }
             if (!r || typeof r !== "object") return fail("unavailable", "the session's files could not be read");
             if (!("ok" in r)) return fail(r.fail, r.message);
+            // Which attachments were deleted is more than the listing says, so a hub client gets none of it for a covered session.
+            if (r.ok.attachments && !detail && await (async () => { try { return await deps.sessionCovered!(s.id.hash); } catch { return true; } })()) {
+                const { attachments: _covered, ...rest } = r.ok;
+                r = { ok: rest };
+            }
             // The roots of the person's folders on disk, at the root of `files`, to a person's command only (ruling B).
             if (c.path === "" && c.cursor === undefined && personOf(from) && deps.panelMounts) {
                 let mounts: FilesMountRoot[] | undefined;
@@ -1148,7 +1159,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.deleteFile) return fail("unsupported", MANAGE_SENTENCE.noRuntime);
-            if (!isAgentPath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
+            if (!isAgentPath(c.path) && !isAttachedFilePath(c.path)) return fail("invalid", MANAGE_SENTENCE.path);
             const r = await deps.deleteFile(s.id.hash, c.path).catch(() => null);
             if (!r) return fail("unavailable", MANAGE_SENTENCE.unavailable);
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);

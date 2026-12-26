@@ -783,6 +783,21 @@ export interface FileListEntry {
     only?: Omit<FileListEntry, "only">;
 }
 
+/** The attached files a session holds and those deleted from it (`FilesListing.attachments`). Names are the stored ones
+ *  for this browser's own pages, else the shown ones; a hub client gets no hidden file and nothing of a covered session. */
+export interface SessionAttachments {
+    /** at most `ATTACHMENTS_MAX`, the newest attached */
+    held: { id: string; name: string; size: number; turn: number }[];
+    /** at most `ATTACHMENTS_MAX`, the newest deleted. `by` is one of a fixed set of words, never a name or a device. */
+    deleted: { id: string; name: string; size: number; turn: number; at: number; by: "person" }[];
+    /** Something was left out (past the bound, or hidden from this client): a client then matches a message by the file's
+     *  id alone, never by turn, name and size, since the file it would confuse it with may be the one left out. */
+    partial?: true;
+}
+
+/** How many files each list of {@link SessionAttachments} holds at most. */
+export const ATTACHMENTS_MAX = 200;
+
 /** The answer to `files.list`: at most 500 entries and 256 KiB of JSON a page. */
 export interface FilesListing {
     entries: FileListEntry[];
@@ -794,6 +809,9 @@ export interface FilesListing {
     /** the root (`path: ""`) only: how many files the session holds. A client never presents `attached` alone as the
      *  total; `agent` is absent where this runtime does not count the files a run made. */
     count?: { attached: number; agent?: number };
+    /** the root only, and only once the session has a deleted attachment: which attached files it holds and which the
+     *  person deleted, so a client can mark a deleted one's place in the conversation. Never bytes, a hash or a path. */
+    attachments?: SessionAttachments;
     /** The root (`path: ""`) of `files`, to a person's command only, while a local host is connected and has a root: one
      *  entry per `ml.sh` root, listed by its `token` as `mount` (FILE_ATTACHMENTS.md, "The browser over a folder on
      *  disk"). Absent otherwise. */

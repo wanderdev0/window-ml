@@ -280,8 +280,8 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "messages draw the new one and earlier messages keep theirs.",
         `Example: compile_view({ template: ${JSON.stringify(VIEW_DOCS_EXAMPLE.bad)}, tokens: [\"@tool:3c9e41a\"] }) answers\n` +
         `${VIEW_DOCS_EXAMPLE.badAnswer}\nWith h.url it answers\n${VIEW_DOCS_EXAMPLE.goodAnswer}`,
-        "ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same from an exec and returns these facts as fields; this tool " +
-        "is one call of it.",
+        "From an exec, await ml.view.compile(template, \"@tool:<id>\", { name: \"hotel-list\" }) does the same and returns these " +
+        "facts as fields. It also takes this tool's arguments as one object: { template, tokens, name }.",
     ].join("\n\n"),
     locate: [LOCATE_FULL.description, ...Object.entries(LOCATE_FULL.params).map(([k, v]) => `\`${k}\`: ${v}`)].join("\n\n"),
     python_exec: Object.entries(PYTHON_FULL).map(([k, v]) => `\`${k}\`: ${v}`).join("\n\n"),

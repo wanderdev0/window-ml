@@ -147,8 +147,9 @@ export interface AttachedFileRef { name: string; type: string; sha256: string; b
 export type WireFile = SentFile | AttachedFileRef;
 
 /** What a transcript keeps of an attached file: everything but the text, which the message holds. A PDF has `pages`
- *  (the count the file states) and `lines` 0. */
-export interface AttachedFileInfo { name: string; type: string; bytes: number; lines: number; pages?: number }
+ *  (the count the file states) and `lines` 0. `id` is its `@file:` pointer's, by which a delete finds its place in the
+ *  conversation; absent on a message stored before 2026-12-25 and on a file that has no pointer. */
+export interface AttachedFileInfo { name: string; type: string; bytes: number; lines: number; pages?: number; id?: string }
 
 /** How a person's message is SHOWN when the text the model got is not what they typed: their own words, and what they
  *  attached. Present only when the two differ; the message's `text`/`task` stays exactly what the model saw, which is

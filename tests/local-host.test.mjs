@@ -314,6 +314,30 @@ test("watch(): a sink hears every index change and every session's events with n
     assert.equal(streams.length, 2, "nothing after the stop");
 });
 
+// --- a worker restart: a session the new worker has not loaded yet is not a deleted one ---
+
+
+test("a worker restart whose store loads after the page reconnects says no kept session is gone", T, async () => {
+    const { world, timers, host } = setup();
+    world.current.server.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    const store = new ChatStore(host), gone = [];
+    store.onSessionGone((key) => gone.push(key));
+    store.start();
+    await flush();
+    const row = { summary: { ...store.index.value.get("local:aaaa0001"), saved: true }, count: 1 };
+
+    world.current = worker("w2");
+    world.ports.at(-1).kill();
+    timers.fire();
+    await flush();
+    world.current.server.restored(world.current.index.restore([row]));
+    await flush();
+    assert.ok(store.index.value.has("local:aaaa0001"), "listed again");
+    assert.deepEqual(gone, []);
+    store.dispose();
+    host.dispose();
+});
+
 // --- live streaming reaches a WATCHING page: the model's reply, and a tool's output as it works ---
 // A run streams two different things by two different routes, and both reach a page that is merely WATCHING only
 // through the index: the model's reply/thinking as `agent-stream`, and a tool's output as an `agent-step` delta

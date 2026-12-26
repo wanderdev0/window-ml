@@ -290,6 +290,11 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   has no page again." An arrival no policy covers passes, as a tab run's does. A move after the turn judges it the
   same way, as an arrival between turns (`holdStands`). The in-call commit wait (`navStalled`, `passArrival`) is not
   run: the call opened a tab that is not the run's yet, and the move is where its page is judged.
+- **It never replaces a move the person asked for** (`personMoveWaits`). When one waits as the navigate runs, no tab is
+  opened and the model reads "Error: no tab was opened. The person asked to move this run to another tab: it goes there
+  before your next step, and you are told what is on it then." When the person asks while the navigate's tab loads, the
+  tab stays open with nothing of the run on it, and the model reads "Opened <url> in a new tab, but this run does not
+  move onto it; the tab stays open." and the same second sentence. The person's own move replaces a navigate's.
 - **The as-you grant is for the page the person approved, only**: the card's approval grants the origin it named
   (`grantRunOrigin`), as a tab run's approved navigate does. The move grants nothing, so a landed origin that differs
   gets no as-you grant; an `allow` row covering it consents it for navigation only (`navOnlyOrigins`), and an approved
