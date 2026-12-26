@@ -128,7 +128,7 @@ export function NewChatScreen() {
                         {kinds.map((k) => (
                             <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: k === kind }} onPress={() => setKind(k)}
                                 style={[s.kind, k === kind && { backgroundColor: p.bg }]}>
-                                {/* The same pair the page draws (kind-picker.tsx): a robot and a speech bubble, so the
+                                {/* The same pair the page draws (kind-switch.tsx): a robot and a speech bubble, so the
                                     two kinds are told apart at a glance and mean the same thing on both surfaces. */}
                                 {k === "chat" ? <MessageCircle size={14} color={k === kind ? p.fg : p.fgDim} />
                                     : <Bot size={14} color={k === kind ? p.fg : p.fgDim} />}

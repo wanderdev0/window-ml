@@ -19,6 +19,7 @@ import type { RenderDescriptor } from "../contract";
 import { currentForExec, type CurrentSnapshot, type ExecCurrent } from "../agent/current-context";
 import { splitStages } from "../pointers/text-pipe";
 import { execIn, execSource, TEMPLATE_AS_STRING_NOTE } from "./exec-source";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, clampedNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 import { resolveOutputCap } from "../contract/contract-pointers";
@@ -571,7 +572,7 @@ export async function runIsolatedExec(o: {
     const kept = r.logs.join("\n");
     const v = clipValue(r.value, cap, UI_OUT_CAP, o.cut);
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
-    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model;
+    const text = r.logs.length ? `console:\n${clipOut(kept, cap, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${v.model}` : v.model || EMPTY_TEXT;
     return {
         result: `${text}${clamped ? `\n\n${clampedNote(cap)}` : ""}${cutLines}\n\n${note}`, renderIn,
         // No console, no `stdout`: an empty one would stand before `value` as the copy the pointer keeps (`fullerOutCopy`).
