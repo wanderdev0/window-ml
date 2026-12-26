@@ -6,7 +6,7 @@
 // pass an in-memory port wired to a real `SessionServer`.
 //
 // The service worker can be evicted at any time, which disconnects the port. The host then reports `offline`, answers
-// every in-flight command with `unavailable`, reconnects with backoff, and re-subscribes: the index again (a fresh
+// every in-flight command with `unavailable`, reconnects with backoff (at once when a command is given), and re-subscribes: the index again (a fresh
 // snapshot replaces what the page holds), and every open session subscription from the last position it delivered, so
 // the background decides between resuming and resetting by the contract's own rules.
 import type { Command, CommandResult, HostStatus, Principal, RuntimeId, RuntimeInfo, SessionHost, SessionId, SessionIndexUpdate, SessionStreamMessage, StreamPosition, Unsubscribe } from "../session/session-host";
@@ -89,6 +89,15 @@ export class LocalHost implements SessionHost {
         port.onDisconnect.addListener(() => { if (this.port === port) { this.port = null; this.lost("the extension's worker restarted"); } });
         if (this.indexListeners.size) this.post({ type: "sessions" });
         for (const [sub, s] of this.subs) this.post({ type: "events", sub, hash: s.session.hash, ...(s.position ? { since: s.position } : {}) });
+    }
+
+    /** A command does not wait out the backoff: when a reconnect only waits for its timer, open now, so the command is
+     *  posted on the new connection. One already posted on a dropped port was answered by `lost` and is not kept. */
+    private reconnectNow(): void {
+        if (this.port || this.retryTimer === null) return;
+        this.timers.clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        this.open();
     }
 
     private lost(reason: string): void {
@@ -227,6 +236,7 @@ export class LocalHost implements SessionHost {
 
     send<C extends Command>(command: C, opts?: { signal?: AbortSignal }): Promise<CommandResult<C["type"]>> {
         if (opts?.signal?.aborted) return Promise.resolve({ ok: false, error: { code: "aborted", message: "cancelled before it was sent" } });
+        this.reconnectNow();   // before the command is pending: an attempt that fails here answers only what was sent before
         const id = this.nextId++;
         return new Promise((resolve) => {
             const onAbort = (): void => {
