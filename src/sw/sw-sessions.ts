@@ -49,7 +49,7 @@ import { attachChatPort } from "./sw-open-chat";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
-import { forModel, forModelMessages, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
+import { forModel, forModelMessages, forNote, forTurn, historyCheck, redactedNote, forRow, forRowText, forStored, turnHeld } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
 import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
 import { defineState } from "../state-registry";
@@ -877,13 +877,24 @@ export const sessionStore = (() => {
 })();
 
 /**
+ * Say one line about a session in the worker's own voice (an `agent-note`), to every client of the session index and its
+ * store, masked first (`forNote`). For a line no tab is told of; a run on a tab is told by `noteRunLine` (sw-run-start.ts).
+ * @param hash the session; one the index does not hold is told nothing
+ * @param text the line
+ */
+export function noteSession(hash: string, text: string): void {
+    forNote(text, (masked) => { ingestSessionEvent({ kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked }, { trusted: true, hosts: false }); });
+}
+
+/**
  * Say on a session, in one line of its step list, what a failed write did not save. Ingested like any worker event, so
- * the sidebar and the chat page both show it; it is written with the session's next write that succeeds.
+ * the sidebar and the chat page both show it. Written with the session like any event: a write that fails for it raises no
+ * second note, since the store reports a session's failing writes once until one succeeds (`SessionStore.failing`).
  * @param f what the store could not write
  */
 function noteUnsaved(f: WriteFailure): void {
     const what = [f.events ? `${f.events} event${f.events === 1 ? "" : "s"}` : "", f.positions ? `${f.positions} history message${f.positions === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") || "a change to it";
-    ingestSessionEvent({ kind: "agent-note", id: f.hash, ts: Date.now(), save: false, session: { hash: f.hash, turn: 0 }, text: `Not saved: ${what} of this session could not be written to disk (${f.error}).` }, { trusted: true, hosts: false });
+    noteSession(f.hash, `Not saved: ${what} of this session could not be written to disk (${f.error}).`);
 }
 
 defineState({

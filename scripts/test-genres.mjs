@@ -526,6 +526,7 @@ const GENRES = {
             "session-commands.test.mjs",
             "session-host.test.mjs",
             "session-index.test.mjs",
+            "session-notes.test.mjs",
             "session-publisher.test.mjs",
             "session-relay.test.mjs",
             "session-storage-stats.test.mjs",
