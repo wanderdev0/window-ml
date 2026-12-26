@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { scriptNames } from "../src/sw/js-names.ts";
 import { namesBody, endNamesCode, clearNamesCode } from "../src/sw/js-scope.ts";
+import { buildCopy, checkCopy, takeCopy } from "../src/readonly-exec/name-copy.ts";
 import { isolatedWrapper, returnLastExpression } from "../src/sw/sw-isolated-exec.ts";
 
 /** A world of one run: each `run` is one exec in it, scoped when it uses or deletes a name an earlier one left. */
@@ -13,9 +14,9 @@ function world() {
     const ctx = vm.createContext({ setTimeout, console: { log() {}, info() {}, warn() {}, error() {}, debug() {} } });
     vm.runInContext("globalThis.window = globalThis", ctx);
     let k = 0, held = [];
-    const start = (js, { max = 256 } = {}) => {
+    const start = (js, { max = 256, give = [], drop = [] } = {}) => {
         const names = scriptNames(js), n = `n${++k}`;
-        const call = { names, max, scoped: [...names.uses, ...names.deletes].some((x) => held.includes(x)) };
+        const call = { names, max, give, drop, scoped: [...names.uses, ...names.deletes].some((x) => held.includes(x) || give.some((g) => g.name === x)) };
         const source = names.form === "expression" ? js.trim().replace(/;\s*$/, "") : returnLastExpression(js);
         return { n, out: vm.runInContext(isolatedWrapper(namesBody(source, call, n), { reads: [], names: call }, n, ""), ctx) };
     };
@@ -73,7 +74,7 @@ test("a terminated script's names are taken from outside, once", async () => {
     const w = world();
     const { n } = w.start("const a = 1; await new Promise(() => {}); const b = 2");
     await null;
-    assert.deepEqual(JSON.parse(JSON.stringify(w.page(endNamesCode(n)))), { kept: ["a"], full: [], held: ["a"] });
+    assert.deepEqual(JSON.parse(JSON.stringify(w.page(endNamesCode(n)))), { kept: ["a"], full: [], held: ["a"], copies: [["a", takeCopy(1, 99).copy]] });
     assert.equal(w.page(endNamesCode(n)), undefined);
 });
 
@@ -126,7 +127,7 @@ test("a name past the bound is not kept and is reported; one held already is rep
     const w = world();
     await w.run("const a = 1, b = 2", { max: 2 });
     const out = await w.run("const b = 3, c = 4", { max: 2 });
-    assert.deepEqual(out.names, { kept: ["b"], full: ["c"], held: ["a", "b"] });
+    assert.deepEqual({ ...out.names, copies: undefined }, { kept: ["b"], full: ["c"], held: ["a", "b"], copies: undefined });
     assert.equal(await w.value("b"), "3");
 });
 
@@ -135,4 +136,37 @@ test("emptying the scope drops every name", async () => {
     await w.run("const a = 1; function f() {}");
     w.page(clearNamesCode);
     assert.equal(w.page("Object.keys(globalThis.__mlNames.scope).length"), 0);
+});
+
+// --- read-only execs' names, and the copies they read ---
+
+const given = (name, v, isConst = false) => ({ name, copy: takeCopy(v, 1e6).copy, isConst });
+
+test("a read-only name a script is given is a variable of the world from then on", async () => {
+    const w = world();
+    const rows = given("rows", [1, 2]);
+    assert.equal((await w.run("rows.push(3); rows.length", { give: [rows] })).v, "3");
+    assert.equal(await w.value("rows.length"), "3");
+    assert.equal((await w.run("rows.length", { give: [rows] })).v, "3", "given again while the world has it: the same variable");
+    assert.equal((await w.run("rows.length", { give: [rows], drop: ["rows"] })).v, "2", "a survey replaced it since");
+    assert.match((await w.run("n = 2", { give: [given("n", 1, true)] })).threw, /TypeError: Assignment to constant variable/);
+    assert.equal((await w.run("k = k + 1; k", { give: [given("k", 1)] })).v, "2");
+});
+
+test("a name a read-only exec dropped is gone from the world before the script runs", async () => {
+    const w = world();
+    await w.run("const a = 1, b = 2");
+    const out = await w.run("typeof a + b", { drop: ["a"] });
+    assert.deepEqual([out.v, out.names.held], ["undefined2", ["b"]]);
+});
+
+test("a script's end reports a copy of every name that has one, as it is then", async () => {
+    const w = world();
+    const read = (out) => Object.fromEntries(out.names.copies.map(([n, c]) => [n, buildCopy(checkCopy(c))]));
+    assert.deepEqual(read(await w.run("const rows = [{ a: 1 }], f = () => 1, when = new Date(5), m = new Map([[1, rows]])")), { rows: [{ a: 1 }], when: new Date(5), m: new Map([[1, [{ a: 1 }]]]) });
+    assert.deepEqual(read(await w.run("rows[0].a = 2; const z = 0")).rows, [{ a: 2 }], "changed in place by a script that did not declare it");
+    assert.deepEqual((await w.run("const big = 'x'.repeat(300000)")).names.copies.map(([n]) => n), ["rows", "when", "m", "z"], "over the bound: live, no copy");
+    const o = await w.run("let read = 0; const g = { get x() { read++; return 1 } }");
+    assert.equal(o.names.copies.some(([n]) => n === "g"), false);
+    assert.equal(await w.value("read"), "0", "no getter ran");
 });

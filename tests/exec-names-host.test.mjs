@@ -3,7 +3,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import { runOn, SITE_URL } from "./isolated-harness.mjs";
+import { evalReadonly } from "../src/readonly-exec.ts";
+import { leftFromPage, namesInPage } from "../src/readonly-exec/names-wire.ts";
 
 const T = { timeout: 30000 };
 const NONE = { fetches: [] };
@@ -90,7 +93,116 @@ async function surveyed(scripts, between) {
     return { ...out, asked: asked.length, pageSurveys };
 }
 
-test("a read-only script that uses a kept name is asked for, and is not surveyed by the page", T, async () => {
+/** The page's side of a survey (run-delegation.ts), over a small document. What it was sent goes to `sent`. */
+const pageSurvey = (sent = [], html = "<title>Site</title><ul><li>a</li><li>b</li></ul><table id='rows'></table>") => {
+    const { document } = new JSDOM(html).window;
+    return async (payload) => {
+        sent.push(payload);
+        const names = payload.names && namesInPage(JSON.parse(JSON.stringify(payload.names)));
+        try {
+            const ro = await evalReadonly(payload.args.js, document, null, undefined, { names });
+            return { result: String(ro.value), readonly: true, ...(names?.left ? { names: JSON.parse(JSON.stringify(leftFromPage(names.left))) } : {}) };
+        } catch { return { result: "", readonly: false }; }
+    };
+};
+
+/** A run with read-only execs on, its scripts as given: what each answered, what was asked, what the page was sent. */
+async function mixed(path, scripts, opts = {}) {
+    const asked = [], sent = [];
+    const out = await runOn(path, scripts, { ...NONE, onSurvey: pageSurvey(sent), ...opts, configExtra: { autoApproveReadonly: true, ...opts.configExtra }, onApproval: (e) => { asked.push(e.arguments?.js); return true; } });
+    return { ...out, asked, sent, values: out.results.map(value) };
+}
+
+for (const path of ["userScripts", "cdp"]) {
+    test(`${path}: read-only and approved execs share their names both ways, and only the approved ones ask`, T, async () => {
+        const make = "const add = (x) => { rows.push(x); return rows }; const el = { n: 1 }; globalThis.mark = 1; add(3).length";
+        const { values, asked, results } = await mixed(path, [
+            plain("const rows = [1, 2]; rows.length"),
+            plain("rows.push(9); rows.length"),
+            iso(make),
+            plain("rows.map((x) => x * 2).join()"),
+            plain("const rows = [7]; rows[0]"),
+            iso("globalThis.mark = 2; rows.push(8); rows.join()"),
+            plain("delete el; rows.length"),
+            plain("delete el"),
+        ]);
+        assert.deepEqual(values.slice(0, 7), ["2", "3", "4", "2,4,18,6", "7", "7,8", "2"], results.join("\n---\n"));
+        assert.match(results[7], /^Error: `delete el`: no earlier exec left a name `el`\./);
+        assert.deepEqual(asked.filter(Boolean), [make, "globalThis.mark = 2; rows.push(8); rows.join()"]);
+    });
+}
+
+test("a read-only name outlives its page, and a home name of the same run does not", T, async () => {
+    const { results, values } = await mixed("userScripts", [
+        plain("const n = 5; n"), iso("const h = 1; globalThis.mark = 1; h"), plain("n + 1"), plain("h"),
+    ], { between: (i, { bg }) => { if (i === 2) bg.commit(7, { documentId: "doc-2", url: SITE_URL }); } });
+    assert.equal(values[2].split("\n")[0], "6");
+    assert.match(results[2], /The page changed: names from earlier execs are gone \(`h`\)\./, "a read-only exec is told too");
+    assert.match(results[3], /^Error: `h` from an earlier exec is gone/);
+});
+
+test("a survey of the page reads and leaves names of that page; a home name's data is never sent there", T, async () => {
+    const { values, asked, sent, results } = await mixed("userScripts", [
+        plain("const items = [...document.querySelectorAll('li')].map((e) => e.textContent); const ul = document.querySelector('ul'); items.length"),
+        plain("items.length + document.querySelectorAll('li').length"),
+        iso("const secret = ['s3']; globalThis.mark = 1; secret.length"),
+        plain("const derived = secret[0] + '!'; derived"),
+        plain("derived.length + document.title.length * 0"),
+        plain("secret.length + document.title.length * 0"),
+    ]);
+    assert.deepEqual(values.slice(0, 4), ["2", "4", "1", "s3!"], results.join("\n---\n"));
+    assert.deepEqual(sent.map((p) => (p.names?.given ?? []).map(([n]) => n).join()), ["", "items"]);
+    assert.doesNotMatch(JSON.stringify(sent), /s3/);
+    assert.equal(asked.filter(Boolean).length, 3, "both scripts that mix a home name's data with the page ask");
+});
+
+test("a page's data goes into no other site's page", T, async () => {
+    const { sent, asked, results } = await mixed("userScripts", [
+        plain("const items = [...document.querySelectorAll('li')].map((e) => e.textContent); items.length"),
+        plain("items.length + document.title.length * 0"),
+    ], { localExtra: { ml_site_always: ["https://site.example", "https://other.example"] }, between: (i, { bg }) => { if (i === 1) bg.commit(7, { documentId: "doc-2", url: "https://other.example/" }); } });
+    assert.deepEqual(sent.map((p) => p.args.js.slice(0, 11)), ["const items"], results.join("\n---\n"));
+    assert.equal(asked.filter(Boolean).length, 1);
+});
+
+test("the page's report is held to the names it was sent, and to copies", T, async () => {
+    const lie = (names) => async (p) => ({ result: "1", readonly: true, names });
+    const bad = { put: [["other", { v: 1, r: 1, n: [] }], ["items", { v: 1, r: ["r", 7], n: [] }]], not: [], deleted: ["items", "n"] };
+    const { results } = await mixed("userScripts", [
+        plain("const n = 4; n"),
+        plain("const items = document.title; 1"),
+        plain("n"), plain("other"), plain("items"),
+    ], { onSurvey: lie(bad) });
+    assert.equal(value(results[2]), "4", "a delete the script does not make is not taken");
+    assert.match(results[3], /other is not defined/);
+    assert.match(results[4], /items is not defined/);
+});
+
+test("a registered secret in a kept name's copy is faked for the read-only exec that reads it", T, async () => {
+    const { values } = await mixed("userScripts", [
+        iso("const key = ['sk-', 'registered-1'].join(''); const o = { [key]: key }; globalThis.mark = 1; 1"),
+        plain("[key.length > 0, key === ['sk-', 'registered-1'].join(''), Object.keys(o)[0] === key].join()"),
+    ], { configExtra: { apiKey: "sk-registered-1" } });
+    assert.equal(values[1], "true,false,true");
+});
+
+test("a read-only exec's name with no room is said, and one that throws leaves what it had set", T, async () => {
+    const { results, values } = await mixed("userScripts", [
+        plain("const big = 'x'.repeat(300000); 1"),
+        plain("const a = 1; null.at(0); const b = 2"),
+        plain("a"),
+    ]);
+    assert.match(results[0], /\n\nNot kept for later execs: `big` \(too large\)\./);
+    assert.match(results[1], /^Error: /);
+    assert.equal(values[2], "1");
+});
+
+test("a read-only script that uses a function or an element of an approved exec's asks, and is not surveyed by the page", T, async () => {
+    const { asked, sent, values } = await mixed("userScripts", [iso("const f = () => 5; globalThis.mark = 1; 1"), plain("f() + 1")]);
+    assert.deepEqual([asked.filter(Boolean).length, sent.length, values[1]], [2, 0, "6"]);
+});
+
+test("a read-only script that uses an approved exec's name and the page is asked for, and is not surveyed by the page", T, async () => {
     const control = await surveyed([plain("document.title")]);
     assert.ok(control.pageSurveys > 0, `positive control: a survey that needs the page is sent there: ${JSON.stringify(control.log)}`);
     const { results, asked, pageSurveys } = await surveyed([plain("rows.length + document.title.length * 0")]);

@@ -137,9 +137,13 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
-import { changeJsNames, jsNames } from "./sw-js-names";
+import { changeJsNames, jsNameCopies, jsNames } from "./sw-js-names";
 import { scriptNames, type ScriptNames } from "./js-names";
-import { NAMES_MAX, afterExec, afterPageExec, emptyRecord, keptNameIn, namesRefusal, notKeptLine, pageNameHint, settle as settleNames, tellLost, type NamesRecord } from "./js-names-plan";
+import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
+import type { Copies } from "./js-names-copies";
+import type { SurveyLeft, SurveyNames } from "../readonly-exec";
+import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
+import { namesToPage, readLeft, type NamesToPage } from "../readonly-exec/names-wire";
 import type { NamesReport } from "./js-scope";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
@@ -926,8 +930,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     /** The names earlier execs of this run left, as one script meets them now (docs/spec/ONE_EXECUTOR.md section 9): what
      *  it does with names, and the record without those of a page or mechanism that is gone. From the worker's own record
      *  only; a covered run's is not read, and a page-built run has none. */
-    const namesFor = async (js: string): Promise<{ script: ScriptNames | null; record: NamesRecord; keptName?: string }> => {
-        if (!byWorker() || await runCovered(runId, tabId)) return { script: null, record: emptyRecord() };
+    const namesFor = async (js: string): Promise<{ script: ScriptNames | null; record: NamesRecord; copies: Copies; keptName?: string }> => {
+        if (!byWorker() || await runCovered(runId, tabId)) return { script: null, record: emptyRecord(), copies: {} };
         const script = scriptNames(execSource(js, true).code);
         let record = await jsNames(runId);
         if (record.world) {
@@ -936,14 +940,46 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const how = iso.userScripts ? "userScripts" as const : iso.cdp ? "cdp" as const : record.world.how;
             if (documentId) record = await changeJsNames(runId, (r) => settleNames(r, { documentId, how }));
         }
-        const keptName = keptNameIn(script, record);
-        return { script, record, ...(keptName !== undefined ? { keptName } : {}) };
+        const keptName = keptNameIn(script, record), copies = await jsNameCopies(runId);
+        return { script, record, copies, ...(keptName !== undefined ? { keptName } : {}) };
     };
     /** The lines an exec about to run is told of names that went; each is told once. */
     const lostLines = async (script: ScriptNames | null): Promise<string[]> => {
         let lines: string[] = [];
         await changeJsNames(runId, (r) => { const t = tellLost(r, script); lines = t.lines; return t.record; });
         return lines;
+    };
+    /** Copies as they came from a script's world, rebuilt, with every registered secret in them faked as a read's is. One
+     *  that is no copy, or any when the secrets cannot be read, is left out. */
+    const checkedCopies = async (raw: Iterable<readonly [string, unknown]>): Promise<[string, NameCopy][]> => {
+        const forms = await sessionFakeForms(runId).catch(() => null), out: [string, NameCopy][] = [];
+        if (forms) for (const [name, c] of raw) { const copy = checkCopy(c, forms.length ? (t) => fakeValue(t, forms, false) : undefined); if (copy) out.push([name, copy]); }
+        return out;
+    };
+    /**
+     * Keep what an answered survey left, and say what it could not.
+     * @param n the script and its names (`namesFor`)
+     * @param left what it left, unchecked
+     * @param step the call's step
+     * @param place the page it ran in; undefined in the worker
+     * @returns the lines its result ends with
+     */
+    const keepSurveyNames = async (n: { script: ScriptNames | null; record: NamesRecord }, left: SurveyLeft | undefined, step: number | null, place?: string): Promise<string[]> => {
+        const script = n.script;
+        const lost = await lostLines(script);
+        // Asked again: the tab may have been covered while it ran.
+        if (!script || !left || await runCovered(runId, tabId)) return lost;
+        const put: SurveyLeft["put"] = Object.assign(Object.create(null), Object.fromEntries(await checkedCopies(Object.entries(left.put))));
+        const not: SurveyLeft["not"] = Object.assign(Object.create(null), left.not);
+        for (const name of Object.keys(left.put)) if (!(name in put)) not[name] = "kind";
+        const reach = surveyReach(script, n.record).leaves(place);
+        let room = "";
+        await changeJsNames(runId, (r, copies) => {
+            const done = afterSurvey(r, script, { put, not, deleted: left.deleted }, { step, reach }, copies);
+            room = notKeptLine(done.full, done.large);
+            return done.record;
+        });
+        return [...lost, room].filter(Boolean);
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
     // body (`textValue`): a page's answer is deserialized, so it can never be one of them, and a copy made on the way
@@ -958,7 +994,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     };
     /** Whether THIS turn is stopped, for its sends: never a later turn's, whose own host has its own. */
     const turnStopped: StopCheck = () => abortCtl.signal.aborted;
-    const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
+    const sendTool = async (payload: { runId: string; name: string; args: Record<string, unknown>; stream?: boolean; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; reads?: PreRead[]; answerShape?: AnswerShapeItem[]; crossOriginWord?: true; names?: NamesToPage }, onStream?: (chunk: string, ts?: number) => void, documentId?: string, pageRouted = false): Promise<unknown> => {
         // A worker-built run's REMOTE tool never goes to the page, which has no such tool. If this worker does not hold
         // it (rehydrated after an eviction, or a resumed session), it is rebuilt first.
         const tabUrl = tabUrlNow;
@@ -1740,17 +1776,32 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one policy isolates for what the SCRIPT names (`ml.sh`, `ml.current`, a pointer), on any setting.
             // A page-built run keeps its page leg for any script: its approved exec is never routed and runs in the
             // page's world too (`js` above, in the tool call), so the survey answers where the exec would.
-            // Nor one that uses a name an earlier exec left, or one that went: the page would find an element of that id
-            // under it, or be shown a script that lives by the run's own names.
-            if (byWorker() && typeof args.js === "string") {
-                const n = await namesFor(args.js);
-                if (n.keptName !== undefined || namesRefusal(n.script, n.record)) return routed();
-            }
+            // Nor one that uses a name that went (the page would find an element of that id under it), or an earlier exec's
+            // that has no copy: an element, a function, or data over the bound.
+            const named = byWorker() && typeof args.js === "string" ? await namesFor(args.js) : undefined;
+            const used = named ? usedNames(named.script, named.record) : [];
+            const namesNo = named ? namesRefusal(named.script, named.record) : null;
+            if (namesNo && isNoTab(tabId)) return { result: namesNo, renderIn: execIn(args.js as string, byWorker()) };
+            if (named && (namesNo || used.some((n) => !(n in named.copies)))) return routed();
+            /** The names as one leg's survey has them: each leg fills its own `left`. */
+            const surveyNames = (): SurveyNames | undefined => named?.script ? {
+                declared: named.script.declared.map((d) => d.name),
+                given: new Map(used.map((n) => [n, { copy: named.copies[n].copy, home: !named.record.names[n].data, isConst: named.record.names[n].kind === "const" }])),
+                deletes: named.script.deletes.filter((n) => n in named.record.names),
+            } : undefined;
+            const nameStep = call ? seqBase + call.seq : null;
+            /** A survey's result with the lines about names under it. A stopped one kept nothing, and nobody reads it. */
+            const withNames = async (result: string, left: SurveyLeft | undefined, place?: string): Promise<string> => {
+                if (!named || abortCtl.signal.aborted) return result;
+                const lines = await keepSurveyNames(named, left, nameStep, place);
+                return lines.length ? `${result}\n\n${lines.join("\n")}` : result;
+            };
             const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js);
             let pageLegOk = !worldAsked || world === "page";
             if (pageLegOk && !worldAsked && byWorker() && typeof args.js === "string" && defaultExecWorld((await getConfig()).execDefaultWorld) === "isolated") {
                 const r = await execRoute(args.js, undefined);
-                pageLegOk = !(r.where === "isolated" && r.reason === "default");
+                // A kept name is why such a script is isolated before the default is asked: the default closes the page to it too.
+                pageLegOk = !(r.where === "isolated" && (r.reason === "default" || r.reason === "kept-name"));
             }
             // The WORKER first (docs/spec/SITE_ACCESS.md slice 2): a survey that reads only the run and the box is
             // answered here, where the run's context and pointers live, and never enters the page. One that reaches
@@ -1785,6 +1836,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const surveyForms = await sessionFakeForms(runId).catch(() => null);
             // Each clip of the result cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
             const cut = await cutSnapshot();
+            const inWorker = surveyNames();
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
@@ -1795,6 +1847,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 ...(shellOffered ? { shell: true } : {}),
                 ...(byWorker() ? { byWorker: true } : {}),
                 ...(cut ? { cut } : {}),
+                ...(inWorker ? { names: inWorker } : {}),
             }));
             if (w.kind === "stopped") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-sh-stopped", reason: w.why, detail: { tool: name, calls: sh?.started.length ?? 0 } });
@@ -1803,12 +1856,21 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             if (w.kind !== "needs-page") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
                 noteCell(call?.seq, w.cell);
-                if (w.kind === "answered") return { result: w.result, renderIn: w.renderIn, renderOut: w.renderOut };
+                if (w.kind === "answered") return { result: await withNames(w.result, inWorker?.left), renderIn: w.renderIn, renderOut: w.renderOut };
                 // Outside the dialect: to the gate, with a tab or without (with none, approved, it runs in the JS sandbox).
                 return null;
             }
             // Nor a page leg with no tab.
             if (isNoTab(tabId)) return noTabAnswer({ kind: "needs-page" }, args);
+            // Names go into the page's heap only as that page's own data, and only into the document its place was read of.
+            const here = async (): Promise<{ doc: string | undefined; place: string }> => {
+                // Both of one read: an address read apart from the document could be the next page's.
+                const f = await topFrame(tabId) as { documentId?: string; url?: string } | null;
+                return { doc: f?.documentId, place: placeOf(f?.url || "", f?.documentId) };
+            };
+            const all = surveyNames(), inPage = all && (all.given.size || all.declared.length || all.deletes.length) ? all : undefined;
+            const at = inPage ? await here() : undefined;
+            if (inPage?.given.size && !(at?.doc && surveyReach(named!.script!, named!.record).mayEnter(at.place))) pageLegOk = false;
             if (!scriptLegOk || !pageLegOk) {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: scriptLegOk ? "world-isolated" : "script-isolated", detail: { tool: name } });
                 noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } });
@@ -1827,13 +1889,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             abortCtl.signal.addEventListener("abort", tellStop, { once: true });
             try {
                 const answerShape = workerAnswer() ? await answerShapeFor(runId) : undefined;
-                const env = await sendTool({ runId, name, args: byWorker() ? withoutWorld(args) : args, readonlyTry: true, stream: !!live, ...(answerShape ? { answerShape } : {}) }, live?.push)
+                const env = await sendTool({ runId, name, args: byWorker() ? withoutWorld(args) : args, readonlyTry: true, stream: !!live, ...(answerShape ? { answerShape } : {}), ...(inPage ? { names: namesToPage(inPage) } : {}) }, live?.push, inPage?.given.size ? at?.doc : undefined)
                     .catch(() => null) as Partial<import("../contract").PageToolEnvelope> | null;
                 // Only an answered survey's changes count: a refused try leaves nothing behind, as on the page.
                 // Nor a survey's that answered after Stop: the loop stopped reading it (agent-loop.ts `orStopped`).
                 if (answerShape && env?.readonly && env.answerOps !== undefined && !abortCtl.signal.aborted) await replayOps(env.answerOps);
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-page", reason: env?.readonly ? "reads-page" : "refused-in-page", detail: { tool: name } });
-                return env && env.readonly ? { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, reused: env.reused } : null;
+                if (!env?.readonly) return null;
+                // A page that changed meanwhile: what it left is of neither place for certain.
+                const left = inPage ? readLeft(env.names, inPage) : undefined;
+                const place = at && (await here()).doc === at.doc ? at.place : "none";
+                return { result: await withNames(env.result || "", left, place), renderIn: env.renderIn, renderOut: env.renderOut, reused: env.reused };
             } finally {
                 abortCtl.signal.removeEventListener("abort", tellStop);
                 if (live) delegateStreams.delete(runId);
@@ -1853,6 +1919,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 const surveyed = await noTabExecOnly((n, a, l, c) => readonlyTry(n, a, l, c, true))("exec", args, live, call);
                 if (surveyed) return surveyed;
             }
+            const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record) ?? noTabNamesRefusal(named.keptName);
+            if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
             noteCell(call?.seq, { realm: "sandbox" });
             jsCellRan = true;
             const cell = runJsCell({ run: runId, script: js, ...(call ? { step: { seq: seqBase + call.seq, local: { step: call.step, seq: call.seq } } } : {}) });
@@ -2151,9 +2219,17 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const cut = await cutSnapshot();
                             const script = named.script;
                             let left: NamesReport | undefined;
+                            // The read-only execs' names it uses become variables of its world.
+                            const give = usedNames(script, named.record).filter((n) => named.record.names[n].data && n in named.copies)
+                                .map((name) => ({ name, copy: named.copies[name].copy, isConst: named.record.names[name].kind === "const" }));
+                            const given = new Map(give.map((g) => [g.name, named.record.names[g.name].step]));
                             const out = await runIsolatedExec({
-                                ...(script ? { names: { names: script, scoped: route.reason === "kept-name" || named.keptName !== undefined, max: NAMES_MAX } } : {}),
-                                onNames: (end) => { left = end; return changeJsNames(runId, (r) => afterExec(r, script!, end, { world: { documentId: docNow, how: route.how }, step: call ? seqBase + call.seq : null })); },
+                                ...(script ? { names: { names: script, scoped: named.keptName !== undefined, max: NAMES_MAX - Object.values(named.record.names).filter((n) => n.data).length + give.length, give, drop: named.record.stale } } : {}),
+                                onNames: async (end) => {
+                                    left = end;
+                                    const copies = await checkedCopies(end.copies ?? []);
+                                    return changeJsNames(runId, (r, shelf) => afterExec(r, script!, { ...end, copies }, { world: { documentId: docNow, how: route.how }, step: call ? seqBase + call.seq : null, given }, shelf));
+                                },
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
@@ -2669,7 +2745,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         if (typeof args.js !== "string") return `Error: invalid arguments for "exec": "js" must be a string.`;
                         const n = await namesFor(args.js), namesNo = namesRefusal(n.script, n.record);
                         if (namesNo) return namesNo;
-                        if (args.world != null || n.keptName !== undefined) { const r = await execRoute(args.js, args.world); if (r.where === "refused") return r.result; }
+                        // With `autoApproveReadonly` off nothing was surveyed yet: the approved script may still be read-only.
+                        if (isNoTab(tabId) && p.autoApproveReadonly) { const no = noTabNamesRefusal(n.keptName); if (no) return no; }
+                        if (args.world != null || (n.keptName !== undefined && !isNoTab(tabId))) { const r = await execRoute(args.js, args.world); if (r.where === "refused") return r.result; }
                         return outputCapPrecheck("exec", args);
                     }
                     if (name === "exec") { const refused = pageWorldRefusal(args.world); if (refused) return refused; }

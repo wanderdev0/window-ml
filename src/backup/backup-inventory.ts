@@ -104,6 +104,8 @@ export const INVENTORY: readonly InventoryEntry[] = [
     session("ml_release_due:", "run-state", "when a run whose tab closed is released (`{ due, closedAt }`), memory-lifetime", { prefix: true }),
     session("ml_files_lost:", "run-state", "a run's writes discarded unsaved that its model has not yet been told of (FILE_ATTACHMENTS.md, \"A worker evicted mid-file\"), memory-lifetime: the session's stored note keeps the record", { prefix: true }),
     session("ml_js_names:", "run-state", "the names a run's JavaScript execs left, without values; the values live in a page of this browser", { prefix: true }),
+    session("ml_js_copies:", "run-state", "copies of those names' plain data, for the run's read-only execs, memory-lifetime", { prefix: true }),
+    session("ml_js_copy_sizes", "run-state", "the bytes each run's copies take, for the bound on them all"),
     session("ml_task_chain:", "run-state", "how many turns finished tasks started in a row for a run, memory-lifetime", { prefix: true }),
     local("ml_run_models", "run-state", "the model a run was switched to"),
     local("ml_handed_to_worker", "run-state", "runs handed from a page to the worker"),

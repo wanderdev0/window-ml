@@ -262,7 +262,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         return k in t ? t[k] : __no(k);
     }, set() { return false; } });
     const state = (globalThis.__mlState ??= {});
-    ${takesPart(b.names) ? namesPrelude(n, b.names.max) : ""}
+    ${takesPart(b.names) ? namesPrelude(n, b.names) : ""}
     // \`console\` is a parameter of the script bound to this collector, as in the main world (tools.ts): the world's own
     // console is never replaced, and a line after the call returns goes to it.
     const __logs = [], __M = ["log", "info", "warn", "error", "debug"], __N = console, __C = Object.create(null);
