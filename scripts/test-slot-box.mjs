@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The named jobs the box accepts; any other name is refused locally. */
-export const BOX_JOBS = ["build", "unit", "e2e"];
+export const BOX_JOBS = ["build", "unit", "e2e", "part"];
 
 /** The browser suite's shards as `--shard` and the box take them; the box reads each shard's files from the commit. */
 export const BOX_SHARDS = ["1", "2", "3", "4"];
@@ -21,6 +21,9 @@ export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} 
 const STILL_RUNNING = "still running at this script's limit";
 /** The closed list of box failure reasons; output names one of these and never raw error text. */
 export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state", STILL_RUNNING];
+
+/** Why a job that never falls back to the laptop (a browser shard, a part of the unit suite) gave no result, beside BOX_REASONS. */
+export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts"];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
 export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"];
@@ -161,6 +164,26 @@ export function boxJobFor({ cmd, cwd = REPO, kind = "unit" } = {}) {
 
 /** Where downloaded raw logs stay on this laptop; `TEST_SLOT_BOX_LOG_DIR` or the queue folder overrides it. */
 export const boxLogDir = (env = process.env) => env.TEST_SLOT_BOX_LOG_DIR || path.join(env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue"), "box-logs");
+
+/**
+ * What a `part` job runs: test files or genres of scripts/test-genres.mjs, by name, never both and never a flag. Returns
+ * `{ only }`, the names as the box takes them, or `{ refused }`.
+ * @param {string[]} names what follows `--`
+ * @param {{ ALL: string[], GENRES: object }} table the file list and the genres
+ */
+export function partOnly(names, { ALL, GENRES }) {
+    if (!Array.isArray(names) || !names.length) return { refused: "part needs test files or genres after --" };
+    const files = [], genres = [];
+    for (const name of new Set(names.map(String))) {
+        const file = name.replace(/^tests\//, "");
+        if (file === "live.test.js" || name === "live") return { refused: "the live tests need a real backend and never run on the box" };
+        if (Object.hasOwn(GENRES, name)) genres.push(name);
+        else if (ALL.includes(file)) files.push(`tests/${file}`);
+        else return { refused: `not a test file or genre of scripts/test-genres.mjs: ${JSON.stringify(name.slice(0, 120))}` };
+    }
+    if (files.length && genres.length) return { refused: "part takes test files or genres, not both" };
+    return { only: [...new Set([...files, ...genres])].join(" ") };
+}
 
 /** True when `url` is window-ml's GitHub remote, https or ssh; any other repository is refused. */
 export function isWindowMlRemote(url) {
@@ -351,6 +374,10 @@ function waitForPoll(sleep, ms, signal) {
 
 /** The one queue whose slot governs an automatic full unit run. */
 const UNIT_QUEUE = "tests";
+/** The box queues of the browser shards and of the parts of the unit suite. */
+const BROWSER_QUEUE = "browser", PART_QUEUE = "part";
+/** While this many whole suites run, the box has room for one browser shard; it does not enforce that itself. */
+const SUITES_FOR_ONE_SHARD = 3;
 
 /** A queue reply's slot counts when all three fields are non-negative integers, else null. */
 function parseQueueCounts(reply) {
@@ -425,7 +452,7 @@ export function writeRawLog(dir, job, sha, text) {
 export function parseUnitCounts(logText) {
     const counts = {};
     for (const line of String(logText ?? "").split(/\r?\n/)) {
-        const m = /^\s*(?:ℹ|#)\s*(tests|pass|fail|skipped)\s+(\d+)\s*$/.exec(line);
+        const m = /^\s*(?:ℹ|#)\s*(tests|pass|fail|cancelled|skipped)\s+(\d+)\s*$/.exec(line);
         if (m) counts[m[1]] = Number(m[2]);
     }
     return counts;
@@ -494,28 +521,35 @@ export function parseBrowserCounts(logText) {
     return seen ? counts : null;
 }
 
-/** The one safe output line for a box result: job, sha, state and, for unit and e2e, the summary counts. */
+/** Whether another browser shard fits: not beside a running one while three whole suites run. A box that does not answer
+ *  is not a no; the job itself reports that. */
+export async function browserShardFits({ configDir = boxConfigDir(), read = readBoxQueue } = {}) {
+    const [suites, shards] = await Promise.all([read({ queue: UNIT_QUEUE, configDir }), read({ queue: BROWSER_QUEUE, configDir })]);
+    return !(suites && shards && suites.running >= SUITES_FOR_ONE_SHARD && shards.running + shards.queued >= 1);
+}
+
+/** The one safe output line for a box result: job, sha, state and, for unit, part and e2e, the summary counts. */
 export function formatBoxSummary({ job, sha, state, logText = null, shard = null }) {
     const label = boxLabel(boxJobName(job, shard), sha);
     if (job === "e2e") {
         const c = parseBrowserCounts(logText);
         return `${label}: ${state}; ${c ? Object.entries(c).map(([k, n]) => `${k} ${n}`).join(", ") : "test counts not found in log"}`;
     }
-    if (job === "unit") {
+    if (job === "unit" || job === "part") {
         const c = parseUnitCounts(logText);
         if (["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(c[k]))) {
-            return `${label}: ${state}; tests ${c.tests}, pass ${c.pass}, fail ${c.fail}, skipped ${c.skipped}`;
+            return `${label}: ${state}; tests ${c.tests}, pass ${c.pass}, fail ${c.fail},${c.cancelled ? ` cancelled ${c.cancelled},` : ""} skipped ${c.skipped}`;
         }
         return `${label}: ${state}; test counts not found in log`;
     }
     return `${label}: ${state}`;
 }
 
-/** The notice when a browser shard got no result from the box; the laptop never runs the shard instead. */
-export const boxNoResultLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); no result, and nothing runs on the laptop instead`;
+/** The notice when a browser shard or a part got no result from the box; the laptop never runs it instead. */
+export const boxNoResultLine = (reason) => `test-slot: box job unavailable (${[...BOX_REASONS, ...NO_RESULT_REASONS].includes(reason) ? reason : "bad reply"}); no result, and nothing runs on the laptop instead`;
 
-/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser shard always, any job that was still running at the limit. */
-export const endsWithoutLaptop = (job, boxed) => job === "e2e" || boxed.fallback === false;
+/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser shard and a part always, any job that was still running at the limit. */
+export const endsWithoutLaptop = (job, boxed) => job === "e2e" || job === "part" || boxed.fallback === false;
 
 /** The fallback notice; the reason is always one from {@link BOX_REASONS}, never server or transport text. */
 export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); falling back to the laptop queue`;
@@ -625,7 +659,8 @@ export async function runBoxJob({
  * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
- * `e2e` also takes a `shard` and sends it beside the commit; it is never routed automatically.
+ * `e2e` also takes a `shard` and sends it beside the commit; `part` takes `only`, checked names from {@link partOnly}, and
+ * is sent only when its queue has a free slot. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent. Neither is routed automatically, and a `reason` of theirs is no result.
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
@@ -633,15 +668,18 @@ export async function runBoxJob({
  * result with `fallback: false`: the caller starts no second run by itself.
  */
 export async function attemptBoxJob({
-    job, sha, shard = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
+    job, sha, shard = null, only = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     // 50 min for unit and 35 for e2e: past the box's own 44 and 30, so a run over its limit comes back as the box's time stop.
-    pollMs = 15_000, maxPolls = job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
+    // A part: usually 30 to 45 s, ended by the box at 10 min, so it is asked every 5 s for at most 15 min, 1 min of it queued.
+    pollMs = job === "part" ? 5_000 : 15_000, maxPolls = job === "part" ? 180 : job === "unit" ? 200 : job === "e2e" ? 140 : 120, maxQueuedPolls = job === "part" ? 12 : 4,
+    maxTransportFailures = 3, requestTimeoutMs = 15_000,
     fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
-    expectedSkipTitles = undefined, requireFreeSlot = false, queueRecheckMs = 2_500,
+    expectedSkipTitles = undefined, requireFreeSlot = false, shardRoom = null, queueRecheckMs = 2_500,
 } = {}) {
     const check = boxRefusal({ job, sha, shard, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
+    if ((job === "part") !== (typeof only === "string" && only !== "")) return { refused: "test files or genres are for --box part, which needs them" };
     if (signal?.aborted) return { cancelled: true };
     const full = check.sha;
     const cfg = readBoxConfig(configDir);
@@ -656,19 +694,20 @@ export async function attemptBoxJob({
             expected = loaded.titles;
         }
     }
-    if (requireFreeSlot) {
+    if (job === "e2e" && shardRoom && !await shardRoom({ configDir })) return { ok: false, fallback: false, busy: true, reason: "busy" };
+    if (requireFreeSlot || job === "part") {
         const slot = await boxQueueSlot({
-            base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
+            queue: job === "part" ? PART_QUEUE : UNIT_QUEUE, base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
         });
         if (slot.cancelled || signal?.aborted) return { cancelled: true };
         if (!slot.ok) return { ok: false, fallback: true, reason: slot.reason };
-        if (!slot.free) return { ok: false, fallback: false, busy: true };
+        if (!slot.free) return { ok: false, fallback: false, busy: true, reason: "busy" };
     }
     const run = await runBoxJob({
-        cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
+        cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
-    if (!run.ok) return { ok: false, fallback: run.fallback, reason: run.reason };
+    if (!run.ok) return { ok: false, fallback: run.fallback, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };
     const { state, reply: lastReply, logText, abandon } = run;
     const name = boxJobName(job, shard);
     let rawLogPath;
@@ -679,7 +718,7 @@ export async function attemptBoxJob({
     }
     if (state === "failed") {
         const replyCode = boxReplyExitCode(lastReply);
-        const counts = job === "unit" ? readableUnitCounts(logText) : job === "e2e" ? parseBrowserCounts(logText) : null;
+        const counts = job === "unit" || job === "part" ? readableUnitCounts(logText) : job === "e2e" ? parseBrowserCounts(logText) : null;
         const stop = replyCode === 80 ? "memory" : replyCode === 124 ? "time" : null;
         if (stop) {
             const flag = stop === "memory" ? { memoryStopped: true } : { timedOut: true };
@@ -711,6 +750,15 @@ export async function attemptBoxJob({
     }
     if (job === "unit" && expected) {
         if (!unitContractOk(logText, { state, expectedTitles: expected })) return abandon("bad reply");
+    }
+    if (job === "part") {
+        // Exit 1 is a failed test and also a file name the commit lacks: only a log whose counts fit the state is a result.
+        const c = readableUnitCounts(logText), code = boxReplyExitCode(lastReply);
+        const none = (reason) => ({ ok: false, fallback: false, reason, rawLogPath });
+        if (state === "aborted") return none("stopped on the box");
+        if (state === "failed" && !c && [2, 77].includes(code)) return none("refused by the box");
+        // Node counts a test over its own time limit as cancelled, not failed.
+        if (!c || !c.tests || (state === "succeeded") !== (c.fail + (c.cancelled ?? 0) === 0)) return none("no test counts");
     }
     if (job === "e2e" && state === "succeeded") {
         // A shard that ran and passed says so itself; the job's own state is not enough for exit 0.
