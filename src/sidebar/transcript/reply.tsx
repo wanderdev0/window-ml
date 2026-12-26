@@ -334,7 +334,7 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
                         {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
                     </div>
                     <SentImages images={t.images} />
-                    {t.display && !raw ? <SentContext context={t.display.context} /> : null}
+                    {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
                     <SentAsIs names={t.display?.asIs} />
                 </SentGroup>
             </ArrivingMsg>

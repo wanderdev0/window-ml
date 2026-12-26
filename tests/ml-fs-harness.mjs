@@ -18,6 +18,7 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 /**
  * A session's files behind `ml.fs`.
  * @param o.sessions each session's attachments: `{ handle, name, bytes (string or Uint8Array), attachedMs? }`
+ * @param o.deleted each session's records of deleted attachments (`DeletedFile`)
  * @param o.forms the secrets' forms the reader masks (secret-mask.ts `SecretForm`)
  * @param o.runId the run whose session the reads are of (default "s1")
  * @param o.agent give the reader a store of run-made files (agent-files.ts on fake-indexeddb), so `agent/` holds files
@@ -40,7 +41,7 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   server reported), and with `agent`, `put(session, path, bytes)`, which commits a file at a reader path
  *   (`agent/x.txt`) as an earlier run did, `get(session, path)`, its bytes or null, and `usage(session)`, its stored total
  */
-export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree, hidden, storeHidden, onLost } = {}) {
+export function fsOver({ sessions = {}, deleted, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree, hidden, storeHidden, onLost } = {}) {
     if (workerWrites || bindingWrites) agent = true;
     const data = {}, rows = {};
     for (const [s, files] of Object.entries(sessions)) {
@@ -51,7 +52,7 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
             return { handle: f.handle, name: f.name, key, bytes: bytes.length, sha256: `sha-${key}`, attachedMs: f.attachedMs ?? 5000 };
         });
     }
-    const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
+    const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms, ...(deleted ? { deleted: async (s) => deleted[s] ?? [] } : {}) };
     const store = agent ? new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs" }) : undefined;
     const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}), ...(hidden ? { hidden: async (s, p) => hidden(s, p) } : {}), ...(store ? { hiddenAt: snapshotOf(storeHidden ?? hidden ?? (() => false)) } : {}), ...(onLost ? { onLost } : {}) });
     const put = async (session, path, bytes) => {

@@ -372,6 +372,52 @@ test("races: an eviction racing a put of the same bytes leaves the new row reada
     }
 });
 
+// --- one file deleted: its own rows, for its own session ---
+
+test("releaseKeys: a deleted file's rows go with their bytes, and the session's other values stay", async () => {
+    const { store, evicted, idb } = makeStore({ budget: 10_000 });
+    const data = await store.put(bytesOf(1, 100), { format: "bytes", session: "s1", held: true });
+    const doc = await store.put(bytesOf(2, 50), { format: "paged", session: "s1", held: true });
+    const other = await store.put(bytesOf(3, 70), { format: "bytes", session: "s1", held: true });
+    assert.deepEqual((await store.releaseKeys("s1", [data.key, doc.key, data.key])).map((e) => [e.key, e.reason, e.bytes, e.shared]), [[data.key, "deleted", 100, undefined], [doc.key, "deleted", 50, undefined]]);
+    assert.deepEqual(evicted.map((e) => e.key), [data.key, doc.key]);
+    assert.deepEqual((await store.rows()).map((r) => r.key), [other.key]);
+    assert.deepEqual(await rawAll(await rawOpen(idb), "blobs"), [other.blob], "the deleted file's bytes are gone from the database");
+    assert.equal((await store.get(other.key)).blob.size, 70);
+    await assert.rejects(store.get(data.key), (e) => /a file the person deleted/.test(e.message) && !/Re-run|preview/.test(e.message));
+    assert.deepEqual(await store.releaseKeys("s1", [data.key, doc.key]), [], "asked again, there is nothing to do");
+});
+
+test("releaseKeys: bytes another file or another session reads stay readable there", async () => {
+    const { store } = makeStore({ budget: 10_000 });
+    const a = await store.put(bytesOf(1, 100), { format: "bytes", session: "s1", held: true });
+    const twin = await store.put(bytesOf(1, 100), { format: "bytes", session: "s1", held: true });
+    const theirs = await store.put(bytesOf(1, 100), { format: "bytes", session: "s2", held: true });
+    assert.deepEqual((await store.releaseKeys("s1", [a.key])).map((e) => [e.key, e.shared]), [[a.key, true]], "no bytes freed");
+    for (const k of [twin.key, theirs.key]) assert.equal((await store.get(k)).blob.size, 100);
+    const both = await store.put(bytesOf(4, 40), { format: "bytes", session: "s1", held: true });
+    await store.claim(both.key, "s2");
+    assert.deepEqual(await store.releaseKeys("s1", [both.key]), [], "a row two sessions hold does not go");
+    assert.deepEqual((await store.get(both.key)).row.sessions, ["s2"]);
+});
+
+test("releaseKeys, upgrade: a row a version 1 database stored goes with the bytes under its own key", async () => {
+    const idb = new IDBFactory();
+    await writeV1(idb, "ml-values", [[{ key: "v0000000000000001", sessions: ["s1"], bytes: 50, format: "bytes", createdAt: HOUR, lastReadAt: HOUR }, bytesOf(1, 50)]]);
+    const { store } = makeStore({ idb });
+    assert.deepEqual((await store.releaseKeys("s1", ["v0000000000000001"])).map((e) => e.shared), [undefined]);
+    assert.deepEqual(await rawAll(await rawOpen(idb), "blobs"), []);
+});
+
+test("releaseKeys: a row the session does not hold is never touched", async () => {
+    const { store } = makeStore({ budget: 10_000 });
+    const theirs = await store.put(bytesOf(1, 100), { format: "bytes", session: "s2", held: true });
+    const loose = await store.put(bytesOf(2, 100), { format: "bytes" });
+    assert.deepEqual(await store.releaseKeys("s1", [theirs.key, loose.key, "v0000000000000000"]), []);
+    assert.deepEqual((await store.get(theirs.key)).row.sessions, ["s2"]);
+    assert.equal((await store.get(loose.key)).blob.size, 100);
+});
+
 // --- the new formats: paged and bytes are not tables ---
 
 test("formats: a paged or bytes value is refused as a table with a sentence, not misread", async () => {
