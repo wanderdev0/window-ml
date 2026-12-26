@@ -52,7 +52,7 @@ before(async () => {
     fs.writeFileSync(path.join(shim, "pyodide", "pyodide.mjs"),
         `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(path.join(DIST, "pyodide", "pyodide.mjs")).href)};\n` +
         `export const loadPyodide = (o) => real({ ...o, indexURL: ${JSON.stringify(path.join(DIST, "pyodide") + "/")}, packageBaseUrl: ${JSON.stringify(path.join(DIST, "pyodide") + "/")} });\n`);
-    server = new Worker(new URL("./fixtures/files-server-real.mjs", import.meta.url), { workerData: { quotaBytes: QUOTA, session: "s1", forms: [{ find: "tok3n-abc", ci: true, put: "[REDACTED:K]" }, { name: "K2", index: 0, find: VALUE, put: "[REDACTED:K2]", fake: FAKE, marker: "[REDACTED:K2]" }] } });
+    server = new Worker(new URL("./fixtures/files-server-real.mjs", import.meta.url), { workerData: { deleted: [{ id: "aaaaaaa", name: "a.csv", size: 3, turn: 1, at: Date.UTC(2026, 11, 25, 14, 3), by: "person" }], quotaBytes: QUOTA, session: "s1", forms: [{ find: "tok3n-abc", ci: true, put: "[REDACTED:K]" }, { name: "K2", index: 0, find: VALUE, put: "[REDACTED:K2]", fake: FAKE, marker: "[REDACTED:K2]" }] } });
     server.unref();
     const ready = new Promise((r) => server.on("message", (m) => { if (m?.ready) r(); else if (m?.cid) { replies.get(m.cid)?.(m); replies.delete(m.cid); } }));
     const shared = allocFilesShared();
@@ -404,6 +404,37 @@ test("already held, shutil.move out of the mount: the copy across stops at the h
         assert.equal(out.split("\n")[1], "FileNotFoundError", out);
         assert.equal(text(await ctl("committed", "s1", "agent/re/key.txt")), "SECRET");
     } finally { await ctl("hide", null); }
+});
+
+// --- a file the person deleted ---
+
+const GONE = "'/files/attached/aaaaaaa/a.csv' was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.";
+
+test("real reader: open of a deleted file is a FileNotFoundError whose text says it was deleted, caught or not", T, async () => {
+    const out = await ok("try: open('/files/attached/aaaaaaa/a.csv')\nexcept FileNotFoundError as e: print(e.strerror)");
+    assert.equal(out, GONE);
+    const r = await cell("open('/files/attached/aaaaaaa/a.csv')");
+    assert.equal(r.ok, false);
+    assert.equal(r.error.split(GONE).length, 2, r.error);
+    // A call that no wrapped open sees: the cell's own error text says it.
+    const st = await cell("import os\nos.stat('/files/attached/aaaaaaa/a.csv')");
+    assert.equal(st.error.split(GONE).length, 2, st.error);
+    assert.match(st.error.trimEnd().split("\n").at(-1), /^FileNotFoundError: /);
+});
+
+test("real reader: a wrong name beside a deleted file, and a file that never was, keep Python's own words", T, async () => {
+    for (const path of ["/files/attached/aaaaaaa/b.csv", "/files/attached/bbbbbbb/a.csv", "/files/agent/a.csv"]) {
+        const r = await cell(`import os\ntry: os.stat('/files/attached/aaaaaaa/a.csv')\nexcept OSError: pass\nopen('${path}')`);
+        assert.equal(r.ok, false);
+        assert.match(r.error, /No such file or directory/, path);
+        assert.ok(!r.error.includes("was deleted"), r.error);
+    }
+});
+
+test("real reader: a later cell's error says nothing of a deleted file an earlier cell asked for", T, async () => {
+    await cell("open('/files/attached/aaaaaaa/a.csv')", "run-gone");
+    const r = await cell("raise FileNotFoundError(44, 'No such file or directory', '/files/attached/aaaaaaa/a.csv')", "run-gone");
+    assert.ok(!r.error.includes("was deleted"), r.error);
 });
 
 // --- a file open when the channel ends is discarded and noted (last: it ends the channel) ---

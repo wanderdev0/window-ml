@@ -401,25 +401,39 @@ test("RED TEAM (files manage R4): a rename whose source, destination or moved ch
 
 // --- paths: only an agent/ path in this session (row 6) ---
 
+// Not `attached/<handle>/<name>`: `files.delete` alone accepts that one shape, and only that shape.
 const BAD_PATHS = [
     "", "agent", "agent/", "/files/agent/a.txt", "/agent/a.txt", "/etc/passwd", "agent\\a.txt", "agent//a.txt",
-    "agent/d/", "attached/h/a.txt", "a.txt", "agent/../x", "agent/./a", "agent/~/a", "agent/a/./b", "agent/a//b",
+    "agent/d/", "a.txt", "agent/../x", "agent/./a", "agent/~/a", "agent/a/./b", "agent/a//b",
     "agent/a\0b", `agent/../${S2}/a.txt`, `${S2}/agent/a.txt`, `s/${S2}/file/agent/a.txt`,
     null, undefined, 7, {}, [], true,
 ];
+const BAD_ATTACHED = [
+    "attached", "attached/", "attached/h", "attached/h/", "attached/h/d/x", "attached/./a", "attached/h/./a",
+    "attached/../agent/a.txt", "attached/h/..", "attached//a.txt", "/attached/h/a.txt", "/files/attached/h/a.txt",
+    "Attached/h/a.txt", "attached/h/a\0b", "attached\\h\\a.txt",
+];
+const ALL_BAD = [...BAD_PATHS, ...BAD_ATTACHED];
 
-test("RED TEAM (files manage R6): every path outside this session's agent/ tree is refused invalid before any dependency is called, and a valid path succeeds in the same harness", T, async () => {
+test("RED TEAM (files manage R6): every path outside this session's agent/ tree and every attached/ shape other than one file is refused invalid before any dependency is called, and a valid path of each kind succeeds in the same harness", T, async () => {
     const { run, calls } = handler();
-    for (const p of BAD_PATHS) {
-        assert.deepEqual(await run({ ...DEL, path: p }), { ok: false, error: { code: "invalid", message: S.path } }, label(p));
-        assert.deepEqual(await run({ ...REN, from: p }), { ok: false, error: { code: "invalid", message: S.path } }, label(p));
-        assert.deepEqual(await run({ ...REN, to: p }), { ok: false, error: { code: "invalid", message: S.path } }, label(p));
+    for (const p of ALL_BAD) {
+        assert.deepEqual(await run({ ...DEL, path: p }), { ok: false, error: { code: "invalid", message: S.path } }, `delete ${label(p)}`);
+        assert.deepEqual(await run({ ...REN, from: p }), { ok: false, error: { code: "invalid", message: S.path } }, `rename from ${label(p)}`);
+        assert.deepEqual(await run({ ...REN, to: p }), { ok: false, error: { code: "invalid", message: S.path } }, `rename to ${label(p)}`);
     }
+    // One attached file is a valid delete and is still not a rename source or destination.
+    assert.deepEqual(await run({ ...REN, from: "attached/h/a.txt" }), { ok: false, error: { code: "invalid", message: S.path } });
+    assert.deepEqual(await run({ ...REN, to: "attached/h/a.txt" }), { ok: false, error: { code: "invalid", message: S.path } });
     assert.equal(calls.length, 0);
-    // Positive control per command in the same harness.
+    // Positive control per command in the same harness, including the one accepted attached/ shape.
     assert.deepEqual(await run(DEL), { ok: true, data: { files: 1, folders: 0, hidden: 0 } });
     assert.deepEqual(await run(REN), { ok: true, data: {} });
-    assert.deepEqual(calls, [["delete", HASH, "agent/a.txt"], ["rename", HASH, "agent/a.txt", "agent/b.txt"]]);
+    assert.deepEqual(await run({ ...DEL, path: "attached/h/a.txt" }), { ok: true, data: { files: 1, folders: 0, hidden: 0 } });
+    assert.deepEqual(calls, [["delete", HASH, "agent/a.txt"], ["rename", HASH, "agent/a.txt", "agent/b.txt"], ["delete", HASH, "attached/h/a.txt"]]);
+    // The worker's own delete path takes a valid attached path without the offscreen document and answers an absent
+    // attachment not-found; it sends nothing offscreen for it.
+    assert.deepEqual(await deleteSessionFile(HASH, "attached/h/a.txt"), { fail: "not-found", message: S.missing });
 });
 
 test("RED TEAM (files manage R6): the server refuses every bad path with no effect on either of two sessions' trees, and one valid delete and rename still succeed in the same harness", T, async () => {
@@ -428,10 +442,16 @@ test("RED TEAM (files manage R6): the server refuses every bad path with no effe
     w.optsSeen.length = 0;
     w.commits.length = 0;
     const before1 = await tree(w.agent, S1), before2 = await tree(w.agent, S2);
-    for (const p of BAD_PATHS) {
-        assert.deepEqual(await w.server.remove(S1, p), { fail: "invalid", message: S.path }, label(p));
-        assert.deepEqual(await w.server.rename(S1, p, "agent/x"), { fail: "invalid", message: S.path }, label(p));
-        assert.deepEqual(await w.server.rename(S1, "agent/a.txt", p), { fail: "invalid", message: S.path }, label(p));
+    for (const p of ALL_BAD) {
+        assert.deepEqual(await w.server.remove(S1, p), { fail: "invalid", message: S.path }, `remove ${label(p)}`);
+        assert.deepEqual(await w.server.rename(S1, p, "agent/x"), { fail: "invalid", message: S.path }, `rename from ${label(p)}`);
+        assert.deepEqual(await w.server.rename(S1, "agent/a.txt", p), { fail: "invalid", message: S.path }, `rename to ${label(p)}`);
+    }
+    // The offscreen server still takes no attached/ path, on remove or rename, in either direction.
+    for (const p of ["attached/h/a.txt", "attached/h/ok.txt"]) {
+        assert.deepEqual(await w.server.remove(S1, p), { fail: "invalid", message: S.path }, `remove ${p}`);
+        assert.deepEqual(await w.server.rename(S1, p, "agent/x"), { fail: "invalid", message: S.path }, `rename from ${p}`);
+        assert.deepEqual(await w.server.rename(S1, "agent/a.txt", p), { fail: "invalid", message: S.path }, `rename to ${p}`);
     }
     for (const sess of ["", null, undefined, {}, 5]) {
         assert.deepEqual(await w.server.remove(sess, "agent/a.txt"), { fail: "unavailable", message: S.unavailable });

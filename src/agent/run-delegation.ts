@@ -69,6 +69,7 @@ export interface PageRun {
     model?: string | null;         // the run's driver model, for the tools' ToolContext (background-delegated path)
     driverSees?: boolean;          // does the driver see natively (native vs delegated look/locate feedback)
     visionModel?: string | null;   // the resolved vision reader — both carried onto the delegated ToolContext
+    byWorker?: boolean;            // the worker drives the run; otherwise a page built it, and it has no `ml.current`
     geo?: PageGeometry;            // the run's page geometry, answering the worker's vision host (made on first use)
 }
 
@@ -96,8 +97,8 @@ defineState({
 /** Register an agent run's live toolset page-side (called by ml.agent's START_RUN shim). `model`/`driverSees`/
  *  `visionModel` feed the ToolContext a delegated tool's run(args, ctx) receives (the page loop builds its own
  *  ctx directly, from the SAME values) — so a background-hosted locate reads the same vision facts. */
-export function registerRun(runId: string, tools: MlTool[], model: string | null = null, driverSees = false, visionModel: string | null = null): PageRun {
-    const run: PageRun = { byName: Object.fromEntries(tools.map(t => [t.name, t])), model, driverSees, visionModel };
+export function registerRun(runId: string, tools: MlTool[], model: string | null = null, driverSees = false, visionModel: string | null = null, byWorker = false): PageRun {
+    const run: PageRun = { byName: Object.fromEntries(tools.map(t => [t.name, t])), model, driverSees, visionModel, byWorker };
     runs.set(runId, run);
     return run;
 }
@@ -319,7 +320,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             const { code } = expandPointers((args as { js: string }).js);
             const ro = await withRunDeref(() => { throw new Denied("a survey that reads both the page and the run's pointers needs approval"); }, () => evalReadonly(code, document,
                 typeof window !== "undefined" ? window.ml : null, makeAnswerFacade(set, elLine), { checkpoint: () => set.checkpoint(),
-                hidden: hiddenMlMembers((n) => n in run.byName),
+                hidden: hiddenMlMembers((n) => n in run.byName, run.byWorker),
                 // Each line as it prints, stamped here (the executor) like an approved exec's. A refused try's lines
                 // are discarded by the loop, which owns the stream.
                 onLog: opts.onStream ? (line) => opts.onStream!(line + "\n", Date.now()) : undefined, signal: stop.signal }));

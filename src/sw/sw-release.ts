@@ -9,7 +9,8 @@
 
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
-import { activeRuns, bgRuns, releaseSessionTokens, runControllers, runHasNoTab, runInboxes, startingControllers, type ReleaseReason } from "./sw-runs";
+import { activeRuns, bgRuns, releaseSessionTokens, runControllers, runHasNoTab, runInboxes, onHoldEnded, heldForSend, startingControllers, type ReleaseReason } from "./sw-runs";
+import { isNoTab } from "./no-tab";
 import { hydrateTasks, onTaskCounts, taskCounts } from "./sw-tasks";
 import { refreshTaskRow } from "./sw-task-rows";
 
@@ -93,8 +94,8 @@ async function runningTasks(runId: string): Promise<number> {
     return taskCounts(runId).running;
 }
 
-/** A turn of the run is live or starting: such a run is never released. */
-const turnLive = (runId: string): boolean => runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId);
+/** A turn of the run is live or starting, or a message for it is on its way: such a run is never released. */
+const turnLive = (runId: string): boolean => runControllers.has(runId) || runInboxes.has(runId) || startingControllers.has(runId) || heldForSend(runId);
 
 /** Set the one alarm to the earliest deadline, or clear it when none is set. */
 async function reschedule(): Promise<void> {
@@ -165,6 +166,9 @@ export async function rearmAfterTurn(runId: string): Promise<void> {
     if (!bgRuns.has(runId) || !(await runLacksTab(runId))) return;
     await armRelease(runId);
 }
+
+// A message that started no turn (refused, or thrown) kept a run with no tab from getting its deadline: it gets one now.
+onHoldEnded((runId) => { if (isNoTab(bgRuns.get(runId)?.tabId) && !turnLive(runId)) void rearmAfterTurn(runId); });
 
 /**
  * Release one run now. Refused while a turn is live. The stored run and its transcript stay.
