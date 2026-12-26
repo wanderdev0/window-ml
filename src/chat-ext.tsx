@@ -39,7 +39,7 @@ import { PythonBench } from "./sidebar/vram-bench";
 import type { RuntimeId } from "./session/session-host";
 import { BACKUP_BLOCK_ID, BACKUP_TAB, Settings, searchSettings, showSettingsSection } from "./sidebar/settings/settings";
 import { openChatAddress } from "./chat-open-address";
-import { config, psError, holdScope, RESWIN_KEY } from "./sidebar/store";
+import { config, psError, holdScope, OUTTS_KEY, RESWIN_KEY, showOutTimes } from "./sidebar/store";
 import { panelStorage } from "./sidebar/resource/chart-interaction";
 import { residentNow } from "./sidebar/resource/panel-facts";
 import { residentReader } from "./sidebar/resident-reader";
@@ -56,7 +56,12 @@ import { DEFAULT_CONFIG, SETTING_PLACES, type MlConfig } from "./contract";
  * for one — and that question is asked of the platform, never guessed from the runtime.
  */
 // Pairing is this browser joining an account as a runtime (extension-pairing.ts): Settings → Devices.
-const extensionPlatform: ClientPlatform = { ...webPlatform, kind: "extension", pairing: extensionPairing() };
+// Line times on output are the panel's own setting (Settings → Appearance), so that one preference is written where the
+// panel reads it; every other stays the page's own.
+const extensionPlatform: ClientPlatform = {
+    ...webPlatform, kind: "extension", pairing: extensionPairing(),
+    prefs: { get: webPlatform.prefs.get, set: (key, value) => { if (key === OUTTS_KEY) void chrome.storage.local.set({ [key]: value }); else webPlatform.prefs.set(key, value); } },
+};
 
 /**
  * The resource panel, with the polling and the live feed it needs, started when it is mounted and stopped when it
@@ -208,6 +213,8 @@ applyCodePrefs();
 // This page reads its OWN view preference rather than the panel's `focusMode`: the two surfaces share an origin,
 // and a reading choice made in a tab must not quietly reconfigure the DevTools panel beside a page.
 installViewPrefs(extensionPlatform.prefs);
+chrome.storage.local.get({ [OUTTS_KEY]: true }, (d: Record<string, unknown>) => { showOutTimes.value = d[OUTTS_KEY] !== false; });
+chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes[OUTTS_KEY]) showOutTimes.value = changes[OUTTS_KEY].newValue !== false; });
 installPageTheme();
 // The extension's config, loaded for the page's life and followed as it changes: its Theme is what "Like the
 // extension" means, and the Settings view edits the same copy. It used to load only while Settings was open, so the

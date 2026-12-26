@@ -135,7 +135,7 @@ export function taskDot(r: Pick<TaskRow, "status" | "queuedBehind">): { status: 
     const behind = queuedBehind(r);
     if (behind) return { status: "pending", hollow: true, tip: `Queued behind ${behind}: nothing of it has run.` };
     switch (r.status) {
-        case "running": return { status: "pending" };
+        case "running": return { status: "pending", tip: "Running in the background." };
         case "done": return { status: "ok" };
         case "failed": return { status: "err" };
         case "cancelled": return { status: "ok", warn: "Cancelled." };

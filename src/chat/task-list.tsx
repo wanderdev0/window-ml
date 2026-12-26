@@ -152,6 +152,10 @@ function useStop(refresh: () => void): { stop: (r: TaskRow) => void; unconfirmed
  * @gallery detail error, final {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "error", "retrying": false}}
  * @gallery detail waiting {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"done","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"end":{"ms":1795100061000,"code":0},"waiting":true,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind": "text", "text": "> app@1.4.0 build\n> vite build\nvite v5.4.2 building for production...\ntransforming (212) src/main.tsx\n✓ 214 modules transformed.\nrendering chunks...\ndist/index.html                   0.46 kB │ gzip:  0.30 kB\ndist/assets/index-Bq3x9.css      11.82 kB │ gzip:  3.02 kB\ndist/assets/vendor-Ck2d1.js     142.07 kB │ gzip: 45.88 kB\ndist/assets/index-D81fa.js      318.55 kB │ gzip: 98.40 kB\ncomputing gzip size...\nbuilt in 4.91s\nwatching for file changes...\nchange detected: src/App.tsx\nrebuilt in 0.38s"}}
  * @gallery closed, with a toggle {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":4,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":false}
+ * @gallery detail line times {"row":{"id":"t2","kind":"python","lifetime":"overran","summary":"train the fare model on 40k rows","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2","marks":[[25,1795100021400],[56,1795100042800],[76,1795100064200],[96,1795100085600]]}}
+ * @gallery detail earlier output not shown {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stderr (last 3 lines so far):\nwarning: fold 4 has 7999 rows\nwarning: fold 5 has 7999 rows\nretrying shard 12","earlier":true}}
+ * @gallery detail nothing left but the sentence {"row":{"id":"t1","kind":"sh","lifetime":"background","summary":"npm run build -- --watch","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"kills-process"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"","earlier":true}}
+ * @gallery-flow line times off tests/gallery-flows/TaskOutputTimes.mjs {"row":{"id":"t2","kind":"python","lifetime":"overran","summary":"train the fare model on 40k rows","status":"running","startedMs":1795100000000,"owner":{"session":"laptop:3f9a0c21","run":"r7","step":3,"gone":false,"title":null},"waiting":false,"stopCost":"may-reset-python"},"now":1795100095000,"open":true,"output":{"kind":"text","text":"stdout (5 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9\nfold 3/5: rmse 41.2","marks":[[25,1795100021400],[56,1795100042800],[76,1795100064200],[96,1795100085600]]}}
  * @group chat
  */
 export function TaskRowView({ row, now, skewMs = 0, unconfirmed = false, waitingFor: holder, onStop, open = false, onToggle, output, selectKey, selected = false }: {
@@ -242,14 +246,16 @@ function TaskDetail({ row: r, now, skewMs, output }: { row: TaskRow; now: number
                 {r.end && r.end.code != null ? field("Exit code", String(r.end.code)) : null}
             </dl>
             {r.waiting ? <span class="task-mark task-waiting">Result not read yet</span> : null}
-            <h4 class="task-detail-h">Output</h4>
-            {behind ? <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
-                : output.kind === "text"
-                ? <OutputText text={output.text} follow={running} />
-                : output.kind === "absent" && !output.sentence ? null
-                : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
-                    : output.kind === "absent" ? output.sentence
-                    : output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
+            {!behind && output.kind === "text"
+                ? <OutputText text={output.text} marks={output.marks} earlier={output.earlier} follow={running} />
+                : <>
+                    <h4 class="task-detail-h">Output</h4>
+                    {behind ? <p class="task-out task-out-note">{OUTPUT_WORDS.queued}</p>
+                        : output.kind === "absent" && !output.sentence ? null
+                        : <p class="task-out task-out-note">{output.kind === "loading" ? OUTPUT_WORDS.loading
+                            : output.kind === "absent" ? output.sentence
+                            : output.kind === "error" && output.retrying ? OUTPUT_WORDS.errorRetrying : OUTPUT_WORDS.error}</p>}
+                </>}
         </div>
     );
 }
