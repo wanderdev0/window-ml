@@ -58,9 +58,16 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
     const born = now;
     let press: { button: unknown; starts: number } | undefined;
     const take = (at: AnswerPlace["at"]): void => { anchor = new Map(at); off = false; };
+    /** Once the hold is over, measure from where the card last stood in it. */
+    const rest = (t: number): void => {
+        if (rested || off || !last || t - since < DECK_INPUT_HOLD_MS) return;
+        take(last.at);
+        rested = true;
+    };
     return {
         sample(place, t) {
             if (!anchor || !last) { take(place.at); last = place; return; }
+            rest(t);
             const ds = place.scrolled - last.scrolled;
             if (place.height !== last.height) grewAt = t;
             if (ds && t < personUntil && t - grewAt >= DECK_INPUT_HOLD_MS) {
@@ -73,11 +80,7 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
                 if (moved && t - born < DECK_INPUT_HOLD_MS) { take(place.at); return; }
                 settling = false;
             }
-            if (!moved) {
-                off = false;
-                if (!rested && t - since >= DECK_INPUT_HOLD_MS) { take(place.at); rested = true; }
-                return;
-            }
+            if (!moved) { off = false; return; }
             // Seen off its place twice running: once may be a change made after the frame was drawn, which the view has yet to follow.
             if (!off) { off = true; return; }
             take(place.at);
@@ -90,6 +93,7 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
             const p = press;
             press = undefined;
             if (t - since < DECK_INPUT_HOLD_MS) return false;
+            rest(t);
             if (detail === 0) return true;
             if (!p || p.button !== button || p.starts !== starts) return false;
             // The person's own scroll since the last sample is no move of the card.
