@@ -20,7 +20,7 @@ const HOME = "https://builder.example/start", FRIEND = "https://friend.example/l
 
 /** A page on tab 7 whose run `page-run` takes turns. A script's text comes back as its output, so each call is told apart. */
 function session({ tools = ["python_exec", "exec"] } = {}) {
-    const tab = { id: 7, windowId: 3, active: true, url: HOME, title: "Builder" };
+    const tab = { id: 7, windowId: 3, active: true, url: HOME, title: "Builder", documentId: "doc-1" };
     let seqBase = 0, stepBase = 0, docN = 1, script = [], final = "done", atAnswer = null;
     const asked = [];
     const bg = loadBackground({
