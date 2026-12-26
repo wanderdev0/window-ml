@@ -392,29 +392,46 @@ const painted = (locator) => locator.evaluate((el) => {
 
 test("on touch, a row is drawn as a reply's time is under a pointer", async () => {
     const d = await open(), p = await open({ viewport: PHONE, touch: true });
+    /** A row's parts on one page; a phone draws no copy button on your own bubble. */
+    const partsOf = (page, touch) => {
+        const reply = page.locator(".msg.asst").nth(1), row = reply.locator(".mrow"), user = page.locator(".msg.user").nth(1);
+        const remark = page.locator(".aturn-prose").first();
+        return [
+            [reply.locator(".asst-body"), { "a reply's time": row.locator(".time"), "its copy icon": row.locator(".icon-btn svg").first(), "its arrow": row.locator(".who-toggle .tri") }],
+            [user.locator(".utext"), { "a bubble's time": user.locator(".mrow .time"), ...(touch ? {} : { "its copy icon": user.locator('button[aria-label="Copy this message"] svg') }) }],
+            [remark.locator(".md"), { "a remark's time": remark.locator(".prose-meta .time"), "a remark's copy icon": remark.locator(".prose-meta .icon-btn svg").first() }],
+        ];
+    };
     for (const theme of ["light", "dark"]) {
         for (const { page } of [d, p]) {
             await page.emulateMedia({ colorScheme: theme });
             await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         }
-        const reply = d.page.locator(".msg.asst").nth(1);
-        await reply.locator(".asst-body").hover();
-        await expect.poll(() => drawn(reply.locator(".mrow .time"))).toBe(1);
-        const want = await painted(reply.locator(".mrow .time"));
-        const there = p.page.locator(".msg.asst").nth(1).locator(".mrow");
-        const parts = {
-            "a reply's time": there.locator(".time"),
-            "its copy icon": there.locator('button[aria-label="Copy this message"], .icon-btn').first().locator("svg").first(),
-            "its arrow": there.locator(".who-toggle .tri"),
-            "a bubble's time": p.page.locator(".msg.user .mrow .time").first(),
-        };
-        const got = {};
-        for (const [name, locator] of Object.entries(parts)) {
-            await expect(locator, name).toBeVisible();
-            got[name] = await painted(locator);
+        // `--fg-dim` as this theme resolves it, in the form a computed colour takes.
+        const dim = await d.page.evaluate(() => {
+            const probe = document.querySelector(".chat").appendChild(document.createElement("span"));
+            probe.style.color = "var(--fg-dim)";
+            const c = getComputedStyle(probe).color;
+            probe.remove();
+            return c;
+        });
+        for (const [name, { page }, touch] of [["pointer", d, false], ["touch", p, true]]) {
+            const got = {};
+            for (const [words, parts] of partsOf(page, touch)) {
+                await words.scrollIntoViewIfNeeded();
+                if (!touch) await words.hover({ position: { x: 4, y: 4 } });
+                for (const [part, locator] of Object.entries(parts)) {
+                    await expect(locator, part).toBeVisible();
+                    if (!touch) await expect.poll(() => drawn(locator), part).toBeGreaterThan(0.4);
+                    await page.waitForTimeout(touch ? 0 : 250);   // the .15s fade to its full strength
+                    const g = got[got[part] ? `bubble: ${part}` : part] = await painted(locator);
+                    expect.soft({ color: g.color, strength: g.strength }, `${theme} ${name}: ${part}`).toEqual({ color: dim, strength: 1 });
+                    expect.soft(g.contrast, `${theme} ${name}: ${part}`).toBeGreaterThanOrEqual(4.5);
+                }
+            }
+            console.log(`CONTRAST ${theme} ${name} ${JSON.stringify(got)}`);
+            if (!touch) await page.mouse.move(0, 0);
         }
-        console.log(`CONTRAST ${theme} desktop hovered ${JSON.stringify(want)} touch ${JSON.stringify(got)}`);
-        for (const [name, g] of Object.entries(got)) expect.soft({ color: g.color, strength: g.strength }, `${theme}: ${name}`).toEqual({ color: want.color, strength: want.strength });
     }
     await d.close();
     await p.close();

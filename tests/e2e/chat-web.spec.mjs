@@ -1275,8 +1275,8 @@ test("desktop: the copy button on your own prompt stays lit while you reach for 
     const copy = acts.locator('button[aria-label="Copy this message"]');
     await expect(acts).toHaveCSS("opacity", "0");
     await msg.hover();
-    // Over the bubble they show at the row's resting brightness; the row itself under the pointer lights them fully.
-    await expect(acts).toHaveCSS("opacity", "0.75");
+    // Over the bubble they show in full, as the time beside them does.
+    await expect(acts).toHaveCSS("opacity", "1");
     // Now leave the message for the buttons, which is where it broke.
     await copy.hover();
     await expect(acts).toHaveCSS("opacity", "1");

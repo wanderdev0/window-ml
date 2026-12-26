@@ -467,7 +467,7 @@ html, body, #root { height: 100%; }
 .chat.calm .msg.asst.capped .who { color: var(--fg-dim); font-weight: 500; font-size: 1em; }
 .chat.calm .msg.asst.capped .mrow .tt:has(> .model-name),
 .chat.calm .msg.asst.capped .mrow .sp { display: none; }
-.chat.calm .msg.asst.capped .mrow .time { color: var(--fg-faint); font-size: .85em; }
+.chat.calm .msg.asst.capped .mrow .time { font-size: .85em; }
 .chat.calm .msg.asst.capped:has(.asst-body > .md:empty) .who-toggle,
 .chat.calm .msg.asst.capped .asst-body:has(> .md:empty) { display: none; }
 .chat.calm .msg.asst.capped .asst-body { flex-basis: 100%; order: 1; }
@@ -667,10 +667,11 @@ html, body, #root { height: 100%; }
     /* A block (a run's options, its raw request) is a thing you OPEN, so it stays findable at calm's faint .6 and only
        brightens under the pointer: at 0 it was a control nobody could see until they happened to cross it. */
     .chat.calm .block { transition: opacity .15s ease; }
-    /* On your own bubble copy and edit are quieter than the time until the pointer is on their row. */
-    .chat.calm .msg.user:hover .mrow .umsg-acts, .chat.calm .sent-group:hover .mrow .umsg-acts, .chat.calm .msg.user:has(:focus-visible) .mrow .umsg-acts { opacity: .75; }
-    .chat.calm .msg.user .mrow:hover { opacity: 1; }
-    .chat.calm .msg.user .mrow:hover .umsg-acts { opacity: 1; }
+    /* Your own row is drawn in full once it is drawn, its copy and edit as strongly as its time. */
+    .chat.calm .msg.user:is(:hover, :has(:focus-visible)) > .mrow,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg.user > .mrow { opacity: 1; }
+    .chat.calm .msg.user:is(:hover, :has(:focus-visible)) > .mrow .umsg-acts,
+    .chat.calm .sent-group:is(:hover, :has(:focus-visible)) > .msg.user > .mrow .umsg-acts { opacity: 1; }
     .chat.calm .msg.asst > .mrow { opacity: 1; }
     .chat.calm .composer:hover .composer-foot, .chat.calm .composer:focus-within .composer-foot { opacity: .8; }
     /* A row's time is not drawn at all: hovering a row brings its `⋮` into that corner instead, so a time that came
@@ -1329,11 +1330,14 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    width, with no gutter, the chevron joins the time at the right end of the row beneath. */
 .chat.calm .aturn-prose, .chat.calm .aturn-prose.no-toggle { position: relative; flex-direction: column; align-items: stretch; gap: 0; padding-left: 0; }
 .chat.calm .aturn-prose .prose-meta { margin: 6px 0 0; opacity: .55; }
+/* A MESSAGE'S ROW (its time, copy, edit, collapse arrow) is one grey, `--fg-dim`: at `.time`'s own `--fg-faint` it was
+   under 4.5:1 on the page in both themes. A button or the arrow under the pointer still lights to `--fg`. */
+.chat.calm .msg > .mrow :is(.time, .icon-btn:not(:hover)), .chat.calm .msg > .mrow > .who-toggle:not(:hover) .tri,
+.chat.calm .aturn-prose > .prose-meta :is(.time, .icon-btn:not(:hover)) { color: var(--fg-dim); }
 /* A FINGER HAS NO POINTER TO BRING A ROW UP, so what a touch screen keeps drawn is drawn as strongly as a mouse draws it:
-   the full strength of `.time`'s grey, the collapse arrow included. */
+   full strength. */
 @media not all and (hover: hover) and (pointer: fine) {
     .chat.calm .msg.user .mrow, .chat.calm .msg.asst > .mrow, .chat.calm .aturn-prose .prose-meta { opacity: 1; }
-    .chat.calm .msg.asst > .mrow > .who-toggle .tri { color: var(--fg-faint); }
 }
 .chat.calm:not(.narrow) .aturn-prose > .prose-tri { position: absolute; top: 4px; left: -20px; margin: 0; }
 .chat.calm.narrow .aturn-prose > .prose-tri { order: 3; align-self: flex-end; margin: 0; }

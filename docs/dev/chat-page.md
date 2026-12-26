@@ -1006,8 +1006,9 @@ Three rules it follows:
   `installViewPrefs` where they used to call `applyFocus`.
 - **Hover-reveal lives behind `@media (hover: hover) and (pointer: fine)`.** The same rules on a touch screen would
   hide the timestamps, the copy button, the counters and the hash with no gesture that brings any of them back, so
-  a phone keeps a message's row (time, copy, collapse arrow) drawn at the strength a pointer draws it, in `.time`'s own
-  grey, and the rest dimmed; a mouse gets them on demand.
+  a phone keeps a message's row (time, copy, collapse arrow) drawn at the strength a pointer draws it, and the rest
+  dimmed; a mouse gets them on demand. That row is `--fg-dim` at full strength under both, for contrast on the page:
+  `.time`'s usual `--fg-faint` is under 4.5:1 in both themes.
 
 **What calm does one level in**, in CSS over the same document:
 
