@@ -354,7 +354,7 @@ test("an unattended run's tool list carries on_ask nowhere, and fetch_url carrie
 
 test("a page-built run's tool list carries no on_ask and no expect_ms, and a worker-built run's carries on_ask on exec and python_exec", T, async () => {
     const tools = PAGE_TOOLS();
-    const r = worker({ openTabs: [{ ...SITE, url: BUILDER }] });
+    const r = worker({ openTabs: [{ ...SITE, url: BUILDER, documentId: "doc-1" }] });
     try {
         const sender = { tab: { id: SITE.id, url: BUILDER }, url: BUILDER, origin: new URL(BUILDER).origin, frameId: 0, documentId: "doc-1" };
         void r.bg.send({ type: "START_RUN", payload: pagePayload("rt-on-ask-page-defs", tools) }, sender);
