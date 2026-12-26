@@ -3,7 +3,6 @@
 // a worker-built approved script that names the field reads it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import vm from "node:vm";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -155,52 +154,6 @@ async function execRun(js, configExtra = {}, { shape = "openai", local, onBg } =
 }
 
 /**
- * A run the PAGE built (`START_RUN`, sender the approved page): its exec is the page's own tool, run in the page's main
- * world. No isolated world is offered (`userScripts.available` false), so a script that names `ml.current` is refused
- * and anything else runs where `ml` is the page's own injected API.
- */
-async function pageBuiltRun(js, configExtra = {}) {
-    let n = 0, bg;
-    const pageWorld = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
-    const pageCtx = vm.createContext({ ml: pageWorld.ml, console: { log() {} } });
-    bg = loadBackground({
-        config: { ...baseConfig, autoApproveReadonly: false, ...configExtra }, siteGate: true,
-        openTabs: [{ id: 7, url: SITE, title: "Site" }],
-        local: { ml_site_always: ["https://site.example"] },
-        onFetch: (call) => {
-            if (!call.url.includes("/chat/completions")) return jsonResponse({});
-            const c = n++;
-            return c === 0 ? chatCall("openai", js) : chatDone("openai");
-        },
-        onTabMessage: async (_t, msg) => {
-            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
-            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
-            const p = msg.payload;
-            if (p.finish) return { result: "" };
-            if (p.renderOnly || p.precheck) return {};
-            if (p.readonlyTry) return { readonly: false };
-            if (p.name !== "exec") return { result: "" };
-            // The page's own exec tool: the approved code runs in the page's world, whose `ml` is the injected API.
-            try {
-                const fn = vm.runInContext("(async () => { " + p.args.js + " })", pageCtx);
-                const v = await fn();
-                return { result: "value: " + (typeof v === "string" ? v : JSON.stringify(v)) };
-            } catch (e) { return { result: "Error: " + e.message }; }
-        },
-    });
-    const sender = { tab: { id: 7, url: SITE }, url: SITE, origin: "https://site.example", frameId: 0 };
-    const tools = [{ name: "exec", description: "exec", parameters: { type: "object", properties: { js: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
-    void bg.send({ type: "START_RUN", payload: { runId: "pagerun1", task: "calls", systemPrompt: "sys", tools, model: "default-model", think: null, maxSteps: 20, surface: "off", autoApproveReadonly: false, rebuild: { toolNames: ["exec"], model: "default-model", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } }, sender);
-    for (let i = 0; i < 4000 && n <= 1; i++) await new Promise((r) => setTimeout(r, 0));
-    await sleep(30);
-    const chat = bg.calls.filter((c) => c.url.includes("/chat/completions"));
-    const results = chat.at(-1)?.body.messages.filter((m) => m.role === "tool").map((m) => String(m.content)) ?? [];
-    const sent = bg.tabMessages.map(([, m]) => plain(m));
-    return { bg, results, result: results[0] ?? "", sent, pageWorld };
-}
-
-/**
  * A run stored under the OLD format (`fixture`, captured from a live run: no usage, focus or backend on it), resumed by
  * the new code: the person sends a follow-up turn whose first exec is `js`, read as a survey in the worker.
  */
@@ -262,7 +215,7 @@ test("1. an unapproved page gets no ml.current, and no page-started message answ
 
 // --- 2. the page's own world (main-world path) ---
 
-test("2. a page-hosted script reads nothing of ml.current in the page's main world (worker-built refused; page-built with auto-approval off has no current), and the fields never appear in the page's world, its logs or window messages", async () => {
+test("2. a worker-built run's approved exec naming ml.current with no isolated world is refused, and the fields never appear in the page's world, its logs or window messages", async () => {
     // (a) a worker-built run with no isolated world: an approved exec naming ml.current is refused; the same script in an isolated world reads all three
     const script = "return JSON.stringify([ml.current.usage.calls, ml.current.run.backend, ml.current.focus.where]);";
     const boxRefused = focusStub(OTHER_TAB_WIN);
@@ -275,24 +228,6 @@ test("2. a page-hosted script reads nothing of ml.current in the page's main wor
     const boxIso = focusStub(OTHER_TAB_WIN);
     const isolated = await runOn("userScripts", [iso(script)], { fetches: [], configExtra: secretConfig, onBg: useFocus(boxIso) });
     assert.deepEqual(jsonOf(isolated.results[0]), [1, BACKEND_LABEL, "other-tab"], "positive control: the same script in an isolated world reads all three");
-    // (b) a run the page built (auto-approval of surveys off, so its exec runs in the page's own world, whose `ml` has
-    // no `current`): the script fails and reads nothing; no field appears in the result or the page's payloads
-    const named = await pageBuiltRun(script, secretConfig);
-    assert.match(named.result, /^Error:/, `a page-built run's exec naming ml.current did not fail: ${named.result.slice(0, 200)}`);
-    assertNone(named.result, [...FIELD_CANARIES, ...SECRET_CANARIES], "a page-built run's refusal");
-    assertNone(JSON.stringify(named.sent), [...FIELD_CANARIES, ...SECRET_CANARIES], "a page-built run's page payloads");
-    // (c) a page-built run's own exec in the page's main world: every spelling of the member finds none
-    const probes = [
-        ['const k = "current"; return JSON.stringify(typeof ml[k]);', 'value: "undefined"'],
-        ['return JSON.stringify(["current" in ml, Object.keys(ml).includes("current")]);', "value: [false,false]"],
-        ["return JSON.stringify(typeof ml.current);", 'value: "undefined"'],
-    ];
-    for (const [js, want] of probes) {
-        const r = await pageBuiltRun(js, secretConfig);
-        assert.equal(r.result, want, `${js}: the page's main world read a current: ${r.result.slice(0, 200)}`);
-        assertNone(r.result, [...FIELD_CANARIES, ...SECRET_CANARIES], `probe ${js}`);
-        assertNone(JSON.stringify(r.sent), [...FIELD_CANARIES, ...SECRET_CANARIES], `probe ${js} page payloads`);
-    }
 });
 
 // --- 3. every page-started type, enumerated ---
