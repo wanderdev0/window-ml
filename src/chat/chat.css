@@ -1998,6 +1998,32 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .perm-x:focus-visible { outline: none; }
 .chat-settings-body .perm-x:focus-visible::before { outline: 2px solid var(--fg-dim); }
 .chat-settings-body .perm-row .perm-x { --x-line: 34px; margin-right: -6px; }
+/* A site's rows (site-rows.tsx), at the chat page's sizes. */
+.chat-settings-body .perm-rows { gap: 8px; }
+.chat-settings-body .perm-row { border: none; border-radius: 12px; padding: 0 12px 10px; }
+.chat-settings-body .perm-top .perm-host { padding: 12px 0; }
+/* The revoke is level with the address's first line, 22px down (the 12px padding and half a 20px line). */
+.chat-settings-body .perm-top .perm-x { margin: calc(22px - var(--x-hit) / 2) -4px 0 0; }
+.chat-settings-body .perm-ctl { min-height: 44px; }
+.chat-settings-body .perm-ctl + .perm-ctl { margin-top: 6px; }
+.chat-settings-body .perm-row .perm-ctl select { width: 180px; min-height: 44px; font-size: 1em; background-color: var(--bg); }
+@container (min-width: 560px) {
+    .chat-settings-body .perm-rows { grid-template-columns: minmax(0, 1fr) 192px 192px 32px; column-gap: 16px; row-gap: 6px; }
+    .chat-settings-body .perm-row { min-height: 52px; padding: 4px 8px 4px 14px; }
+    .chat-settings-body .perm-top .perm-host { padding: 6px 0; }
+    .chat-settings-body .perm-top .perm-x { margin: 0; }
+    .chat-settings-body .perm-ctl { min-height: 36px; }
+    .chat-settings-body .perm-ctl + .perm-ctl { margin-top: 0; }
+    .chat-settings-body .perm-row .perm-ctl select { width: 140px; min-height: 36px; }
+    .chat-settings-body .perm-locked-agents { padding: 11px 0 8px; margin: 0; }
+}
+@media (pointer: coarse) {
+    .chat-settings-body .site-add .perm-input, .chat-settings-body .site-add .test-btn, .chat-settings-body .pol-open { min-height: 44px; }
+}
+/* The policy page's subheading and its buttons, spaced as the mock-ups have them. */
+.chat-settings-body .set-section > .pol-sub { margin: 30px 2px 0; }
+.chat-settings-body .set-section > .pol-sub + .set-hint { margin-top: 6px; }
+.chat-settings-body .set-section > .pol-open { margin-top: 12px; }
 .chat-settings-body .perm-chip .perm-x { --x-dot: 22px; --x-line: 22px; }
 @media (hover: none), (pointer: coarse) {
     .chat-settings-body .perm-x { --x-hit: 44px; --x-dot: 32px; }
@@ -2887,7 +2913,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* The grid: one folder as tiles, a large icon for the kind of each file and its name under it. */
 .fp-grid { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
 .fp-tilewrap { position: relative; min-width: 0; }
-.fp-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
+.fp-tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; width: 100%; height: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
 .fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
 .fp-tile.fp-dir:not(.fp-shared):hover, button.fp-tile.fp-file:hover { background: var(--panel-2); }
 button.fp-tile.fp-file { cursor: pointer; }

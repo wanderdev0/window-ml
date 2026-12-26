@@ -10,6 +10,7 @@
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
 //   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA] -- <command…>   wait for the slot in the FOREGROUND, then run it here
+//   node scripts/test-slot.mjs run --box e2e --shard 1..4 --commit SHA   one browser shard of a pushed commit on the box, never on the laptop
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
 // them, and the laptop swapped 27 GB; a suite that takes 40 s alone ran for ten minutes. A rule each lane had to
@@ -116,7 +117,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -192,6 +193,8 @@ export const BOX_READ_MS = 60_000;
 export const BOX_SUITE_MIN_MS = 2 * 60_000;
 /** The exit of `wait` on a ticket whose run moved to the box: neither a pass nor a failure. */
 export const MOVED_EXIT = 3;
+/** `run --box e2e` ends with this when the box gave no result, so it never reads as a failed or passed shard. */
+export const BOX_NO_RESULT_EXIT = 4;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -2093,6 +2096,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const opts = dash >= 0 ? rest.slice(0, dash) : rest;
     const kind = opts.includes("--kind") ? opts[opts.indexOf("--kind") + 1] : "unit";
     const boxArg = opts.includes("--box") ? opts[opts.indexOf("--box") + 1] ?? "" : null;
+    const shardArg = opts.includes("--shard") ? opts[opts.indexOf("--shard") + 1] ?? "" : null;
+    const boxShard = op === "run" && boxArg === "e2e"; // a browser shard is named, so it takes no command
     const commitArg = opts.includes("--commit") ? opts[opts.indexOf("--commit") + 1] ?? "" : null;
     const wArg = opts.includes("--workers") ? opts[opts.indexOf("--workers") + 1] ?? "" : null;
     const workers = wArg == null ? 1 : /^\d+$/.test(wArg) ? Number(wArg) : 0;
@@ -2101,12 +2106,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     if (op === "__job") await runJob(rest[0]);
     else if (op === "__supervise") await runSupervise();
     else if (op === "submit" || op === "run") {
-        if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
+        if (boxShard && dash >= 0) { console.error("test-slot.mjs: refused: --box e2e takes no command; the shard is never run on the laptop instead"); process.exit(2); }
+        if (!cmd.length && !boxShard) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
         if (!["unit", "e2e", "batch"].includes(kind)) { console.error("test-slot.mjs: --kind must be unit, e2e or batch"); process.exit(2); }
         if (wArg != null && (kind !== "batch" || workers < 1 || workers > BATCH_MAX_WORKERS)) { console.error(`test-slot.mjs: --workers is for --kind batch only, an integer from 1 to ${BATCH_MAX_WORKERS}`); process.exit(2); }
-        if ((boxArg != null || commitArg != null) && op !== "run") {
-            console.error("test-slot.mjs: --box and --commit are for run only");
+        if ((boxArg != null || commitArg != null || shardArg != null) && op !== "run") {
+            console.error("test-slot.mjs: --box, --commit and --shard are for run only");
             process.exit(2);
         }
         if (op === "submit") {
@@ -2115,9 +2121,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
             const capNote = shortCommandFor(cmd) ? `\ncap:  ${Math.round((maxTime ?? SHORT_CAP_MS) / 60_000)} min (a short build or type check is stopped over its 2 min cap; not requeued)` : kind === "batch" ? `\ncap:  ${Math.round((maxTime ?? BATCH_TIME_CAP_MS) / 60_000)} min (a batch job is stopped at its cap; split longer work into chunk jobs)` : "";
             console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}${capNote}`);
         } else {
-            if (boxArg != null || commitArg != null) {
+            if (boxArg != null || commitArg != null || shardArg != null) {
                 if (boxArg == null || commitArg == null) {
-                    console.error("test-slot.mjs: refused: --box <build|unit> and --commit <full sha> must be given together");
+                    console.error("test-slot.mjs: refused: --box <build|unit|e2e> and --commit <full sha> must be given together");
                     process.exit(2);
                 }
                 const ac = new AbortController();
@@ -2129,7 +2135,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                 process.once("SIGTERM", onTerm);
                 let boxed;
                 try {
-                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, cwd: process.cwd(), signal: ac.signal });
+                    boxed = await attemptBoxJob({ job: boxArg, sha: commitArg, shard: shardArg, cwd: process.cwd(), signal: ac.signal });
                 } finally {
                     process.removeListener("SIGINT", onInt);
                     process.removeListener("SIGTERM", onTerm);
@@ -2144,6 +2150,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }
+                if (boxShard) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
                 console.error(boxFailureLine(boxed.reason));
             }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
@@ -2167,5 +2174,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const r = raiseFloor();
         if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
         console.log(raiseFloorLine(r));
-    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] [--box build|unit --commit SHA (run only)] -- <command…> | run --box e2e --shard 1..4 --commit SHA | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
 }

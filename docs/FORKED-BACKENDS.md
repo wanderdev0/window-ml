@@ -34,7 +34,7 @@ as an error. Then:
   no free space, no per-device split.
 - Without `gpus[]` on `/api/ps`, a model can still be *counted* (its `size_vram` is upstream), but not
   *placed*. On a single-GPU box that costs nothing — the total is the share. On a multi-GPU box the
-  card a model sits on is unknowable, so it lands in the unattributed band rather than being assigned
+  card a model sits on is unknowable, so it lands in the "other" band rather than being assigned
   to a card it might not be on.
 - Without `busy`, the TTL chip counts down against `expires_at` at all times. That stamp is only
   rewritten when a request *finishes*, so throughout a generation it stands still while the chip runs
@@ -113,7 +113,7 @@ first. `"all"` means ollama shares the host's pid namespace and every process is
 (any Docker deployment, including the reference box) means the driver lists only ollama's own namespace:
 another container's process holding 2.6 GB on a card was absent from the list and present in
 `free_memory`. So under that scope a missing process proves nothing, and the unlisted remainder is drawn as
-"outside ollama's view" rather than as overhead. A runner's own overhead (its process minus its model's
+"other" rather than as overhead. A runner's own overhead (its process minus its model's
 share of the card) is measured per runner and is not a constant: 444 MiB and 633 MiB on the same box. A
 loading runner is marked `loading` and has no `/api/ps` figures yet, so nothing is subtracted from it.
 Helpers (a fit probe, device discovery as a process named `ollama` briefly holding ~550 MiB on every card)

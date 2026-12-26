@@ -382,7 +382,8 @@ test("the residual band is named by MAGNITUDE, so an idle card shows no phantom 
     // Clear the floor and there really is something else on the card worth naming.
     const foreign = mk(30 * GB, 20 * GB);
     assert.equal(foreign.label, B.OTHER_BAND_LABEL);
-    assert.equal(foreign.label, "unattributed");
+    assert.equal(foreign.label, "other");
+    assert.equal(foreign.outside, undefined, "a card that reports no process list is not the partial-list case");
     assert.ok(!/other process/i.test(foreign.label), "still never claims to be a process we can point at");
     assert.match(foreign.note, /CUDA context/, "on a CUDA card, the context is named as a CUDA one (and only there — see the per-backend test)");
 });
@@ -1670,7 +1671,7 @@ describe("clampWindow", () => {
 // until its load finishes, so ps does not report it vaguely, it omits it. Read literally that is a card 92%
 // full with nothing accounting for it, and the panel duly drew "unattributed 87.82 GiB". The load edges are
 // what we have instead, and `ResourceSample.loading` carries them into the derivation.
-test("deviceBands: a residual a LOAD explains is named as the load, not as unattributed", () => {
+test("deviceBands: a residual a LOAD explains is named as the load, not as other", () => {
     const GB = 1024 ** 3;
     // The capture's own numbers: card 0 with 87.82 GiB gone and ps empty.
     const mid = { compute: { ...CUDA_INFO.compute, supported_gpus: [
@@ -1681,7 +1682,7 @@ test("deviceBands: a residual a LOAD explains is named as the load, not as unatt
 
     const blind = B.deviceBands({ t: 1, models: [], capacity: cap }, "0");
     assert.equal(blind.find((b) => b.key === "other").label, B.OTHER_BAND_LABEL,
-        "with nothing loading, a big residual really is unattributed");
+        "with nothing loading, a big residual really is other");
 
     const knowing = B.deviceBands({ t: 1, models: [], capacity: cap, loading: ["qwen3.8-flash-next:vision"] }, "0");
     const other = knowing.find((b) => b.key === "other");
@@ -2633,6 +2634,7 @@ test("deviceBands: a runner's overhead is measured per runner, and is not a cons
     assert.equal(b0.filter((b) => b.kind !== "free").reduce((n, b) => n + b.bytes, 0), used);
     const rest = b0.find((b) => b.key === "other");
     assert.equal(rest.label, B.OUTSIDE_VIEW_LABEL, "in a container, the unlisted remainder is not called overhead");
+    assert.equal(rest.outside, true);
     assert.equal(rest.bytes, used - 6348079104);
 });
 
@@ -2705,7 +2707,24 @@ test("deviceBands: a process list with no scope is an EARLIER build's, and names
     const sample = { t: 1, capacity: C.parseInfo(f.info), models: (f.ps?.models || []).map(M.residencyFrom) };
     const bands = B.deviceBands(sample, "0");
     assert.ok(!bands.some((b) => b.key.startsWith("proc:")), `no tenant invented: ${bands.map((b) => b.key)}`);
-    assert.notEqual(bands.find((b) => b.key === "other").label, B.OUTSIDE_VIEW_LABEL, "and the size rule still names the residual");
+    assert.equal(bands.find((b) => b.key === "other").outside, undefined, "and the size rule still names the residual");
+});
+
+test("deviceBands: one stack holds one \"other\" at most, whatever the card reports and however much is in use", () => {
+    const TOTAL = 96 * 1024 ** 3;
+    const cards = [];
+    for (const unified of [false, true]) for (const scope of [undefined, "all", "pid_namespace"]) {
+        for (const used of [0, 0.5, 2, 40]) for (const loading of [undefined, ["m"]]) for (const processes of [undefined, [{ pid: 9, used_memory: 1024 ** 3, name: "python3" }]]) {
+            const capacity = C.parseInfo({ compute: { system_compute: { total_memory: TOTAL, free_memory: TOTAL - used * 1024 ** 3 },
+                supported_gpus: [{ gpu_id: "0", runner: "CUDA", total_memory: TOTAL, free_memory: TOTAL - used * 1024 ** 3,
+                    ...(scope ? { processes_scope: scope } : {}), ...(processes ? { processes } : {}) }] } });
+            capacity.devices[0].unified = unified;
+            const sample = { t: 1, capacity, models: [], ...(loading ? { loading } : {}) };
+            for (const bands of [B.deviceBands(sample, "0"), B.hostBands(sample)]) cards.push(bands.filter((b) => b.label === "other").length);
+        }
+    }
+    assert.equal(cards.length, 192);
+    assert.deepEqual([...new Set(cards)].sort(), [0, 1], "both residuals are named \"other\", and never stand together");
 });
 
 test("estimateFrom: the predictor's figures off a real estimate frame, and nothing without a total", () => {
