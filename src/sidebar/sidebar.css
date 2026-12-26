@@ -5376,6 +5376,14 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
 .sum-panel { min-height: 120px; }
+/* `.sum-access`: the summary page's Access tab (session-access.tsx): a session's rules, one `.pol-row` each, one under another. */
+.sum-access, .sum-access-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* `.sum-access-all`: the way from one rule back to all of them, at the left above it. */
+.sum-access .sum-access-all { align-self: flex-start; }
+/* A rule folded inside the open built-in list keeps a closed chevron: `.disc.open .tri` would turn every one under it. */
+.sum-access .disc:not(.open) > .disc-headrow > .disc-head .tri { transform: none; }
+/* Under a finger the tab's button and folds are 44px tall. */
+@media (hover: none), (pointer: coarse) { .sum-access .disc-head, .sum-access .sum-access-all { min-height: 44px; } }
 /* `.sum-lines`: the summary tab's label/value lines as a two-column grid. */
 .sum-lines { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 6px 0; }
 /* `.sum-line`: one summary-tab line, a `dt` label and its `dd` value, laid into the grid's two columns. */

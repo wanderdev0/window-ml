@@ -468,6 +468,7 @@ const GENRES = {
             "drafts.test.mjs",
             "local-host.test.mjs",
             "native-bridge.test.mjs",
+            "session-access.test.mjs",
             "session-groups.test.mjs",
             "task-rows.test.mjs",
         ],
