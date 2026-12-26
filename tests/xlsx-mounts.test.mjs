@@ -30,16 +30,16 @@ globalThis.chrome = {
 const { mountBook, bookChunk } = await import("../src/sw/sw-mount-book.ts");
 beforeEach(() => { sent = []; });
 
-/** PanelMounts over `files`, its document reading with the real reader; `onFetch` may change the files, stall or throw. */
-async function world(files, { forms = async () => FORMS, onFetch, parse, hidden = [] } = {}) {
+/** PanelMounts over `files`, its document reading with the real reader; `onFetch` may change the files, stall or throw, and `onStat` stall. */
+async function world(files, { forms = async () => FORMS, onFetch, onStat, parse, hidden = [] } = {}) {
     const calls = [], asked = [], version = {};
-    const basis = (p) => ({ dev: 1, ino: 7, size: files[p].length, mtimeNs: 1e18 + (version[p] ?? 0) * 1e6 });
+    const basis = (p) => ({ dev: "1", ino: "7", size: files[p].length, mtimeNs: String(10n ** 18n + BigInt(version[p] ?? 0) * 1_000_000n) });
     const w = { calls, asked, files, change: (p, bytes) => { files[p] = bytes; version[p] = (version[p] ?? 0) + 1; }, fetches: () => calls.filter((c) => c.call === "fetch") };
     const client = {
         isClosed: false,
         mount: async (a) => { calls.push({ call: "mount" }); return { id: "m1", path: a.path }; },
         unmount: async () => ({}),
-        stat: async (_s, _m, path) => { calls.push({ call: "stat", path }); return { kind: "file", exists: !!files[path], secret: false, protected: false, basis: basis(path) }; },
+        stat: async (_s, _m, path) => { calls.push({ call: "stat", path }); await onStat?.(path); return { kind: "file", exists: !!files[path], secret: false, protected: false, basis: basis(path) }; },
         fetch: async (a) => {
             calls.push({ call: "fetch", path: a.path, offset: a.offset, length: a.length });
             await onFetch?.(a, w);
@@ -200,6 +200,17 @@ test("a chunk the host refuses ends the ticket", async () => {
     assert.equal(w.fetches().length, n);
 });
 
+test("a chunk the host refuses ends the ticket while its request is still open", async () => {
+    const w = await world({ "a.xlsx": big() }, { onFetch: (a) => { if (a.offset === READ_CHUNK) throw new HostError("Busy", "busy"); } });
+    const got = [];
+    documentDoes = async ({ ticket }) => {
+        for (const at of [0, READ_CHUNK, READ_CHUNK * 2]) got.push([!!await bookChunk({ ticket, offset: at }, OFFSCREEN), w.fetches().at(-1).offset]);
+        return null;
+    };
+    assert.equal((await w.get("a.xlsx")).fail, "unavailable");
+    assert.deepEqual(got, [[true, 0], [false, READ_CHUNK], [false, READ_CHUNK]], "the offset after the refused one was not fetched");
+});
+
 test("a file changed between chunks is judged again once and read as one version; changed twice it is refused", async () => {
     let changes = 1;
     const w = await world({ "a.xlsx": big("old") }, { onFetch: (a, x) => { if (a.offset === READ_CHUNK && changes-- > 0) x.change("a.xlsx", big("new")); } });
@@ -261,5 +272,45 @@ test("a host that stalls ends at the deadline, for the one reading and the one w
         assert.equal(await bookChunk({ ticket: t, offset: READ_CHUNK * 2 }, OFFSCREEN), null, "the ticket died with the request");
         assert.equal(w.fetches().length, n, "nothing was fetched after the deadline");
         assert.equal(first(await w.get("a.xlsx")), "hello");
+    } finally { mock.timers.reset(); }
+});
+
+test("a host that stalls while it judges the file, and answers after the deadline, has no byte asked of it", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1e12 });
+    try {
+        let release;
+        const stall = new Promise((r) => { release = r; });
+        const w = await world({ "a.xlsx": big() }, { onStat: () => stall });
+        let answer;
+        void w.get("a.xlsx").then((r) => { answer = r; });
+        await tick();
+        assert.equal(w.calls.filter((c) => c.call === "stat").length, 1, "the control: the stat is what stalls");
+        mock.timers.tick(PREVIEW_READ_TIMEOUT_MS);
+        await tick();
+        assert.deepEqual(answer, LATE);
+        release();
+        await tick();
+        assert.deepEqual(w.fetches(), []);
+        assert.equal(first(await w.get("a.xlsx")), "hello", "the control: with the host answering, the same file is read");
+    } finally { mock.timers.reset(); }
+});
+
+test("four workbooks the host never answers give back their places: a text file beside them is previewed", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1e12 });
+    try {
+        const w = await world({ "a.xlsx": big(), "a.txt": Buffer.from("text") }, { onFetch: (a) => a.path === "a.xlsx" ? new Promise(() => {}) : undefined });
+        for (let i = 1; i <= 4; i++) {
+            let answer;
+            void w.get("a.xlsx").then((r) => { answer = r; });
+            await tick();
+            assert.equal(w.fetches().length, i, "its read reached the host, and is never answered");
+            mock.timers.tick(PREVIEW_READ_TIMEOUT_MS);
+            await tick();
+            assert.deepEqual(answer, LATE);
+        }
+        let beside;
+        void w.get("a.txt").then((r) => { beside = r; });
+        await tick();
+        assert.deepEqual(beside, { ok: { size: 4, text: "text", read: 4, stopped: false } });
     } finally { mock.timers.reset(); }
 });
