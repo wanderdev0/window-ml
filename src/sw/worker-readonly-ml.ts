@@ -22,7 +22,7 @@ import { valueHolders, readStoredColumns, readStoredText } from "./sw-values";
 import { workerFetchCached } from "./worker-tools";
 import { sessionFakeForms } from "./sw-fake-key";
 import { maskName } from "../secret-mask";
-import { fakeSecretText, fakeValue, type FakedForm } from "../secret-fake";
+import { fakeServedText, fakeValue, type FakedForm } from "../secret-fake";
 import { surveySettings } from "./sw-change-setting";
 import type { StoredColumnReader } from "../table/table-data";
 
@@ -71,7 +71,7 @@ export async function derefWhole(runId: string, deref: RunDeref, ref: string, st
     // shows it (FILE_ATTACHMENTS.md, "Names under `/files`", rule 5). The model's dereference tool does not come here.
     if (key && meta?.file) {
         const stored = await readStoredText(key, runId, !stages.length && limits?.charge ? limits.charge : undefined);
-        const body = fakeSecretText(meta.file.lines != null ? stored : fileSections(JSON.parse(stored) as PdfDoc), forms);
+        const body = fakeServedText(meta.file.lines != null ? stored : fileSections(JSON.parse(stored) as PdfDoc), forms);
         const { value: _key, ...rest } = meta;
         const file = { ...rest.file!, name: maskName(rest.file!.name, forms), ...(rest.file!.lines != null ? { lines: lineCount(body) } : {}) };
         return { value: derefPipe({ id: meta.id, tool: meta.tool, kind: "text", out: body, t: 0, step: 0 }, "out", stages, limits), meta: { ...rest, file } };
@@ -83,7 +83,7 @@ export async function derefWhole(runId: string, deref: RunDeref, ref: string, st
     }
     // An unpiped read copies the whole text with no stage to charge it, so the caller's budget is charged its size
     // here, before the copy (the blob's byte count, which is the character count for the ASCII a megabyte usually is).
-    const whole = fakeSecretText(await readStoredText(key, runId, !stages.length && limits?.charge ? limits.charge : undefined), forms);
+    const whole = fakeServedText(await readStoredText(key, runId, !stages.length && limits?.charge ? limits.charge : undefined), forms);
     return { ...base, value: derefPipe({ id: meta.id, tool: meta.tool, kind: meta.kind, out: whole, t: 0, step: meta.step }, "out", stages, limits) };
 }
 

@@ -2552,6 +2552,61 @@ test("the CLI refuses names it cannot send, and without a result exits 4 and que
     } finally { g.cleanup(); }
 });
 
+const CHANGE = { patch: Buffer.from("diff --git a/x b/x\n"), sha256: "ab".repeat(32), files: ["x"] };
+
+test("a part with an uncommitted change sends the diff and its hash, may start from an ancestor, and is named after the change", async () => {
+    const said = `PATCH ${CHANGE.sha256} applied\n`;
+    const dirty = { job: "part", only: "core", change: CHANGE, cleanTree: () => false, headSha: () => HEAD, isAncestor: () => true };
+    const box = await partBox("succeeded", said + PART_LOG);
+    try {
+        const r = await attempt(box, dirty);
+        assert.deepEqual([r.exit, r.summary], [0, `box part with uncommitted change abababababab on ${SHA}: succeeded; tests 3, pass 3, fail 0, skipped 0`]);
+        assert.deepEqual(JSON.parse(JSON.parse(box.requests[1].body).params), { commit: SHA, only: "core", patch: CHANGE.patch.toString("base64"), patchSha256: CHANGE.sha256 });
+        const n = box.requests.length;
+        assert.match((await attempt(box, { ...dirty, isAncestor: () => false })).refused, /HEAD or an ancestor/);
+        assert.match((await attempt(box, { ...dirty, remoteHeads: () => [HEAD], isAncestor: (_c, _a, b) => b === HEAD && false })).refused, /HEAD or an ancestor/);
+        for (const job of ["unit", "build"]) assert.match((await attempt(box, { ...dirty, job, only: null })).refused, /for --box part only/, job);
+        assert.match((await attempt(box, { ...dirty, change: null })).refused, /dirty/, "without a change the tree is clean as before");
+        assert.equal(box.requests.length, n, "a refusal sends nothing");
+    } finally { await box.close(); }
+    for (const [state, log, reply, want] of [
+        ["failed", said + RED_PART_LOG, stepExit(1), "1"],
+        ["failed", `PATCH REFUSED reason=base (x)\n`, stepExit(81), "the change was refused by the box"],
+        ["succeeded", PART_LOG, {}, "the box did not say it applied the change"],
+        ["failed", RED_PART_LOG, stepExit(1), "the box did not say it applied the change"],
+        ["succeeded", `x ${said}${PART_LOG}`, {}, "the box did not say it applied the change"],
+    ]) {
+        const b = await partBox(state, log, reply);
+        try {
+            const r = await attempt(b, dirty);
+            assert.equal(r.ok ? String(r.exit) : r.reason, want, JSON.stringify([state, log]));
+        } finally { await b.close(); }
+    }
+});
+
+test("the CLI lists the files of a change before it sends it, and refuses the flags anywhere else", async () => {
+    const g = makeGitRepo(), box = await partBox("succeeded"), slot = TMP();
+    const cli = (...args) => runCli(["run", ...args], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
+    const part = (...flags) => cli("--box", "part", "--commit", g.head, ...flags, "--", "core");
+    try {
+        fs.writeFileSync(path.join(g.repo, "file.txt"), "two\n");
+        fs.writeFileSync(path.join(g.repo, "new.txt"), "new\n");
+        for (const [run, why] of [
+            [part(), /dirty/],
+            [part("--with-untracked"), /goes with --with-changes/],
+            [part("--with-changes"), /1 new file\(s\) in no commit are not sent without --with-untracked: "new\.txt"/],
+            [cli("--box", "unit", "--commit", g.head, "--with-changes", "--", "npm", "test"), /for --box part only/],
+            [cli("--with-changes", "--", process.execPath, "-e", ""), /for --box part only/],
+        ]) { const r = await run; assert.equal(r.code, 2, r.stderr); assert.match(r.stderr, why); }
+        assert.equal(box.requests.length, 0);
+        const r = await part("--with-changes", "--with-untracked");
+        assert.match(r.stderr, /sending the change of 2 file\(s\), \d+ bytes; nothing private may be in it:\n {2}file\.txt\n {2}new\.txt\n/);
+        assert.equal(r.code, 4, "this box never says it applied the change");
+        const sent = JSON.parse(JSON.parse(box.requests.find((x) => x.method === "POST").body).params);
+        assert.match(Buffer.from(sent.patch, "base64").toString(), /\+two[^]*\+new/);
+    } finally { await box.close(); g.cleanup(); }
+});
+
 test("the CLI checks a part's names against the table of the checkout it runs in", async () => {
     const g = makeGitRepo(), box = await partBox("succeeded");
     try {
@@ -2568,8 +2623,8 @@ test("the CLI checks a part's names against the table of the checkout it runs in
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("the CLI sends no second browser shard while three whole suites run", async () => {
-    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: r.path.includes("tests") ? 3 : 1, maxConcurrency: 3 }));
+test("the CLI sends no second browser shard while every place for a whole suite is taken", async () => {
+    const g = makeGitRepo(), box = await fakeBox((r, res) => queueReply(res, { runningCount: 1, maxConcurrency: r.path.includes("tests") ? 1 : 2 }));
     try {
         const slot = TMP(), r = await runCli(["run", "--box", "e2e", "--shard", "1", "--commit", g.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, g.repo);
         assert.equal(r.code, 4, r.stderr);
@@ -2579,10 +2634,13 @@ test("the CLI sends no second browser shard while three whole suites run", async
     } finally { await box.close(); g.cleanup(); }
 });
 
-test("a browser shard is not sent beside another while three whole suites run", async () => {
+test("a browser shard is not sent beside another while every place for a whole suite is taken, however many the box has", async () => {
     const at = (suites, shards) => browserShardFits({ configDir: "/none", read: async ({ queue }) => (queue === "tests" ? suites : shards) });
-    const q = (running, queued = 0) => ({ running, queued });
-    for (const [suites, shards, fits] of [[q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true]]) {
+    const q = (running, queued = 0, slots = 3) => ({ running, queued, slots });
+    for (const [suites, shards, fits] of [
+        [q(3), q(0), true], [q(3), q(1), false], [q(3), q(0, 1), false], [q(2), q(1), true], [null, q(1), true], [q(3), null, true],
+        [q(1, 0, 1), q(1), false], [q(1, 0, 1), q(0), true], [q(0, 0, 1), q(1), true], [q(1, 0, 2), q(1), true], [q(2, 0, 2), q(1), false],
+    ]) {
         assert.equal(await at(suites, shards), fits, JSON.stringify([suites, shards]));
     }
     const box = await oneRunBox("succeeded");

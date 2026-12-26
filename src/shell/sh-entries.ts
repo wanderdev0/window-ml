@@ -1,25 +1,27 @@
 // sh-entries.ts — a step's answered `ml.sh` calls as one list of entries, for the transcript's collapsed footer.
 
 // A step's calls are recorded in two places: an ask the person answered (`StepAsk`) and a call that ran with nobody
-// asked (`ShCallSpan.unasked`). The transcript used to draw them as two separate blocks of facts. This turns both into
+// asked (`ShCallSpan.unasked`), and a call a policy refused in a third (`ShPolicyRefusal`). This turns them all into
 // the same entry, so a surface draws one row per call and one summary over them. Pure: no DOM, no preact.
 // A call still WAITING on the person is not an entry: it is a gate, and a gate is drawn open (ask-card.tsx).
 
-import type { ShCallSpan, StepAsk } from "../contract";
-import { askOutcomeLines, scriptOf, shCardLines, unaskedLines, type ShCardLine, type ShFacts } from "./sh-call";
+import type { ShCallSpan, ShPolicyRefusal, StepAsk } from "../contract";
+import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, scriptOf, shCardLines, unaskedLines, type ShCardLine, type ShFacts } from "./sh-call";
 export { scriptOf };
 import { putCardLines, putSubject, type PutFacts } from "./sh-put";
 import { answeredByPolicy } from "../task-asks";
 
-/** What became of a call: it ran (asked or not), the person said no, or it never got an answer. */
+/** What became of a call: it ran (asked or not), the person or a policy said no, or it never got an answer. */
 export type ShVerdict = "ran" | "denied" | "stopped";
 
 /** One call, as a row. */
 export interface ShEntry {
     key: string;
     verdict: ShVerdict;
-    /** Asked and answered, or allowed without asking. */
-    how: "asked" | "free";
+    /** Asked and answered, allowed without asking, or refused by a policy without asking. */
+    how: "asked" | "free" | "refused";
+    /** A policy refused it, before anyone was asked or after the person allowed it. */
+    byPolicy?: true;
     /** The sentence for the verdict: "allowed after 3 s", "ran without asking (the built-in default)", "denied". */
     said: string;
     /** The program's name, or what the call is (`ml.sh.put`). */
@@ -94,13 +96,14 @@ const flagsOf = (lines: ShCardLine[], oom: boolean): { warn: boolean; flags: str
  * A step's answered calls, as entries, in the order they happened: the asks the person answered and the calls that ran
  * without asking, together, in the order the worker listed the calls (`shCalls`), which is the order the code ran them.
  * A call that never ran (denied) has no place in that list, and then the instants decide where there are any.
- * @param st the step's `asks` and `shCalls`
+ * A call a policy refused is an entry of its own, or, when an ask had allowed it, turns that ask's entry into a denied one.
+ * @param st the step's `asks`, `shCalls` and `shRefused`
  */
-export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly ShCallSpan[] }): ShEntry[] {
+export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly ShCallSpan[]; shRefused?: readonly ShPolicyRefusal[]; shRefusedMore?: number }): ShEntry[] {
     const calls = st.shCalls ?? [];
     const spans = calls.filter((c) => !c.unasked);
     const answered = (st.asks ?? []).filter((a) => a.state !== "pending" && isCallAsk(a.kind)).slice().sort((x, y) => x.raisedAt - y.raisedAt);
-    const allowed = answered.filter((a) => a.state === "allowed" && a.kind === "sh");
+    const allowed = answered.filter((a) => a.state === "allowed" && a.kind === "sh" && !refusalOfAsk(st.shRefused, a.id));
     // WHICH SPAN IS WHICH ASK'S CALL. With stamps: the first call that finished after the ask was answered and that no
     // earlier ask took. Without them, one to one by position, and only where the counts agree: anything else would put
     // one call's time on another.
@@ -115,13 +118,15 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
     for (const a of answered) {
         const argv = a.kind === "put" ? [putSubject(a.facts as unknown as PutFacts)] : argvOf(a.facts?.argv);
         const facts = askFacts(a);
+        const refused = a.state === "allowed" ? refusalOfAsk(st.shRefused, a.id) : undefined;
         const span = spanOf.has(a.id) ? spans[spanOf.get(a.id)!] : undefined;
         items.push({
-            at: span?.endedAt ?? a.answeredAt ?? a.raisedAt,
+            at: refused?.at ?? span?.endedAt ?? a.answeredAt ?? a.raisedAt,
             idx: span ? calls.indexOf(span) : undefined,
             e: {
-                key: a.id, verdict: a.state === "allowed" ? "ran" : a.state === "denied" ? "denied" : "stopped", how: "asked",
-                said: `${saidOf(a)}${waited(a)}`,
+                key: a.id, verdict: refused ? "denied" : a.state === "allowed" ? "ran" : a.state === "denied" ? "denied" : "stopped", how: "asked",
+                said: refused ? refusedSaid(refused) : `${saidOf(a)}${waited(a)}`,
+                ...(refused ? { byPolicy: true as const } : {}),
                 program: a.kind === "put" ? "ml.sh.put" : argv.length ? programOf(argv) : a.kind,
                 argv, script: a.kind === "put" ? null : scriptOf(argv),
                 ...(span ? { durationMs: span.durationMs } : {}),
@@ -145,6 +150,13 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
             },
         });
     });
+    refusedOutright(st.shRefused).forEach((r, i) => {
+        const argv = argvOf(r.argv), put = r.call === "ml.sh.put";
+        items.push({ at: r.at, idx: undefined, e: {
+            key: `refused${i}`, verdict: "denied", how: "refused", byPolicy: true, said: refusedSaid(r),
+            program: put ? "ml.sh.put" : programOf(argv), argv, script: put ? null : scriptOf(argv), facts: [], warn: false, flags: [],
+        } });
+    });
     // THE ORDER THE CALLS RAN IN is the order of the worker's own list of them (`calls`), which holds the asked and the
     // free ones together: an entry knows its place in it, with no clock involved. Where some entry has no place (a call
     // that was denied never ran), the instants decide when every entry has one; otherwise the placed ones first, in
@@ -155,13 +167,17 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
     return items.map((x) => x.e);
 }
 
-/** The counts the footer says: calls, how many the person answered, how many ran free, and how many need a look. */
-export function shSummary(entries: readonly ShEntry[]): { calls: number; asked: number; free: number; denied: number; warns: number } {
+/**
+ * The counts the footer says: calls, how many the person answered, how many ran free, and how many need a look.
+ * @param entries the step's entries
+ * @param more refused calls the step counts and does not list
+ */
+export function shSummary(entries: readonly ShEntry[], more = 0): { calls: number; asked: number; free: number; denied: number; warns: number } {
     return {
-        calls: entries.length,
+        calls: entries.length + more,
         asked: entries.filter((e) => e.how === "asked").length,
         free: entries.filter((e) => e.how === "free").length,
-        denied: entries.filter((e) => e.verdict === "denied").length,
+        denied: entries.filter((e) => e.verdict === "denied").length + more,
         warns: entries.filter((e) => e.warn).length,
     };
 }

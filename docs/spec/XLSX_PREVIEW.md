@@ -43,11 +43,13 @@ workbook in the repo: any later use takes this module.
    3). It gets no session, no path and no registered value. It is killed at the deadline, and a crash fails that
    preview only (the shape `src/image-workers.ts` has).
 3. **Mask, then cut.** The offscreen document masks every string that will be shown: sheet names, text, and the
-   renderings of numbers, dates, booleans and errors. It is the function a text preview's bytes go through
-   (`fakeSecretBytes` in `src/secret-fake.ts`, by its text form) with the same session's forms, so a value reads the
-   same in a workbook as in a text file: the session's stand-in of the same length, or `*`. The worker returns each
+   renderings of numbers, dates, booleans and errors. Each is masked as
+   served text (`fakeServedText` in `src/secret-fake.ts`), JSON text in a cell per string literal, with the session's
+   forms: a value reads as the session's stand-in of the same length, or `*`. The worker returns each
    string cut at the shown length PLUS the reader's own overlap (the larger of `fakeOverlap` and `maskOverlap`), so a
-   value that crosses the cut is whole when it is masked; the document then cuts to the shown length.
+   value that crosses the cut is whole when it is masked; the document then cuts to the shown length. A value written
+   with JSON escapes can be longer than that overlap, so in a string the worker cut, the start of a value at its end is
+   masked with `*`.
 4. **Answer.** Only masked strings leave the offscreen document. If the registered forms cannot be read, the answer is
    `unavailable`, never unmasked cells.
 

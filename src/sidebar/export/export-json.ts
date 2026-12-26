@@ -14,7 +14,7 @@ import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
 import type { TokenUsage } from "../../contract/contract-chat";
 import type {
-    ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportStep, ExportMessage,
+    ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportNote, ExportStep, ExportMessage,
     ExportOutcome, ExportTotals, ExportModelUsage, ExportStatus, IsoTimestamp,
     ExportEvent, ExportEventCost,
 } from "../../export-schema";
@@ -112,6 +112,8 @@ function stepToJson(st: AgentStep): ExportStep {
         neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
         asks: st.asks?.length ? exportedAsks(st.asks) : undefined,
         shCalls: st.shCalls?.length ? st.shCalls : undefined,
+        shRefused: st.shRefused?.length ? st.shRefused : undefined,
+        shRefusedMore: st.shRefusedMore || undefined,
         cell: st.cell,
 
         elements: st.elements,
@@ -452,6 +454,9 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string, dele
                 kept: r.kept?.length ? [...r.kept] : undefined,
                 python: r.python ? pythonResumeText(r.python) : undefined,
             }))
+            : undefined,
+        notes: s.notes?.length
+            ? s.notes.map((n) => compact<ExportNote>({ text: n.text, at: iso(n.ts) || new Date(0).toISOString(), atStep: isAgent ? n.atStep : undefined }))
             : undefined,
         // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
         taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,

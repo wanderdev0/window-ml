@@ -172,7 +172,7 @@ export type RenderDescriptor = (
     // rule written from it, which is what the person approves), so the raw view is not read as that text.
     // `card`: the same facts as `note`, as fields, for a proposed rule drawn as a table; `note` is still sent whole, for a
     // renderer without it and for the exports. A one-rule proposal carries it here, several rules on their own entries.
-    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string; card?: RuleCard }[]; adds?: number; rawNote?: string; card?: RuleCard }
+    | { type: "code"; text: string; lang?: string; format?: boolean; note?: string; marks?: { start: number; end: number; from: string }[]; templates?: { start: number; end: number; from: string }[]; revision?: CodeRevision; rules?: { effect: string; source: string; note: string; card?: RuleCard }[]; adds?: number; rawNote?: string; card?: RuleCard }
     // `null` is a real cell: a numeric column's blanks become null (pandas NaN) when a table is cast, and
     // RenderTable has always drawn them as empty — this type was simply narrower than both.
     // `rowCount` is the SOURCE's row count when `rows` is only a PREFIX of it (a fetched CSV caps what it
