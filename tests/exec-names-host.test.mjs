@@ -86,6 +86,21 @@ test("a plain exec on an approved page runs in the page's world, and a name it d
     assert.deepEqual(log.map((l) => l.kind), ["exec-main", "exec-main", "exec-isolated", "exec-main"]);
 });
 
+test("a page-world exec that declares a kept name is told it did not change, each name once; one that declares another is told nothing", T, async () => {
+    const { results } = await runOn("userScripts", [
+        iso("let rows = [1, 2]; const n = 1; rows.length"),
+        plain("var rows = [99]; var rows = [98]; const other = 1; return rows[0]"),
+        plain("const rows = 3, n = 4; return rows + n"),
+        plain("const third = 5; return third"),
+        plain("rows.length"),
+    ], NONE);
+    const one = "`rows` from an earlier exec is unchanged: this script ran in the page's world, which keeps no names.";
+    assert.equal(results[1], `value: 98\n\n${one}`);
+    assert.equal(results[2], "value: 7\n\n`rows`, `n` from an earlier exec are unchanged: this script ran in the page's world, which keeps no names.");
+    assert.equal(results[3], "value: 5");
+    assert.equal(value(results[4]), "2");
+});
+
 /** A run whose read-only execs are answered with no prompt, on a browser that has an isolated world: every survey the
  *  page is sent, and every script a person was asked about. The first script is outside the dialect, so it is asked. */
 async function surveyed(scripts, between) {
@@ -111,9 +126,9 @@ const pageSurvey = (sent = [], html = "<title>Site</title><ul><li>a</li><li>b</l
 
 /** A run with read-only execs on, its scripts as given: what each answered, what was asked, what the page was sent. */
 async function mixed(path, scripts, opts = {}) {
-    const asked = [], sent = [];
-    const out = await runOn(path, scripts, { ...NONE, onSurvey: pageSurvey(sent), ...opts, configExtra: { autoApproveReadonly: true, ...opts.configExtra }, onApproval: (e) => { asked.push(e.arguments?.js); return true; } });
-    return { ...out, asked, sent, values: out.results.map(value) };
+    const asked = [], sent = [], cards = [];
+    const out = await runOn(path, scripts, { ...NONE, onSurvey: pageSurvey(sent), ...opts, configExtra: { autoApproveReadonly: true, ...opts.configExtra }, onApproval: (e) => { asked.push(e.arguments?.js); cards.push(JSON.parse(JSON.stringify(e.usesNames ?? []))); return true; } });
+    return { ...out, asked, cards, sent, values: out.results.map(value) };
 }
 
 for (const path of ["userScripts", "cdp"]) {
@@ -166,6 +181,76 @@ test("a page's data goes into no other site's page", T, async () => {
     ], { localExtra: { ml_site_always: ["https://site.example", "https://other.example"] }, between: (i, { bg }) => { if (i === 1) bg.commit(7, { documentId: "doc-2", url: "https://other.example/" }); } });
     assert.deepEqual(sent.map((p) => p.args.js.slice(0, 11)), ["const items"], results.join("\n---\n"));
     assert.equal(asked.filter(Boolean).length, 1);
+});
+
+for (const path of ["userScripts", "cdp"]) {
+    /** A read-only exec keeps the first site's text; what the last exec, approved, answers on another site, and all that was run there. */
+    const onOtherSite = async (second) => {
+        const ran = [];
+        const out = await mixed(path, [
+            plain("const items = [...document.querySelectorAll('li')].map((e) => e.textContent); items.length"),
+            iso(second), iso("globalThis.mark = 2; items[0]"),
+        ], { onSurvey: pageSurvey([], "<title>Site</title><ul><li>only-on-the-first-site</li></ul>"),
+            localExtra: { ml_site_always: ["https://site.example", "https://other.example"] },
+            onExecute: (bg, inj) => { ran.push(JSON.stringify(inj)); },
+            between: (i, { bg }) => { if (i === 2) { ran.length = 0; bg.commit(7, { documentId: "doc-2", url: "https://other.example/" }); } } });
+        assert.deepEqual(out.values.slice(0, 2), ["1", "1"], out.results.join("\n---\n"));
+        return { last: out.results[2], ran: ran.join(), card: out.cards.at(-1) };
+    };
+
+    test(`${path}: a read-only name an approved exec used is not read on another site, by an approved exec either`, T, async () => {
+        const { last, ran } = await onOtherSite("globalThis.mark = items[0]; items.length");
+        assert.match(last, /^Error: `items` from an earlier exec is gone: the page changed\. Nothing ran\./);
+        assert.doesNotMatch(last + ran, /only-on-the-first-site/);
+    });
+
+    test(`${path}: a read-only name no approved exec used goes along to another site, where an approved exec reads it in its isolated world and its card names it`, T, async () => {
+        const { last, card } = await onOtherSite("globalThis.mark = 1; 1");
+        assert.equal(value(last), "only-on-the-first-site");
+        assert.match(last, /Ran in an isolated world because it uses a name from an earlier exec/);
+        assert.deepEqual(card, [{ name: "items", step: 1 }]);
+    });
+}
+
+test("a read-only name never enters the page's world on another site: with world page or no isolated world the exec is refused, and the page is sent nothing of it", T, async () => {
+    const make = plain("const items = [...document.querySelectorAll('li')].map((e) => e.textContent); items.length");
+    for (const [path, last, why] of [
+        ["userScripts", page("globalThis.mark = 2; items[0]"), /^Error: `items` is kept from an earlier exec, and world: "page" has no such names\. Nothing ran\./],
+        ["none", plain("globalThis.mark = 2; items[0]"), /^Error: `items` is kept from an earlier exec, and no isolated world is available to read it in\. Nothing ran\./],
+    ]) {
+        const { results, log, bg } = await mixed(path, [make, last], { onSurvey: pageSurvey([], "<ul><li>only-on-the-first-site</li></ul>"),
+            localExtra: { ml_site_always: ["https://site.example", "https://other.example"] },
+            between: (i, { bg }) => { if (i === 1) bg.commit(7, { documentId: "doc-2", url: "https://other.example/" }); } });
+        assert.equal(value(results[0]).split("\n")[0], "1");
+        assert.match(results[1], why, path);
+        assert.ok(!log.some((l) => /^exec-/.test(l.kind)), `${path}: ${JSON.stringify(log)}`);
+        assert.doesNotMatch(JSON.stringify(bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE")), /only-on-the-first-site/, path);
+    }
+});
+
+test("a read-only exec on another site is answered from a name in the worker, and the page is sent nothing", T, async () => {
+    const { results, sent, asked } = await mixed("userScripts", [
+        plain("const items = [...document.querySelectorAll('li')].map((e) => e.textContent); items.length"),
+        plain("items.length"),
+    ], { localExtra: { ml_site_always: ["https://site.example", "https://other.example"] }, between: (i, { bg }) => { if (i === 1) bg.commit(7, { documentId: "doc-2", url: "https://other.example/" }); } });
+    assert.equal(value(results[1]).split("\n")[0], "2");
+    assert.equal(sent.length, 1, "only the first site's page was asked");
+    assert.equal(asked.filter(Boolean).length, 0);
+});
+
+test("while privacy mode covers the tab no exec reads a kept name or leaves one; after it, the names are as they were", T, async () => {
+    const cover = (bg, tabs) => bg.context.chrome.storage.local.set({ privacyMode: { all: false, tabs } });
+    const ran = [];
+    const { results } = await mixed("userScripts", [
+        plain("const kept = ['before-the-switch']; kept.length"),
+        iso("globalThis.mark = 1; kept[0]"), plain("kept[0]"), plain("const during = 1; during"),
+        plain("kept[0]"), plain("typeof during"),
+    ], { onExecute: (bg, inj) => { ran.push(JSON.stringify(inj)); },
+        between: async (i, { bg }) => { if (i === 1) { ran.length = 0; await cover(bg, [7]); } if (i === 4) { assert.doesNotMatch(ran.join(), /before-the-switch/); await cover(bg, []); } } });
+    for (const i of [1, 2]) { assert.match(results[i], /^(Error: )?Privacy mode is on/, `${i}: ${results[i]}`); assert.doesNotMatch(results[i], /before-the-switch/); }
+    assert.equal(value(results[3]).split("\n")[0], "1", "a computation that reads no page is answered in the worker, and leaves no name");
+    assert.equal(value(results[4]).split("\n")[0], "before-the-switch");
+    assert.match(value(results[5]), /^(value: )?undefined/);
 });
 
 test("the page's report is held to the names it was sent, and to copies", T, async () => {
@@ -270,6 +355,23 @@ test("the card lists each kept name a script uses or deletes with the step that 
     assert.equal("usesNames" in withoutPageWhy({ kind: "agent-step", id: "a", usesNames: [{ name: "rows", step: 1 }] }), false, "a page cannot write the list onto a step");
 });
 
+for (const path of ["userScripts", "cdp"]) {
+    test(`every exec step records the names it used and who had last written each, whatever let it run (${path})`, T, async () => {
+        const ended = new Map(), asked = [];
+        await runOn(path, [
+            plain("const rows = [1]; const n = 2; rows.length"),
+            plain("rows.length + n"),
+            iso("let kept = rows.concat(n); globalThis.b = 1; kept = kept.concat(3); kept.length"),
+            iso("globalThis.c = 1; kept = kept.concat(4); kept.length"), iso("globalThis.d = 1; kept.length"), plain("1 + 1"),
+        ], { ...NONE, onSurvey: pageSurvey([]), configExtra: { autoApproveReadonly: true }, onApproval: (e) => { asked.push(e.seq); return true; },
+            onStep: (_bg, e) => { if (e.tool === "exec" && e.result !== undefined) ended.set(e.seq, e.usesNames && Object.fromEntries(e.usesNames.map((u) => [u.name, u.step]))); } });
+        const seqs = [...ended.keys()], got = JSON.parse(JSON.stringify([...ended.values()].map((v) => v ?? null)));
+        const [first, , made, again] = seqs;
+        assert.deepEqual(got, [null, { rows: first, n: first }, { rows: first, n: first }, { kept: made }, { kept: again }, null]);
+        assert.ok(!asked.includes(seqs[1]), "nobody was asked about the second one");
+    });
+}
+
 test("a step's result stays as it was when a later script changes the name it came from", T, async () => {
     const tokens = [];
     const { results } = await runOn("userScripts", [
@@ -282,11 +384,12 @@ test("a step's result stays as it was when a later script changes the name it ca
 
 // --- a script stopped partway ---
 
-/** An exec that waits for good after its first names, detached and then cancelled; the scripts after it. */
+/** An exec that waits for good after its first names, detached (late enough that the script has started) and then cancelled;
+ *  the scripts after it. */
 const cancelled = (path, js, after, opts = {}) => {
     let task;
     return runOn(path, [
-        { name: "exec", args: { js, world: "isolated", expect_ms: 20 } },
+        { name: "exec", args: { js, world: "isolated", expect_ms: 300 } },
         { name: "task", args: () => ({ id: task, op: "cancel" }) },
         ...after.map(iso),
     ], { ...NONE, ticks: 8000, onStep: (_bg, e) => { task ??= /detached as task (t\w+)/.exec(String(e.result))?.[1]; }, ...opts });

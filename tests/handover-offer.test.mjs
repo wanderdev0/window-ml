@@ -271,6 +271,22 @@ test("a site's own tool (no builtin name) keeps its descriptor across the hand-o
     assert.ok(JSON.stringify(b.offered(b.bodies[1]).site_ping).includes(siteDesc("site_ping")), "positive control: it is the site's text");
 });
 
+test("a page-built run reads exec's text on `state` until the hand-over, and the text on names that persist after it", T, async () => {
+    const { TOOL_DETAILS } = await import("../src/tools/tool-details.ts");
+    // Word for word what a build of 2026-12-25 told every run.
+    const STATE = "`state` (bare, not `ml.state`) keeps results and helpers for later calls until the page changes; using it asks the user. ";
+    const NAMES = "Top-level names persist for later calls, as Python's do (`delete name` drops one), but not from a script run in the page's world. ";
+    const { makeDomTools } = await import("../src/tools/tools.ts");
+    const ours = makeDomTools((t) => t).find((t) => t.name === "exec");
+    assert.ok(ours.description.includes(STATE) && !ours.description.includes(NAMES), "what ml.domTools offers a page's own run");
+    const exec = { name: "exec", description: ours.description, parameters: plain(ours.parameters), requiresApproval: true, capabilities: [] };
+    const b = await handedRun([exec]);
+    const [before, after] = [b.bodies[0], b.bodies[1]].map((body) => b.offered(body).exec.description);
+    assert.ok(before.startsWith(ours.description), `unchanged while the page drives it: ${before}`);
+    assert.ok(after.includes(NAMES) && !after.includes("`state`"), after);
+    assert.ok(TOOL_DETAILS.exec.includes("`state` keeps values between exec calls on one page"), "a page's own run is served the text on `state`");
+});
+
 // --- a turn with no hand-over is byte-identical to main's ---
 
 const normalize = (bodies) => plain(bodies).map((b) => {

@@ -183,6 +183,8 @@ It covers a TAB, not a site, in "this tab": another tab on the same site is not 
 fetch of that site's URL is decided by the fetch gate as today. Only "all tabs" closes the person's session.
 
 It stops NEW reads. What a run already read stays readable: a `@tool:` pointer, the transcript, an export.
+A name an earlier `exec` left is stricter than a pointer: while the switch covers the run's tab no script reads one, and it
+is as it was once the tab is no longer covered.
 
 It does not stop a script already running in a user-scripts world on the tab when the switch covers it. Until that
 script ends (it has no time bound of its own; a navigation or closing the tab ends it), it can still click, type,

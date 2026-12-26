@@ -79,7 +79,7 @@ import { withOnAsk } from "./sw-on-ask";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, namesDynamicTools, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
 import { outputCapPrecheck, resolveOutputCap } from "../contract/contract-pointers";
-import { pageWorldRefusal, withExecWorld } from "../tools/tool-details";
+import { pageWorldRefusal, withExecWorld, withJsNames } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
 import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
@@ -140,8 +140,9 @@ import { runCovered } from "./run-covered";
 import { changeJsNames, jsNameCopies, jsNamesKey, jsNames } from "./sw-js-names";
 import { touchJsNames, usingJsNames } from "./sw-js-idle";
 import { scriptNames, type ScriptNames } from "./js-names";
-import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, cardNames, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, placeOf, settle as settleNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
+import { NAMES_MAX, afterExec, afterPageExec, afterSurvey, emptyRecord, keptNameIn, namesRefusal, noTabNamesRefusal, notKeptLine, pageNameHint, pageUnchangedLine, placeOf, settle as settleNames, stepNames, surveyReach, tellLost, usedNames, type NamesRecord } from "./js-names-plan";
 import type { Copies } from "./js-names-copies";
+import type { UsedName } from "../contract";
 import type { SurveyLeft, SurveyNames } from "../readonly-exec";
 import { checkCopy, type NameCopy } from "../readonly-exec/name-copy";
 import { namesToPage, readLeft, type NamesToPage } from "../readonly-exec/names-wire";
@@ -1175,7 +1176,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
             // fetch_url's lease (`expect_ms`) needs nothing here: the worker's own text for it, which `asOurBuiltins` prefers,
             // is built by `leasedFetchTool` and already carries it, and a run the worker does not drive returned above.
-            const leased = withOnAsk(withExecLease(withExecWorld(o.tools)), !!p.unattended);
+            const leased = withOnAsk(withExecLease(withExecWorld(withJsNames(o.tools))), !!p.unattended);
             return { worker, withheld: o.withheld, tools: leased };
         };
         const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -1291,6 +1292,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
         // The last event of each step that carried its tool, by RAW seq: a nested ask re-emits it with the step's asks, so
         // the ask rides the event every surface already renders (sw-asks.ts). A turn's own; gone with it.
         const lastStepEv = new Map<number, Record<string, unknown>>();   // state: plumbing — one turn's step events, for re-emitting a step with its asks
+        // By RAW seq, the kept names each exec's script uses, as the record stood before that script's own writes. Every
+        // event of the step carries them, whatever let it run: a card, a policy or the read-only path.
+        const namesByStep = new Map<number, UsedName[]>();   // state: plumbing — one turn's, put on its steps' events; gone with it
+        const noteUsedNames = (rawSeq: number | undefined, n: { script: ScriptNames | null; record: NamesRecord }): void => {
+            if (rawSeq !== undefined) namesByStep.set(rawSeq, stepNames(n.script, n.record));
+        };
         const emitStep = (ev: Record<string, unknown>, liveAsks?: StepAsk[]): void => {
             // Once the run is aborted (CANCEL_RUN), stop fanning steps: an in-flight tool's DONE resolves
             // AFTER the abort (the page tool round-trip isn't cancellable), and a straggler landing after the
@@ -1313,9 +1320,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // A waiting ask's raw facts, for the card the person answers from: only the live fans below get them. What is
             // kept (the session server, the store, both buffers, so both exports) gets the scrubbed asks (sw-asks.ts).
             const live = later ? stepAsks(runId, seq, true) : liveAsks;
+            const usesNames = rawSeq != null && ev.tool === "exec" ? namesByStep.get(rawSeq) : undefined;
             const event = {
                 kind: "agent-step", id: runId, ts: Date.now(), save: false,
-                session: { hash: runId, turn: step }, ...ev, ...(asks?.length ? { asks } : {}), step, localStep: rawStep, seq,
+                session: { hash: runId, turn: step }, ...ev, ...(asks?.length ? { asks } : {}), ...(usesNames?.length ? { usesNames } : {}), step, localStep: rawStep, seq,
                 // Running delegated-sub-call tally for the SESSION (seeded from the stored run's, so it carries across
                 // turns), so the UI "+N sub" chip works on the background path too (the page path attaches
                 // subcallUsage() the same way). Omit when nothing delegated.
@@ -1782,6 +1790,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one that uses a name that went (the page would find an element of that id under it), or an earlier exec's
             // that has no copy: an element, a function, or data over the bound.
             const named = byWorker() && typeof args.js === "string" ? await namesFor(args.js) : undefined;
+            if (named) noteUsedNames(call?.seq, named);
             const used = named ? usedNames(named.script, named.record) : [];
             const namesNo = named ? namesRefusal(named.script, named.record) : null;
             if (namesNo && isNoTab(tabId)) return { result: namesNo, renderIn: execIn(args.js as string, byWorker()) };
@@ -1923,6 +1932,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                 if (surveyed) return surveyed;
             }
             const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record) ?? noTabNamesRefusal(named.keptName);
+            noteUsedNames(call?.seq, named);
             if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
             noteCell(call?.seq, { realm: "sandbox" });
             jsCellRan = true;
@@ -2116,7 +2126,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // Where an approved exec of a run the worker built runs (exec-routing.ts): the page's world, an isolated
                     // world on the same tab (sw-isolated-exec.ts), or nowhere. Decided before any grant is minted on the tab.
                     const js = name === "exec" && byWorker() && typeof (args as { js?: unknown }).js === "string" ? (args as { js: string }).js : undefined;
-                    let execNote: string | undefined, execDoc: string | undefined, pageNamed: NamesRecord | undefined;
+                    let execNote: string | undefined, execDoc: string | undefined, pageNamed: NamesRecord | undefined, pageScript: ScriptNames | null = null;
                     // The route is decided here, so the page is not told which world was asked for: it sees the call only when
                     // the call runs in its world, where that is no news.
                     const pageArgs = name === "exec" ? withoutWorld(args as Record<string, unknown>) : args;
@@ -2130,6 +2140,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         execDoc = await documentOn(tabId);
                         // Again after the approval, which may have waited long enough for the page to change.
                         const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record);
+                        noteUsedNames(call?.seq, named);
                         if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
                         const route = await execRoute(js, (args as { world?: unknown }).world);
                         recordRunLog(runId, { subsystem: "routing", kind: `exec-${route.where}`, reason: route.reason, detail: { tool: name, ...(route.where === "isolated" ? { how: route.how } : {}) } });
@@ -2264,7 +2275,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         const lost = await lostLines(named.script);
                         if (lost.length) execNote = [execNote, ...lost].filter(Boolean).join("\n");
                         pageNamed = named.record;
-                        if (route.where === "main") await changeJsNames(runId, (r) => afterPageExec(r, named.script));
+                        if (route.where === "main") { pageScript = named.script; await changeJsNames(runId, (r) => afterPageExec(r, named.script)); }
                         // A page's-world exec never detaches: an estimate it was given is said to be ignored.
                         if (execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null) execNote = execNote ? `${execNote}\n${EXEC_EXPECT_IGNORED_NOTE}` : EXEC_EXPECT_IGNORED_NOTE;
                     }
@@ -2632,6 +2643,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // the loop injects it into the model's next turn (pushToolImages).
                         const nameHint = pageNamed && typeof env?.result === "string" ? pageNameHint(env.result, pageNamed) : "";
                         if (nameHint) execNote = execNote ? `${execNote}\n${nameHint}` : nameHint;
+                        const stayed = pageNamed ? pageUnchangedLine(pageNamed, pageScript) : "";
+                        if (stayed) execNote = execNote ? `${execNote}\n${stayed}` : stayed;
                         return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
@@ -2903,7 +2916,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // if an eviction took it, so the decision below has somewhere to put it.
                     if (byWorker() && runsInWorker(p, tool)) await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                     // The names of earlier execs the script uses, and which step wrote each: their values are not in its text.
-                    const uses = await (async () => { if (tool !== "exec" || typeof args.js !== "string") return []; const n = await namesFor(args.js); return cardNames(n.script, n.record); })().catch(() => []);
+                    if (tool === "exec" && typeof args.js === "string") await namesFor(args.js).then((n) => noteUsedNames(seq, n), () => { /* unknown: the step lists none */ });
                     // A setting's card closes when the setting changes anywhere else first: the answer would be to a change
                     // the card no longer shows.
                     let stopWatch: (() => void) | undefined;
@@ -3024,7 +3037,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // approvalRouting "external" SUPPRESSES the UI buttons (the gate still blocks — only the
                         // __mlApprovals channel resolves it); "ui"/"both" show them as before.
                         if (setting) { const k = setting.key; stopWatch = watchSetting(k, () => { resolveApproval(key, { approved: false, source: "worker", feedback: settingChangedElsewhere(k) }); }); }
-                        emitStep({ step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy, usesNames: uses.length ? uses : undefined });
+                        emitStep({ step, seq, pending: true, awaitingApproval: p.approvalRouting !== "external", approvalExternal: p.approvalRouting === "external" || undefined, tool, arguments: args, renderIn, grants: grants.length ? grants : undefined, askWhy });
                     });
                 },
                 isSheetApproved: (id) => approvedSheets.has(id),

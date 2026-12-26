@@ -459,7 +459,7 @@ export interface ExportStep {
     grants?: PersistGrant[];
     /** Why the call asked when a policy that used to allow it was gone; `detail` is the sentence the model read. */
     askWhy?: AskWhy;
-    /** The names earlier `exec` calls left that this script used or deleted, as its approval card listed them, each with the step that last wrote it. */
+    /** The names earlier `exec` calls left that this script used or deleted, each with the step that had last written it before this one ran. Absent when it used none, and in a session from an older build. */
     usesNames?: UsedName[];
     reused?: ReusedGrant[];
     /** True when this step's `result` was written by the RESUME, not the tool: the run was stopped (a worker eviction, a restart) while the call ran, and `result` is the line the model was given instead. The call may or may not have taken effect. Absent on every other step. */

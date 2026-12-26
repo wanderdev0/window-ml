@@ -1347,7 +1347,7 @@
           "$ref": "#/$defs/AskWhy"
         },
         "usesNames": {
-          "description": "The names earlier `exec` calls left that this script used or deleted, as its approval card listed them, each with the step that last wrote it.",
+          "description": "The names earlier `exec` calls left that this script used or deleted, each with the step that had last written it before this one ran. Absent when it used none, and in a session from an older build.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/UsedName"

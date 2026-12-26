@@ -675,7 +675,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             failed={stepFailed}
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
                             pause={pausedSites(st, hash ?? undefined, live)}
-                            raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
+                            /* The names it takes from earlier scripts are not in its text, so they stand under it, in the raw view only. */
+                            raw={<><RawArgs args={args || {}} schema={paramSchema} />{st.usesNames?.length ? <RawArgs args={{ usesNames: st.usesNames }} /> : null}</>} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside

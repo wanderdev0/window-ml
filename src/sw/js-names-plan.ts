@@ -114,9 +114,9 @@ export function keptNameIn(s: ScriptNames | null, r: NamesRecord): string | unde
 /** Every kept name a script uses. */
 export const usedNames = (s: ScriptNames | null, r: NamesRecord): string[] => s ? s.uses.filter((n) => n in r.names) : [];
 
-/** The kept names an approval card lists for a script, each with the step that last wrote it: those it uses or deletes, and
+/** The kept names a step records for its script, each with the step that last wrote it: those it uses or deletes, and
  *  every one when it uses one and mentions `eval` or `Function`, through which it could read any. */
-export function cardNames(s: ScriptNames | null, r: NamesRecord): UsedName[] {
+export function stepNames(s: ScriptNames | null, r: NamesRecord): UsedName[] {
     if (!s) return [];
     const seen = [...new Set([...s.uses, ...s.deletes])].filter((n) => n in r.names);
     return (seen.length && s.dynamic ? Object.keys(r.names) : seen).map((name) => ({ name, step: r.names[name].step }));
@@ -260,6 +260,15 @@ function forget(r: NamesRecord, name: string): void {
     r.untold = r.untold.filter((n) => n !== name);
     r.page = r.page.filter((n) => n !== name);
     r.unkept = r.unkept.filter((n) => n !== name);
+}
+
+/**
+ * What a script run in the page's world is told when it declared names the run already keeps, or "": theirs did not
+ * change. Only the script's own declarations are named, each once.
+ */
+export function pageUnchangedLine(r: NamesRecord, s: ScriptNames | null): string {
+    const same = [...new Set(s?.declared.map((d) => d.name))].filter((n) => n in r.names);
+    return same.length ? `${quoted(same)} from an earlier exec ${same.length > 1 ? "are" : "is"} unchanged: this script ran in the page's world, which keeps no names.` : "";
 }
 
 /** What an exec is told when the run had no room for its names, or "". */

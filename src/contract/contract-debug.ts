@@ -449,8 +449,8 @@ export interface DebugAgentStep extends DebugBase {
     /** On a pending approval step: why this call asks when a policy that used to allow it is gone (archived, removed,
      *  edited). Text for the card; it never changed the decision. */
     askWhy?: AskWhy;
-    /** On a pending `exec` approval: the names earlier execs left that the script uses or deletes, each with the step that last
-     *  wrote it. The worker's own word, for the card. */
+    /** On an `exec` step: the names earlier execs left that the script uses or deletes, each with the step that had last
+     *  written it before this one ran. The worker's own word; not shown on the approval card. */
     usesNames?: UsedName[];
     /** NESTED ASKS: calls made from inside this step while it ran that needed the person (an `ml.sh` from an approved
      *  exec), each answered like a gate under `${runId}:${seq}#${id}` (src/sw/sw-asks.ts). Every event of the step
