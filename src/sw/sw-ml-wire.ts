@@ -105,7 +105,7 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
 function varsCallOf(client: WireClient, forms: readonly FakedForm[] | null): VarsCall | undefined {
     if (!client.run || !isWorkerRun(client.run) || (client.realm !== "full" && !client.vars)) return undefined;
     const store = varsStore();
-    return store ? { store, run: client.run, forms, lang: client.lang ?? "py", limits: meterOf(client), ...(client.lang === "js" ? {} : { table: wireTable }), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
+    return store ? { store, run: client.run, forms, limits: meterOf(client), ...(client.lang === "js" ? {} : { table: wireTable }), ...(client.realm !== "full" ? { buffer: client.vars } : {}) } : undefined;
 }
 
 /**

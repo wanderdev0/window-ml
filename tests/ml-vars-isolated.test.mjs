@@ -134,10 +134,18 @@ for (const path of ["userScripts", "cdp"]) {
             `try { await ml.vars.get("old"); } catch (e) { return [e.code, e.message]; }`,
         ]);
         assert.deepEqual(valueOf(results[1]), [["raw", "rows"], [{ a: 1 }, { $bytes: "x" }], 9, "1"]);
-        assert.deepEqual(valueOf(results[2]), ["NotFound", 'ml.vars has no "old" in this run. It has: "raw", "rows".']);
+        assert.deepEqual(valueOf(results[2]), ["NotFound", 'ml.vars has no "old" in this session. It has: "raw", "rows".']);
         assert.deepEqual([log.at(-1).kind, log.at(-1).reason], ["exec-isolated", "vars"]);
     });
 }
+
+for (const path of ["userScripts", "cdp", "readonly"]) test(`${path}: a list of rows several times one message's old cap is read back whole by the next script`, HT, async () => {
+    const { results } = await run(path, [
+        `await ml.vars.set("rows", Array.from({ length: 30000 }, (_, i) => ({ id: i, text: "x".repeat(150) }))); return ["set"];`,
+        `const rows = await ml.vars.get("rows"); return [rows.length, rows[29999].id, rows[29999].text.length, JSON.stringify(rows).length > 5000000];`,
+    ]);
+    assert.deepEqual(valueOf(results[1]), [30000, 29999, 150, true], results[1]);
+});
 
 test("a script that sets and then throws keeps what it set", HT, async () => {
     const { results } = await run("userScripts", [`await ml.vars.set("a", 1); throw new Error("after");`, `return [await ml.vars.keys()];`]);

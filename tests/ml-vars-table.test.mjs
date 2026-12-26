@@ -63,7 +63,7 @@ test("a table is answered as bytes with no key, and one that is gone, not Arrow,
     assert.deepEqual(got.answer, { seq: 4, table: { name: '"t"' } });
     assert.equal(tableFromIPC(new Uint8Array(got.buffer)).numRows, 2);
     const gone = await cell.getTable({ seq: 5, table: { key: "nope", name: '"t"' } });
-    assert.equal(gone.answer.error.message, '"t" was set in this run, but its value is no longer stored. Set it again.');
+    assert.equal(gone.answer.error.message, '"t" was set in this session, but its value is no longer stored. Set it again.');
     const none = relay({ forms: null });
     assert.match((await none.cell.getTable({ seq: 6, table: { key, name: '"t"' } })).answer.error.message, /secrets could not be read/);
     const junk = await cell.getTable({ seq: 7, table: { key: bad, name: '"t"' } });

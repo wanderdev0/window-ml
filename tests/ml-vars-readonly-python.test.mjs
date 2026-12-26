@@ -65,6 +65,12 @@ async function run(code, inside = true, bad) {
 
 // --- what a read-only cell does with it ---
 
+for (const inside of [true, false]) test(`a list of rows of several megabytes is set and read back whole, ${inside ? "read-only" : "approved"}`, { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const r = await run(`ml.vars.set("rows", [{"id": i, "text": "x" * 150} for i in range(30000)])\nrows = ml.vars.get("rows")\nreturn [len(rows), rows[-1]["id"], len(rows[-1]["text"])]`, inside);
+    assert.deepStrictEqual([r.value, r.refused, r.error], [[30000, 29999, 150], "", ""]);
+});
+
 test("a read-only cell sets, lists, reads and deletes with no approval, and a missing name is the cell's own error", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const r = await run(`ml.vars.set("rows", [{"a": 1}, None])\nml.vars.set("raw", b"\\x01")\nrows = [*ml.vars.get("rows"), 2]\nml.vars.delete("raw")\nreturn [rows, ml.vars.keys()]`);

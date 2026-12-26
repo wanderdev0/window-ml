@@ -16,7 +16,7 @@ import { mlPipe, type PipeLimits } from "../pointers/text-pipe";
 import { ValueMissing, type Tombstone } from "../pointers/value-store";
 import { VARS_NAMES, VARS_RUN_BYTES, VarsFull, type VarKind, type VarName, type VarOp, type VarsStore } from "../pointers/vars-store";
 import { FakedKeysClash, fakeServedText, fakeValue, type FakedForm } from "../secret-fake";
-import { WIRE_VALUE_CAP, WireError, fromWire } from "./ml-wire-serve";
+import { WireError, fromWire } from "./ml-wire-serve";
 import { FORMS_UNREADABLE } from "./worker-readonly-ml";
 
 /** The most characters a name may have. */
@@ -74,8 +74,6 @@ export interface VarsCall {
     run: string;
     /** The forms with the session's fakes, read for THIS call, or null when they could not be read: every call is refused. */
     forms: readonly FakedForm[] | null;
-    /** The language, for the one sentence that spells a call. */
-    lang: "js" | "py";
     /** A read-only script's buffer. Absent: a change applies at once. */
     buffer?: VarsBuffer;
     /** The caller's budget, charged for what a read copies or a pipe scans. */
@@ -144,15 +142,15 @@ function unknown(shown: string, names: readonly Seen[], restored: boolean): Wire
     const list = have.length ? `It has: ${have.slice(0, LISTED_NAMES).map(quoteName).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "";
     return new WireError("NotFound", restored
         ? `This session was restored from the archive and its ml.vars did not come back with it, so ${quoteName(shown)} is not set. Set it again.${list ? ` ${list}` : ""}`
-        : `ml.vars has no ${quoteName(shown)} in this run. ${list || "Nothing has been set."}`);
+        : `ml.vars has no ${quoteName(shown)} in this session. ${list || "Nothing has been set."}`);
 }
 
 /** Why a name that was set cannot be read. */
 function evicted(shown: string, why: Tombstone | null): WireError {
     const q = quoteName(shown);
-    return new WireError("Evicted", why?.reason === "budget" ? `${q} was set in this run, but its value was evicted to keep the value store within its storage budget. Set it again.`
-        : why?.reason === "idle" ? `${q} was set in this run, but its value was evicted after going unread for a day. Set it again.`
-        : `${q} was set in this run, but its value is no longer stored. Set it again.`);
+    return new WireError("Evicted", why?.reason === "budget" ? `${q} was set in this session, but its value was evicted to keep the value store within its storage budget. Set it again.`
+        : why?.reason === "idle" ? `${q} was set in this session, but its value was evicted after going unread for a day. Set it again.`
+        : `${q} was set in this session, but its value is no longer stored. Set it again.`);
 }
 
 /**
@@ -161,7 +159,7 @@ function evicted(shown: string, why: Tombstone | null): WireError {
  * @param forms the call's forms
  */
 export async function varsTable(n: { key: string; name: string }, forms: readonly FakedForm[]): Promise<TableLike> {
-    const t = await previewStoredArrow(n.key, forms).catch((e) => { throw e instanceof ValueMissing ? new WireError("Evicted", `${n.name} was set in this run, but its value is no longer stored. Set it again.`) : e; });
+    const t = await previewStoredArrow(n.key, forms).catch((e) => { throw e instanceof ValueMissing ? new WireError("Evicted", `${n.name} was set in this session, but its value is no longer stored. Set it again.`) : e; });
     if (!t) throw new WireError("Failed", `${n.name} cannot be read: what was stored under it is not a valid Arrow table. Set it again.`);
     return t;
 }
@@ -175,15 +173,9 @@ async function bytesFor(c: VarsCall, n: Seen): Promise<Blob> {
     catch (e) { throw e instanceof ValueMissing ? evicted(n.shown, e.tombstone) : e; }
 }
 
-/** An answer past what one read gives. */
-function tooLarge(c: VarsCall, q: string, chars: number, piped: boolean): WireError {
-    if (piped) return new WireError("TooLarge", `What the pipe leaves of ${q} is ${num(chars)} characters, past the ${num(WIRE_VALUE_CAP)} one read answers. Narrow the pipe.`);
-    return new WireError("TooLarge", `${q} is ${num(chars)} characters, past the ${num(WIRE_VALUE_CAP)} one read answers. Read part of it: ml.vars.get(${q}, ${c.lang === "py" ? 'pipe="…"' : '{ pipe: "…" }'}).`);
-}
-
 /**
  * Read a name's value, faked with this call's forms: JSON as data, bytes as a `Uint8Array`, a table as the door reads
- * one. Never a cut value presented as whole.
+ * one. Whatever `set` accepted is answered whole: it crossed in one message then, and does again here.
  * @param c the call
  * @param name the name, by the form `keys()` gives
  * @param pipe the pipe dialect's stages, run over a string as it is and over any other JSON value as its JSON text
@@ -198,7 +190,7 @@ export async function varsGet(c: VarsCall, name: unknown, pipe?: string | string
     const q = quoteName(shown), piped = pipe != null && pipe.length > 0;
     if (n.kind === "table") {
         if (piped) throw new WireError("BadRequest", `${q} holds a table, which a pipe does not read. Read it without a pipe, then use its col or records.`);
-        if (!c.table) throw new WireError("Absent", `${q} holds a table, which this code cannot read.`);
+        if (!c.table) throw new WireError("Absent", `${q} holds a table, which this code cannot read. Read it in a Python cell.`);
         const key = n.waiting?.key ?? n.stored!.key;
         if (!n.held) throw evicted(n.shown, await c.store.whyGone(key));
         c.limits?.charge?.(n.bytes);
@@ -218,11 +210,10 @@ export async function varsGet(c: VarsCall, name: unknown, pipe?: string | string
     catch (e) { throw e instanceof FakedKeysClash ? new WireError("Failed", e.message) : e; }
     if (piped) {
         const out = mlPipe(typeof value === "string" ? value : JSON.stringify(value), pipe, c.limits);
-        if (out.length > WIRE_VALUE_CAP) throw tooLarge(c, q, out.length, true);
+        // A stage can write more than it read (JSON printed with indents); a value's own limit bounds that too.
+        if (out.length > VAR_JSON_BYTES) throw new WireError("TooLarge", `What the pipe leaves of ${q} is ${num(out.length)} characters, past the ${num(VAR_JSON_BYTES)} one read may answer. Narrow the pipe.`);
         return out;
     }
-    const chars = JSON.stringify(value).length;
-    if (chars > WIRE_VALUE_CAP) throw tooLarge(c, q, chars, false);
     return value;
 }
 
@@ -253,8 +244,8 @@ function checkSize(q: string, kind: VarKind, bytes: number): void {
 
 /** The refusal of a change past one of the run's limits. */
 const full = (limit: "bytes" | "names", wanted: number): WireError => new WireError("TooLarge", limit === "bytes"
-    ? `ml.vars would hold ${num(wanted)} bytes in this run, past the ${num(VARS_RUN_BYTES)} it may. Nothing was set. Delete a name first.`
-    : `ml.vars would hold ${num(wanted)} names in this run, past the ${VARS_NAMES} it may. Nothing was set. Delete a name first.`);
+    ? `ml.vars would hold ${num(wanted)} bytes in this session, past the ${num(VARS_RUN_BYTES)} it may. Nothing was set. Delete a name first.`
+    : `ml.vars would hold ${num(wanted)} names in this session, past the ${VARS_NAMES} it may. Nothing was set. Delete a name first.`);
 
 /**
  * Delete stored rows no name holds. One that cannot be deleted stays, counted against the value store's quota, until the

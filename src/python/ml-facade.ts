@@ -288,7 +288,7 @@ def _ml_make(_send, _codec):
         return name
 
     def _var_get(name, pipe=None):
-        """A value of this run by its name: \`rows = ml.vars.get("rows")\`. \`pipe\` reads part of a large one: \`pipe=".rows[0:20]"\`."""
+        """A value of this session by its name: \`rows = ml.vars.get("rows")\`. \`pipe\` reads less of it: \`pipe=".rows[0:20]"\`."""
         _var_name(name)
         if type(pipe) is list or type(pipe) is tuple:
             if not all([type(p) is str for p in pipe]): raise TypeError("ml.vars.get: a pipe is a str or a list of str")
@@ -302,7 +302,7 @@ def _ml_make(_send, _codec):
         return frame
 
     def _var_set(name, value):
-        """Keep a value for this run under a name, for later cells and for exec: \`ml.vars.set("rows", rows)\`."""
+        """Keep a value for this session under a name, for later cells and for exec: \`ml.vars.set("rows", rows)\`."""
         _var_name(name)
         buf = _arrow(value, ${VARS_RUN_BYTES}) if _arrow is not None else None
         if buf is not None: return _call_sync("vars.set", (name,), {}, buf)
@@ -310,7 +310,7 @@ def _ml_make(_send, _codec):
         return _call_sync("vars.set", (name, _Wire(wire)), {})
 
     def _var_keys():
-        """The names this run has set."""
+        """The names this session has set."""
         return _call_sync("vars.keys", (), {})
 
     def _var_delete(name):

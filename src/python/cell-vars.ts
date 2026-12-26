@@ -45,7 +45,7 @@ export class CellVars {
     setTable(seq: number, bytes: ArrayBuffer, send: (table: { key: string; bytes: number }) => Promise<MlWireAnswer | undefined>): Promise<MlWireAnswer | undefined> {
         const one = async (): Promise<MlWireAnswer | undefined> => {
             // The cell's own check comes first, with the sentence; this one is for bytes that did not come from it.
-            if (bytes.byteLength > VARS_RUN_BYTES) return { seq, error: { code: "TooLarge", message: "ml.vars.set: the table is past the size one run's ml.vars may hold. Nothing was set." } } satisfies Fail;
+            if (bytes.byteLength > VARS_RUN_BYTES) return { seq, error: { code: "TooLarge", message: "ml.vars.set: the table is past the size one session's ml.vars may hold. Nothing was set." } } satisfies Fail;
             let key: string;
             try { key = await this.deps.store().stage(this.run, new Blob([bytes]), "table"); }
             catch { return { seq, error: { code: "Failed", message: "ml.vars.set: the table could not be stored. Nothing was set." } } satisfies Fail; }
@@ -100,7 +100,7 @@ export class CellVars {
         if (!forms) return fail("ml.vars.get: the registered secrets could not be read, so this read is withheld.");
         let buffer: ArrayBuffer;
         try { buffer = await (await this.deps.store().read({ key })).arrayBuffer(); }
-        catch { return fail(`${name} was set in this run, but its value is no longer stored. Set it again.`); }
+        catch { return fail(`${name} was set in this session, but its value is no longer stored. Set it again.`); }
         try { return { answer: { seq, table: { name } }, buffer: (await fakeStoredTable("arrow-stream", buffer, forms)).buffer }; }
         catch (e) { return fail(e instanceof TableNotFaked ? `${name}: ${e.message}` : `${name} cannot be read: what was stored under it is not a valid Arrow table. Set it again.`); }
     }

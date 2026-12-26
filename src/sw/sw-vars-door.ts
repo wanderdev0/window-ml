@@ -33,7 +33,7 @@ export function varsForExec(run: string): ((call: VarsCallName, args: unknown[])
             const copy = toWire(args, 0, new Set(), false) as unknown[];
             const forms = await sessionFakeForms(run).catch(() => null);
             let stored: { key: string; like: TableLike } | undefined;
-            const got = await varsAnswer({ store, run, forms, lang: "js", limits, table: async (n) => { stored = { key: n.key, like: await varsTable(n, forms!) }; } }, call, copy);
+            const got = await varsAnswer({ store, run, forms, limits, table: async (n) => { stored = { key: n.key, like: await varsTable(n, forms!) }; } }, call, copy);
             // The channel's server (iso-channel.ts) lets this exec read the row's columns from here on.
             if (stored) return { ok: { $table: stored }, table: { key: stored.key, like: stored.like } };
             return { ok: toWire(got) };
@@ -96,7 +96,7 @@ export function surveyVars(run: string): SurveyVars | undefined {
                     const table = async (n: { key: string; name: string }) => asTable(await varsTable(n, forms!), {
                         frozen: true, readColumns: async (names, plan) => await readStoredColumns(n.key, names, {}, await formsNow(run), plan) as Awaited<ReturnType<StoredColumnReader>>,
                     });
-                    return await varsAnswer({ store, run, forms, lang: "js", limits, buffer, table }, call, args);
+                    return await varsAnswer({ store, run, forms, limits, buffer, table }, call, args);
                 }
                 catch (e) {
                     // The dialect's own stops and refusals pass as they are: the script must not catch them.

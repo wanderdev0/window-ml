@@ -145,18 +145,17 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
-/** `ml.vars`: values this run keeps by name, shared by its JavaScript and its Python (MlApi `vars`). At most 256 names of
- *  1 to 128 characters and 64 MiB in one run. A call over a limit throws and changes nothing. */
+/** `ml.vars`: values this session keeps by name, shared by its JavaScript and its Python (MlApi `vars`). At most 256 names of
+ *  1 to 128 characters and 64 MiB in one session. A call over a limit throws and changes nothing. */
 export interface MlVars {
-    /** The value a name holds, as a new copy. A name that is not set throws. One read answers at most 1,048,576 characters:
-     *  read part of a longer value with `pipe`. A table comes back as a DataFrame in Python and
-     *  as a table in JavaScript, read with `await t.records()`.
+    /** The value a name holds, as a new copy. A name that is not set throws. A table comes back
+     *  as a DataFrame in Python and as a table in JavaScript, read with `await t.records()`.
      * @param name the name
      * @param opts `pipe`: line commands (`grep`, `head`, …) over a text or JSON value, to answer only the lines that match */
     get(name: string, opts?: { pipe?: string | string[] }): Promise<unknown>;
     /** Keep a copy of a value under a name, in place of what the name held. A value is JSON data (at most 8 MiB as text),
-     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. Anything else is refused: a function, a DOM node, a
-     *  class instance, a Series.
+     *  bytes (at most 768 KiB) or, from Python, a pandas DataFrame. JavaScript cannot set a table yet: its rows
+     *  (`await t.records()`) are kept as a list. Anything else is refused: a function, a DOM node, a class instance, a Series.
      * @param name the name
      * @param value the value */
     set(name: string, value: unknown): Promise<void>;

@@ -14,7 +14,7 @@ const make = () => {
     let now = 3_600_000, budget = 1e12;
     const values = new ValueStore({ idb: new IDBFactory(), budgetBytes: () => budget, now: () => now });
     const store = new VarsStore(values, () => now);
-    const call = (o = {}) => ({ store, run: "r1", forms: [], lang: "js", ...o });
+    const call = (o = {}) => ({ store, run: "r1", forms: [], ...o });
     return { values, store, call, tick: (ms) => { now += ms; }, budget: (b) => { budget = b; } };
 };
 const json = (v) => ({ kind: "json", text: JSON.stringify(v) });
@@ -46,7 +46,7 @@ test("a pipe runs over a string as it is and over other JSON as its text; bytes 
     assert.equal(await varsGet(c, "rows", ".a | count"), "3");
     await assert.rejects(varsGet(c, "b", "head 1"), says("BadRequest", '"b" holds bytes, and a pipe reads text. Read it without a pipe.'));
     await assert.rejects(varsGet(c, "t", "head 1"), says("BadRequest", '"t" holds a table, which a pipe does not read. Read it without a pipe, then use its col or records.'));
-    await assert.rejects(varsGet(c, "t"), says("Absent", '"t" holds a table, which this code cannot read.'));
+    await assert.rejects(varsGet(c, "t"), says("Absent", '"t" holds a table, which this code cannot read. Read it in a Python cell.'));
     assert.equal(await varsGet({ ...c, table: async ({ key }) => (await s.store.read({ key })).text() }, "t"), "arrow");
 });
 
@@ -64,10 +64,10 @@ test("a read is charged to the caller's budget before the value is made", async 
 test("a name that is not set says what this run has, and nothing of another run's", async () => {
     const s = make(), c = s.call();
     await varsSet(s.call({ run: "r2" }), "theirs", json(1));
-    await assert.rejects(varsGet(c, "rows"), says("NotFound", 'ml.vars has no "rows" in this run. Nothing has been set.'));
+    await assert.rejects(varsGet(c, "rows"), says("NotFound", 'ml.vars has no "rows" in this session. Nothing has been set.'));
     await varsSet(c, "b", json(1));
     await varsSet(c, "a", json(1));
-    await assert.rejects(varsGet(c, "rows"), says("NotFound", 'ml.vars has no "rows" in this run. It has: "a", "b".'));
+    await assert.rejects(varsGet(c, "rows"), says("NotFound", 'ml.vars has no "rows" in this session. It has: "a", "b".'));
     for (let i = 10; i < 31; i++) await varsSet(c, `n${i}`, json(1));
     await assert.rejects(varsGet(c, "rows"), (e) => e.message.endsWith('"n27" and 3 more.'));
 });
@@ -78,21 +78,22 @@ test("an evicted value says why, while the store remembers, and leaves the listi
     s.tick(IDLE_MS + 1);
     await s.values.sweep();
     assert.deepEqual(await varsKeys(c), []);
-    await assert.rejects(varsGet(c, "rows"), says("Evicted", '"rows" was set in this run, but its value was evicted after going unread for a day. Set it again.'));
+    await assert.rejects(varsGet(c, "rows"), says("Evicted", '"rows" was set in this session, but its value was evicted after going unread for a day. Set it again.'));
     s.tick(TOMBSTONE_MS + 1);
     await s.values.sweep();
-    await assert.rejects(varsGet(c, "rows"), says("Evicted", '"rows" was set in this run, but its value is no longer stored. Set it again.'));
+    await assert.rejects(varsGet(c, "rows"), says("Evicted", '"rows" was set in this session, but its value is no longer stored. Set it again.'));
     await varsSet(c, "rows", json("again"));
     assert.equal(await varsGet(c, "rows"), "again");
 });
 
-test("a value past one read is refused with its size and the spelling of a pipe in the caller's language", async () => {
-    const s = make(), c = s.call();
-    await varsSet(c, "rows", json("x".repeat(3 * 1024 * 1024 - 2)));
-    await assert.rejects(varsGet(c, "rows"), says("TooLarge", '"rows" is 3,145,728 characters, past the 1,048,576 one read answers. Read part of it: ml.vars.get("rows", { pipe: "…" }).'));
-    await assert.rejects(varsGet({ ...c, lang: "py" }, "rows"), (e) => e.message.endsWith('ml.vars.get("rows", pipe="…").'));
-    await assert.rejects(varsGet(c, "rows", "head 1"), says("TooLarge", 'What the pipe leaves of "rows" is 3,145,726 characters, past the 1,048,576 one read answers. Narrow the pipe.'));
-    assert.equal(await varsGet(c, "rows", "count"), "1");
+test("a value as large as a set accepts is read back whole, and a pipe that writes more than that is refused", async () => {
+    const s = make(), c = s.call(), text = "x".repeat(VAR_JSON_BYTES - 2);
+    await varsSet(c, "rows", json(text));
+    assert.equal(await varsGet(c, "rows"), text);
+    assert.equal(await varsGet(c, "rows", "head 1"), text);
+    await varsSet(c, "ones", { kind: "json", text: `[${Array.from({ length: 2_000_000 }, () => 1).join(",")}]` });
+    assert.equal((await varsGet(c, "ones")).length, 2_000_000);
+    await assert.rejects(varsGet(c, "ones", "."), (e) => { assert.match(e.message, /^What the pipe leaves of "ones" is [\d,]+ characters, past the 8,388,608 one read may answer\. Narrow the pipe\.$/); return e.code === "TooLarge"; });
 });
 
 test("after a restore, a name that is not set says its session's names did not come back", async () => {
@@ -120,7 +121,7 @@ test("a set refuses a name that is empty, too long, or has an unseen character; 
     await assert.rejects(varsSet(c, "x".repeat(129), json(1)), says("BadRequest", `ml.vars.set: "${"x".repeat(64)}…" is 129 characters, past the 128 a name may have. Nothing was set.`));
     for (const ch of ["\n", "\u0000", "\u007f", "\u200b", "\u200d", "\ufeff", "\u202e", "\ufe0f", "\u2028", "\u2029", "\ud800", "\u00ad"])
         await assert.rejects(varsSet(c, `a${ch}`, json(1)), (e) => { assert.equal(e.message, `ml.vars.set: ${quoteName(`a${ch}`)} has a control, direction or invisible character, which a name may not have. Nothing was set.`); return !e.message.includes(ch); });
-    await assert.rejects(varsGet(c, "a\u202eb"), says("NotFound", 'ml.vars has no "a\\u202eb" in this run. Nothing has been set.'));
+    await assert.rejects(varsGet(c, "a\u202eb"), says("NotFound", 'ml.vars has no "a\\u202eb" in this session. Nothing has been set.'));
     await assert.rejects(varsSet(c, { toString: () => "x" }, json(1)), says("BadRequest", "ml.vars: a name is a string"));
     for (const n of ["__proto__", "constructor", "é", "e\u0301", "x".repeat(128)]) await varsSet(c, n, json(n));
     for (const n of await varsKeys(c)) assert.equal(await varsGet(c, n), n);
@@ -136,7 +137,7 @@ test("a secret registered after the set is faked in the listing, the value and a
     assert.deepEqual(await varsKeys(after), ["b", `k-${FAKE}`]);
     assert.deepEqual(await varsGet(after, `k-${FAKE}`), { [FAKE]: `v ${FAKE}` });
     assert.equal(new TextDecoder().decode(await varsGet(after, "b")), FAKE);
-    await assert.rejects(varsGet(after, "nope"), says("NotFound", `ml.vars has no "nope" in this run. It has: "b", "k-${FAKE}".`));
+    await assert.rejects(varsGet(after, "nope"), says("NotFound", `ml.vars has no "nope" in this session. It has: "b", "k-${FAKE}".`));
     assert.equal(await varsGet(after, `k-${FAKE}`, `grep -c ${SECRET}`), "0", "a pipe searches the faked text");
     await varsSet(after, `k-${FAKE}`, json("new"));
     assert.equal((await s.store.list("r1")).names.length, 2, "the set wrote to the name already shown so");
@@ -189,13 +190,13 @@ for (const buffered of [false, true]) test(`the run's limits, ${buffered ? "in a
     // The row's own size is what the commit counts, so the figure is only claimed where the buffer adds it up.
     if (buffered) {
         await varsSet(c, "t", { ...big, bytes: VARS_RUN_BYTES });
-        await assert.rejects(varsSet(c, "more", json(1)), says("TooLarge", "ml.vars would hold 67,108,865 bytes in this run, past the 67,108,864 it may. Nothing was set. Delete a name first."));
+        await assert.rejects(varsSet(c, "more", json(1)), says("TooLarge", "ml.vars would hold 67,108,865 bytes in this session, past the 67,108,864 it may. Nothing was set. Delete a name first."));
         await varsDelete(c, "t");
     } else await s.store.drop("r1", [big.key]);
     for (let i = 0; i < VARS_NAMES; i++) await varsSet(c, `n${i}`, json(i));
     const at = await rows(s.values);
     const t = await tableRow(s);
-    await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this run, past the 256 it may. Nothing was set. Delete a name first."));
+    await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this session, past the 256 it may. Nothing was set. Delete a name first."));
     assert.equal(await rows(s.values), at);
     await varsSet(c, "n0", json("a name already set fits"));
 });
@@ -209,7 +210,7 @@ test("a table past the run's total is refused, its row deleted, and the name sta
     const s = make(), half = new Blob([new Uint8Array(VARS_RUN_BYTES / 2 + 1)]);
     const table = async () => ({ kind: "table", key: await s.store.stage("r1", half, "table"), bytes: half.size });
     await varsSet(s.call(), "a", await table());
-    await assert.rejects(varsSet(s.call(), "b", await table()), says("TooLarge", "ml.vars would hold 67,108,866 bytes in this run, past the 67,108,864 it may. Nothing was set. Delete a name first."));
+    await assert.rejects(varsSet(s.call(), "b", await table()), says("TooLarge", "ml.vars would hold 67,108,866 bytes in this session, past the 67,108,864 it may. Nothing was set. Delete a name first."));
     assert.deepEqual(await varsKeys(s.call()), ["a"]);
     assert.equal(await rows(s.values), 1);
 });
@@ -219,7 +220,7 @@ for (const buffered of [false, true]) test(`a refused table whose row cannot be 
     for (let i = 0; i < VARS_NAMES; i++) await varsSet(s.call(), `n${i}`, json(i));
     const t = await tableRow(s), drop = s.store.drop;
     noDrops(s);
-    await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this run, past the 256 it may. Nothing was set. Delete a name first."));
+    await assert.rejects(varsSet(c, "one-more", t), says("TooLarge", "ml.vars would hold 257 names in this session, past the 256 it may. Nothing was set. Delete a name first."));
     assert.equal((await varsKeys(c)).includes("one-more"), false);
     assert.equal(await rows(s.values), VARS_NAMES + 1, "the row is still stored, so the store's own budget counts it");
     s.store.drop = drop;
@@ -249,7 +250,7 @@ test("a buffered set and delete are seen by the script's own calls, and by the s
     await varsDelete(c, "old");
     assert.deepEqual([await varsKeys(c), await varsKeys(now)], [["new"], ["old"]]);
     assert.equal(await varsGet(c, "new"), "new");
-    await assert.rejects(varsGet(c, "old"), says("NotFound", 'ml.vars has no "old" in this run. It has: "new".'));
+    await assert.rejects(varsGet(c, "old"), says("NotFound", 'ml.vars has no "old" in this session. It has: "new".'));
     assert.equal(await varsGet(now, "old"), "old");
     await commitVars(now, buffer);
     assert.deepEqual(await varsKeys(now), ["new"]);
@@ -275,7 +276,7 @@ test("a commit the run's limits no longer hold applies nothing and leaves no row
     for (let i = 0; i < VARS_NAMES - 1; i++) await varsSet(s.call(), `n${i}`, json(i));
     await varsSet(c, "mine", json(1));
     await varsSet(s.call(), "theirs", json(1));
-    await assert.rejects(commitVars(c, buffer), says("TooLarge", "ml.vars would hold 257 names in this run, past the 256 it may. Nothing was set. Delete a name first."));
+    await assert.rejects(commitVars(c, buffer), says("TooLarge", "ml.vars would hold 257 names in this session, past the 256 it may. Nothing was set. Delete a name first."));
     assert.equal((await varsKeys(s.call())).includes("mine"), false);
     assert.equal(await rows(s.values), VARS_NAMES);
 });

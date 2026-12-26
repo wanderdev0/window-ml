@@ -52,7 +52,7 @@ test("the run is the client's: another run's id in the request is refused, and i
     const a = run(), b = run(), ca = open(a), cb = open(b);
     assert.deepEqual(await call(a, ca, "set", "mine", 1), DONE);
     assert.equal((await call(a, cb, "get", "mine")).error.code, "Refused");
-    assert.deepEqual((await call(b, cb, "get", "mine")).error, { code: "NotFound", message: 'ml.vars has no "mine" in this run. Nothing has been set.' });
+    assert.deepEqual((await call(b, cb, "get", "mine")).error, { code: "NotFound", message: 'ml.vars has no "mine" in this session. Nothing has been set.' });
 });
 
 // --- what crosses ---
@@ -91,11 +91,10 @@ test("a pipe runs in the worker, and a delete of a name that is not set is not a
     assert.deepEqual(await call(r, c, "keys"), { value: [] });
 });
 
-test("a value past one read names the Python call from Python and the JS call from JS", async () => {
-    const r = run(), c = open(r);
-    await call(r, c, "set", "big", "x".repeat(1 << 20));
-    assert.match((await call(r, c, "get", "big")).error.message, /ml\.vars\.get\("big", pipe="…"\)\.$/);
-    assert.match((await call(r, open(r, { lang: "js" }), "get", "big")).error.message, /ml\.vars\.get\("big", \{ pipe: "…" \}\)\.$/);
+test("a value past the wire's own cap is answered whole, from Python and from JS", async () => {
+    const r = run(), c = open(r), big = "x".repeat(3 << 20);
+    await call(r, c, "set", "big", big);
+    for (const from of [c, open(r, { lang: "js" })]) assert.equal((await call(r, from, "get", "big")).value, big);
 });
 
 // --- read-only code ---
