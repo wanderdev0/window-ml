@@ -24,6 +24,7 @@ import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import "./stub-css.mjs";
+import { NO_CDN_URL } from "./no-cdn-fetch.mjs";
 import { JSDOM } from "jsdom";
 
 const require_ = createRequire(import.meta.url);
@@ -129,7 +130,7 @@ let indexedDBforStore = null;
 
 before(async () => {
     // 1. the real Python worker's answers.
-    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", BOOT_SCRIPT], {
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, "--input-type=module", "-e", BOOT_SCRIPT], {
         cwd: ROOT, encoding: "utf8", timeout: 240000, maxBuffer: 64 * 1024 * 1024,
         env: { ...process.env, WML_ROOT: ROOT, WML_TABLE_CELLS: JSON.stringify(CELLS) },
     });
