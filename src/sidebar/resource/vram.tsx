@@ -525,6 +525,7 @@ export function VramPanel() {
                     attribution is zero while the card is already 92% full — and the header read "0 B in use"
                     directly beside a track saying 88.28 GiB. Measured occupancy is the honest figure there,
                     and it says whose it is not yet known to be. */}
+                <span class="vram-reading">
                 {total > 0 || !boxUsed ? <span class="vram-total">{formatBytes(total)}<span class="vram-unit"> in use</span></span> : (
                     <span class="tt vram-total">{formatBytes(boxUsed)}<span class="vram-unit"> in use</span>
                         <span class="tt-pop wrap" role="tooltip">The box reports this much memory in use, and nothing is attributed to a model yet — which is what a load looks like from outside: Ollama has no runner object until it finishes, so /api/ps cannot name what is holding it.</span>
@@ -538,6 +539,7 @@ export function VramPanel() {
                 {drawnEdge ? <span class="vram-at tt">at {hhmmss(drawnEdge.t)}
                     <span class="tt-pop wrap left" role="tooltip">The panel is showing a stretch of history rather than following live, so this figure is the reading at the right-hand edge of what is drawn — the same instant the tracks below describe. The model rows stay live: their countdowns and controls act on now.</span>
                 </span> : null}
+                </span>
                 <span class="sp" />
                 {/* What the drag selected, and the way out of it. Esc does the same — a zoom you can't leave is
                     a trap, and the panel otherwise keeps showing a stretch that scrolled into the past.

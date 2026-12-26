@@ -121,15 +121,21 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
    its "in use" goes, whole, and its figure is never cut. Only when the figure and the controls still do not fit does
    the row wrap, so nothing in it is cut at any width or text size. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
-/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. A line is broken by the
-   total's figure alone (basis 0, held at its min-content), which then grows back to its words before the spacer
-   takes anything. */
+/* The figure and the scrub's time stamp are one reading. In a dock's tab bar the group is not there at all. */
+.vram-reading { display: contents; }
+/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. A line is broken by what the
+   reading needs at its narrowest (basis 0, held at min-content), and it then grows back to its words ahead of the
+   spacer. Where the stamp does not fit beside the figure it goes under it, within the row's height (the negative
+   margin takes the two lines' extra), so a stamp that appears mid-drag does not move what is below. */
 .vram > .vram-headbox > .vram-head { flex-wrap: wrap; }
-.vram > .vram-headbox > .vram-head > .vram-total { flex: 1000 1 0px; max-width: max-content; }
+.vram > .vram-headbox .vram-reading { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px;
+    flex: 1000 1 0px; min-width: min-content; max-width: max-content; margin-block: -3px; }
+.vram > .vram-headbox .vram-reading > .vram-total { flex: 1 1 0px; max-width: max-content; }
+.vram > .vram-headbox .vram-reading > .vram-at { margin-left: 0; }
 .vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
-.vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
+.vram-head .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
     overflow: hidden; white-space: nowrap; }
 .vram-unit { white-space: pre; }
 .vram-total { color: var(--fg); font-weight: 600; font-size: 0.92em; font-variant-numeric: tabular-nums; }
