@@ -41,7 +41,7 @@ import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
-import { AskList, pausedSites } from "./ask-card";
+import { AskCards, AskLines, pausedSites, splitAsks } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
 import { CrashedTurnEnd } from "./crash-note";
@@ -586,6 +586,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // reads the runtime's index signal, which would otherwise memoize the step on a `st` that is mutated in place.
     const stepRev = rev.value;
     const live = !hash || services().stillLive(hash);
+    // Which ask lines a closed step still shows: those nobody answered, which its dot does not say.
+    const asked = splitAsks(st.asks ?? [], hash ?? undefined, st.seq);
     // THE STEP THE RUN DIED ON: pending here, with nothing on the other side left to finish it. Every cue that means
     // "this is still happening" is then a claim from a clock that stopped — and the step was making three of them in
     // three vocabularies at once, beside a card that already said the run had ended. The amber gate rail, the
@@ -679,7 +681,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
                         things happened in, and it folds and unfolds with the step. A call still WAITING on you stays outside
-                        (`AskList`, below the step), where it can be answered. */}
+                        (`AskCards`, below the step), where it can be answered. */}
                     <ShCalls st={st} />
                     <IoBlock label="Out" tip="What the tool returned to the model." marks={st.streamMarks} reserve={inFlight && st.streamOutput != null}
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
@@ -709,6 +711,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         DevTools only. The HUD is a glance surface for someone driving a task and a hex handle
                         there is noise; this belongs on the surface you open when you are debugging. */}
                     {st.token && surface.value !== "card" ? <TokenChip token={st.token} /> : null}
+                    {/* The line of every ask that no longer waits, in the order raised. */}
+                    <AskLines asks={(st.asks ?? []).filter((a) => !asked.waiting.includes(a))} />
                 </div>
                 : null}
             {/* On-demand plain-English gloss for a code step — CARD's Show-work trace only (the debug panel
@@ -749,9 +753,11 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {handedBack ? <div class="card-cmp-err" role="status">{handedBack.text}</div> : null}
                 </div>
                 : null}
-            {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
-                the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
-            <AskList st={st} hash={hash ?? undefined} live={live} />
+            {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). A card for
+                each waiting, below the step, open or not, like the step's own gate. A closed step also shows here the lines of
+                those nobody answered; an open one draws every line in its body. */}
+            <AskCards st={st} hash={hash ?? undefined} live={live} />
+            {open ? null : <AskLines asks={asked.unanswered} />}
             {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
             {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
         </div>

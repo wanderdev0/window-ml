@@ -1,4 +1,4 @@
-// ask-card.tsx — a step's nested asks: the card for each one still waiting for the person, and a line for each answered.
+// ask-card.tsx — a step's nested asks: the card for each one still waiting for the person, and a line for each that no longer is.
 
 // A nested ask (src/sw/sw-asks.ts) is a call made from INSIDE a running step that needs the person: an `ml.sh` from an
 // approved exec. It rides the step's own event, so this draws wherever a step is drawn (the sidebar, the DevTools panel,
@@ -20,6 +20,7 @@ import { visibleControls } from "../../agent/security";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
 import { isCallAsk } from "../../shell/sh-entries";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
@@ -148,11 +149,38 @@ function hotOn(id: string): Record<string, () => void> {
 /** How long a card that was just answered takes to leave, in the calm view: the footer's count has ticked by then. */
 const LEAVE_MS = 520;
 
+/** The states in which an ask has its answer, or (`pending`, once it no longer waits here; `moved`) still has one coming. */
+const ASK_HAS_ANSWER: ReadonlySet<string> = new Set<StepAsk["state"]>(["pending", "allowed", "denied", "moved"]);
+
 /**
- * A step's nested asks that need a person, each a card, in the order they were raised. An answered ask of a call
- * (`ml.sh`) is not drawn here: it joins the step's footer of calls (sh-calls.tsx), and in the calm view its card
- * eases away rather than vanishing, so what you just did visibly goes somewhere. An answered ask of another kind (an
- * arrival) stays the one line it was.
+ * A step's asks by where they are drawn: `waiting` for the person ({@link askWaiting}), `unanswered` for those that ended
+ * because nobody answered (every other state, one this build does not know included), and `answered` for the rest. Each
+ * list keeps the order the asks were raised in.
+ * @param asks the step's asks
+ * @param hash the run, absent where the run cannot be answered from here
+ * @param seq the step's seq
+ * @returns the three lists
+ */
+export function splitAsks(asks: readonly StepAsk[], hash: string | undefined, seq: number | undefined): { waiting: StepAsk[]; unanswered: StepAsk[]; answered: StepAsk[] } {
+    const out = { waiting: [] as StepAsk[], unanswered: [] as StepAsk[], answered: [] as StepAsk[] };
+    for (const a of asks) out[askWaiting(a, hash, seq) ? "waiting" : ASK_HAS_ANSWER.has(a.state) ? "answered" : "unanswered"].push(a);
+    return out;
+}
+
+/**
+ * The lines of asks that no longer wait, one each. An ask of a call (`ml.sh`) draws none: it is a row of the step's footer
+ * of calls (sh-calls.tsx).
+ * @gallery an allowed and an unanswered ask {"asks":[{"id":"a0123456789abcdef01234567","kind":"fetch","state":"allowed","raisedAt":0,"answeredAt":7000,"facts":{"url":"https://site.example/a"}},{"id":"a1123456789abcdef01234567","kind":"fetch","state":"timeout","raisedAt":0,"facts":{"url":"https://site.example/b"}}]}
+ * @group approval
+ * @param asks the asks to draw, none of them waiting
+ */
+export function AskLines({ asks }: { asks: readonly StepAsk[] }) {
+    return <>{asks.filter((a) => !isCallAsk(a.kind)).map((a) => <AskDone key={a.id} a={a} />)}</>;
+}
+
+/**
+ * A step's nested asks in one list, in the order they were raised: a card for each waiting, and between them the line of
+ * each that no longer does ({@link AskLines}). The HUD card draws this; the transcript places the cards and lines apart.
  * @gallery {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery two waiting {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery-flow answered the card eases away tests/gallery-flows/AskListAnswer.mjs {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
@@ -162,6 +190,20 @@ const LEAVE_MS = 520;
  * @param live whether the runtime still holds the run's gates
  */
 export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live: boolean }) {
+    return <AskCards st={st} hash={hash} live={live} other={(a) => <AskLines key={a.id} asks={[a]} />} />;
+}
+
+/**
+ * The card of each of a step's asks that waits for the person, and in the calm view the exit of one just answered. An
+ * answered call's ask joins the step's footer of calls (sh-calls.tsx), so its card eases away rather than vanishing: what
+ * you just did visibly goes somewhere.
+ * @gallery none drawn by AskList, whose examples show its cards
+ * @param st the step
+ * @param hash the run, for answering; absent where the run cannot be answered from here
+ * @param live whether the runtime still holds the run's gates
+ * @param other what to draw in an ask's place once it no longer waits; nothing when absent
+ */
+export function AskCards({ st, hash, live, other }: { st: AgentStep; hash?: string; live: boolean; other?: (a: StepAsk) => ComponentChildren }) {
     const asks = st.asks ?? [];
     const seq = st.seq;
     const isWaiting = (a: StepAsk): boolean => askWaiting(a, hash, seq);
@@ -207,7 +249,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const key = hash && seq != null ? askKey(hash, seq, a.id) : "";
                 const waiting = isWaiting(a);
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
-                if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
+                if (!waiting) return other?.(a) ?? null;
                 return (
                     <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
