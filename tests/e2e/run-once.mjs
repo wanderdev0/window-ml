@@ -475,8 +475,9 @@ export const FAKE_MODEL = "fake-model";
  *  factory (tool name → `ml` member; src/ml/ml-tool-factories.ts). tests/bench-run-once.test.mjs pins each pair. */
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
 
-/** The settings a run's `config` may not name: the harness's own backend, which `backend` sets. */
-const BACKEND_KEYS = ["chatUrl", "apiKey", "apiFormat", "model", "utilityModel", "ocrModel", "modelFilter"];
+/** The settings a run's `config` may not name: everything the harness takes from `backend` (`realCfg` below), and the filter. */
+export const BACKEND_KEYS = ["chatUrl", "apiKey", "apiFormat", "model", "utilityModel", "ocrModel", "modelFilter", "defaultModelVision",
+    "priceSnapshotUrl", "agentStepMaxTokens", "electricityPerKwh", "electricityCurrency"];
 
 /**
  * Why runOnce refuses a `config` option, or null: one naming a backend key would point the run, and its key, elsewhere.

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { generatedSoFar, NOT_HEADLINE, says, saysNumber, secondHalf } from "./e2e/bench/function-surface-score.mjs";
-import { configRefusal } from "./e2e/run-once.mjs";
+import { BACKEND_KEYS, configRefusal, runOnce } from "./e2e/run-once.mjs";
 import { runConfig } from "./e2e/bench/cells.mjs";
 
 const spec = await import("./e2e/bench/specs/function-surface.bench.ts").then((m) => m.default.default ?? m.default);
@@ -40,7 +40,8 @@ test("each survey task passes the page's own answer and fails a near miss", () =
         assert.equal(passes(id, right), true, `${id}: ${right}`);
         assert.equal(passes(id, wrong), false, `${id}: ${wrong}`);
     }
-    assert.equal(passes("list", [...call, ...leave].join(", ")), false, "everyone is not the ones on call");
+    assert.equal(leave.length, 2);
+    for (const away of leave) assert.equal(passes("list", [...call, away].join(", ")), false, `${away} is on leave`);
     assert.ok(!document.querySelector("closed-widget").shadowRoot, "the closed root is closed");
     assert.equal(passes("closed-shadow", html.match(/RMA-[\w-]+/)[0]), true);
 });
@@ -123,13 +124,17 @@ test("the two arms differ in the switch alone, on a UI run, with read-only code 
     assert.equal(on.config.autoApproveReadonly, true);
 });
 
-test("a cell's config reaches the run, is absent when unset, and may not name the backend", () => {
+test("a cell's config reaches the run, is absent when unset, and may not name the backend", async () => {
     const cell = (effects) => ({ combo: {}, task: { id: "t", task: "t" }, repeat: 1, effects });
     const env = { backend: null, localModels: null };
     assert.deepEqual(runConfig(cell({ config: { functionSurface: true } }), env, "/x").config, { functionSurface: true });
     assert.equal("config" in runConfig(cell({}), env, "/x"), false);
     assert.equal(configRefusal(null), null);
     assert.equal(configRefusal({ functionSurface: true }), null);
-    for (const key of ["chatUrl", "apiKey", "apiFormat", "model", "utilityModel", "ocrModel", "modelFilter"]) assert.match(configRefusal({ [key]: "x" }), /backend/, key);
+    const named = ["chatUrl", "apiKey", "apiFormat", "model", "utilityModel", "ocrModel", "modelFilter", "defaultModelVision", "priceSnapshotUrl", "agentStepMaxTokens", "electricityPerKwh", "electricityCurrency"];
+    assert.deepEqual([...BACKEND_KEYS].sort(), [...named].sort());
+    for (const key of named) assert.match(configRefusal({ [key]: "x" }), /backend/, key);
     assert.match(configRefusal([]), /object/);
+    // `maxSteps` without a crash is refused right after, so this starts no browser even when the call is missing.
+    await assert.rejects(runOnce({ config: { chatUrl: "x" }, maxSteps: 1 }), /config\.chatUrl/);
 });
