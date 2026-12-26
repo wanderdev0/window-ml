@@ -9,7 +9,7 @@ import { form } from "./config";
 import { ManageCard } from "./manage";
 import { openChat, openExtensionPage, Settings } from "./settings";
 import { SiteCard } from "./site-card";
-import { ReviewDialog, reviewing, WaitingCard } from "./waiting";
+import { holdBelow, ReviewDialog, reviewing, WaitingCard } from "./waiting";
 
 /** Which view shows. */
 export const view = signal<"main" | "settings">("main");   // state: ui
@@ -53,7 +53,7 @@ export function Popup() {
             <div inert={blocked}><StatusLine at="head" /></div>
             <div class="pm-viewport" ref={viewport} inert={blocked}>
                 <div class="pm-track" data-view={view.value}>
-                    <div class="pm-pane main" ref={panes[0]} inert={settings}>
+                    <div class="pm-pane main" ref={panes[0]} inert={settings} {...holdBelow}>
                         <WaitingCard />
                         <ManageCard />
                         <SiteCard />

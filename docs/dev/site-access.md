@@ -1109,7 +1109,7 @@ whose Allow is disabled for a second) or in DevTools Settings, both through `ACC
 that lists the waiting requests (each with `allowed`) or applies `{ origin, decision }` (checked by `isRequestDecision`) as the list edits
 `answerRequest` returns. An allowed site asking for agents is offered "Let it start agents" (the level becomes Ask each time) and Deny
 (agents Denied). Nothing opens a window or takes focus (rule 5).
-In the popup's "Waiting for you" card, a row that has just moved does not answer for a second.
+In the popup, a row or card that has just moved because a request was answered does not answer for a second.
 
 ## Traps
 

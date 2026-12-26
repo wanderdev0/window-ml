@@ -379,6 +379,48 @@ test("popup: after that second the row answers its own press", async () => {
     assert.deepEqual({ told, listed: listed() }, { told: [["https://a.example", "always"], ["https://b.example", "deny"]], listed: [] });
 });
 
+/** One site asking on a connected popup with a model loaded; `answerIt` answers it and lets the popup draw. */
+async function lastAsking() {
+    const request = { origin: "https://a.example", domain: "a.example", kind: "access", agents: false, at: Date.now(), state: "pending", asks: 1, allowed: false };
+    let list = [request];
+    const p = await loadPopup({ fastTimers: true, preset: presets.connected(), answers: { ACCESS_REQUESTS: (pl) => { if (pl.decision) list = []; return { data: { requests: list } }; } } });
+    const drawn = async () => { for (let i = 0; i < 20; i++) await null; };
+    const answerIt = async () => { p.doc.querySelector(".req-buttons button").click(); await drawn(); assert.equal(el(p, "waiting").hidden, true, "the card is gone"); };
+    /** What the popup asked the worker to do, reads left out. */
+    const did = () => p.sent.map((m) => (m.type === "SITE_ACCESS" && !m.payload?.edit ? null : m.type)).filter((t) => ["CANCEL_ALL_RUNS", "OLLAMA_UNLOAD", "SITE_ACCESS"].includes(t));
+    const controls = { stop: () => el(p, "stopAllRuns"), free: () => el(p, "unload"), unload: () => p.doc.querySelector(".vr-x"), access: () => radio(p, "access", "always") };
+    return { p, drawn, answerIt, did, controls };
+}
+
+test("popup: when the last request is answered, the cards that move up into its place do nothing for a second", async () => {
+    // guards: src/popup/waiting.tsx, holdBelow
+    for (const name of ["stop", "free", "unload", "access"]) {
+        const { p, drawn, answerIt, did, controls } = await lastAsking();
+        const was = chosen(p, "access"), before = did().length;
+        await answerIt();
+        const at = controls[name]();
+        at.focus();
+        at.click();
+        for (const key of ["Enter", " "]) at.dispatchEvent(new p.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await drawn();
+        assert.deepEqual({ did: did().slice(before), access: chosen(p, "access") }, { did: [], access: was }, name);
+        sameNode(p.doc.activeElement, at, "and the focus stays where it was");
+    }
+});
+
+test("popup: after that second those cards answer", async () => {
+    // guards: src/popup/waiting.tsx, setRequests' timer
+    for (const [name, type] of [["stop", "CANCEL_ALL_RUNS"], ["free", "OLLAMA_UNLOAD"], ["unload", "OLLAMA_UNLOAD"], ["access", "SITE_ACCESS"]]) {
+        const { p, answerIt, did, controls } = await lastAsking();
+        const before = did().length;
+        await answerIt();
+        await p.flush(8);
+        controls[name]().click();
+        await p.flush(5);
+        assert.ok(did().slice(before).includes(type), name);
+    }
+});
+
 // --- waiting: the list after a site edit ---
 
 test("popup: a list that cannot be read after a site edit keeps the last one", async () => {

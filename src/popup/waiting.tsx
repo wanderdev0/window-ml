@@ -22,6 +22,26 @@ export const reviewing = signal<WaitingRequest | null>(null);   // state: ui
 /** The Review… button that opened it, to give focus back to. */
 let opener: HTMLElement | null = null;   // state: ui
 
+/** How long an answer is held: after the confirmation opens (1.6), and after a row or a card has moved. */
+const ALLOW_HOLD_MS = 1000;
+
+/** A request's row in the list: one site asking for one thing. */
+const keyOf = (r: WaitingRequest): string => `${r.kind}:${r.origin}`;
+
+/** What is under the list has just moved, because a request was answered: it does not answer for a second. */
+const below = signal(false);   // state: ui
+let belowTimer: ReturnType<typeof setTimeout> | undefined;   // state: plumbing
+
+/** Show `next` as the requests that wait; when that changes the rows, what is under them is held ({@link holdBelow}). */
+function setRequests(next: WaitingRequest[]): void {
+    if (next.map(keyOf).join() !== requests.value.map(keyOf).join()) {
+        below.value = true;
+        clearTimeout(belowTimer);
+        belowTimer = setTimeout(() => { below.value = false; }, ALLOW_HOLD_MS);
+    }
+    requests.value = next;
+}
+
 /** Ask the worker for the sites asking for access, or (with a decision) answer one. */
 async function accessRequests(payload: { origin?: string; decision?: RequestDecision } = {}): Promise<WaitingRequest[]> {
     const r = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", payload);
@@ -37,7 +57,7 @@ async function startAsks(payload: { tabId: number; show?: string }): Promise<{ a
 /** Read the sites asking again; a read that fails keeps the list shown. */
 export async function reloadRequests(): Promise<void> {
     const r = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", {});
-    if (r.data?.requests) requests.value = r.data.requests;
+    if (r.data?.requests) setRequests(r.data.requests);
 }
 
 /** Read everything that waits. */
@@ -46,9 +66,6 @@ export async function loadWaiting(): Promise<void> {
     const [a, r, p] = await Promise.all([tabId == null ? { asks: [] } : startAsks({ tabId }), accessRequests(), send<{ tabs?: PanelWait[] }>("PANEL_WAITS")]);
     asks.value = a.asks; requests.value = r; panels.value = p.data?.tabs ?? [];
 }
-
-/** A request's row in the list: one site asking for one thing. */
-const keyOf = (r: WaitingRequest): string => `${r.kind}:${r.origin}`;
 
 /** Whether two rows are the same site asking for the same thing. */
 const sameRequest = (a: WaitingRequest, b: WaitingRequest): boolean => a.origin === b.origin && a.kind === b.kind;
@@ -66,10 +83,10 @@ function putBack(now: WaitingRequest[], r: WaitingRequest, before: WaitingReques
  *  it stands by then, which another answer may have changed. */
 async function decide(r: WaitingRequest, decision: RequestDecision): Promise<void> {
     const before = requests.value;
-    requests.value = before.filter((x) => !sameRequest(x, r));
+    setRequests(before.filter((x) => !sameRequest(x, r)));
     const answered = await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", { origin: r.origin, decision });
     const after = answered.data?.requests ?? (await send<{ requests?: WaitingRequest[] }>("ACCESS_REQUESTS", {})).data?.requests;
-    requests.value = after ?? putBack(requests.value, r, before);
+    setRequests(after ?? putBack(requests.value, r, before));
     await reloadSite();
 }
 
@@ -77,9 +94,6 @@ const DENY_TIP = "Refuse it, and stop it asking. Undo in DevTools Settings → P
 
 /** A site's words as a quote: only ever text, each hidden character of them a marker of its own. */
 const Says = ({ reason }: { reason: string }) => <>The site says: “<VisibleText text={reason} />”</>;
-
-/** How long an answer is held: after the confirmation opens (1.6), and after a request's row has moved. */
-const ALLOW_HOLD_MS = 1000;
 
 /**
  * Counts, for each request, the times its row moved or took another row's place, so that it does not answer for a second.
@@ -133,6 +147,19 @@ function RequestItem({ r, moves }: { r: WaitingRequest; moves: number }) {
         </div>
     );
 }
+
+/** Drop a press on anything but a request's own row ({@link useMoves} holds those) while what is under them is held. */
+function swallow(e: Event): void {
+    if (!below.value || (e.target as Element).closest(".req-row")) return;
+    e.preventDefault();
+    e.stopPropagation();
+}
+
+/** Handlers for the pane the requests stand in: for a second after they changed, what is under them takes no press and keeps its focus. */
+export const holdBelow = {
+    onClickCapture: swallow,
+    onKeyDownCapture: (e: KeyboardEvent): void => { if (e.key === "Enter" || e.key === " ") swallow(e); },
+};
 
 /** A line with one button, which goes under the line when the line would take more than three beside it. */
 function WaitRow({ origin, before, after, button, tip, onClick }: { origin: string; before: string; after: string; button: string; tip: string; onClick: () => void }) {
