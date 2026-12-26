@@ -98,6 +98,7 @@ function stepToJson(st: AgentStep): ExportStep {
         modelResult: st.modelResult && st.modelResult !== st.result ? st.modelResult : undefined,
         streamOutput: st.streamOutput,
         streamMarks: st.streamMarks,
+        stoppedMidCall: st.stoppedMidCall,
         redactions: st.redactions?.length ? st.redactions : undefined,
         strippedInside: st.strippedInside && Object.keys(st.strippedInside).length ? st.strippedInside : undefined,
         edits: st.edits?.files.length ? st.edits : undefined,

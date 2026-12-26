@@ -1327,6 +1327,11 @@
             "maxItems": 2
           }
         },
+        "stoppedMidCall": {
+          "description": "Present, and `true`, when the person's Stop landed while this call ran and its result was not waited for. The call may still have been running then. `result` is what the model was told; `streamOutput` is what the call had printed, which the person saw and the model was not given. Absent otherwise, and in every step stored before it was recorded (2026-12-26), where such a step has neither this nor a result.",
+          "type": "boolean",
+          "const": true
+        },
         "token": {
           "description": "The `@tool:<id>` token minted for this output, when one was, so a citation in an answer can be resolved back to the step that produced it. Volatile.",
           "type": "string"

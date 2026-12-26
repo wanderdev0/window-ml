@@ -418,6 +418,9 @@ export interface DebugAgentStep extends DebugBase {
      *  executor (see ToolContext.stream), never inferred here. The UI reads the mark at or before a line's
      *  offset to show its time; absent → no timestamps to show (a non-streamed result has none). */
     streamMarks?: [number, number][];
+    /** Stop landed while this call ran and its result was not waited for. A survey was ended; any other call may still be
+     *  running. `streamOutput` then holds what it had printed, which the person saw and the model was not given. */
+    stoppedMidCall?: true;
     /** the `@tool:<id>` this step was MINTED (opt-in `token:true` on a citable call). The answer renderer matches
      *  it EXACTLY to resolve a `[label](@tool:<id>)` citation — no re-derivation, so it can't drift. */
     token?: string;

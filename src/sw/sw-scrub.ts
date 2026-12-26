@@ -12,6 +12,8 @@ import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
 import type { RawCut } from "../dom/dom";
+import type { PrintedOutput } from "../agent/agent-loop";
+import { gapNote, tailStart } from "../agent/output-clip";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -643,6 +645,28 @@ export function forLive(text: string): string {
     if (!subs.length) return text;
     const t = scrubRegistry(text, subs).text;
     return t.slice(0, t.length - heldTail(t, subs));
+}
+
+/**
+ * What a call Stop landed on had printed, as its step, the exports and the stored session keep it: masked as a finished
+ * result is ({@link forStored}: the config's secrets, the registered values, the GitHub token's shape), over the whole text.
+ * @param p the printed output as the fan held it (agent-loop.ts)
+ * @returns the text, in the live view's shape (the head, a line for what is missing, the latest lines); undefined when the
+ *  secrets cannot be read, so nothing is kept
+ */
+export async function forKeptOutput(p: PrintedOutput): Promise<string | undefined> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return undefined; }
+    const subs = registrySubsNow();
+    const ended = (raw: string): string => raw.slice(0, heldCut(raw, secrets, subs));
+    const shown = p.head.length + p.room;
+    if (p.total <= shown) return scrubAll(ended(p.head + p.tail), secrets, subs).text;
+    const { clip } = await personSnapshot();
+    const tail = ended(p.tail), t = clip(tail, Math.max(0, p.room - (p.tail.length - tail.length)), true);
+    const j = tailStart(t.text, tail[t.from - 1] === "\n");
+    const head = p.missing ? ended(p.head) : scrubClip(p.head + tail, p.head.length, "head", secrets, subs);
+    const front = typeof head === "string" ? { text: scrubAll(head, secrets, subs).text, to: head.length } : head;
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */
