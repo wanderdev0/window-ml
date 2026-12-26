@@ -581,9 +581,9 @@ jobs:
       - name: Every gallery example renders
         if: env.CODE == 'true'
         run: node scripts/gallery.mjs check --changed "origin/${{ github.base_ref || 'main' }}"
-      - name: The gallery CLI's own browser tests (skipped in the unit job, which has no browser)
+      - name: The gallery CLI's and the browser clean-up's own tests (skipped in the unit job, which has no browser)
         if: env.CODE == 'true'
-        run: node scripts/test.mjs --files tests/gallery.test.mjs
+        run: node scripts/test.mjs --files tests/gallery.test.mjs tests/clean-browser-orphans.test.mjs
 
   build:
     # Never skipped on main: the `pages` workflow publishes the `dist-app` artifact this job uploads.

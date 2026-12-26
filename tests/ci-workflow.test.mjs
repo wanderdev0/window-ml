@@ -65,7 +65,7 @@ test("the gallery checks are the last steps of tools, gated on CODE == 'true'", 
     assert.match(gated[0], /^      - if: env\.CODE == 'true'\n        run: npm ci$/);
     assert.match(gated[1], /^      - name: Install Playwright Chromium\n        if: env\.CODE == 'true'$/m);
     assert.match(gated[2], /^      - name: Every gallery example renders\n        if: env\.CODE == 'true'\n        run: node scripts\/gallery\.mjs check --changed/m);
-    assert.match(gated[3], /^      - name: The gallery CLI's own browser tests.*\n        if: env\.CODE == 'true'\n        run: node scripts\/test\.mjs --files tests\/gallery\.test\.mjs$/m);
+    assert.match(gated[3], /^      - name: The gallery CLI's and the browser clean-up's own tests.*\n        if: env\.CODE == 'true'\n        run: node scripts\/test\.mjs --files tests\/gallery\.test\.mjs tests\/clean-browser-orphans\.test\.mjs$/m);
     for (const s of steps.slice(0, -4)) assert.doesNotMatch(s, /^\s*(?:- )?if:/m, `runs on every change: ${s.split("\n")[0].trim()}`);
 });
 
