@@ -3418,10 +3418,19 @@ html[data-focus] .action-verb { font-weight: 500; }
     border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; }
 .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }
 .perm-ok { color: var(--ok); font-weight: 600; }
-/* The add row of "Sites that may use window.ml": the Allow button is as tall as the filter field and level with it. */
-.perm-add.site-add { align-items: stretch; }
-/* The Allow button, stretched to the field's height. */
+/* The add row of "Sites that may use window.ml", measured by its own width (the list's): wide, the Allow button is as tall as
+   the filter field and level with it; narrow, the field takes the line and Allow sits under it at the right. */
+.perm-add.site-add { container-type: inline-size; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; }
+/* The filter field of that row. */
+.perm-add.site-add .perm-input { min-width: 0; }
+/* The Allow button, stretched to the height of its line. */
 .perm-add.site-add .test-btn { align-self: stretch; flex: none; }
+@container (width < 560px) {
+    .perm-add.site-add .perm-input { flex-basis: 100%; }
+    /* The placeholder shrinks with the row, so its sentence is drawn whole on a narrow phone. It is set in a face whose widths
+       are the same everywhere (Arial, or Liberation Sans on Linux): the system face is wider on some systems and would cut it. */
+    .perm-add.site-add .perm-input::placeholder { font-family: Arial, "Liberation Sans", sans-serif; font-size: min(.88em, 3.9cqi); }
+}
 /* The list of sites that may use window.ml (site-rows.tsx), measured by its own width: narrow stacks each site, wide puts it on one line. */
 .perm-sites { container-type: inline-size; }
 /* The sites' rows, one card each. */

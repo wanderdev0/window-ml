@@ -2010,7 +2010,7 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .perm-locked-agents { padding: 2px 0 8px; margin: 0; }
 }
 @media (pointer: coarse) {
-    .chat-settings-body .site-add .perm-input, .chat-settings-body .pol-open { min-height: 44px; }
+    .chat-settings-body .site-add .perm-input, .chat-settings-body .site-add .test-btn, .chat-settings-body .pol-open { min-height: 44px; }
 }
 /* The policy page's subheading and its buttons, spaced as the mock-ups have them. */
 .chat-settings-body .set-section > .pol-sub { margin: 30px 2px 0; }

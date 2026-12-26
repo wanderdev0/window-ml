@@ -62,7 +62,6 @@ test("phone: each site's address has its own line with the revoke at its end, an
     try {
         const m = await measure(page);
         expect(m.overflow).toBeLessThanOrEqual(0);
-        allowMatchesField(m);
         const long = row(m, LONG_ORIGIN), plain = row(m, "https://example.com");
         for (const r of m.rows) {
             expect(r.hostCut, `${r.origin} is cut`).toBeLessThanOrEqual(0);
@@ -108,6 +107,42 @@ test("wide: a site is one line with columns shared between rows, and a locked se
         }
         expect(both.row.height, "the sentence did not wrap narrow").toBeLessThanOrEqual(70);
         expect(one.locked.top).toBeGreaterThanOrEqual(one.access.bottom - 1);
+    } finally { await ext.close(); }
+});
+
+// --- the filter and its Allow button ---
+
+/** The filter field and Allow, and how much room the placeholder has against the width its text takes in its own face. */
+const filterRow = (page) => page.evaluate(() => {
+    const input = document.querySelector(".site-add input"), allow = document.querySelector(".site-add button");
+    const own = getComputedStyle(input), held = getComputedStyle(input, "::placeholder");
+    const pen = document.createElement("canvas").getContext("2d");
+    pen.font = `${held.fontWeight} ${held.fontSize} ${held.fontFamily}`;
+    const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, height: r.height }; };
+    return {
+        text: pen.measureText(input.placeholder).width, room: input.clientWidth - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight),
+        input: box(input), allow: box(allow),
+    };
+});
+
+test("the site filter's placeholder is drawn whole: narrow puts Allow below the field at the right, wide puts them on one line", async () => {
+    const { ext, page } = await open(TOUCH, { width: 390, height: 844 });
+    try {
+        for (const width of [390, 360]) {
+            await page.setViewportSize({ width, height: 844 });
+            const m = await filterRow(page);
+            expect(m.text, `the placeholder fits at ${width}`).toBeLessThanOrEqual(m.room);
+            expect(m.allow.top, `Allow starts below the field at ${width}`).toBeGreaterThanOrEqual(m.input.bottom);
+            near(m.allow.right, m.input.right, `Allow is at the field's right edge at ${width}`);
+            expect(m.allow.height).toBeGreaterThanOrEqual(43.5);
+        }
+        await page.setViewportSize({ width: 1100, height: 860 });
+        await page.locator(".set-pills [role=tab]", { hasText: "Permissions" }).click();
+        await page.locator(".site-add input").waitFor();
+        await expect.poll(async () => { const m = await filterRow(page); return Math.abs(m.allow.top - m.input.top); }, { message: "Allow is level with the field when wide" }).toBeLessThanOrEqual(1);
+        const wide = await filterRow(page);
+        near(wide.allow.height, wide.input.height, "Allow is as tall as the field");
+        expect(wide.text).toBeLessThanOrEqual(wide.room);
     } finally { await ext.close(); }
 });
 
