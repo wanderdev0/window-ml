@@ -928,10 +928,14 @@ A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.
   text a cell fills into a template (an f-string, `.format`, `+`) is the template's own text and draws LITERAL, never as
   a bound value.
 - A cell may make 256 calls, refused ones counted. In the read-only realm the 257th puts the whole cell to the person; in
-  an approved cell it is refused (`OverBudget`). Each call is charged before it compiles, at a survey's price, to the one
-  budget the cell's `ml` calls share.
+  an approved cell it is refused (`OverBudget`). An approved `exec` is held to 256 too, but over all it asks the worker for
+  (`ISO_ASK_MAX`: its pointer reads and `ml.sh` calls spend the same count, `ml.fs` has its own), and what comes past that
+  is refused. Each call of a cell is charged before it compiles, at a survey's price, to the one budget the cell's `ml`
+  calls share.
 - A cell that leaves the dialect leaves no view and takes no name; the approved run after it makes the same ids. A cell
-  that was stopped leaves none. A cell that detaches is answered, and its step keeps no view, as a detached `exec`'s does.
+  that was stopped leaves none.
+- Open fault, in both languages (#2946): the compiles of a cell or an `exec` that detaches are answered, and its step keeps
+  no view, so those ids draw nothing. This line goes with the repair.
 - The Python member itself, and the first text that names it to a model, come in the PR after this one. Until then no
   list of a cell's members names it.
 
@@ -2052,9 +2056,10 @@ What a `python_exec` step already gives back (`docs/dev/python-sandbox.md`; the 
   otherwise.
 
 The first step, recommended: a view binds those existing pointers, through the `compile_view` tool, or `ml.view` in an
-`exec` or a later cell ([Where it is reachable](#where-it-is-reachable)): a cell cannot bind its own return, whose pointer does not exist yet. Under the direct-call ruling ([Value classes](#value-classes)) a
-`python_exec` step's own output is the run's code, so it draws COMPUTED with the cell linked: for this use that is the
-honest mark and the useful one, since the click goes to the cell.
+`exec` or a later cell ([Where it is reachable](#where-it-is-reachable)): a cell cannot bind its own return, whose
+pointer does not exist yet. Under the direct-call ruling ([Value classes](#value-classes)) a `python_exec` step's own
+output is the run's code, so it draws COMPUTED with the cell linked: for this use that is the honest mark and the useful
+one, since the click goes to the cell.
 
 Not designed yet, the open work of this slice:
 
@@ -2306,9 +2311,9 @@ Each with a recommendation.
 - **Origin at the primitive call** ([Where origin attaches](#where-origin-attaches)). Recommend the `ml.fetch` and
   `ml.dynamicTools` mints first, with the call as origin, then each JSON-bearing member a bench run asks for.
 - **Python.** Moved up (Shane, 2026-12-03): slice 10 comes second after slice 1. Recommend its first step binds the
-  pointers a `python_exec` step already mints, drawn COMPUTED with the cell linked; the
-  rest is listed in [Python results as a view's data](#python-results-as-a-views-data). The check by value for a
-  Python cell's return stays after slice 8, with its own carrier.
+  pointers a `python_exec` step already mints, drawn COMPUTED with the cell linked; the rest is listed in
+  [Python results as a view's data](#python-results-as-a-views-data). The check by value for a Python cell's return stays
+  after slice 8, with its own carrier.
 - **The size cap on a verified value** ([Tracked in the REPL, verified by the worker](#tracked-in-the-repl-verified-by-the-worker-proposed)). The whole text
   must cross for a value to verify, and today's main-world cap is 12,000 characters. Recommend a cap of its own for
   the verified crossing, measured on the bench's JSON fetches, with a value past it drawn COMPUTED and the frame saying
