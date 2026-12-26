@@ -118,6 +118,22 @@ test("a follow-up turn evicted during its first model call resumes with the mess
     } finally { w.release(); await flush(20); }
 });
 
+test("a page's follow-up turn evicted during its first model call resumes with that message alone, the page context only on the run's first turn", T, async () => {
+    const w = world(1, { answers: true });
+    try {
+        const first = await w.bg.send({ ...START, payload: { ...START.payload, images: undefined } }, TAB);
+        assert.ok(!first.error, `control: the first turn ended: ${JSON.stringify(first)}`);
+        w.bg.send({ type: "RESUME_RUN", payload: { runId: "first1", task: "and the blue ones" } }, TAB).then((r) => { w.said.push(r); }, () => {});
+        await w.waitChats(2);
+        const turns = (n) => w.chats[n].filter((m) => m.role === "user").map((m) => m.content);
+        assert.equal(turns(1).length, 2, `control: both turns are sent: ${users(w.chats[1])}`);
+        assert.ok(turns(1)[0].includes("Task:") && turns(1)[1].includes("and the blue ones") && !turns(1)[1].includes("Task:"), `control: the context heads the first turn only: ${users(w.chats[1])}`);
+        await w.evictAndReload();
+        await w.waitChats(3);
+        assert.equal(users(w.chats[2]), users(w.chats[1]));
+    } finally { w.release(); await flush(20); }
+});
+
 // --- UPGRADE: a snapshot an older build stored at the turn's start, with no messages ---
 
 test("UPGRADE: a stored run with an empty history resumes from its task and images, a page's still marked as the page's", T, async () => {

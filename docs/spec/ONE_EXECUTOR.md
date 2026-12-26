@@ -63,7 +63,7 @@ Facts the design answers:
    in Python), or through `/files/agent`.
 4. **Two doors for nested asks** (the wire for Python and QuickJS, the channel for isolated exec), and none for the
    page world, which is checked by per-call grants instead.
-5. **Handles exist only for the model.** A script cannot await or cancel a task; `ml.tasks` is ruled but not built.
+5. **Only the model starts a task.** A script reads, awaits and cancels one by its id (`ml.tasks`); it cannot start one.
 
 `SHELL.md` already says "one executor, many places" and "one namespace, values that stay home", with a worker-held
 map from name to handle. No code holds that map. This spec is that map, plus the dispatch model around it.
@@ -156,7 +156,7 @@ This removes facts 2 and 3.
 | What | How |
 | --- | --- |
 | start without waiting | any call with the explicit "do not wait" form; returns a handle |
-| wait for a result | `ml.tasks.await(h)` |
+| wait for a result | `ml.tasks.wait(h)`: named `wait` in both languages because `await` is a reserved word in Python |
 | cancel | `ml.tasks.cancel(h)`: total where we own the runtime, partial on a page |
 | one at a time | a resource (`tab`, `kernel`) is held by one task; the cell queue is its wait list |
 | bound to the turn | exec and fetch tasks |
@@ -238,7 +238,7 @@ so B applies to the home context only; the size of what is saved per cell counts
 
 ## Stages
 
-1. `ml.tasks.await/cancel/tail`.
+1. `ml.tasks.wait/cancel/tail`.
 2. `ml.vars`, in the isolated world, QuickJS and Python. Additive.
 3. `ml.page`, additive. The default world stays `page`.
 4. Model-read text teaches 2 and 3.

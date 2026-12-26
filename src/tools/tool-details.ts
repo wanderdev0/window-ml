@@ -18,7 +18,8 @@ export const PYTHON_FULL = {
         "and in a run's own sandbox an `@file:` pointer or a /files/ path. Call it once per table and join them in " +
         "pandas. A Google Sheet is read FOR you with the person's login (an external Sheet asks once to approve, then " +
         "reads like any table). `raw=True` keeps every cell a string; `delimiter` and `header` override discovery for " +
-        "a CSV. Where it came from is in `df.attrs`.",
+        "a CSV. A JSON list of flat records (`[{\"name\": \"a\", \"n\": 1}, …]`) reads as a table from a URL, a pointer or a file. " +
+        "Where it came from is in `df.attrs`.",
     cast: "Interpret the return as a clickable coordinate: 'pt' (needs [x,y]/{x,y}) or 'box' ([x1,y1,x2,y2]/{left,top,right,bottom}). Compute it in your INPUT IMAGE's pixel space — casting AUTO-projects it to on-screen VIEWPORT coordinates (dpr + crop offset), so the returned @pt/@box is the correct click point, NOT displaced. Omit for a raw text result.",
     verify: "Set it when the result is an IMAGE (a chart, a picture) you want to check before citing: the image is attached for you to see, or described if you cannot see images. Default false: it costs a picture or a model call.",
 };

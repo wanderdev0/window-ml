@@ -185,13 +185,13 @@ test("ML_SESSION_EVENT: a page's agent-step is indexed without `edits`", T, asyn
  */
 function shellWorld(debugMode) {
     const dom = new JSDOM("<!doctype html><html><head></head><body><p>a page</p></body></html>", { url: "https://site7.example/", runScripts: "outside-only", pretendToBeVisual: true });
-    const w = dom.window, sent = [], portListeners = [];
+    const w = dom.window, sent = [], portListeners = [], heard = [];
     const settings = { debugMode, agentHudInDevtools: false };
     w.chrome = {
         runtime: {
             id: "test", getURL: (p) => `chrome-extension://test/${p}`, lastError: undefined,
             sendMessage: (m, cb) => { sent.push(m); const a = m?.type === "CONTENT_READY" ? { open: true, adopt: [] } : undefined; if (cb) queueMicrotask(() => cb(a)); return Promise.resolve(a); },
-            onMessage: { addListener() {} },
+            onMessage: { addListener: (f) => heard.push(f) },
             connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} }),
         },
         storage: {
@@ -210,7 +210,9 @@ function shellWorld(debugMode) {
     w.eval(fs.readFileSync(new URL("../dist/sidebar-shell.js", import.meta.url), "utf8"));
     const ch = new FakeMessageChannel();
     for (const f of portListeners) f(new FakeMessageEvent("ml-page-port", { ports: [ch.port2] }));
-    return { sent, post: (d) => ch.port1.postMessage(d), close: () => w.close() };
+    /** The worker sends the tab an event. */
+    const worker = (event) => { for (const f of heard) f({ type: "ML_DEBUG_TO_PAGE", event }, { id: "test" }, () => {}); };
+    return { sent, worker, post: (d) => ch.port1.postMessage(d), close: () => w.close() };
 }
 
 for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
@@ -224,6 +226,49 @@ for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESS
         assert.equal(forwarded[0].event.result, "RESULT-KEPT", "control: the rest of the step is kept");
         assert.equal("edits" in forwarded[0].event, false, "the shell forwarded `edits` of a page's step");
         world.close();
+    });
+}
+
+// --- the page's end of a turn it was refused, at the shell ---
+
+for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) {
+    test(`the sidebar shell (${mode} mode) takes no end from a page the worker says was refused its turn, nor of a later turn`, T, async () => {
+        const world = shellWorld(mode), h = "bbbb0005";
+        const end = (summary, more) => ev(h, "agent-result", { summary, steps: 1, hitCap: false, ...more });
+        const ends = () => world.sent.filter((m) => m?.type === type && m.event.kind === "agent-result").map((m) => m.event.summary);
+        await flush(10);
+        world.worker(ev(h, "agent-step", { step: 1, seq: 1, tool: "exec", result: "R" }));
+        world.post({ __mlDebug: end("first") }); await flush(20);
+        assert.deepEqual(ends(), ["first"], "control: a page ends a run the worker only hosts");
+        world.worker(end("the real end", { withheld: "Refused: no.", workerEnds: true }));
+        world.post({ __mlDebug: end("forged") });
+        world.worker(ev(h, "agent-step", { step: 2, seq: 2, tool: "exec", result: "late" }));
+        world.post({ __mlDebug: end("forged after a late step") }); await flush(20);
+        assert.deepEqual(ends(), ["first"]);
+        world.worker(end("the next turn's end"));
+        world.post({ __mlDebug: end("its own copy") }); await flush(20);
+        assert.deepEqual(ends(), ["first"], "every later end is the worker's to tell");
+        world.post({ __mlDebug: { ...end("another run's"), id: "bbbb0006", session: { hash: "bbbb0006", turn: 1 } } }); await flush(20);
+        assert.deepEqual(ends(), ["first", "another run's"], "control: another run of the page's is untouched");
+        world.close();
+    });
+}
+
+for (const [mode, type] of [["devtools", "ML_DEBUG_EVENT"], ["overlay", "ML_SESSION_EVENT"]]) for (const kind of ["agent", "agent-result"]) {
+    test(`the sidebar shell (${mode} mode), loaded after the refused turn, learns from the worker's next ${kind === "agent" ? "start" : "end"} that the page tells no end of the run`, T, async () => {
+        const said = kind === "agent" ? { task: "T", model: "m", maxSteps: 3, config: null } : { summary: "a later turn's end", steps: 1, hitCap: false };
+        const forged = async (mark) => {
+            const world = shellWorld(mode), h = "bbbb0007";
+            await flush(10);
+            world.worker(ev(h, kind, { ...said, ...mark }));
+            world.post({ __mlDebug: ev(h, "agent-result", { summary: "the page's", steps: 1, hitCap: false }) }); await flush(20);
+            const got = world.sent.filter((m) => m?.type === type && m.event.kind === "agent-result").length;
+            world.close();
+            return got;
+        };
+        assert.equal(await forged({ workerEnds: true }), 0);
+        // A run whose start the worker told is the worker's to end, marked or not; after an unmarked end the page still may.
+        if (kind === "agent-result") assert.equal(await forged({}), 1, "control: without the mark the page's end is taken");
     });
 }
 
@@ -277,9 +322,9 @@ test("tripwire: the router's page-event entry points are exactly ML_DEBUG_EVENT 
         const type = /^message\.type === "([^"]+)"/.exec(p)?.[1];
         if (!type) continue;
         const block = p.slice(0, 900);
-        if (/pageMayWrite\(/.test(block)) entries.push([type, /withoutPageWhy\(/.test(block)]);
+        if (/pageMay(Write|Add)\(/.test(block)) entries.push([type, /withoutPageWhy\(/.test(block)]);
     }
-    assert.deepEqual(entries.map(([t]) => t).sort(), ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"], "a message type admits a page's event through `pageMayWrite` that this test does not know: a new page-event entry must strip worker-only fields (`edits` among them, via withoutPageWhy/withoutPageCuts), then be named here");
+    assert.deepEqual(entries.map(([t]) => t).sort(), ["ML_DEBUG_EVENT", "ML_SESSION_EVENT"], "a message type admits a page's event through `pageMayWrite` or `pageMayAdd` that this test does not know: a new page-event entry must strip worker-only fields (`edits` among them, via withoutPageWhy/withoutPageCuts), then be named here");
     for (const [type, strips] of entries) assert.ok(strips, `${type} must pass the page's event through withoutPageWhy before it is stored or forwarded`);
     const relay = read("src/page-relay.ts");
     assert.match(relay, /PAGE_RELAYED_EXTRA = \[[^\]]*"ML_DEBUG_EVENT"[^\]]*"ML_SESSION_EVENT"[^\]]*\]/, "the relayed page events are the two");

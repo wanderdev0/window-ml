@@ -37,7 +37,7 @@ import { PythonBench, BenchDrawer, BenchVer } from "./vram-bench";
 import { CardApp, endActiveCardDrag } from "./card/hud-card";
 import { releaseAxisHold, panelStorage } from "./resource/chart-interaction";
 import {
-    composerOpen, composerElement, composerTarget, selectedRun, cardSteerHash, setCardCollapsed,
+    composerOpen, composerElement, composerTarget, selectedRun, cardSteerHash, cardFocusFree, setCardCollapsed,
     cardSelectedHash, cardDetail, undismissCardRun, startRefused,
 } from "./card/card-state";
 import { shownModel, sessionProfile } from "./model";
@@ -518,6 +518,7 @@ function onMessage(d: any): void {
         composerTarget.value = cur ? { mode: "append", hash: cur.hash } : { mode: "new" };
         composerOpen.value = true;
     }
+    else if (d.__mlCardFocusFree) cardFocusFree.value++;   // the agent's typing is over: a waiting approval may ask for the focus
     else if (d.__mlSidebarCardEndDrag) endActiveCardDrag?.();   // shell's safety net force-ended a stuck drag → clean up our listeners
     else if (d.__mlShowRun && typeof d.__mlShowRun.hash === "string") {
         // The popup's Show: the run whose start card waits on this tab comes to the front, unfolded and undismissed.

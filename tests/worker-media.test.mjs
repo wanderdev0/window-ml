@@ -12,9 +12,10 @@ import { JSDOM } from "jsdom";
 import { pageGeometry, answerGeometry } from "../src/dom/page-geometry.ts";
 import { shootVia, _shotBox } from "../src/ml/ml-vision.ts";
 import { mintPoint, mintBox } from "../src/util.ts";
+import { buildPythonTool } from "../src/python/python-tool.ts";
 import { answerMediaShape, ANSWER_MEDIA_MAX } from "../src/tools/tools.ts";
 import { checkSelection, MAX_MEDIA, MAX_IMAGE } from "../src/sw/worker-answer.ts";
-import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW } from "../src/sw/geometry-check.ts";
+import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW, GEOMETRY_UNREACHABLE } from "../src/sw/geometry-check.ts";
 import { PY_IMAGE_NO_DOCUMENT, PY_IMAGE_NO_TAB, PY_MINT_NO_TAB } from "../src/sw/worker-media.ts";
 
 const require = createRequire(import.meta.url);
@@ -465,6 +466,91 @@ test("a worker-built run's python_exec with an image and a cast: the sandbox get
         for (const p of sends.filter((x) => x.geometry)) assert.doesNotMatch(JSON.stringify(p), /data:image|return \[10|find the spot|default-model/);
         assert.ok(sends.some((p) => p.geometry?.op === "mint"), "positive control: the mint was asked of the page");
     });
+});
+
+// --- a point a cell returned whose mint is refused: what the model reads of the refusal ---
+
+const LONG_KEY = "sk-mint-refusal-0123456789abcdef";
+const REGISTERED = "REGISTERED-value-4b1d-77";
+const PAGE_WORDS = "PAGEWORDS";
+/** What a refusal could carry: a page's own words, the server URL, the API key and a registered secret. */
+const LOADED = `${PAGE_WORDS} ${config.chatUrl} ${LONG_KEY} ${REGISTERED}`;
+const secretStore = { local: { ml_secret_registry: [{ name: "PLUG_PASSWORD", value: REGISTERED }] } };
+const pointCell = { choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: "return ml.Point(640, 412)" }) } }] } }] };
+
+test("a returned point whose mint the page refuses: the model reads our own sentence, and no word the page put anywhere in its answer", T, async () => {
+    const said = {
+        "an error text": (q) => ({ result: LOADED, geometry: { seq: q.seq, error: LOADED } }),
+        "an error text beside a token": (q) => ({ result: "", geometry: { seq: q.seq, error: LOADED, reply: { token: "@pt:abcdef12" } } }),
+        "a token of its own words": (q) => ({ result: "", geometry: { seq: q.seq, reply: { token: LOADED } } }),
+        "no geometry": () => ({ result: LOADED, error: LOADED }),
+        "a send that fails": () => { throw new Error(LOADED); },
+    };
+    for (const [name, reply] of Object.entries(said)) {
+        let turns = 0, bg, last = null, asked = 0;
+        bg = loadBackground({
+            config: { ...config, apiKey: LONG_KEY, autoApprovePython: true, debugMode: "off" }, ...secretStore,
+            openTabs: [{ id: 3, windowId: 1, active: true, url: "https://site.example/" }],
+            onFetch: (call) => {
+                if (!call.url.includes("/chat/completions")) return jsonResponse({});
+                last = call.body.messages;
+                return jsonResponse(++turns === 1 ? pointCell : { choices: [{ message: { content: "done" } }] });
+            },
+            onPyRun: async (msg) => msg.type === "PY_RUN" ? { ok: true, value: { x: 640, y: 412 }, points: { points: [[[], [640, 412]]], total: 1 }, stdout: "" } : { ok: true, prewarm: "started" },
+            onTabMessage: async (_t, msg) => {
+                if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+                if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+                if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+                if (msg.payload.geometry?.op === "mint") { asked++; return reply(msg.payload.geometry); }
+                return msg.payload.finish ? { result: "" } : {};
+            },
+        });
+        await bg.context.__mlStartUserRunForTest(3, { task: "find the spot", surface: "hud" });
+        for (let i = 0; i < 2000 && turns < 2; i++) await new Promise((r) => setTimeout(r, 0));
+        assert.equal(asked, 1, `${name}: positive control: the page was asked to mint`);
+        const read = (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n");
+        assert.ok(read.includes(`(640, 412), but no @pt token was minted: ${name === "a send that fails" ? GEOMETRY_UNREACHABLE : GEOMETRY_REFUSED}`), `${name}: ${read.slice(0, 400)}`);
+        for (const s of [PAGE_WORDS, config.chatUrl, LONG_KEY, REGISTERED]) assert.ok(!JSON.stringify(last).includes(s), `${name}: the model read ${s}`);
+    }
+});
+
+test("a page-built run, whose mint is the page's own: a refusal's text reaches the model without the server URL, the key or a registered secret", T, async () => {
+    // The tool as the page runs it: no worker mint, so the token is made in the page's realm, where any call can throw the page's own error.
+    const real = Math.random;
+    let content;
+    try {
+        const tool = buildPythonTool({ defineTool: (d) => d, pythonExec: async () => { Math.random = () => { throw new Error(LOADED); }; return { ok: true, value: { x: 640, y: 412 }, points: { points: [[[], [640, 412]]], total: 1 }, stdout: "" }; } });
+        const out = await tool.run({ code: "return ml.Point(640, 412)" });
+        content = typeof out === "string" ? out : out.content;
+    } finally { Math.random = real; }
+    assert.ok(content.includes(`no @pt token was minted: ${LOADED}`), `positive control: the page's error is in the tool's text: ${content}`);
+    const url = "https://site.example/report";
+    let turns = 0, bg, last = null;
+    bg = loadBackground({
+        config: { ...config, apiKey: LONG_KEY }, local: { ...secretStore.local, ml_site_always: ["https://site.example"] },
+        openTabs: [{ id: 7, windowId: 1, active: true, url }],
+        onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            last = call.body.messages;
+            return jsonResponse(++turns === 1 ? pointCell : { choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish) return { result: "" };
+            return msg.payload.renderOnly || msg.payload.precheck ? {} : { result: content };
+        },
+    });
+    const tools = [{ name: "python_exec", description: "python", parameters: { type: "object", properties: { code: { type: "string" } } }, requiresApproval: true, capabilities: [] }];
+    void bg.send({ type: "START_RUN", payload: { runId: "pagemint1", task: "t", systemPrompt: "s", tools, model: "default-model", think: null, maxSteps: 5, surface: "off", autoApprovePython: true,
+        rebuild: { toolNames: ["python_exec"], model: "default-model", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
+    { tab: { id: 7, url }, url, origin: "https://site.example", frameId: 0 });
+    for (let i = 0; i < 3000 && turns < 2; i++) await new Promise((r) => setTimeout(r, 0));
+    const read = (last ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)).join("\n");
+    assert.match(read, /\(640, 412\), but no @pt token was minted: PAGEWORDS/, `positive control: the refusal reached the model: ${read.slice(0, 400)}`);
+    assert.match(read, /\[REDACTED:PLUG_PASSWORD\]/);
+    for (const s of [config.chatUrl, LONG_KEY, REGISTERED]) assert.ok(!JSON.stringify(last).includes(s), `the model read ${s}`);
 });
 
 // --- python_exec's cast with no crop transform ---

@@ -303,7 +303,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                             : { confirmed: true, text: "it had already ended." },
                         (e) => e instanceof HostError && e.code === "UnknownId" ? { confirmed: true, text: "it had already ended." }
                             : { confirmed: false, text: `the cancel did not reach the host (${(e as Error)?.message || String(e)}).` }),
-                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked === true) : null, tailAbsent: SH_TAIL_ABSENT, settled,
+                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked ?? false) : null, tailAbsent: SH_TAIL_ABSENT, settled,
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
@@ -325,16 +325,16 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
  * @param id the call's id
  * @param lines how many lines per stream
  * @param asked the model asked for this tail (`task tail`): lines first, up to ASKED_TAIL_CHARS per stream, and the whole
- *  peeked text is stored for a pointer when that cut it. Otherwise the host's default read and exec's 500 characters.
+ *  peeked text is stored for a pointer when that cut it (`"code"`, `ml.tasks.tail`: the same read, nothing stored). Otherwise the host's default read and exec's 500 characters.
  */
-async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean): Promise<string | TailAnswer> {
+async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean | "code"): Promise<string | TailAnswer> {
     try {
         const p = await h.client.peek(id, asked ? peekBytesFor(lines) : PEEK_DEFAULT_BYTES);
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text, and `whole` below.
         const cut = (await cutSnapshot()) ?? undefined;
         if (!asked) return peekDetail(p, lines, undefined, cut).text;
         const d = peekDetail(p, lines, ASKED_TAIL_CHARS, cut);
-        if (!d.cut) return { text: d.text };
+        if (!d.cut || asked === "code") return { text: d.text };
         // Scrubbed before it is stored: a pointer's value is read back as it was kept.
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${id}`).catch(() => undefined);

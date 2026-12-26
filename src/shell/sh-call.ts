@@ -24,6 +24,7 @@ import head from "./manifests/head.json";
 import jq from "./manifests/jq.json";
 import ls from "./manifests/ls.json";
 import mv from "./manifests/mv.json";
+import pwd from "./manifests/pwd.json";
 import rg from "./manifests/rg.json";
 import rm from "./manifests/rm.json";
 import rmdir from "./manifests/rmdir.json";
@@ -35,7 +36,7 @@ import type { ShCallSpan, ShUnasked, StepAsk } from "../contract";
 /** The manifests shipped with the extension, by program name. A program not here is unannotated: its effects are
  *  `unknown`, the host resolves none of its arguments as paths, and every call to it asks. */
 export const SHIPPED_MANIFESTS: Readonly<Record<string, ProgramManifest>> = Object.freeze(Object.fromEntries(
-    ([cat, cp, find, gh, git, head, jq, ls, mv, rg, rm, rmdir, tail, unlink, wc] as unknown as ProgramManifest[]).map((m) => [m.program, m]),
+    ([cat, cp, find, gh, git, head, jq, ls, mv, pwd, rg, rm, rmdir, tail, unlink, wc] as unknown as ProgramManifest[]).map((m) => [m.program, m]),
 ));
 
 /** Whether `m` is a shipped manifest's own object (not a stored copy of one): only those carry a credential, and only

@@ -79,16 +79,16 @@ test("STATED LIMIT: between turns a detached cell has no ml.sh and no ml.sh.put;
         named.push(r.error.message.slice(prefix.length).split(", ").map((m) => m.replace(/^ml\./, "")));
     }
     assert.deepEqual(named[0], named[1], "both calls name the same members");
-    const members = named[0];
+    const members = named[0], TASKS = ["tasks.wait", "tasks.cancel", "tasks.tail"];
     assert.ok(members.includes("fetch") && members.includes("table"), `a live fetch and the sheet are there between turns (${members})`);
     assert.ok(!members.some((m) => m.startsWith("sh")), `no ml.sh member is named (${members})`);
-    // Every member the wire can have (sw-ml-wire.ts membersFor: the read-only methods, then table, fetch, dynamicTools and
-    // the three sh members), each called: named in the text exactly when the wire answers it.
-    for (const m of [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", "sh.run", "sh.read", "sh.put"]) {
+    // Every member the wire can have (sw-ml-wire.ts membersFor: the read-only methods, then table, fetch, dynamicTools,
+    // the three tasks members and the three sh members), each called: named in the text exactly when the wire answers it.
+    for (const m of [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", ...TASKS, "sh.run", "sh.read", "sh.put"]) {
         const answered = (await wireCall(run.bg, run.first, m, [])).error?.code !== "Absent";
         assert.equal(members.includes(m), answered, `ml.${m}: ${answered ? "the wire answers it" : "the wire has no such member"}, and the text ${members.includes(m) ? "names" : "does not name"} it`);
     }
-    assert.ok(members.every((m) => [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools"].includes(m)), `the text names only members the wire can have (${members})`);
+    assert.ok(members.every((m) => [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", ...TASKS].includes(m)), `the text names only members the wire can have (${members})`);
     assert.deepEqual(run.taskAsks(), [], "no task ask");
     assert.equal(host.calls.filter((c) => c.call === "spawn").length, 0, "nothing reached the host");
     run.release();

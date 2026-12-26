@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
 const { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, HANDLE_MAP, PAGE_RELAYED_EXTRA } = await import("../src/page-relay.ts");
-const { START_REFUSED, PAGE_TURN_BUDGET, CANCELLED_NO_LEVEL, OPENED_BY_AGENT_NOTE, pageTurnText } = await import("../src/agent-start.ts");
+const { START_REFUSED, PAGE_TURN_BUDGET, OPENED_BY_AGENT_NOTE, pageTurnText } = await import("../src/agent-start.ts");
 const { PAGE_CONTEXT_HEAD } = await import("../src/agent/output-clip.ts");
 const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 
@@ -345,18 +345,22 @@ test("a page a running agent's navigation reached starts no agent: refused with 
     w.bg.context.chrome.tabs.sendMessage = async (...a) => { if (a[1]?.type === "RUN_TOOL_IN_PAGE" && !a[1].payload.finish && !a[1].payload.renderOnly && !a[1].payload.precheck) await hold; return orig(...a); };
     const run = w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(await until(() => w.models.length === 1));
+    // Positive control: the document the run started on may still steer it, while it holds it.
+    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "own steer" } }, page());
+    assert.equal(own.data, true);
     w.bg.commit(7, { documentId: "doc-2", url: `${ORIGIN}/reached` });
     const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "intruder", task: "hijack" }) }, page({ doc: "doc-2", url: `${ORIGIN}/reached` }));
     assert.equal(r.error, START_REFUSED.openedByAgent);
     assert.deepEqual(w.asks(), []);
     assert.equal(w.models.length, 1, "the reached page's start called the model");
     assert.ok(w.events.some((e) => e.kind === "agent-note" && e.id === "r1" && e.text === OPENED_BY_AGENT_NOTE), "no quiet line in the driver's steps");
-    // Positive control: the page the run started on may still steer it.
-    const own = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "own steer" } }, page());
-    assert.equal(own.data, true);
+    // The document that is gone may not steer the run, while the run is live and holds the steer it took.
+    const stale = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "r1", text: "stale steer" } }, page());
+    assert.deepEqual(plain(stale), { error: WORKER_RUN_REFUSED });
     release();
     await run;
     assert.ok(!JSON.stringify(w.models.at(-1)).includes("hijack"), "the reached page's text reached the driver model");
+    assert.ok(JSON.stringify(w.models.at(-1)).includes("stale steer"), "the run took the steer it held while its sender is refused");
 });
 
 // --- floods ---
@@ -450,7 +454,7 @@ test("UPGRADE: a site allowed before the agent level existed is asked on its fir
 
 // --- revoked while it runs (Q9) ---
 
-test("Q9: revoking the agent level while the site's agent runs cancels it, and its result says why", T, async () => {
+test("Q9: revoking the agent level while the site's agent runs answers the start with the agent gate's refusal", T, async () => {
     let w;
     let release;
     const hold = new Promise((r) => { release = r; });
@@ -462,8 +466,11 @@ test("Q9: revoking the agent level while the site's agent runs cancels it, and i
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "off" } } }, EXT);
     release();
     const r = await run;
-    assert.equal(r.data?.cancelled, true, JSON.stringify(r).slice(0, 200));
-    assert.equal(r.data?.summary, CANCELLED_NO_LEVEL);
+    assert.deepEqual(plain(r), { error: START_REFUSED.noLevelStart(ORIGIN) });
+    await flush(8);
+    const st = plain(w.bg.context.__mlRunStateForTest());
+    assert.ok(!st.controllers.includes("r1") && !st.starting.includes("r1"), `the revoked run is stopped: ${JSON.stringify(st)}`);
+    assert.equal(w.models.length, 1, "the revoked run took no further model step");
 });
 
 test("Q17 after the run ended: the page it opened still starts no new agent, while the run's own next turn is the run's (its approval decides)", T, async () => {

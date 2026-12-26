@@ -9,8 +9,8 @@
 // NESTING at two fixed sites; seeded sample, WANT triples at seed 0x2678e3; dead applymap, one cell per HOLDER; map entry
 // 11 cells (5 controls + 6 refusals); hook rows 15 rows, 16 inside cells and 16 approved-cell controls (one per code);
 // fixed-builtin foreign-object row, 15 builtins x 2 (direct and map) = 30 inside cells and 30 approved-cell controls;
-// wrapper-global and __builtins__ rows 738 inside cells: 134 global names x 2 setups x 2 cells + 46 builtins-mapping names
-// x 2 setups x 2 cells = 720, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
+// wrapper-global and __builtins__ rows 766 inside cells: 140 global names x 2 setups x 2 cells + 47 builtins-mapping names
+// x 2 setups x 2 cells = 748, plus the emptied/replaced __builtins__ rows (8), the restore-on-error/refusal rows (4), 3a (2)
 // and 3b (4); discovery row, public methods of six pandas receivers (at least 540 methods, at least 1253 positional slots)
 // plus three keyword cells (func=, key=, arg=) per method = 2873 cells or more. Each cell runs once; cold and warm are the
 // caller suite's own rows.
@@ -1156,6 +1156,7 @@ ops = ["IMPORT_NAME", "LOAD_BUILD_CLASS", "LOAD_GLOBAL", "LOAD_NAME", "FORMAT_SI
        "FORMAT_VALUE", "LOAD_ASSERTION_ERROR", "CALL_INTRINSIC_1", "PRINT_EXPR", "LOAD_SUPER_ATTR", "LOAD_FROM_DICT_OR_GLOBALS"]
 json.dumps({
     "all": all_names,
+    "reads": sorted(reads),
     "builtin": [n for n in all_names if n in builtin],
     "ours": [n for n in all_names if n not in builtin and n.startswith("_")],
     "plain": [n for n in all_names if n not in builtin and not n.startswith("_")],
@@ -1301,9 +1302,18 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
     t.diagnostic(`shadow enumeration: names=${info.all.length} builtin=${info.builtin.length} ours=${info.ours.length} plain=${info.plain.length} implicit=${JSON.stringify(info.implicit)} packages=${packagesVia}`);
     t.diagnostic(`shadow opcode counts: ${JSON.stringify(info.counts)}`);
     t.diagnostic(`control opcode counts: ${JSON.stringify(info.ctl_counts)}; control reads: ${JSON.stringify(info.ctl_reads)}`);
-    assert.strictEqual(info.all.length, 134, "the wrapper reads 134 names");
-    assert.strictEqual(info.builtin.length, 46, "46 of the wrapper's reads are builtins");
+    assert.strictEqual(info.all.length, 140, "the wrapper reads 140 names");
+    assert.strictEqual(info.builtin.length, 47, "47 of the wrapper's reads are builtins");
     for (const n of ["_ml_keep_loop", "issubclass"]) assert.ok(info.all.includes(n), `the wrapper reads ${n}`);
+    // The names the points work adds to the wrapper: the module's maker, the module stored at setup and its hold over
+    // the cell and the leftover tasks, the script's points/plain hooks, and `exec` for the compiled cell.
+    // `_json_points` is bound, never read as a global, so it is not among them.
+    for (const n of ["_ml_point_types", "_ml_pts", "_ml_hold_points", "_ml_held", "_ml_default", "exec"]) assert.ok(info.all.includes(n), `the wrapper reads ${n}`);
+    for (const n of ["_ml_pts", "_ml_hold_points", "_ml_held", "_ml_default"]) assert.ok(info.reads.includes(n), `the wrapper reads ${n} by name`);
+    assert.ok(!info.reads.includes("__import__"), "no name read of __import__ (IMPORT_NAME is implicit, not a global read)");
+    assert.ok(info.implicit.includes("__import__"), "IMPORT_NAME still appears in the wrapper");
+    assert.ok(info.builtin.includes("exec"), "exec is one of the wrapper's builtin reads");
+    assert.ok(!info.all.includes("_json_points"), "_json_points is assigned only, never read as a name");
     for (const n of ["_ml_orig_loop", "complex"]) assert.ok(!info.all.includes(n), `the wrapper does not read ${n}`);
     assert.deepStrictEqual(info.plain, PLAIN_SETUP_NAMES, "the plain names are exactly what the setup binds itself");
     assert.ok(info.implicit.includes("__import__") && info.implicit.includes("__build_class__"), "IMPORT_NAME and LOAD_BUILD_CLASS both appear");
@@ -1602,7 +1612,7 @@ test("ENUMERATED: the wrapper's own reads, implicit builtin lookups, and an appr
 
     // Both controls a second time after all the named rows.
     await checkControls("after-rows");
-    assert.strictEqual(insideCells, 738, "the wrapper shadow rows run 738 inside cells");
+    assert.strictEqual(insideCells, 766, "the wrapper shadow rows run 766 inside cells");
 
     const byKind = {};
     for (const f of failures) {

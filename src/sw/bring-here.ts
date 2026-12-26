@@ -44,15 +44,16 @@ export function bringableSessions(tabId: number, tabUrl: string): BringableSessi
  * chat page's `session.resume` does.
  * @param hash the session
  * @param tabId the tab the HUD sits in
+ * @param site the origin that tab was on when the person asked, read by the worker from the message's sender
  * @returns moved, or why not
  */
-export async function bringHere(hash: string, tabId: number): Promise<MoveOutcome> {
+export async function bringHere(hash: string, tabId: number, site: string): Promise<MoveOutcome> {
     // Privacy mode (gate 7): nothing is brought onto a covered tab, by a move or by a resume.
     const covered = await placementRefusal(tabId);
     if (covered) return { refused: covered };
     // A run this worker holds is moved, its turn running included: a first turn has no `bgRuns` entry until it ends, and
     // a resume refuses a session that is still going.
-    if (bgRuns.has(hash) || runControllers.has(hash) || runInboxes.has(hash) || startingControllers.has(hash)) return moveRun(hash, tabId);
-    const r = await runSessionCommand({ type: "session.resume", session: { runtime: localRuntimeId(), hash }, target: { kind: "tab", tabId } }, THIS_BROWSER);
+    if (bgRuns.has(hash) || runControllers.has(hash) || runInboxes.has(hash) || startingControllers.has(hash)) return moveRun(hash, tabId, { site });
+    const r = await runSessionCommand({ type: "session.resume", session: { runtime: localRuntimeId(), hash }, target: { kind: "tab", tabId } }, { ...THIS_BROWSER, site });
     return r.ok ? { moved: true } : { refused: r.error.message };
 }

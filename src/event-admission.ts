@@ -26,9 +26,12 @@ export const WORKER_ONLY_KINDS: ReadonlySet<SiteRunEvent["kind"]> = new Set<Site
  * and the worker before one reaches the session index or a DevTools panel; each answers `claim` from what it saw.
  * @param kind the event's `kind`
  * @param claim what the receiver knows about the worker's part in the session
+ * @param endWithheld whether a page was refused the answer of a turn of this run: no page writes an end of it from then
+ *   on, whatever the claim. An end names no turn, so one for a later turn could pass for the refused one's
  * @returns true when the page may add it
  */
-export function pageMayWrite(kind: unknown, claim: WorkerClaim): boolean {
+export function pageMayWrite(kind: unknown, claim: WorkerClaim, endWithheld = false): boolean {
+    if (endWithheld && kind === "agent-result") return false;
     if (typeof kind === "string" && WORKER_ONLY_KINDS.has(kind as SiteRunEvent["kind"])) return false;
     if (claim === "owns") return false;
     if (claim === "hosts") return typeof kind === "string" && PAGE_LIFECYCLE.has(kind);

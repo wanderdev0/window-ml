@@ -136,7 +136,8 @@ events, so a client holding only the newest window still lists a pin on an older
 ignores it.
 
 `status` is one of `running`, `waiting` (on an approval), `done`, `error`, `cancelled`, `capped` (continuable), and
-`interrupted` (the runtime restarted under it).
+`interrupted` (the runtime restarted under it). A session that had ended keeps how it ended across a restart of the
+runtime.
 
 A `snapshot` replaces everything the client holds for that runtime, and is sent again after a reconnect, so a client
 never has to reconcile a missed `remove`.
@@ -366,6 +367,21 @@ de-duplicates by it: only the runtime knows whether the command took effect.
 `unavailable` (runtime offline), `aborted` (the caller's signal fired; the command may still have been delivered), and
 `failed`. An `approval.answer` for a gate that already closed is not an error: it returns `{ resolved: false }`, and
 the session's events show what happened.
+
+**A command that arrives while the runtime starts** waits for the runtime's saved sessions and runs to be read back,
+for at most ten seconds, and is then answered as one sent later. An extension's worker is stopped when idle and started
+by the next message, so the first command after a pause meets this. Past the ten seconds the answer is `unavailable`,
+"the extension's worker is still starting"; the command was not run and its idempotency key was not used, so the same
+key may be sent again. An `events` subscription waits the same way, without a bound, since it has no answer to give.
+Commands that take no session id, and read neither the sessions nor the runs, do not wait: `runtime.info`, `tabs.list`,
+`tab.focus`, `models.list`, `storage.stats`, `file.put`, `file.have`, `device.list`, `device.renew`, `device.revoke` and
+`device.scopes` (`WAITS_FOR_READBACK`, `src/session/readback.ts`, total over the commands).
+
+**When the saved sessions cannot be read**, a command on a session this runtime does not hold in memory is answered
+`unavailable`, "this browser's saved sessions could not be read", never `not-found`. The worker does not try the read
+again; the next one to start does. `sessions.list` and `sessions.search` answer with what the runtime has seen since it
+started, and carry no mark that the rest is missing. A subscription's wait ends when the read ends, failed or not, and
+it too is then given what was seen since the start.
 
 ### Approvals
 

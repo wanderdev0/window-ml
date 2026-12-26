@@ -230,7 +230,7 @@ export function defaultIsAncestor(cwd, sha, headSha) {
 /**
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, the sha is full, the tree
  * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
- * from one of that remote's pushed branch heads. Every dependency is injectable so tests never touch the network or
+ * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). Every dependency is injectable so tests never touch the network or
  * the user's config.
  */
 export function boxRefusal({
@@ -248,11 +248,11 @@ export function boxRefusal({
     if (fullSha(headSha(cwd)) !== full) return { refused: "commit must equal the checked-out HEAD" };
     if (!isWindowMlRemote(remoteUrl(cwd))) return { refused: "only window-ml's GitHub remote is supported" };
     const heads = remoteHeads(cwd);
-    if (!Array.isArray(heads) || !heads.length) return { refused: "cannot read pushed branch heads from the GitHub remote" };
+    if (!Array.isArray(heads) || !heads.length) return { refused: "cannot read pushed branch heads from the GitHub remote", unpushed: true };
     const valid = [...new Set(heads.filter((h) => typeof h === "string" && /^[0-9a-f]{40}$/i.test(h)).map((h) => h.toLowerCase()))];
-    if (!valid.length) return { refused: "cannot read pushed branch heads from the GitHub remote" };
+    if (!valid.length) return { refused: "cannot read pushed branch heads from the GitHub remote", unpushed: true };
     const reachable = valid.some((head) => head === full || isAncestor(cwd, full, head) === true);
-    if (!reachable) return { refused: "commit is not reachable from a pushed branch of window-ml on GitHub" };
+    if (!reachable) return { refused: "commit is not reachable from a pushed branch of window-ml on GitHub", unpushed: true };
     return { ok: true, sha: full };
 }
 
@@ -354,19 +354,19 @@ const queueSlotFree = ({ queuedCount, runningCount, maxConcurrency }) =>
     queuedCount === 0 && runningCount < maxConcurrency;
 
 /**
- * Read the box `tests` queue before sending an automatic run. A snapshot with both a free running slot and queued
+ * Read a box queue (`tests` unless named) before sending a run that must not wait there. A snapshot with both a free running slot and queued
  * runs may be a newly enqueued run still counted as queued for about a second, so it is read once more after
  * `recheckMs`; anything else is decided by the first snapshot. The whole check is bounded by `requestTimeoutMs`;
  * failures return a fixed reason from BOX_REASONS and never carry server text.
  */
-async function boxQueueSlot({ base, origin, key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs = 2_500, now = Date.now }) {
+export async function boxQueueSlot({ queue = UNIT_QUEUE, base, origin, key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs = 2_500, now = Date.now }) {
     const budget = Math.max(1, Number.isFinite(requestTimeoutMs) ? requestTimeoutMs : 15_000);
     const deadline = now() + budget;
     const read = async () => {
         const left = deadline - now();
         if (left <= 0) return { ok: false, reason: "timeout" };
         const res = await boxRequest({
-            base, origin, key, method: "GET", pathName: `/queues/${UNIT_QUEUE}`, requestTimeoutMs: left, fetchImpl, signal,
+            base, origin, key, method: "GET", pathName: `/queues/${encodeURIComponent(queue)}`, requestTimeoutMs: left, fetchImpl, signal,
         });
         if (!res.ok) return res;
         const counts = parseQueueCounts(parseJsonObject(res.text));
@@ -386,12 +386,23 @@ async function boxQueueSlot({ base, origin, key, requestTimeoutMs, fetchImpl, sl
     return { ok: true, free: second.free };
 }
 
+/** The box's queue as a waiting run reads it: `{ free, running, queued, slots }`, or null when the box is not set up, does
+ *  not answer in time or answers something else. One read, nothing enqueued, no reason or server text returned. */
+export async function readBoxQueue({ queue = UNIT_QUEUE, configDir = boxConfigDir(), requestTimeoutMs = 15_000, fetchImpl = globalThis.fetch, signal = null } = {}) {
+    const cfg = readBoxConfig(configDir);
+    if (!cfg.ok) return null;
+    const res = await boxRequest({ base: cfg.base, origin: cfg.origin, key: cfg.key, method: "GET", pathName: `/queues/${encodeURIComponent(queue)}`, requestTimeoutMs, fetchImpl, signal });
+    const counts = res.ok ? parseQueueCounts(parseJsonObject(res.text)) : null;
+    return counts && { free: queueSlotFree(counts), running: counts.runningCount, queued: counts.queuedCount, slots: counts.maxConcurrency };
+}
+
 /** Whether a returned run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
 }
 
-function writeRawLog(dir, job, sha, text) {
+/** Save a raw box log readable by its owner only, and return its path. */
+export function writeRawLog(dir, job, sha, text) {
     fs.mkdirSync(dir, { recursive: true });
     const part = `${Date.now()}-${randomBytes(4).toString("hex")}`;
     const file = path.join(dir, `${job}-${sha.slice(0, 12)}-${part}.log`);
@@ -478,46 +489,15 @@ export function formatBoxSummary({ job, sha, state, logText = null }) {
 export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); falling back to the laptop queue`;
 
 /**
- * Try a named box job for a full, clean, pushed window-ml commit at the checked-out HEAD. Returns `{ ok: true, state,
- * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
- * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
- * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
- * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
- * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
- * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
- * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
+ * Run one named box job to its end: enqueue it under an id chosen here, poll that run, and download its log. Returns
+ * `{ ok: true, state, reply, logText, abandon }`, `{ cancelled: true }`, or `{ ok: false, fallback: true, reason }` with
+ * a fixed reason (`enqueueStatus` too when the enqueue itself was answered with an error). Only this run's own id is
+ * ever stopped. The log text is the caller's to save; it is never printed here.
  */
-export async function attemptBoxJob({
-    job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
-    pollMs = 15_000, maxPolls = 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
-    fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
-    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
-    expectedSkipTitles = undefined, requireFreeSlot = false, queueRecheckMs = 2_500,
-} = {}) {
-    const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
-    if (check.refused) return { refused: check.refused };
-    if (signal?.aborted) return { cancelled: true };
-    const full = check.sha;
-    const cfg = readBoxConfig(configDir);
-    if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
-    if (signal?.aborted) return { cancelled: true };
-    let expected = null;
-    if (job === "unit" && expectedSkipTitles !== null) {
-        if (Array.isArray(expectedSkipTitles)) expected = expectedSkipTitles;
-        else {
-            const loaded = loadExpectedSkipTitles();
-            if (!loaded.ok) return { ok: false, fallback: true, reason: "bad reply" };
-            expected = loaded.titles;
-        }
-    }
-    if (requireFreeSlot) {
-        const slot = await boxQueueSlot({
-            base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
-        });
-        if (slot.cancelled || signal?.aborted) return { cancelled: true };
-        if (!slot.ok) return { ok: false, fallback: true, reason: slot.reason };
-        if (!slot.free) return { ok: false, fallback: false, busy: true };
-    }
+export async function runBoxJob({
+    cfg, job, params, pollMs = 15_000, maxPolls = 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
+    fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null, makeRunId = boxRunId,
+}) {
     const limit = Math.max(1, Number.isFinite(maxPolls) ? Math.floor(maxPolls) : 1);
     const queuedLimit = Math.max(1, Math.min(limit, Number.isFinite(maxQueuedPolls) ? Math.floor(maxQueuedPolls) : 1));
     const failureLimit = Math.max(1, Math.min(limit, Number.isFinite(maxTransportFailures) ? Math.floor(maxTransportFailures) : 1));
@@ -529,7 +509,7 @@ export async function attemptBoxJob({
     const ownId = makeRunId();
     const encOwn = encodeURIComponent(ownId);
     const ownPath = `/dag-runs/${encJob}/${encOwn}`;
-    const enq = await req("POST", `/dags/${encJob}/enqueue`, { dagRunId: ownId, params: JSON.stringify({ commit: full }) });
+    const enq = await req("POST", `/dags/${encJob}/enqueue`, { dagRunId: ownId, params: JSON.stringify(params) });
     const stopOwn = async () => { await req("POST", `${ownPath}/stop`); };
     const cancelled = async () => {
         try { await stopOwn(); } catch { /* best effort; the caller only needs a nonzero exit */ }
@@ -546,7 +526,8 @@ export async function attemptBoxJob({
     };
     if (!enq.ok) {
         if (signal?.aborted) return cancelled();
-        return resolvedFailedReply(enq.reason);
+        const failed = await resolvedFailedReply(enq.reason);
+        return failed.cancelled ? failed : { ...failed, enqueueStatus: enq.status ?? null };
     }
     const enqJson = parseJsonObject(enq.text);
     if (!enqJson) {
@@ -604,21 +585,71 @@ export async function attemptBoxJob({
     const logRes = await req("GET", `${runPath}/steps/${encJob}/log/download`, null, { signal });
     if (logRes.cancelled || signal?.aborted) return cancelled();
     if (!logRes.ok) return { ok: false, fallback: true, reason: logRes.reason };
+    return { ok: true, state, reply: lastReply, logText: logRes.text, abandon };
+}
+
+/**
+ * Try a named box job for a full, clean, pushed window-ml commit at the checked-out HEAD. Returns `{ ok: true, state,
+ * exit, summary, rawLogPath }`, or `{ refused }` (a local input refusal, before any request), or `{ cancelled: true }`
+ * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
+ * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
+ * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
+ * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
+ * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
+ * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
+ */
+export async function attemptBoxJob({
+    job, sha, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
+    pollMs = 15_000, maxPolls = 120, maxQueuedPolls = 4, maxTransportFailures = 3, requestTimeoutMs = 15_000,
+    fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), signal = null,
+    cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
+    expectedSkipTitles = undefined, requireFreeSlot = false, queueRecheckMs = 2_500,
+} = {}) {
+    const check = boxRefusal({ job, sha, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
+    if (check.refused) return { refused: check.refused };
+    if (signal?.aborted) return { cancelled: true };
+    const full = check.sha;
+    const cfg = readBoxConfig(configDir);
+    if (!cfg.ok) return { ok: false, fallback: true, reason: cfg.reason };
+    if (signal?.aborted) return { cancelled: true };
+    let expected = null;
+    if (job === "unit" && expectedSkipTitles !== null) {
+        if (Array.isArray(expectedSkipTitles)) expected = expectedSkipTitles;
+        else {
+            const loaded = loadExpectedSkipTitles();
+            if (!loaded.ok) return { ok: false, fallback: true, reason: "bad reply" };
+            expected = loaded.titles;
+        }
+    }
+    if (requireFreeSlot) {
+        const slot = await boxQueueSlot({
+            base: cfg.base, origin: cfg.origin, key: cfg.key, requestTimeoutMs, fetchImpl, sleep, signal, recheckMs: queueRecheckMs,
+        });
+        if (slot.cancelled || signal?.aborted) return { cancelled: true };
+        if (!slot.ok) return { ok: false, fallback: true, reason: slot.reason };
+        if (!slot.free) return { ok: false, fallback: false, busy: true };
+    }
+    const run = await runBoxJob({
+        cfg, job, params: { commit: full }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
+    });
+    if (run.cancelled) return { cancelled: true };
+    if (!run.ok) return { ok: false, fallback: true, reason: run.reason };
+    const { state, reply: lastReply, logText, abandon } = run;
     let rawLogPath;
     try {
-        rawLogPath = writeRawLog(logDir, job, full, logRes.text);
+        rawLogPath = writeRawLog(logDir, job, full, logText);
     } catch {
         return { ok: false, fallback: true, reason: "bad reply" };
     }
     if (state === "failed") {
         const replyCode = boxReplyExitCode(lastReply);
-        const counts = job === "unit" ? readableUnitCounts(logRes.text) : null;
+        const counts = job === "unit" ? readableUnitCounts(logText) : null;
         const stop = replyCode === 80 ? "memory" : replyCode === 124 ? "time" : null;
         if (stop) {
             const flag = stop === "memory" ? { memoryStopped: true } : { timedOut: true };
             if (counts) {
                 const clause = stop === "memory" ? boxMemoryStopClause : boxTimeStopClause;
-                const summary = `${formatBoxSummary({ job, sha: full, state, logText: logRes.text })}; ${clause}`;
+                const summary = `${formatBoxSummary({ job, sha: full, state, logText: logText })}; ${clause}`;
                 return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(job, full), ...flag };
             }
             const summary = stop === "memory" ? boxMemoryStopLine(job, full) : boxTimeStopLine(job, full);
@@ -628,23 +659,23 @@ export async function attemptBoxJob({
         // is a test message, not a stop. Without readable counts, markers are judged only when the reply has no
         // exit code at all.
         if (!counts && replyCode == null) {
-            if (boxMemoryStopped(logRes.text)) {
+            if (boxMemoryStopped(logText)) {
                 return { ok: true, state, exit: 1, summary: boxMemoryStopLine(job, full), rawLogPath, label: boxLabel(job, full), memoryStopped: true };
             }
-            if (capTimedOut(logRes.text)) {
+            if (capTimedOut(logText)) {
                 return { ok: true, state, exit: 1, summary: boxTimeStopLine(job, full), rawLogPath, label: boxLabel(job, full), timedOut: true };
             }
         }
     }
     if (job === "unit" && state === "failed" && !expected) {
-        const counts = parseUnitCounts(logRes.text);
+        const counts = parseUnitCounts(logText);
         if (!["tests", "pass", "fail", "skipped"].every((k) => Number.isInteger(counts[k]))) {
             return { ok: false, fallback: true, reason: "bad reply" };
         }
     }
     if (job === "unit" && expected) {
-        if (!unitContractOk(logRes.text, { state, expectedTitles: expected })) return abandon("bad reply");
+        if (!unitContractOk(logText, { state, expectedTitles: expected })) return abandon("bad reply");
     }
-    const summary = formatBoxSummary({ job, sha: full, state, logText: logRes.text });
+    const summary = formatBoxSummary({ job, sha: full, state, logText: logText });
     return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(job, full) };
 }

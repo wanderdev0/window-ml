@@ -23,10 +23,11 @@ const REINJECT_READY_MS = 4000, REINJECT_POLL_MS = 100;
  * Inject the manifest's content scripts into a tab again, and wait until `window.ml` exists in its main world. The
  * files come from the MANIFEST rather than a list here, so a content script added later is injected too.
  * @param tabId the tab
+ * @param only the one document they may go into, for a run being placed here; absent for whichever the tab shows
  * @returns true once the page's half is up, false if it did not come up in time
  * @throws when the extension may not script the tab at all
  */
-export async function restoreContentScripts(tabId: number): Promise<boolean> {
+export async function restoreContentScripts(tabId: number, only?: string): Promise<boolean> {
     // Privacy mode (PRIVACY_MODE.md, gate 5): nothing of a run's is put into a covered tab.
     await refuseIfCovered("inject", tabId);
     // `world` is in the manifest and not yet in the typings, so the entry is read through its own shape.
@@ -34,7 +35,7 @@ export async function restoreContentScripts(tabId: number): Promise<boolean> {
     for (const cs of (chrome.runtime.getManifest().content_scripts ?? []) as ContentScript[]) {
         if (!cs.js?.length) continue;
         await chrome.scripting.executeScript({
-            target: { tabId, allFrames: !!cs.all_frames },
+            target: only !== undefined ? { tabId, documentIds: [only] } : { tabId, allFrames: !!cs.all_frames },
             files: cs.js,
             ...(cs.world === "MAIN" ? { world: "MAIN" as const } : {}),
         });
@@ -44,13 +45,13 @@ export async function restoreContentScripts(tabId: number): Promise<boolean> {
     // (`adoptOnTab`), and the content script's listener is all the caller needs until then.
     const tab = await tabNow(tabId);
     if (!await isVisible(tab?.url)) return true;
-    await injectPageScripts(tabId);
+    await injectPageScripts(tabId, only);
     // Wait for the MAIN world, not for the content script: the content script registers its listener before
     // `injected.js` has run, so a message sent on that signal reaches a page whose own handler is not there yet.
     // This is the same thing `openTab` waits for, for the same reason.
     const until = Date.now() + REINJECT_READY_MS;
     for (;;) {
-        const [probe] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: () => !!(window as { ml?: unknown }).ml });
+        const [probe] = await chrome.scripting.executeScript({ target: only !== undefined ? { tabId, documentIds: [only] } : { tabId }, world: "MAIN", func: () => !!(window as { ml?: unknown }).ml });
         if (probe?.result === true) break;
         if (Date.now() > until) return false;
         await new Promise((r) => setTimeout(r, REINJECT_POLL_MS));

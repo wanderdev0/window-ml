@@ -27,8 +27,10 @@ import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut }
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
+import { MAX_TIMER_MS } from "../python/py-reap";
 import { tabNow } from "./top-frame";
 import { isNoTab } from "./no-tab";
+import { CANCELS_ITSELF, TaskCallError, claimKey, collectedLines, waitRefusal, type CodeCell, type CodeWait } from "./task-waits";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
 export type TaskStatus = "running" | "done" | "failed" | "cancelled" | "orphaned";
@@ -78,15 +80,17 @@ export interface TaskExecutor {
      * cancels it at the turn's end. Absent reads as false: the task runs on after the answer (rule 4b).
      */
     turnBound?: boolean;
-    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise). */
-    cancel(): Promise<{ confirmed: boolean; text: string }>;
+    /** Cancel the call; resolves to what happened, in words (a cancel's effect is a fact, never a promise), and, when it
+     *  decided what is left of the run's Python names, that sentence as `names`: a stop with words of its own ends with it. */
+    cancel(): Promise<{ confirmed: boolean; text: string; names?: string }>;
     /**
      * The output so far, or null when the executor cannot read it while the call runs (said so, never a fake ""). `asked`
      * is true for `task tail`, where the model chose the length; false for the tail nobody asked for (`ml.current.tasks`),
      * which stays small. Asked, the program's OUTPUT comes back as a TailAnswer and a plain string is the executor's own
      * notice (it has just ended, the host could not read it): only output is cited (ToolResult.cite).
+     * `"code"` is `ml.tasks.tail`: as much output as asked, and nothing stored, since a tail from code writes nothing.
      */
-    tail(lines: number, asked?: boolean): string | TailAnswer | null | Promise<string | TailAnswer | null>;
+    tail(lines: number, asked?: boolean | "code"): string | TailAnswer | null | Promise<string | TailAnswer | null>;
     /** The sentence the model reads where `tail` is null. */
     tailAbsent: string;
     /** Settles once the call ends, however it ends. */
@@ -201,7 +205,14 @@ export interface StoredTask {
      *  when the card shows, cleared when it settles, and settled by the sweep (sw-asks.ts `sweepTaskAsks`) after a restart.
      *  A queued ask is never here. */
     askWaiting?: StepAsk;
+    /** The cells whose code read this result and are still running ({@link Task.collectors}), by task id. Stored only while the
+     *  model has not read the result; absent on every row stored before it, read as none. */
+    collectors?: string[];
 }
+
+/** One wait on a task: the turn's (the `task` tool's await), a cell's (`ml.tasks.wait`), or null for one that only wants
+ *  to hear the end and reads no result. */
+interface Waiter { owner: "turn" | CodeCell | null; give: (o: AwaitAnswer) => void }
 
 interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     /** {@link StoredTask.onAsk} */
@@ -249,9 +260,13 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     cuts?: RedactionCut[];
     /** When a release kept this row and dropped the value its `result` pointer named (`endTasks` with `keepUndelivered`). */
     releasedAt?: number;
-    /** An await waiting on it now: answered instead of the inbox, by its end or by a page change's cancel (which can
-     *  leave it orphaned). */
-    waiter?: (o: AwaitAnswer) => void;
+    /** Who waits on it now, each answered once ({@link release}): by its end, or by the cancel that ended it. */
+    waiters?: Waiter[];
+    /** The cells whose code read this result, each by its `claimKey`: until one of them ends `done` the model has not read
+     *  it, and when every one of them ends otherwise it goes to the inbox ({@link settleClaims}). Empty once delivered. */
+    collectors?: Set<string>;
+    /** It was ended by a page change, its turn's end, a Stop or a lost level: a result handed over later starts no turn. */
+    quiet?: boolean;
     /** Its end is being recorded (the scrub is async): a second end is ignored, and it still reads as running. */
     ending?: boolean;
     /** A page change's or a turn end's cancel took it: that cancel writes its end, and the executor's own end is dropped
@@ -380,7 +395,7 @@ export function resetTaskChain(runId: string): void {
  */
 export async function taskTurnHasWork(runId: string): Promise<boolean> {
     await hydrateTasks(runId).catch(() => { /* an unreadable table holds nothing */ });
-    return [...(tasks.get(runId)?.values() ?? [])].some((t) => t.status !== "running" && !t.delivered && t.endedMs !== undefined && t.text !== null);
+    return [...(tasks.get(runId)?.values() ?? [])].some(owed);
 }
 
 /** The person's two settings for a finished task, read now. */
@@ -410,7 +425,7 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
     ]);
     // From here to `host.start` nothing awaits.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id } }); return; }
-    if (t.delivered) return;
+    if (!owed(t)) return;
     const stored = bgRuns.get(runId);
     if (!isWorkerRun(runId)) return why("page-run");
     if (runInboxes.has(runId) || runControllers.has(runId) || startingControllers.has(runId)) return why("busy");
@@ -452,10 +467,13 @@ export function openTasks(runId: string, fan: (text: string, id: string, end: Ta
     sinks.set(runId, fan);
     const inbox = runInboxes.get(runId);
     if (!inbox) return;
-    const parked = [...(tasks.get(runId)?.values() ?? [])].filter((t) => t.status !== "running" && !t.delivered && t.endedMs !== undefined && t.text !== null);
+    const parked = [...(tasks.get(runId)?.values() ?? [])].filter(owed);
     parked.sort((a, b) => a.endedMs! - b.endedMs!);
     for (const t of parked) inbox.queue.push(inboxItem(t));
 }
+
+/** Whether an ended task's result is still to reach the model through the inbox: no turn read it, and no running cell holds it. */
+const owed = (t: Task): boolean => t.status !== "running" && !t.delivered && !t.collectors?.size && t.endedMs !== undefined && t.text !== null;
 
 /**
  * The inbox item for an ended task: its text with the true time it ran, and what the result carries.
@@ -466,13 +484,96 @@ function inboxItem(t: Task): { text: string; task: string; value?: string; chars
 }
 
 /**
- * The turn is over: its sink and any await are dropped, and its tasks run on (rule 4b). A result that arrives now is
+ * The turn is over: its sink and its own awaits are dropped (a cell's stay: a detached cell runs on), and its tasks run on (rule 4b). A result that arrives now is
  * parked in the table, and the next turn's {@link openTasks} queues it.
  * @param runId the run
  */
 export function closeTurnTasks(runId: string): void {
     sinks.delete(runId);
-    for (const t of tasks.get(runId)?.values() ?? []) t.waiter = undefined;
+    for (const t of tasks.get(runId)?.values() ?? []) dropWaiters(t, (w) => w.owner === "turn");
+}
+
+/** Take the waiters `which` names off a task, unanswered. */
+function dropWaiters(t: Task, which: (w: Waiter) => boolean): void {
+    if (t.waiters) t.waiters = t.waiters.filter((w) => !which(w));
+}
+
+/** The model has the result: no cell's claim on it matters any more. */
+function deliver(t: Task): void { t.delivered = true; t.collectors = undefined; }
+
+/**
+ * Answer everyone waiting on a task that has ended. A turn's wait delivers the result; a cell's wait claims it, so that it
+ * reaches the model through the cell's own result or, when the cell does not end `done`, through the inbox.
+ * @param runId the run
+ * @param t the task, its end already on the row
+ * @param o what each waiter is answered with
+ * @returns whether the result is taken care of; when false the caller hands it to the inbox
+ */
+function release(runId: string, t: Task, o: AwaitAnswer): boolean {
+    const ws = t.waiters ?? [];
+    t.waiters = undefined;
+    if (ws.some((w) => w.owner === "turn")) deliver(t);
+    if (!t.delivered) for (const w of ws) if (w.owner && w.owner !== "turn") claim(t, w.owner);
+    const taken = ws.length > 0 && !owed(t);
+    if (taken) persist(runId);
+    for (const w of ws) w.give(o);
+    return taken;
+}
+
+/** File a cell's claim on an ended task's result. */
+function claim(t: Task, cell: CodeCell): void { (t.collectors ??= new Set()).add(claimKey(cell)); }
+
+/** Hand an ended task's result to the model: to the live turn's inbox, or parked for the next turn, which it starts unless
+ *  the task was ended by something that starts none. */
+function handOver(runId: string, t: Task): void {
+    const inbox = runInboxes.get(runId);
+    // Queued only: it is delivered, and drawn, when the loop drains it (`taskDrained`). A turn that ends first leaves it
+    // undelivered, and the next turn queues it again.
+    if (inbox) { inbox.queue.push(inboxItem(t)); return; }
+    recordRunLog(runId, { subsystem: "task", kind: "parked", reason: t.status, ms: t.endedMs! - t.startedMs, detail: { id: t.id, tool: t.tool } });
+    if (!t.quiet && !t.personStopped && !t.levelLost) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ });
+}
+
+/**
+ * A cell that may hold claims has ended. Ended `done`, its own result names what it read, so those results are delivered
+ * and never go to the inbox; the first such cell decides for a result two cells read. Ended any other way, its claims are
+ * dropped, and a result no other cell holds goes to the model as if no code had read it.
+ * @param runId the run
+ * @param key what the cell's claims are filed under
+ * @param done whether the cell ended `done`
+ * @returns the lines its result ends with, "" for none
+ */
+function settleClaims(runId: string, key: string, done: boolean): string {
+    const held = [...(tasks.get(runId)?.values() ?? [])].filter((t) => t.collectors?.has(key));
+    if (!held.length) return "";
+    for (const t of held) { if (done) deliver(t); else t.collectors!.delete(key); }
+    persist(runId);
+    if (!done) for (const t of held) if (owed(t)) handOver(runId, t);
+    return done ? collectedLines(held) : "";
+}
+
+/**
+ * A cell has detached: its claims, filed under the cell while it had no task, move to its task id, which a stored claim
+ * still names after a worker restart. From here on its task's end settles them.
+ * @param cell the cell
+ * @param task the id it runs on as
+ */
+export function cellDetached(cell: CodeCell, task: string): void {
+    const was = claimKey(cell);
+    cell.task = task;
+    let moved = false;
+    for (const t of tasks.get(cell.runId)?.values() ?? []) if (t.collectors?.delete(was)) { t.collectors.add(task); moved = true; }
+    if (moved) persist(cell.runId);
+}
+
+/**
+ * An ATTACHED cell has ended: settle its claims. A detached one's are settled by its task's end, so this does nothing then.
+ * @param cell the cell
+ * @param done whether it ended without an error
+ * @returns the lines its result ends with, "" for none
+ */
+export function cellEnded(cell: CodeCell, done: boolean): string {
+    return cell.task === undefined ? settleClaims(cell.runId, claimKey(cell), done) : "";
 }
 
 /**
@@ -597,7 +698,7 @@ export function taskCellOf(runId: string, taskId: string): string | undefined {
     return tasks.get(runId)?.get(taskId)?.cell;
 }
 
-/** A task as it is stored: plain data, never its executor, its waiter or its ending flag. */
+/** A task as it is stored: plain data, never its executor, its waiters or its ending flag. */
 function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
@@ -610,6 +711,7 @@ function rowOf(t: Task): StoredTask {
         ...(t.levelLost && t.status === "running" ? { levelLost: true as const } : {}),
         ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
         ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
+        ...(t.collectors?.size ? { collectors: [...t.collectors] } : {}),
     };
 }
 
@@ -627,7 +729,7 @@ export function taskCounts(runId: string): TaskCounts {
     let running = 0, waiting = 0, stopped = 0;
     for (const t of tasks.get(runId)?.values() ?? []) {
         if (t.status === "running") running++;
-        else if (!t.delivered) { waiting++; if (t.personStopped) stopped++; }
+        else if (!t.delivered && !t.collectors?.size) { waiting++; if (t.personStopped) stopped++; }
     }
     return { running, waiting, stopped };
 }
@@ -843,7 +945,8 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             ...(r.levelLost === true && r.status === "running" ? { levelLost: true } : {}),
             ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
             ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
-            ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
+            ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}),
+            ...(r.status !== "running" && r.delivered !== true && Array.isArray(r.collectors) ? { collectors: new Set(r.collectors.filter((c) => typeof c === "string")) } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do. A waiting ask it kept is settled as the merge writes it.
             if (base.askWaiting) changed = true;
@@ -901,6 +1004,9 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             void stopClaimed(runId, t, LEVEL_LOST_STOP);
         }
     }
+    // A claim holds only while its cell runs: one of an attached cell died with its worker, and one of a cell that has ended
+    // was not settled. Either way the model has not read the result, so the next turn does.
+    for (const t of mine.values()) for (const c of t.collectors ?? []) if (mine.get(c)?.status !== "running") { t.collectors!.delete(c); changed = true; }
     return changed;
 }
 
@@ -952,7 +1058,9 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     t.result = o.result;
     t.endedMs = endedMs;
     t.code = o.code ?? null;
-    t.text = text;
+    // What this cell's code read of other tasks: after the scrub and the cap, so nothing the cell printed comes after it.
+    const read = tasks.get(runId)?.get(t.id) === t ? settleClaims(runId, t.id, o.status === "done") : "";
+    t.text = read ? `${text}\n${read}` : text;
     if (cuts.length) t.cuts = cuts;
     if (value) { t.value = value; t.chars = whole!.length; }
     else if (o.value) { t.value = o.value; t.chars = o.chars; if (o.kind === "json") t.kind = "json"; }
@@ -962,17 +1070,13 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     else recordRunLog(runId, { ...(o.status === "done" ? {} : { level: "warn" as const }), subsystem: "task", kind: "ended", reason: o.status, ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
     // The run ended first (release, archive, delete): no task is left to finish, and nothing starts.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id, tool: t.tool } }); return; }
-    if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ ...o, text: t.text, cuts: t.cuts }); return; }
+    if (release(runId, t, { ...o, text: t.text, cuts: t.cuts })) return;
     persist(runId);
-    const inbox = runInboxes.get(runId);
     if (t.delivered) return;
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
     // turn is started now (`startTurnFor`), unless the person asked only to be told, the chain is at its cap, or there is nothing to start it on.
     // A task the person pressed Stop on starts no turn, whichever end came first: a stop never wakes the model.
-    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped && !t.levelLost) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
-    // Queued only: it is delivered, and drawn, when the loop drains it (`taskDrained`). A turn that ends first leaves it
-    // undelivered, and the next turn queues it again.
-    inbox.queue.push(inboxItem(t));
+    handOver(runId, t);
 }
 
 /** The sentence a delivered row adds when a release dropped its value: empty for any other row. */
@@ -1013,12 +1117,13 @@ function answered(t: Task, head: string, tail = "", text = t.text ?? "", cuts = 
  * @param runId the run
  * @param id the task
  * @param text the text the inbox carried
- * @returns false when the model already read it (an await answered between the queue and the drain): drop the item
+ * @returns false when the model already read it, or a running cell did (an await answered between the queue and the drain): drop the item
  */
 export function taskDrained(runId: string, id: string, text: string): boolean {
     const t = tasks.get(runId)?.get(id);
-    if (!t || t.delivered) return false;
-    t.delivered = true;
+    // A cell read it since it was queued: it goes back to the inbox only if that cell does not end `done`.
+    if (!t || t.delivered || t.collectors?.size) return false;
+    deliver(t);
     persist(runId);
     sinks.get(runId)?.(text, id, { status: t.status, ms: (t.endedMs ?? Date.now()) - t.startedMs, code: t.code });
     recordRunLog(runId, { subsystem: "task", kind: "collected", reason: "inbox", detail: { id } });
@@ -1062,7 +1167,7 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
         for (const [id, t] of mine) {
             if (t.status === "running" || t.delivered || t.endedMs === undefined || t.text === null) continue;
             // What the call drew and the key of the whole it was cut from go with the value: the row keeps only its text.
-            t.result = null; delete t.image; delete t.value; delete t.chars; t.releasedAt = at;
+            t.result = null; delete t.image; delete t.value; delete t.chars; t.releasedAt = at; t.collectors = undefined;
             kept.set(id, t);
         }
     }
@@ -1076,9 +1181,10 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
     const running = [...mine.values()].filter((t) => t.status === "running");
     for (const t of running) taskEnded(runId, t.id, "run-ended");
     await Promise.all(running.map(async (t) => {
-        t.waiter = undefined;
+        dropWaiters(t, (w) => w.owner === "turn");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         t.status = c.confirmed ? "cancelled" : "orphaned";
+        for (const w of t.waiters?.splice(0) ?? []) w.give({ status: t.status, text: "the run ended.", result: null });
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason, detail: { id: t.id, tool: t.tool } });
     }));
 }
@@ -1108,7 +1214,9 @@ export async function cancelPageTasks(runId: string): Promise<void> {
         t.text = text;
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: "page-change", ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } });
         if (tasks.get(runId)?.get(t.id) !== t) return;
-        if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text, result: null }); return; }
+        t.quiet = true;
+        settleClaims(runId, t.id, false);
+        if (release(runId, t, { status: t.status, text, result: null })) return;
         persist(runId);
         runInboxes.get(runId)?.queue.push({ text: `[task ${t.id} ${t.status}: ${text}]`, task: t.id });
     }));
@@ -1385,14 +1493,16 @@ function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promis
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
     persist(runId);
     t.stopping = (async () => {
-        const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
+        const c: Awaited<ReturnType<TaskExecutor["cancel"]>> = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
         t.status = c.confirmed ? "cancelled" : "orphaned";
         t.endedMs = Date.now();
-        t.text = c.confirmed ? why.text : why.unconfirmed;
+        t.text = !c.confirmed ? why.unconfirmed : c.names ? `${why.text.replace(/\.$/, "")}; ${c.names}` : why.text;
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: why.reason, ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
         if (tasks.get(runId)?.get(t.id) !== t) return { confirmed: c.confirmed };
-        if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text: t.text, result: null }); return { confirmed: c.confirmed }; }
+        t.quiet = true;
+        settleClaims(runId, t.id, false);
+        if (release(runId, t, { status: t.status, text: t.text, result: null })) return { confirmed: c.confirmed };
         persist(runId);
         // A turn running now reads it at its next step; otherwise the next turn's `openTasks` queues it. Nothing starts one.
         runInboxes.get(runId)?.queue.push({ text: `[task ${t.id} ${t.status}: ${t.text}]`, task: t.id });
@@ -1456,7 +1566,7 @@ export async function endTurnTasks(runId: string, text: (cancel: string) => stri
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.turnBound === true).map(async (t) => {
         t.claimed = true;
         taskEnded(runId, t.id, "run-ended");
-        t.waiter = undefined;
+        dropWaiters(t, (w) => w.owner === "turn");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return;
         t.status = c.confirmed ? "cancelled" : "orphaned";
@@ -1464,6 +1574,9 @@ export async function endTurnTasks(runId: string, text: (cancel: string) => stri
         t.text = text(c.text);
         recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: "turn-end", ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } });
         if (tasks.get(runId)?.get(t.id) !== t) return;
+        t.quiet = true;
+        settleClaims(runId, t.id, false);
+        release(runId, t, { status: t.status, text: t.text, result: null });
         persist(runId);
         announceCounts(runId);
     }));
@@ -1485,7 +1598,33 @@ function withCuts(head: string, text: string, tail: string, cuts: readonly Redac
 const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
 /** The `task` tool's answer for an id this run does not hold: another run's and a made-up one read the same. */
-const UNKNOWN = (id: string): string => `UnknownTask: this run has no task ${JSON.stringify(id)}.`;
+const UNKNOWN = (id: string): string => `UnknownTask: ${noTask(id)}`;
+
+/** The same for `ml.tasks`, whose error carries the code beside it. */
+const noTask = (id: string): string => `this run has no task ${JSON.stringify(id)}.`;
+
+/** What an await reads of a queued cell that has not started. */
+const notStarted = (t: Task): string => `task ${t.id} has not started: it is queued behind task ${t.queuedBehind}. Await or cancel that one, or cancel this one.`;
+
+/**
+ * Wait for a running task's end.
+ * @param t the task
+ * @param owner who waits ({@link Waiter})
+ * @param signal ends the wait with null: the turn's, or the cell's own
+ * @param ms the longest wait, cut to what a timer holds (about 24.8 days); absent waits for the end or the signal
+ * @param ranOut called when `ms` passed
+ * @returns the end, or null when the wait ended first
+ */
+function waitFor(t: Task, owner: Waiter["owner"], signal: AbortSignal | undefined, ms: number | undefined, ranOut?: () => void): Promise<AwaitAnswer | null> {
+    return new Promise((resolve) => {
+        const stop = (o: AwaitAnswer | null): void => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); dropWaiters(t, (w) => w === me); resolve(o); };
+        const onAbort = (): void => stop(null);
+        const me: Waiter = { owner, give: stop };
+        const timer = ms === undefined ? undefined : setTimeout(() => { ranOut?.(); stop(null); }, Math.min(ms, MAX_TIMER_MS));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        (t.waiters ??= []).push(me);
+    });
+}
 
 /**
  * The `task` tool: await, cancel or tail one of this run's detached calls.
@@ -1517,25 +1656,22 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
         if (t.status !== "running") return withCuts(`task ${t.id} already ${t.status}: `, t.text ?? "", "", t.cuts);
         // Decided now: no call of its is served from here on, whatever the executor's cancel answers.
         t.cancelAsked = true;
+        // Its waiting card closes now, as the person's Stop closes it, not when the cancel answers.
+        taskEnded(runId, t.id, "cancelled");
         const c = await t.exec.cancel();
         return `task ${t.id}: ${c.text}`;
     }
     if (op === "await") {
-        if (t.status !== "running") { t.delivered = true; persist(runId); return answered(t, `task ${t.id} ${t.status}: `, releasedNote(t)); }
-        if (t.waiter) return `task ${t.id}: another await is already waiting on it.`;
+        if (t.status !== "running") { deliver(t); persist(runId); return answered(t, `task ${t.id} ${t.status}: `, releasedNote(t)); }
+        if (t.waiters?.some((w) => w.owner === "turn")) return `task ${t.id}: another await is already waiting on it.`;
         const given = Number(args.timeout_ms);
         const expect = Number.isFinite(given) && given > 0 ? Math.min(Math.floor(given), TASK_AWAIT_MAX_MS) : null;
         const wait = expect ?? t.leaseMs;
         const signal = runControllers.get(runId)?.signal;
         let ranOut = false;   // the wait itself ended, not a Stop of the run
-        const o = await new Promise<AwaitAnswer | null>((resolve) => {
-            const timer = setTimeout(() => { t.waiter = undefined; ranOut = true; resolve(null); }, wait);
-            const onAbort = () => { clearTimeout(timer); t.waiter = undefined; resolve(null); };
-            signal?.addEventListener("abort", onAbort, { once: true });
-            t.waiter = (x) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); resolve(x); };
-        });
+        const o = await waitFor(t, "turn", signal, wait, () => { ranOut = true; });
         if (o) return answered(t, `task ${t.id} ${o.status} after ${secs(Date.now() - t.startedMs)}: `, "", o.text, o.cuts);
-        if (t.queuedBehind !== undefined) return `task ${t.id} has not started: it is queued behind task ${t.queuedBehind}. Await or cancel that one, or cancel this one.`;
+        if (t.queuedBehind !== undefined) return notStarted(t);
         const still = `task ${t.id} is still running, ${secs(Date.now() - t.startedMs)} after it started; `;
         if (ranOut && given > TASK_AWAIT_MAX_MS) {
             const next = t.exec.turnBound === true ? "It ends when you answer: await again if you need its result."
@@ -1548,6 +1684,103 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
             : `no timeout_ms was given, so the ${secs(wait)} default applied. Estimate (timeout_ms) or investigate.`);
     }
     return `BadRequest: op is "await", "cancel" or "tail".`;
+}
+
+// --- the same actions from code: `ml.tasks` ---
+
+/** What `ml.tasks.wait` read of an ended task. `result` is the executor's own pointer; `value` and `chars` name a stored
+ *  whole the caller mints one for. */
+export interface TaskReading { id: string; status: TaskStatus; text: string; result: string | null; value?: string; chars?: number; kind?: "json" }
+
+/** The run's task a cell named, or the one refusal: checked before anything else, so a foreign id reads no other. */
+async function taskOfCell(cell: CodeCell, id: unknown): Promise<Task> {
+    await hydrateTasks(cell.runId);
+    const t = typeof id === "string" ? tasks.get(cell.runId)?.get(id) : undefined;
+    if (!t) throw new TaskCallError("UnknownTask", noTask(typeof id === "string" ? id : ""));
+    return t;
+}
+
+/** The open waits of a run's cells, read off the rows they wait on. */
+function* codeWaits(runId: string): Iterable<CodeWait> {
+    for (const t of tasks.get(runId)?.values() ?? []) for (const w of t.waiters ?? []) if (w.owner && w.owner !== "turn") yield { cell: w.owner, awaited: t.id };
+}
+
+/**
+ * `ml.tasks.wait`: wait for a task from code. The cell's own signal ends the wait, never the turn's: a detached cell
+ * outlives the turn. A result no turn has read is claimed by the cell ({@link settleClaims}).
+ * @param cell the calling cell, from the worker
+ * @param id the task
+ * @param timeoutMs the longest wait; absent waits until the task or the cell ends
+ */
+export async function awaitTask(cell: CodeCell, id: unknown, timeoutMs?: number): Promise<TaskReading> {
+    const t = await taskOfCell(cell, id);
+    if (cell.signal.aborted) throw new TaskCallError("Aborted", "the cell has ended.");
+    let o: AwaitAnswer | null = null;
+    if (t.status === "running") {
+        const refused = waitRefusal(cell, t.id, codeWaits(cell.runId), (x) => tasks.get(cell.runId)?.get(x)?.queuedBehind);
+        if (refused) throw new TaskCallError("BadRequest", refused);
+        o = await waitFor(t, cell, cell.signal, timeoutMs);
+        if (!o && cell.signal.aborted) throw new TaskCallError("Aborted", "the cell has ended.");
+        if (!o) throw new TaskCallError("StillRunning", t.queuedBehind !== undefined ? notStarted(t) : `task ${t.id} is still running, ${secs(Date.now() - t.startedMs)} after it started.`, t.id);
+    } else if (!t.delivered) { claim(t, cell); persist(cell.runId); }
+    return { id: t.id, status: o?.status ?? t.status, text: o?.text ?? t.text ?? "", result: t.result, ...(t.value ? { value: t.value, chars: t.chars, ...(t.kind ? { kind: t.kind } : {}) } : {}) };
+}
+
+/**
+ * Give an ended task's stored whole the pointer it is known by, once: the first caller's, kept on the row, so every later
+ * reading and `ml.current.tasks` name the same one.
+ * @param runId the run
+ * @param id the task
+ * @param pointer the pointer to record when the row has none
+ * @returns the row's pointer, or null when the row is gone
+ */
+export function nameTaskResult(runId: string, id: string, pointer: string): string | null {
+    const t = tasks.get(runId)?.get(id);
+    if (!t) return null;
+    if (!t.result) { t.result = pointer; persist(runId); }
+    return t.result;
+}
+
+/**
+ * `ml.tasks.tail`: a task's output so far, or an ended one's text. It writes nothing: no result is claimed or marked read.
+ * @param cell the calling cell
+ * @param id the task
+ * @param lines how many lines of a running task
+ * @returns `text` null exactly where the `task` tool says the output is absent (its executor has none to read); "" when
+ *   it can be read and nothing was printed
+ */
+export async function tailTask(cell: CodeCell, id: unknown, lines?: number): Promise<{ id: string; status: TaskStatus; text: string | null; queuedBehind?: string }> {
+    const t = await taskOfCell(cell, id);
+    if (t.status !== "running") return { id: t.id, status: t.status, text: t.text ?? "" };
+    const x = await t.exec.tail(Math.max(1, Math.min(TASK_TAIL_MAX_LINES, Math.floor(Number(lines) || 20))), "code");
+    const text = typeof x === "string" ? x : x?.text ?? null;
+    return { id: t.id, status: "running", text: text === null ? null : (await forModel(text)).text, ...(t.queuedBehind !== undefined ? { queuedBehind: t.queuedBehind } : {}) };
+}
+
+/** How long a confirmed cancel waits for its task's end to be on the row. */
+const CANCEL_RECORD_MS = 2_000;
+
+/**
+ * `ml.tasks.cancel`: end a task from code. The answer holds nothing of what the task printed or what its executor said.
+ * @param cell the calling cell
+ * @param id the task
+ * @returns `cancelled` true only when this cancel ended the task and its executor confirmed it
+ */
+export async function cancelTask(cell: CodeCell, id: unknown): Promise<{ id: string; status: TaskStatus; cancelled: boolean }> {
+    const t = await taskOfCell(cell, id);
+    if (t.id === cell.task) throw new TaskCallError("BadRequest", CANCELS_ITSELF);
+    if (t.status !== "running") return { id: t.id, status: t.status, cancelled: false };
+    // As the tool's cancel: decided now, so no call of its is served from here on, and its waiting card closes.
+    t.cancelAsked = true;
+    taskEnded(cell.runId, t.id, "cancelled");
+    const ended = waitFor(t, null, cell.signal, undefined);
+    const c = await t.exec.cancel().catch(() => ({ confirmed: false }));
+    // The executor's own end records the status, a moment after its cancel answers.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (c.confirmed) await Promise.race([ended, new Promise((r) => { timer = setTimeout(r, CANCEL_RECORD_MS); })]);
+    clearTimeout(timer);
+    const status = t.status as TaskStatus;
+    return { id: t.id, status, cancelled: c.confirmed && status === "cancelled" };
 }
 
 /** The columns of `ml.current.tasks`, in order. */

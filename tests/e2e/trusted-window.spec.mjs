@@ -12,6 +12,9 @@ const PAGE = `<body><textarea id=fld></textarea><script>
 const LENGTH = 300, LABEL = "Go anywhere on the test site";
 const type = { tool: "type", args: { selector: "@focus", text: "x".repeat(LENGTH), submit: true } };
 
+/** Text long enough that a person can press a card while it is typed. */
+const long = { tool: "type", args: { selector: "@focus", text: "x".repeat(2000), submit: true } };
+
 let fake, server, ext, base;
 test.describe.configure({ mode: "default" });
 test.beforeAll(async () => {
@@ -73,6 +76,8 @@ async function acceptButton(page) {
     await expect.poll(async () => { const was = at; at = JSON.stringify(await found.boundingBox()); return at === was; }, { intervals: [200], timeout: 20000 }).toBe(true);
     return found;
 }
+/** The drawn card's body, a place to press that is no button. Its first pixels are under the resize edge. */
+const cardBody = (page) => page.frames().filter((f) => f.url().includes("sidebar.html")).at(-1).locator(".card-body");
 
 // --- a card that comes up while a run types ---
 
@@ -84,17 +89,22 @@ const CARDS = {
 for (const [tool, card] of Object.entries(CARDS)) {
     test(`a ${tool} card that comes up while a run types is not answered by its keys, and the person's click answers it`, async () => {
         const { page, start } = await open();
-        play([type, { tool, args: card.args }, { content: "done" }, { content: "done" }]);
+        play([long, { tool, args: card.args }, { content: "done" }, { content: "done" }]);
         await start("type it");
         await typing(page);
         await start("the other run");
         await gateOf(tool);
-        // The typing run's second call and the other's first: the typing has ended, by its last key or at the focus the card took.
+        // The card leaves the focus in the page while the run types, so the person presses the card, beside its buttons.
+        const accept = await acceptButton(page);
+        await cardBody(page).click({ position: { x: 24, y: 3 } });
+        // The typing run's second call and the other's first: the typing has ended, at the focus the person's press moved.
         await expect.poll(calls, { timeout: 40000 }).toBe(3);
+        expect((await field(page)).length, "control: the press moved the focus while the run typed").toBeLessThan(long.args.text.length);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("ml-sb-card");
         expect(await waiting(tool), "the card still waits").toBe(true);
         expect(await card.took(page)).toBe(false);
         // Control: the same card, by the person's mouse.
-        await (await acceptButton(page)).click();
+        await accept.click();
         await expect.poll(() => waiting(tool), { timeout: 20000 }).toBe(false);
         await expect.poll(() => card.took(page), { timeout: 20000 }).toBe(true);
         await finish();

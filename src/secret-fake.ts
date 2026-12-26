@@ -267,10 +267,11 @@ const isPlain = (v: object): boolean => { const p = Object.getPrototypeOf(v); re
  * @param v the value
  * @param forms the session's forms with their fakes
  * @param wire whether `v` is in wire form
+ * @param lastWins whether two keys that read the same once faked keep the last one's value, as `JSON.parse` does with a repeated name
  * @returns the copy
- * @throws {FakedKeysClash} when two keys of one object read the same once faked
+ * @throws {FakedKeysClash} when two keys of one object read the same once faked, unless `lastWins`
  */
-export function fakeValue<T>(v: T, forms: readonly FakedForm[], wire = false): T {
+export function fakeValue<T>(v: T, forms: readonly FakedForm[], wire = false, lastWins = false): T {
     const isBytesTag = (o: Record<string, unknown>, keys: string[], wrapped: boolean) => wire && !wrapped && keys.length === 1 && keys[0] === "$bytes" && typeof o.$bytes === "string";
     const isWrap = (o: Record<string, unknown>, keys: string[], wrapped: boolean) => wire && !wrapped && keys.length === 1 && keys[0] === "$" && !!o.$ && typeof o.$ === "object" && !Array.isArray(o.$);
     const strings: string[] = [];
@@ -299,7 +300,7 @@ export function fakeValue<T>(v: T, forms: readonly FakedForm[], wire = false): T
         const out: Record<string, unknown> = Object.getPrototypeOf(o) === null ? Object.create(null) : {};
         for (const k of keys) {
             const key = wrap ? k : faked[i++];
-            if (Object.prototype.hasOwnProperty.call(out, key)) throw new FakedKeysClash(path);
+            if (!lastWins && Object.prototype.hasOwnProperty.call(out, key)) throw new FakedKeysClash(path);
             Object.defineProperty(out, key, { value: build(o[k], wrap, wrap ? path : `${path}.${key}`), enumerable: true, writable: true, configurable: true });
         }
         return out;

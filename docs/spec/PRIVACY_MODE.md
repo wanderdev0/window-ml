@@ -290,6 +290,10 @@ real index"; the latch: `rows-latch.test.mjs`, `privacy-rows-latch-sw.test.mjs`,
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the
   answer arrives, in `delegateSend` and on the CDP path.
+- A request the covered tab's own page made: its answer is withheld, and the page gets the refusal an unapproved site
+  gets, never the fixed text. A stream stops reaching it at the next frame (`docs/dev/site-access.md`, "Asked again at
+  the answer"). A run's turn it started is kept for the person: what the run already read stays readable on the
+  extension's own surfaces, as "What it does not do" says.
 - The debugger is detached from covered tabs. An approval card held on a covered tab stays up, but approving it sends
   nothing to the page.
 - An isolated exec already running on the tab: its RESULT IS DROPPED, and the model reads the fixed text. From the

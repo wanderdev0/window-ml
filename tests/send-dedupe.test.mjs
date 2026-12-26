@@ -279,7 +279,7 @@ test("only the hub runtime builds a hub sender, and its principal is the seal's 
     assert.match(hub, /via: "hub", scopes: granted, principal: hex\(opened\.from\)/);
     assert.doesNotMatch(src("session/session-server.ts"), /principal/);
     assert.match(src("sw/sw-hub.ts"), /command: \(c, from\) => runSessionCommand\(c, from\)/);
-    assert.match(src("sw/bring-here.ts"), /runSessionCommand\([^;]*THIS_BROWSER\)/);
+    assert.match(src("sw/bring-here.ts"), /runSessionCommand\([^;]*\{ \.\.\.THIS_BROWSER, site \}\)/);
     for (const f of ["sw/sw-sessions.ts", "background.ts", "content.ts", "page-relay.ts", "injected.ts"]) {
         assert.doesNotMatch(src(f), /via: "hub"/, f);
     }
