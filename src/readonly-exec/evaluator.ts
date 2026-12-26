@@ -1457,8 +1457,9 @@ export class Evaluator {
             // element `.at(0)` hands back is writable when the script built it, and is the page's when it did not.
             const done = <T>(v: T): T => { const sized = this.sized(v); return buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };
             // What `ml.vars.get` and `keys` answer is a fresh copy made for this script, so it is the script's own once it arrives.
+            // It may hold more than MAX_COLLECTION elements: the read was charged by its stored size, and every later step by the list's length.
             // The promise itself is handed over, so `Promise.all(names.map((n) => ml.vars.get(n)))` works.
-            if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(this.sized(v))) : out;
+            if (onVars && out instanceof Promise) return buildsResult("vars", key, args, out) ? out.then((v) => this.own(v)) : out;
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
             if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);

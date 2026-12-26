@@ -71,6 +71,12 @@ for (const inside of [true, false]) test(`a list of rows of several megabytes is
     assert.deepStrictEqual([r.value, r.refused, r.error], [[30000, 29999, 150], "", ""]);
 });
 
+test("a read-only cell reads back a list longer than a read-only script may hold", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const r = await run(`ml.vars.set("big", [1] * 1100000)\nreturn len(ml.vars.get("big"))`);
+    assert.deepStrictEqual([r.value, r.refused, r.error], [1100000, "", ""]);
+});
+
 test("a read-only cell sets, lists, reads and deletes with no approval, and a missing name is the cell's own error", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     const r = await run(`ml.vars.set("rows", [{"a": 1}, None])\nml.vars.set("raw", b"\\x01")\nrows = [*ml.vars.get("rows"), 2]\nml.vars.delete("raw")\nreturn [rows, ml.vars.keys()]`);

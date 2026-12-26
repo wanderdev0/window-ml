@@ -114,6 +114,19 @@ test("a value is charged for its size as it is copied, parts it shares counted e
     assert.equal(h.calls.length, 0);
 });
 
+test("a list read whole may be longer than one a script may build, and every loop over it still ends at a bound", { timeout: 60000 }, async () => {
+    const ml = { vars: async () => Array(4_190_000).fill(1) };
+    const evalIt = (js) => evalReadonly(js, null, ml, undefined, { realm: "worker" });
+    assert.equal((await evalIt(`return (await ml.vars.get("a")).length`)).value, 4_190_000);
+    const kinds = {
+        steps: ["v.unshift(1)", "v.shift()", "v.splice(0, 1)", "v.splice(1, 0, 1)", "v.indexOf(9)", "v.includes(9)", "v.some((x) => x > 5)", "v.map((x) => x)", "[...v]", "v.sort((a, b) => a - b)"],
+        collection: ["v.slice(1)", "v.concat([1])", "v.fill(2)", "v.reverse()", "v.flat()", "v.sort()", "Array.from(v)", "Object.keys(v)", "v.keys()"],
+        "steps-left": ["JSON.stringify(v)"],
+    };
+    for (const [kind, ops] of Object.entries(kinds)) for (const op of ops)
+        await assert.rejects(evalIt(`const v = await ml.vars.get("a"); let i = 0; while (i < 200000) { i++; try { ${op}; } catch (e) {} } return "past";`), (e) => e instanceof ResourceStop && e.kind === kind, op);
+});
+
 // --- whole runs: the buffer ---
 
 const HT = { timeout: Number(process.env.ML_VARS_T) || 60000 };

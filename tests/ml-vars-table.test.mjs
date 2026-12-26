@@ -172,3 +172,23 @@ test("a script that sets a table is told it cannot yet, and that its rows are ke
     assert.match(r.results[1], /the value is a table, which JavaScript cannot set yet\. ml\.vars\.set\(name, await t\.records\(\)\) keeps a list of rows instead, and Python then reads a list, not a DataFrame\. Nothing was set\./);
     assert.equal(r.results[2], "500");
 });
+
+test("a stored list longer than a free script may build, alone or inside a value, and an object of more keys, are answered whole", HT, async () => {
+    const list = `[${Array(1_100_000).fill("1").join(",")}]`;
+    const chars = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter((c) => c !== '"' && c !== "\\");
+    const keys = [];
+    for (let n = 0; keys.length < 1_010_000; n++) { let k = ""; for (let v = n; ; v = Math.floor(v / 92) - 1) { k += chars[v % 92]; if (v < 92) break; } keys.push(`"${k}":1`); }
+    const values = { alone: list, inObject: `{"a":${list}}`, inList: `[${list}]`, keys: `{${keys.join(",")}}` };
+    const put = async ({ vars, msg }) => {
+        for (const [name, json] of Object.entries(values)) {
+            const key = await vars.stage(msg.wire.run, new Blob([json]), "json");
+            await vars.commit(msg.wire.run, [{ op: "set", name, key, kind: "json" }], name);
+        }
+    };
+    const r = await go({ put }, [cell("put"),
+        () => `const v = await ml.vars.get("alone"); v.pop(); return [v.length, v.slice(0, 2)];`,
+        () => `const v = await ml.vars.get("inObject"); return [v.a.length, v.a[1099999]];`,
+        () => `const v = await ml.vars.get("inList"); return [v[0].length, v[0].slice(0, 2)];`,
+        () => `const v = await ml.vars.get("keys"); return [v["!"], v["~~"]];`]);
+    assert.deepEqual(r.results.slice(1).map((s) => JSON.parse(s.split("\n")[0])), [[1099999, [1, 1]], [1100000, 1], [1100000, [1, 1]], [1, 1]]);
+});

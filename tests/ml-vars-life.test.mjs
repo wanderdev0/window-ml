@@ -94,6 +94,24 @@ test("a session brought back from the archive has no names, and is marked so a r
     assert.equal((await over(idb).list("arch0042")).restored, true);
 });
 
+test("a session the store deletes or archives by itself takes its names with it; one it kept has them still", T, async () => {
+    const had = globalThis.chrome, nothing = { get: async () => ({}), set: async () => {}, remove: async () => {}, getKeys: async () => [] };
+    globalThis.chrome = { runtime: { id: "test", getURL: (p) => p, onMessage: { addListener() {} }, sendMessage: async () => undefined }, storage: { local: nothing, sync: nothing, session: nothing, onChanged: { addListener() {} } } };
+    try {
+        const { sessionStore } = await import("../src/sw/sw-sessions.ts");
+        const { varsStore } = await import("../src/sw/sw-values.ts");
+        assert.ok(varsStore(), "the worker has a store");
+        const vars = over(globalThis.indexedDB);
+        for (const [hash, outcome] of [["ev000001", "deleted"], ["ev000002", "archived"], ["ev000003", "kept"]]) {
+            await put(vars, hash);
+            sessionStore.opts.onEvicted({ hash, reason: "retention", outcome, bytes: 1, idleMs: 1 });
+            if (outcome !== "kept") await until(async () => !(await names(vars, hash)).length, `${outcome}: the names gone`);
+        }
+        await flush(20);
+        assert.deepEqual(await names(vars, "ev000003"), ["rows"]);
+    } finally { globalThis.chrome = had; }
+});
+
 // --- a new run under an id used before ---
 
 const SITE_URL = "https://site.example/page";
