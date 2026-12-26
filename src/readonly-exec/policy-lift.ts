@@ -176,7 +176,7 @@ function ref(n: Node, s: Scope, root: FieldType): Ref {
         if (o.r !== "field") return no("a member of something that is not a fact");
         if (n.computed) {
             if (o.type.t !== "argv" || n.prop.type !== "Lit" || typeof n.prop.value !== "number" || !Number.isInteger(n.prop.value) || n.prop.value < 0)
-                no("an index into a list other than argv, or not by a constant");
+                no("an index other than argv[n] with n a whole number written in the code");
             return { r: "field", path: [...o.path, n.prop.value], type: STR, argvIndex: n.prop.value };
         }
         const prop: string = n.prop;

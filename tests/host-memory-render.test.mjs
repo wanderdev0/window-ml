@@ -196,7 +196,15 @@ function track(row, host = 128) {
     render(h(DV.DeviceView, { label: "System RAM", samples, bandsOf: B.hostBands, ceiling: host * GiB, ceilingNote: "The host's total memory.", hidden: new Set() }), root);
     return root.querySelector(".rc-legend");
 }
-const keys = (legend) => [...legend.querySelectorAll(".rc-key-resv")].map((e) => e.textContent.replace(/\s+/g, " ").trim());
+const squash = (s) => s.replace(/\s+/g, " ").trim();
+/** The reservation entries as SEEN: each one's text without its hover text. */
+const keys = (legend) => [...legend.querySelectorAll(".rc-key-resv")].map((e) => {
+    const seen = e.cloneNode(true);
+    seen.querySelector(".tt-pop")?.remove();
+    return squash(seen.textContent);
+});
+/** The hover texts of the model entries. */
+const tips = (legend) => [...legend.querySelectorAll(".rc-key-resv-head .tt-pop")].map((e) => squash(e.textContent));
 
 test("legend, spill capture: the head line is '<model> <pinned+allocated> in use', never with mapped added", () => {
     const band = modelBand(PS_SPILL);
@@ -211,18 +219,37 @@ test("legend, spill capture: the head line is '<model> <pinned+allocated> in use
 
 test("legend, spill capture: the mapped line carries the true mapped and in-RAM figures", () => {
     const hm = PS_SPILL.host_memory;
-    const k = keys(track(PS_SPILL));
-    assert.ok(k.includes(`+ ${M.formatBytes(hm.mapped)} mapped, ${M.formatBytes(hm.resident.mapped)} in RAM`), k.join(" | "));
+    const legend = track(PS_SPILL);
+    assert.deepEqual(tips(legend), [`+ ${M.formatBytes(hm.mapped)} mapped, ${M.formatBytes(hm.resident.mapped)} in RAM. ${B.MAPPED_NOTE}`]);
+    assert.equal(keys(legend).filter((x) => /mapped/.test(x)).length, 0, "no longer a line of the legend");
+    const head = legend.querySelector(".rc-key-resv-head");
+    assert.ok(head.classList.contains("tt"), "the tip layer opens it, by hover or a tap");
+    assert.equal(head.getAttribute("tabindex"), "0", "and the keyboard reaches it");
+});
+
+test("legend: a touch tap on the model's entry opens the mapped figures", async () => {
+    const { installTooltipLayer } = await import("../src/sidebar/tooltip-layer.ts");
+    const head = track(PS_SPILL).querySelector(".rc-key-resv-head");
+    const stop = installTooltipLayer(doc, doc);
+    try {
+        const ev = new doc.defaultView.Event("pointerdown", { bubbles: true });
+        Object.defineProperty(ev, "pointerType", { value: "touch" });
+        head.dispatchEvent(ev);
+        const layer = doc.querySelector(".tt-layer");
+        assert.equal(layer.hidden, false);
+        assert.ok(squash(layer.textContent).includes(`+ ${M.formatBytes(PS_SPILL.host_memory.mapped)} mapped`), layer.textContent);
+    } finally { stop(); }
 });
 
 test("legend, a reservation over the room left (16 GiB box): the mapped line is the true mapped, not the clamp", () => {
     const hm = PS_SPILL.host_memory;
     const room = 16 * GiB - 12 * GiB;   // free on the small box
     assert.ok(hm.mapped > room - (hm.pinned + hm.allocated), "the reservation overflows the track, which clamps its drawing");
-    const k = keys(track(PS_SPILL, 16));
+    const legend = track(PS_SPILL, 16), k = keys(legend), t = tips(legend);
     assert.equal(k[0], `${MODEL} ${M.formatBytes(hm.pinned + hm.allocated)} in use`);
-    assert.ok(k.includes(`+ ${M.formatBytes(hm.mapped)} mapped, ${M.formatBytes(hm.resident.mapped)} in RAM`), k.join(" | "));
-    assert.equal(k.filter((x) => /mapped,/.test(x)).length, 1);
+    assert.ok(t[0].startsWith(`+ ${M.formatBytes(hm.mapped)} mapped, ${M.formatBytes(hm.resident.mapped)} in RAM. `), t.join(" | "));
+    assert.equal(t.filter((x) => /mapped,/.test(x)).length, 1);
+    assert.equal(k.filter((x) => /mapped,/.test(x)).length, 0);
 });
 
 test("legend: 'runner swapped' only when swap is above zero", () => {
@@ -237,5 +264,26 @@ test("legend, old server: no reservation lines and no model head line", () => {
     const legend = track(PS_OLD);
     assert.deepEqual(keys(legend), []);
     assert.equal(legend.querySelectorAll(".rc-key-resv").length, 0);
+    assert.doesNotMatch(legend.textContent, /mapped/);
     assert.ok(legend.querySelector(".rc-key"), "the other and free keys are still drawn");
+});
+
+// --- the whole-pool tip: the holders are listed only where the process list is partial ---
+
+test("plot tip: a card with a partial process list names its \"other\" among the holders; a plain residual lists none", () => {
+    const GB = 1024 ** 3;
+    const holders = (scope) => {
+        render(null, root);
+        const capacity = C.parseInfo({ compute: { system_compute: { total_memory: 128 * GiB, free_memory: 100 * GiB },
+            supported_gpus: [{ gpu_id: "0", name: "CUDA0", runner: "CUDA", total_memory: 96 * GiB, free_memory: 90 * GiB, ...(scope ? { processes_scope: scope } : {}) }] } });
+        const at = { t: 1, capacity, models: [] };
+        CI.hoverAt.value = { x: 10, y: 10, w: 400, surface: "track:CUDA0" };
+        render(h(BT.PlotTip, { at, bands: B.deviceBands(at, "0"), ceiling: 96 * GB, label: "CUDA0", hidden: new Set(), scope: "track:CUDA0" }), root);
+        assert.ok(root.querySelector(".rc-tip-pool"), "the tip renders");
+        return [...root.querySelectorAll(".rc-tip-consumer")].map((e) => e.textContent.trim());
+    };
+    try {
+        assert.deepEqual(holders("pid_namespace"), [`other ${M.formatBytes(6 * GiB)}`]);
+        assert.deepEqual(holders(undefined), []);
+    } finally { CI.hoverAt.value = null; }
 });

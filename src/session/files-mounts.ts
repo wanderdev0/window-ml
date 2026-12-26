@@ -2,7 +2,7 @@
 // `files.list`, `files.thumbnail` and `files.preview` of a root (FILE_ATTACHMENTS.md, "The browser over a folder on
 // disk (item 8's slice)").
 
-import { HostError, READ_CHUNK, bytesOf, type HostBasis, type HostClient, type HostMount, type HostMountFacts } from "../shell/host-protocol";
+import { HostError, READ_CHUNK, bytesOf, hostMtimeMs, type HostBasis, type HostClient, type HostMount, type HostMountFacts } from "../shell/host-protocol";
 import { resolveHidden, type HideEntry } from "../files-hide";
 import { isBinary } from "./cell-edits";
 import { MOUNT_SENTENCE } from "./files-mount-say";
@@ -221,7 +221,7 @@ export class PanelMounts {
                 out.push({
                     name, kind: e.kind === "dir" ? "dir" : "file",
                     size: e.kind === "dir" ? 0 : Math.max(0, Number(e.size) || 0),
-                    mtimeMs: Math.floor(Math.max(0, Number(e.mtimeNs) || 0) / 1e6),
+                    mtimeMs: hostMtimeMs(e.mtimeNs),
                     hidden: verdict !== null, readonly: true,
                     ...(opts.detail && verdict ? { hiddenBy: verdict.hiddenBy, unhide: verdict.unhide } : {}),
                 });
@@ -266,7 +266,7 @@ export class PanelMounts {
             if ("refused" in drawn!) refuse(drawn.refused === "busy" ? "unavailable" : "failed", drawn.refused === "busy" ? THUMB_SENTENCE.busy : drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn);
             const d = drawn as { image: string; width: number; height: number };
             if (!isThumbImage(d.image) || !Number.isInteger(d.width) || !Number.isInteger(d.height) || d.width < 1 || d.height < 1 || d.width > THUMB_SIDE || d.height > THUMB_SIDE) refuse("failed", THUMB_SENTENCE.notDrawn);
-            return { ok: { image: d.image, width: d.width, height: d.height, source: { width: shown.width, height: shown.height, format: header!.format }, size, mtimeMs: Math.floor(basis.mtimeNs / 1e6) } };
+            return { ok: { image: d.image, width: d.width, height: d.height, source: { width: shown.width, height: shown.height, format: header!.format }, size, mtimeMs: hostMtimeMs(basis.mtimeNs) } };
         }));
     }
 

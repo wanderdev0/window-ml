@@ -36,6 +36,7 @@ try {
 export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not answer the interrupt, so its variables are gone.";
 
 import { TABLE_NOT_HELD, ValueStore } from "./pointers/value-store";
+import { KeptOutput } from "./agent/kept-output";
 import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
@@ -285,7 +286,7 @@ type WireStamp = { client: string; run: string | null; worker?: true };
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
 // cancel early when the run ended on its own before the kill: the run's own result is still on its way and is kept.
-const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; detachedMaxMs?: number; ring?: string; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
+const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; inside?: boolean; detachedMaxMs?: number; ring?: KeptOutput; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
 /** One pending run, as `pending` holds it. */
 type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // THE `ml` WIRE (ML_WIRE.md): which worker a client handle's answers go back to. The handle is this
@@ -609,7 +610,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.partial) {
             const entry = own(e.data.id, "partial");
             // A leased cell's output is kept here, bounded, for `task tail`: the service worker keeps no copy.
-            if (entry?.cell !== undefined) entry.ring = ringAppend(entry.ring ?? "", String(e.data.chunk ?? ""));
+            if (entry?.cell !== undefined) (entry.ring ??= new KeptOutput(ringAppend)).push(String(e.data.chunk ?? ""), e.data.ts);
             if (entry?.streamId) chrome.runtime.sendMessage({ type: "PY_STDOUT", streamId: entry.streamId, chunk: String(e.data.chunk ?? ""), ts: e.data.ts }).catch(() => { /* no receiver → drop */ });
             return;
         }
@@ -895,9 +896,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // START bound, and the worker's `started` (the user's cell is about to run) swaps in the script's cap.
         const timer = noTimeout || complete || bench?.reset ? (0 as unknown as ReturnType<typeof setTimeout>)
             : killAfter(id, PY_START_TIMEOUT_MS, `The Python sandbox did not start within ${PY_START_TIMEOUT_MS / 1000}s and was terminated.`, "start-timeout");
-        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
+        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), ...(inside ? { inside: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
             // The cap (the person's `detachedTaskMaxMin`, from the worker) is kept only for a leased cell: `cell` is the worker's alone.
-            ...(cell !== undefined ? { cell, ring: "", ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
+            ...(cell !== undefined ? { cell, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
         own = entry;
         pending.set(id, entry);
         // The worker creates the run's dict BEFORE the cell runs, so the principal is recorded at the post, not only from
@@ -1221,7 +1222,9 @@ export function interruptCell(cell: string): Promise<CellCancelAnswer> {
         entry.cancel = done;
         entry.resolve = (r) => {
             was(r);
-            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) } : { how: "interrupted" });
+            done(r.stopped === "restarted" ? { how: "killed", ...(entry.stopWhy ? { why: entry.stopWhy } : {}) }
+                // A cell inside the dialect hands its names over only when it finishes (python-dialect-run.ts).
+                : { how: "interrupted", kept: entry.inside && !r.ok ? "earlier" : "all" });
         };
         const go = () => {
             const flag = workers.get(entry.principal)?.flag;
@@ -1245,7 +1248,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     }
     if (msg.type === "PY_TAIL") {
         const entry = [...pending.values()].find((p) => p.cell === msg.cell);
-        sendResponse(entry ? { running: true, text: entry.ring ?? "" } : { running: false });
+        // `kept` is the person's read (sw-python.ts `keptPyCell`): the times, and whether the front is gone, go only to it.
+        const kept = msg.kept === true ? (entry?.ring?.read() ?? { text: "", marks: [], dropped: false, total: 0 }) : null;
+        sendResponse(entry ? { running: true, ...(kept ?? { text: entry.ring?.text ?? "" }) } : { running: false });
         return undefined;
     }
     void interruptCell(msg.cell).then((answer) => sendResponse(answer));

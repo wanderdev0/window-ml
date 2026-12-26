@@ -2,7 +2,7 @@
 // (the async lane's step 5): every status, every stop cost, both marks, a gone session with a task that survives it, a
 // summary at the 120-character cap. Stop is a stub that records each call (docs/spec/CHAT_PAGE.md, "Background tasks").
 
-import type { TaskFeed, TaskRow, TaskTailAnswer, TaskStopAnswer } from "../contract/contract-debug";
+import type { TaskFeed, TaskRow, TaskTailAnswer, TaskTailText, TaskStopAnswer } from "../contract/contract-debug";
 import { FETCH_TAIL_ABSENT } from "../agent/fetch-lease";
 
 /** The longest summary the worker sends: 119 characters and the "…" it cuts with. */
@@ -34,14 +34,14 @@ export function demoTaskRows(now: number, keys: { waiting: string; chat: string;
  * The output the web demo's two running rows with a process behind them have so far, as the worker words a tail: the
  * shell's streams (sh-tail.ts `peekDetail`) and a cell's kept lines (sw-python-task.ts `pyTailText`).
  */
-export const DEMO_TASK_OUTPUTS: Record<string, Omit<TaskTailAnswer, "status">> = {
+export const DEMO_TASK_OUTPUTS: Record<string, Omit<TaskTailText, "status">> = {
     t1: { text: "stdout (125 B so far):\n> vite build --watch\nwatching for file changes...\n✓ 214 modules transformed.\ndist/assets/index.js  412.07 kB\nbuilt in 4.9s\nstderr: empty" },
     t2: { text: "stdout (3 lines so far):\nloaded 40000 rows, 18 features\nfold 1/5: rmse 41.8\nfold 2/5: rmse 40.9" },
 };
 
 /** What a running task with no line to show answers, by kind, as the worker does: a cell says so in its text, the rest say
  *  why there is none. */
-const NO_OUTPUT: Record<TaskRow["kind"], Omit<TaskTailAnswer, "status">> = {
+const NO_OUTPUT: Record<TaskRow["kind"], Omit<TaskTailText, "status">> = {
     sh: { text: null, absent: "This host reports a call's output only when it ends." },
     python: { text: "stdout: nothing printed yet" },
     exec: { text: null, absent: "Its console reaches the worker only while tool output streams, which is off in this run, so it cannot be read before it ends; await the task for its output." },
@@ -83,7 +83,7 @@ export interface FixtureTaskService {
     /** every tail asked, in order */
     tailCalls: { session: string; run: string; id: string }[];
     /** what each task's tail answers, by id; a running task with none answers as the worker does for its kind with nothing to show */
-    outputs: Record<string, Omit<TaskTailAnswer, "status">>;
+    outputs: Record<string, Omit<TaskTailText, "status">>;
     /** while true, each tail read fails */
     failTail: boolean;
     /** the rows as they stand; a test may replace them */
