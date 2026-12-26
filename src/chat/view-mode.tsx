@@ -9,13 +9,14 @@
 // then chat.css does the part that only a whole page needs — a reading measure, a bubble for your own turn, and
 // chrome that appears when the pointer asks for it.
 //
-// Nothing here removes anything. Every rule it turns on is a CSS hide over a document that still holds all of it, so
-// search, copy, the exports and the toggle itself see one transcript — the standing rule that a run's raw,
-// model-facing view may be quiet but never UNAVAILABLE (AGENTS.md §Showing a run).
+// Nothing here removes anything from a session. What calm quietens is a CSS hide, or, for finished thinking blocks
+// (`showThinking`, off unless this device asked), a block the shared views do not draw (thinking-quiet.tsx). Either way
+// the session keeps all of it, the exports carry all of it and the toggle brings it back — the standing rule that a
+// run's raw, model-facing view may be quiet but never UNAVAILABLE (AGENTS.md §Showing a run).
 import { DOCK_DEFAULT, readDock, type DockLayout } from "./dock-layout";
 import { signal } from "@preact/signals";
 import { IconBrain, IconMenu } from "../sidebar/icons";
-import { calmEntered, focusMode, groupAllTools } from "../sidebar/store";
+import { calmEntered, focusMode, groupAllTools, showThinking } from "../sidebar/store";
 import type { PlatformPrefs } from "./platform";
 import { CODE_DEFAULT, CODE_SIZES } from "../native/text-size";
 import { placePins } from "./pin-order";
@@ -25,7 +26,7 @@ import { readVisionChoices, withVisionChoice, type VisionChoices } from "../visi
 import { hasBaseline, markSeen, readStateFrom, throttledWriter, type ReadState } from "./read-marks";
 
 /** Preference keys, under the platform's own namespace. */
-export const CALM_KEY = "view.calm", LIST_KEY = "view.list", FOLDED_KEY = "view.folded", PANE_KEY = "view.pane", PINNED_KEY = "view.pinned", READ_KEY = "view.read", PINNED_MODELS_KEY = "view.pinnedModels", CODE_KEY = "view.codeSize", GROUP_ALL_KEY = "view.groupAll", LOG_OPEN_KEY = "view.log", STATE_OPEN_KEY = "view.state", DOCK_KEY = "view.dock", PANEL_FS_KEY = "view.panelSize", DISMISSED_KEY = "view.dismissed", TAB_GROUPS_KEY = "view.tabGroups", THEME_KEY = "view.theme", TARGET_KEY = "view.target", KEYS_KEY = "view.keys", VISION_KEY = "view.vision", SESSION_GROUPS_KEY = "view.sessionGroups";
+export const CALM_KEY = "view.calm", LIST_KEY = "view.list", FOLDED_KEY = "view.folded", PANE_KEY = "view.pane", PINNED_KEY = "view.pinned", READ_KEY = "view.read", PINNED_MODELS_KEY = "view.pinnedModels", CODE_KEY = "view.codeSize", GROUP_ALL_KEY = "view.groupAll", LOG_OPEN_KEY = "view.log", STATE_OPEN_KEY = "view.state", DOCK_KEY = "view.dock", PANEL_FS_KEY = "view.panelSize", DISMISSED_KEY = "view.dismissed", TAB_GROUPS_KEY = "view.tabGroups", THEME_KEY = "view.theme", TARGET_KEY = "view.target", KEYS_KEY = "view.keys", VISION_KEY = "view.vision", SESSION_GROUPS_KEY = "view.sessionGroups", SHOW_THINKING_KEY = "view.thinking";
 
 /** Is the page in calm view? Read it in a render to re-render when it changes. */
 export const calm = signal(true);
@@ -38,6 +39,13 @@ export const listOpen = signal(true);
 export function setGroupAll(on: boolean): void {
     groupAllTools.value = on;
     store?.set(GROUP_ALL_KEY, on);
+}
+
+/** Keep thinking blocks in finished replies in calm view. Off unless this device turned it on; the detailed view
+ *  always draws them. Mirrored onto the shared signal the session views read. */
+export function setShowThinking(on: boolean): void {
+    showThinking.value = on;
+    store?.set(SHOW_THINKING_KEY, on);
 }
 
 /**
@@ -185,6 +193,8 @@ export function installViewPrefs(prefs: PlatformPrefs): void {
     // keeps that — only the absence of an answer is what changed meaning.
     const ga = prefs.get<boolean>(GROUP_ALL_KEY);
     groupAllTools.value = ga !== false;
+    // OFF unless this device asked: the line shows while the model writes, and the finished conversation is the prose.
+    showThinking.value = prefs.get<boolean>(SHOW_THINKING_KEY) === true;
     logOpen.value = prefs.get<boolean>(LOG_OPEN_KEY) === true;
     stateOpen.value = prefs.get<boolean>(STATE_OPEN_KEY) === true;
     const pn = prefs.get<string>(PANE_KEY);

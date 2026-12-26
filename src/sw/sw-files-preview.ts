@@ -29,7 +29,7 @@ function cellOf(v: unknown): SheetCell | undefined {
 }
 
 /** A workbook's sheet rebuilt field by field and within its bounds; null when any part is off its shape. */
-function sheetOf(v: unknown): SheetPreview | null {
+export function sheetOf(v: unknown): SheetPreview | null {
     const t = v as SheetPreview;
     if (!t || typeof t !== "object" || !Array.isArray(t.sheets) || !Array.isArray(t.rows) || !Array.isArray(t.cut)) return null;
     if (t.sheets.length > XLSX_BOUNDS.sheets || t.rows.length > XLSX_BOUNDS.rows || !count(t.sheet) || t.sheet >= t.sheets.length || !count(t.columns) || t.columns > XLSX_BOUNDS.columns) return null;

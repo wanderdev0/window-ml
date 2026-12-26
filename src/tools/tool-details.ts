@@ -14,7 +14,7 @@ import { VIEW_EMBEDS_PER_ANSWER, VIEW_MAX_ITEMS } from "../view/view-node";
 export const PYTHON_FULL = {
     "ml.table": "`df = ml.table(src)` returns a pandas DataFrame you own (no await). src: a CSS selector for " +
         "a page <table>/ARIA grid (the FIRST match) or 'current', a Google Sheets URL, a URL fetch_url already read, an " +
-        "`@tool:` pointer to a table (a fetch_url of a CSV/Parquet/Arrow file, a python_exec that returned a DataFrame), " +
+        "`@tool:` pointer to a table (a fetch_url of a CSV/Parquet/Arrow file, a python_exec that returned a DataFrame or Series), " +
         "and in a run's own sandbox an `@file:` pointer or a /files/ path. Call it once per table and join them in " +
         "pandas. A Google Sheet is read FOR you with the person's login (an external Sheet asks once to approve, then " +
         "reads like any table). `raw=True` keeps every cell a string; `delimiter` and `header` override discovery for " +

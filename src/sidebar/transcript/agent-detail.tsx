@@ -4,7 +4,7 @@
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
 import { pythonResumeParts } from "../../python/ns-reset";
-import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, hasFileContext, useAttachmentsWatch, SentImages, UserActions, UserText } from "./user-text";
+import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentGroup, hasFileContext, useAttachmentsWatch, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
 import { useState, useEffect, useRef, useContext } from "preact/hooks";
@@ -39,6 +39,7 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
+import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
@@ -515,7 +516,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     useEffect(() => { if (!open && handed) setHanded(false); }, [open, handed]);
     // What the body holds, as far as its height is concerned: the running output, the result, the commands it ran. A change in any of
     // them eases the body to its new height in the calm view, where it used to jump.
-    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
+    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}.${st.shRefused?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
     // Once a command has asked, the code stays open after it is answered too (the rest of the script is still running). The
     // reading view folds it when the step settles, as it does after its own approval; the panel never folds a step by itself.
     useEffect(() => { if (holdsForAsk) { if (focusMode.value) closeOnSettle.current = true; setExpanded(true); } }, [holdsForAsk]);
@@ -962,15 +963,17 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
     const shown = display && !raw ? display.typed : text;
     return (
         <ArrivingMsg ts={ts}>
-            <div class={`msg user${shown || display ? "" : " no-text"}${site ? " from-site" : ""}${task ? " from-task" : ""}`} data-prompt={pin}>
-                {/* A message a SITE sent carries its name, never "you" (docs/spec/SITE_ACCESS_SLICE3.md, Q2a). */}
-                <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
-                {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
-            </div>
-            <SentImages images={images} />
-            {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
-            {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
-            <SentAsIs names={display?.asIs} />
+            <SentGroup attached={!!images?.length || !!display?.context?.length}>
+                <div class={`msg user${shown || display ? "" : " no-text"}${site ? " from-site" : ""}${task ? " from-task" : ""}`} data-prompt={pin}>
+                    {/* A message a SITE sent carries its name, never "you" (docs/spec/SITE_ACCESS_SLICE3.md, Q2a). */}
+                    <div class="mrow"><span class="who">{task ? `task ${task}` : site ? hostOf(site) : "you"}</span>{steer ? <SteerSeen seen={!!steer.seen} /> : null}{display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} editable={!task} /> : null}<Stamp ts={ts} /></div>
+                    {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
+                </div>
+                <SentImages images={images} />
+                {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
+                {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
+                <SentAsIs names={display?.asIs} />
+            </SentGroup>
         </ArrivingMsg>
     );
 }
@@ -1132,8 +1135,11 @@ export function RunStatsBar({ s }: { s: Session }) {
 
 /** A whole agent run, as a transcript: the task, each turn's thinking and tool steps, and the answer.
  *  A multi-turn session reads as a chat log, with the follow-ups interleaved where they arrived.
+ *  Calm view leaves finished thinking out (`thinking-quiet.tsx`): look at the two "thinking" examples in both views.
  *  @gallery grouped, thinking before the answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Here is a read-only survey of the page.","ts":2,"atStep":3,"status":"done"}]}}
  *  @gallery cut call and calls that never started {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Open the pricing page","config":{"system":"s","model":"model","think":false,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"The run was stopped while this call ran, so there is no result. It may or may not have taken effect.","resumeResult":true,"neverStarted":["fetch_url"],"ts":1},{"step":2,"neverStarted":["exec","read_page"],"ts":2}],"answers":[{"text":"Stopped.","ts":3,"atStep":2,"status":"done"}]}}
+ *  @gallery thinking around one call {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Read the fare page","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"Survey the page first, then read the fare cards.","usage":{"reasoningTokens":36}},{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"Fares","ts":1},{"step":2,"reasoning":"The title is enough to answer.","usage":{"reasoningTokens":28}}],"answers":[{"text":"It is the fares page.","ts":2,"atStep":2,"status":"ok"}]}}
+ *  @gallery stopped on thinking {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Read the fare page","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"reasoning":"The page has three fare cards, and the cheapest one hides its baggage rule behind a link, so","usage":{"reasoningTokens":41}}],"answers":[{"text":"","ts":2,"atStep":1,"status":"err","cancelled":true}]}}
  *  @gallery grouped, no final answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Stopped at the step cap.","ts":2,"atStep":3,"status":"done","hitCap":true}]}}
  */
 export function AgentRunView({ s }: { s: Session }) {
@@ -1206,6 +1212,12 @@ export function AgentRunView({ s }: { s: Session }) {
     if (s.liveStream?.calls?.length) noteStreamed(s.hash, s.liveStream.step);
     const foldWait = foldPauseOwed();
     const settleIn = noteSteps(s.hash, s.steps || []);
+    // THE READING VIEW'S FINISHED LOG LEAVES THINKING OUT (thinking-quiet.tsx), unless its setting says to draw it. Taken
+    // off the turns before anything folds them, so a group neither holds nor counts a turn that is not there.
+    const quiet = thinkingQuiet()
+        ? quietThinking(groups, { live: s.status === "pending" && runLive, ends: answers.map(a => ({ atStep: a.atStep, read: continuedPast(a) || (!a.hitCap && !a.cancelled && !a.error && !!a.text?.trim()) })) })
+        : { drawn: groups, hidden: [] };
+    const turns = quiet.drawn;
     useEffect(() => { const ms = Math.min(settleIn || Infinity, foldWait || Infinity); if (ms === Infinity) return; const t = setTimeout(() => { rev.value++; }, ms + 20); return () => clearTimeout(t); });
     const items: { pos: number; ts: number; el: preact.JSX.Element; weight?: number }[] = [
         { pos: -1, ts: s.createdTs, el: <UserBubble key="task" pin="task" text={s.task || ""} ts={s.createdTs} images={s.taskImages} display={s.taskDisplay} site={s.site} session={s.hash} turn={1} /> },
@@ -1217,14 +1229,18 @@ export function AgentRunView({ s }: { s: Session }) {
         // reader's own messages. A fold that spans one leaves that item rendering below the whole block, which is
         // how a "stopped at its step cap" seam ended up under the seven steps it sat in the middle of.
         ...((runGoing => focusMode.value
-            ? foldStreaks(groups, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
-            : groups)(s.status === "pending" && runLive)).map(g =>
+            ? foldStreaks(turns, { live: runGoing, all: groupAllTools.value, finals: answers.filter(a => !a.hitCap && !a.cancelled && !a.error && a.text).map(a => a.atStep), settling: (st) => isSettling(s.hash, st), breaks: [...answers.map(a => a.atStep), ...(s.says || []).map(m => m.atStep)] })
+            : turns)(s.status === "pending" && runLive)).map(g =>
             "kind" in g
                 // `live` is the same answer `foldStreaks` is given, and it is what lets the streak tell a fold
                 // happening IN VIEW (collapse the rows you were reading) from one drawn into a transcript you just
                 // opened (already folded, no animation).
                 ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} hash={s.hash} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
                 : { pos: g.step, ts: 0, el: <AgentTurn key={`t${g.step}${g.half ?? ""}`} turn={g} max={s.maxSteps} hash={s.hash} /> }),
+        // A thinking line that was on screen live folds away from where it was, above what its turn did, rather than
+        // vanishing when the turn settles. It weighs nothing in the window: it is gone in half a second.
+        ...quiet.hidden.filter(t => thoughtJustLeft(s.hash, t.step) && !(s.liveStream?.step === t.step && s.liveStream.reasoning))
+            .map(t => ({ pos: t.step - 0.01, ts: 0, weight: 0, el: <ThoughtAway key={`ta${t.step}`} joined={turns.some(d => d.step === t.step)}><ThoughtBlock thought={t.reasoning!} tokens={t.reasoningTokens} /></ThoughtAway> })),
         // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
         ...(s.steps || []).filter(st => st.tool === "navigate" && st.approval !== "denied" && !!st.result && !st.result.startsWith("Error") && !!navTargetOf(st))
@@ -1299,7 +1315,7 @@ export function LiveStream({ ls, s, rest, leaving }: { ls: NonNullable<Session["
             {ls.reasoning || ls.calls?.length
                 ? <div class="aturn">
                     {rest ? null : <div class="aturn-head"><StepPill step={ls.localStep ?? ls.step} max={s.maxSteps} /></div>}
-                    {ls.reasoning && !rest ? <ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /> : null}
+                    {ls.reasoning && !rest ? <LiveThought session={s.hash} step={ls.step}><ThoughtBlock thought={ls.reasoning} tokens={ls.reasoningTokens} live /></LiveThought> : null}
                     {(ls.calls || []).map((c) => <LiveCall key={c.index} call={c} leaving={leaving?.has(c.index)} queued={rest} />)}
                   </div>
                 : null}

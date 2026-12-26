@@ -195,14 +195,33 @@ test("the manifest and secret add forms stand their fields in a column with a ga
         const { ext, page } = await open(args, size);
         try {
             if (size.width > 760) await page.locator(".set-pills [role=tab]", { hasText: "Advanced" }).click();
-            for (const form of [".man-add", ".secrets-add"]) {
-                const found = page.locator(form);
+            const shown = async (found) => {
                 await found.waitFor({ state: "attached" });
                 if (!await found.isVisible()) await page.locator("details.set-section", { has: found }).locator("summary").first().click();
-                const boxes = await found.evaluate((f) => [...f.children].map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }).filter((r) => r.height > 0));
-                expect(boxes.length, form).toBeGreaterThanOrEqual(4);
-                for (let i = 1; i < boxes.length; i++) expect(boxes[i].top - boxes[i - 1].bottom, `${form} at ${size.width}: between field ${i - 1} and field ${i}`).toBeGreaterThanOrEqual(5);
+            };
+            const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; };
+            const manifest = page.locator(".man-add");
+            await shown(manifest);
+            const boxes = await manifest.evaluate((f) => [...f.children].map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }).filter((r) => r.height > 0));
+            expect(boxes.length, ".man-add").toBeGreaterThanOrEqual(4);
+            for (let i = 1; i < boxes.length; i++) expect(boxes[i].top - boxes[i - 1].bottom, `.man-add at ${size.width}: between field ${i - 1} and field ${i}`).toBeGreaterThanOrEqual(5);
+
+            // The secret form is in the dialog its button opens.
+            const opener = page.locator(".secrets-add");
+            await shown(opener);
+            await opener.click();
+            const card = page.locator(".chat-dialog");
+            const parts = [];
+            for (const part of [card.locator("label", { hasText: "Name" }), card.getByLabel("Name"), card.locator("label", { hasText: "Value" }), card.getByLabel("Value"), card.getByRole("button", { name: "Add", exact: true })]) {
+                await expect(part).toBeVisible();
+                parts.push(await part.evaluate(box));
             }
+            const [nameLabel, name, valueLabel, value, add] = parts;
+            for (const [what, from, to, least] of [["the name label and its field", nameLabel, name, 5], ["the name field and the value label", name, valueLabel, 16], ["the value label and its field", valueLabel, value, 5], ["the value field and Add", value, add, 16]]) {
+                expect(to.top - from.bottom, `the secret dialog at ${size.width}: between ${what}`).toBeGreaterThanOrEqual(least);
+            }
+            near(name.left, value.left, "the two fields start at the same edge");
+            near(name.right, value.right, "the two fields end at the same edge");
         } finally { await ext.close(); }
     }
 });

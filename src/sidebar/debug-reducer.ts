@@ -203,8 +203,10 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         rev.value++;
         return;
     } else if (ev.kind === "agent-wait") s.siteWait = { prompt: ev.prompt, site: ev.site, ts: ev.ts };
-    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s) }];
-    s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
+    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), atTurn: s.turns.length }];
+    // A worker's note is no activity: the exports' "Finished", `lastAt` and `wallMs` read `lastTs`.
+    if (ev.kind !== "agent-note") s.lastTs = Math.max(s.lastTs, ev.ts);
+    rev.value++;
 }
 
 /** THE REDUCER: one `__mlDebug` event → the session model the whole panel reads. Must CONVERGE whatever
@@ -271,7 +273,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, ...(ev.shRefused ? { shRefused: ev.shRefused } : {}), ...(ev.shRefusedMore ? { shRefusedMore: ev.shRefusedMore } : {}), redactions: ev.redactions, strippedInside: ev.strippedInside, ...(ev.edits ? { edits: ev.edits } : {}), cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}), ...(Array.isArray(ev.views) && ev.views.length ? { views: ev.views } : {}), ...(typeof ev.viewCopy === "string" ? { viewCopy: ev.viewCopy } : {}), ...(typeof ev.viewCopyChars === "number" ? { viewCopyChars: ev.viewCopyChars } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at

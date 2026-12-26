@@ -192,6 +192,42 @@ test("a run's first turn, its tab covered at any step before the start, gives th
     assert.ok(covered, "no run started under the cover");
 });
 
+for (const [type, payload, gesture] of [["START_RUN", { ...startRun().payload, runId: "intruder" }], ["REQUEST_ACCESS", { level: "self-approve" }, true]]) {
+    test(`${type}: a note about a covered tab names no site`, T, async () => {
+        // guards: src/sw/sw-start-approval.ts recordNotStarted
+        // One site a step: the note is said once a minute for each.
+        const sites = Array.from({ length: 60 }, (_, i) => `https://step${i}.example`);
+        let answer;
+        const first = new Promise((r) => { answer = r; });
+        const w = world({
+            local: { ml_site_always: [ORIGIN, ...sites] },
+            onModel: async (call) => { if (call.url.includes("/chat/completions")) await first; return jsonResponse({ choices: [{ message: { content: "ok" } }] }); },
+        });
+        void w.bg.send(startRun(), { ...page, documentId: "doc-1" });
+        await until(() => w.inPanel().some((e) => e.kind === "agent" && e.config), "the run's start");
+        const notes = () => w.inPanel().filter((e) => e.kind === "agent-note" && e.id === OWN);
+        let covered = 0, open = 0;
+        for (const [i, site] of sites.entries()) {
+            w.bg.commit(7, { documentId: `doc-r${i}`, url: `${site}/reached` });
+            const before = notes().length;
+            const sent = w.bg.send({ type, payload, gesture }, { tab: { ...page.tab, url: `${site}/reached` }, url: `${site}/reached`, origin: site, frameId: 0, documentId: `doc-r${i}` });
+            for (let n = 0; n < i; n++) await null;
+            const early = notes().length > before;
+            w.bg.setLocal({ privacyMode: coverOf(7) });
+            await sent;
+            await turn();
+            const said = notes().slice(before);
+            if (said.length && early) { open++; assert.equal(said[0].site, site, "a tab that is not covered: the note names the site"); }
+            else if (said.length) { covered++; assert.doesNotMatch(JSON.stringify(said), /step\d+\.example/, `the note names the site (step ${i})`); }
+            w.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } });
+            await turn();
+        }
+        assert.ok(covered, "no note was said under the cover");
+        assert.ok(open, "no note was said before the cover");
+        answer();
+    });
+}
+
 test("a page tool of a run its page started, called after the tab was covered, answers the refusal and never reaches the page", T, async () => {
     // guards: src/sw/page-tool-route.ts (the delegate gate)
     const asked = [];

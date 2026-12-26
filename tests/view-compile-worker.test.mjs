@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { compileView, compileAnswerText, resolveHandle, viewId, unknownHandle, compiled, heldValues, viewCallFor, VIEW_FORMS_UNREADABLE, viewTooLong } = await import("../src/sw/sw-view-compile.ts");
+const { compileView, compileAnswerText, resolveHandle, viewId, unknownHandle, compiled, heldValues, viewCallFor, VIEW_FORMS_UNREADABLE, viewTooLong, unreadErrorsNote } = await import("../src/sw/sw-view-compile.ts");
 const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { toolToken } = await import("../src/util.ts");
@@ -454,4 +454,41 @@ test("with no keep (a page's own ml), or a keep that refuses (the budget, a body
         assert.match(r.errors[0].text, new RegExp(`^@tool:${p.id} holds text, not JSON`), why);
         noValue(r, why);
     }
+});
+
+// --- a failed compile whose answer the script dropped: the line the exec's result ends with ---
+
+const FAILED = { errors: [{ line: 1, col: 20, text: 'data has no "missing"; keys: a' }], more: 0 };
+
+test("a failed compile the result does not show gets one line with the error; a compiled view, a shown error and no compile get none", () => {
+    const note = unreadErrorsNote([FAILED], "compiled");
+    assert.equal(note, '(An ml.view.compile call in this exec did not compile and made no view: L1:20 data has no "missing"; keys: a. Use return await ml.view.compile(...) to see its answer.)');
+    assert.equal(unreadErrorsNote([], "compiled"), "");
+    assert.equal(unreadErrorsNote([{ view: "@view:a1b2c3d", handle: "@tool:a1b2c3d", requires: "", draws: "" }], "compiled"), "");
+    assert.equal(unreadErrorsNote([FAILED], JSON.stringify(FAILED)), "", "returned: inside a JSON string, its quotes escaped");
+    assert.equal(unreadErrorsNote([FAILED], `failed: ${FAILED.errors[0].text}`), "", "printed as text");
+});
+
+test("only the failures the result leaves out are counted, and an error past the budget is left out whole", () => {
+    const other = { errors: [{ line: 0, col: 0, text: "unknown handle @tool:zzzzzzz" }], more: 0 };
+    assert.match(unreadErrorsNote([FAILED, other], JSON.stringify(FAILED)), /^\(An ml\.view\.compile call in this exec did not compile and made no view: unknown handle @tool:zzzzzzz\. /);
+    assert.match(unreadErrorsNote([FAILED, other], "ok"), /^\(2 ml\.view\.compile calls in this exec .*keys: a; unknown handle @tool:zzzzzzz\. /);
+    const long = { errors: [{ line: 0, col: 0, text: "x".repeat(700) }], more: 0 };
+    assert.match(unreadErrorsNote([long], "ok"), /^\(An ml\.view\.compile call in this exec did not compile and made no view\. Use return/);
+});
+
+test("the errors quoted are at most 600 characters over all calls: one that fits exactly is there, the next is not, and a shorter one after it still is", () => {
+    const at = (text) => ({ errors: [{ line: 0, col: 0, text }], more: 0 });
+    const quoted = (...sizes) => unreadErrorsNote(sizes.map((n, i) => at("abcd"[i].repeat(n))), "ok").match(/made no view(?:: ([^.]*))?\. Use return/)[1]?.split("; ").map((t) => t[0] + t.length);
+    assert.deepEqual(quoted(600), ["a600"]);
+    assert.equal(quoted(601), undefined);
+    assert.deepEqual(quoted(400, 200), ["a400", "b200"]);
+    assert.deepEqual(quoted(400, 201, 200), ["a400", "c200"]);
+    assert.match(unreadErrorsNote([at("a".repeat(400)), at("b".repeat(400)), at("c".repeat(400))], "ok"), /^\(3 ml\.view\.compile calls /, "one left out is still counted");
+});
+
+test("a refused call is told like a failed one, its own full stop not doubled, and not when the result shows the refusal", () => {
+    const refused = { error: "ml.view.compile takes a handle." };
+    assert.equal(unreadErrorsNote([refused], "ok"), "(An ml.view.compile call in this exec did not compile and made no view: ml.view.compile takes a handle. Use return await ml.view.compile(...) to see its answer.)");
+    assert.equal(unreadErrorsNote([refused], `Error: ${refused.error}`), "");
 });

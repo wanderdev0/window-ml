@@ -300,7 +300,7 @@ test("chat_metadata reports cumulative token SPEND + generation rate with its ba
     deps.chatMeta = async () => ({ model: "qwen3", contextWindow: 40960, capabilities: ["tools"], vramBytes: null, local: true, backend: null, systemTokens: 100, toolTokens: 200 });
     await runAgentLoop("x", { tools: [{ name: "chat_metadata", capabilities: ["meta"] }] }, deps);
     const done = calls.emits.find(e => e.tool === "chat_metadata" && !e.pending);
-    assert.match(done.result, /cumulative tokens: 1200 in \+ 40 out = 1240 billed across 1 call\b/, "cumulative SPEND (in/out/total across N calls)");
+    assert.match(done.result, /generated this turn: 40 tokens over 1 model call [\s\S]*cumulative tokens this turn: 1200 in \+ 40 out = 1240 billed/, "cumulative SPEND (in/out/total across N calls)");
     assert.match(done.result, /generation rate: 20\.0 tok\/s/, "40 out tokens ÷ 2s eval = 20 tok/s");
     assert.match(done.result, /Ollama generation time/, "the rate's basis/provenance is recorded");
 });
@@ -316,7 +316,7 @@ test("chat_metadata reports the METERED delegated sub-call tokens when a tally e
     const calls = { emits: [] }; deps.emit = (ev) => calls.emits.push(ev);
     await runAgentLoop("x", { tools: [{ name: "chat_metadata", capabilities: ["meta"] }, { name: "locate", capabilities: ["vision"] }] }, deps);
     const done = calls.emits.find(e => e.tool === "chat_metadata" && !e.pending);
-    assert.match(done.result, /delegated vision sub-calls this session: 3510 tokens over 3 calls/, "reports the metered number (prompt+completion)");
+    assert.match(done.result, /delegated sub-calls this conversation: 3510 tokens over 3 calls/, "reports the metered number (prompt+completion)");
     assert.match(done.result, /SEPARATE context.*not part of the occupancy/, "clarifies it's spend, not occupancy");
     assert.doesNotMatch(done.result, /none yet this session/, "the fallback note is replaced by the real number");
 });

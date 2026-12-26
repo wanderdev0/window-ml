@@ -28,7 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
-import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.mjs";
+import { loadWeights, parseShard, partition, slimTimings, slowestFirst } from "./test-shards.mjs";
 import { acquire, stopBackgroundCompile } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -120,43 +120,7 @@ const JOBS = Math.max(1, Number(jobsArg?.split("=")[1] ?? process.argv[process.a
     || SLOT?.jobs || Math.min(8, ON_CI ? CORES : Math.max(1, CORES - 2)));
 // The CDN guard (tests/no-cdn-fetch.mjs) by absolute URL: a test's child process may run from another directory.
 const NO_CDN = pathToFileURL(path.join(ROOT, "tests", "no-cdn-fetch.mjs")).href;
-const NODE_ARGS = ["--import", "tsx", "--import", NO_CDN, "--test", `--test-concurrency=${JOBS}`];
-
-// SLOWEST FIRST. `node --test --test-concurrency=N` starts the files in the order they are listed, and a
-// long file that starts last is the one that decides the wall clock while every other slot has gone idle.
-// Alphabetical order does the opposite of what we want: `run-start` and `redteam-agent-level` were queued
-// behind dozens of 200ms files. This list is a hand-kept head of the slow files (the jsdom / node:vm /
-// real-CPython ones), refreshed with `--timings` when one moves — it is an ordering heuristic, not a
-// measurement, so being a place or two out costs nothing. Files not listed keep alphabetical order after
-// the listed ones, so a new slow file is not dropped — it just does not jump the queue until someone runs
-// `--timings` again.
-const SLOWEST_FIRST = [
-    "session-store.test.mjs",
-    "redteam.test.js",
-    "worker-page-read.test.mjs",
-    "python-dialect-inside.test.mjs",
-    "python.test.mjs",
-    "background.test.js",
-    "cdp-stream.test.mjs",
-    "agent.test.js",
-    "worker-vision.test.mjs",
-    "readonly-soundness.test.mjs",
-    "python-matplotlib.test.mjs",
-    "redteam-python-sandbox.test.mjs",
-    "redteam-agent-level-2.test.mjs",
-    "worker-vision-host.test.mjs",
-    "run-start.test.mjs",
-    "redteam-agent-level.test.mjs",
-];
-const slowRank = new Map(SLOWEST_FIRST.map((f, i) => [f, i]));
-/** Listed files first (slowest first), everything else alphabetical after them. */
-function orderSlowestFirst(files) {
-    return [...files].sort((a, b) => {
-        const ra = slowRank.has(a) ? slowRank.get(a) : SLOWEST_FIRST.length;
-        const rb = slowRank.has(b) ? slowRank.get(b) : SLOWEST_FIRST.length;
-        return ra !== rb ? ra - rb : a < b ? -1 : a > b ? 1 : 0;
-    });
-}
+const IMPORTS = ["--import", "tsx", "--import", NO_CDN];
 
 // `--timings-baseline` rewrites tests/test-times-baseline.json from this machine's history (scripts/test-times.mjs): the
 // p90 of every test at or above half a second, which a fresh clone or machine compares against until it has its own.
@@ -176,7 +140,7 @@ if (args.includes("--timings")) {
     const rows = [];
     for (const f of ALL) {
         const t = Date.now();
-        const r = spawnSync(process.execPath, [...NODE_ARGS, `tests/${f}`], { cwd: ROOT, stdio: "ignore" });
+        const r = spawnSync(process.execPath, [...IMPORTS, "--test", `--test-concurrency=${JOBS}`, `tests/${f}`], { cwd: ROOT, stdio: "ignore" });
         rows.push({ f, ms: Date.now() - t, ok: r.status === 0 });
     }
     rows.sort((a, b) => b.ms - a.ms);
@@ -251,7 +215,7 @@ function armLive(argv) { if (shouldArm(askedFrom(argv))) process.env.LIVE = "1";
 
 function runFiles(list) {
     // Slowest first: a long file that starts last decides the wall clock while every other slot has gone idle.
-    const ordered = orderSlowestFirst(list);
+    const ordered = slowestFirst(list);
     const needsBundle = ordered.filter((f) => bootsBundle(path.join(ROOT, "tests", f)));
     if (needsBundle.length) {
         const report = stalenessReport(["dist"]);
@@ -264,8 +228,6 @@ function runFiles(list) {
     // once the child has exited, for the warning block (scripts/test-times.mjs). Advice only: it cannot change the exit code.
     const tdir = (() => { try { return mkdtempSync(path.join(os.tmpdir(), "wml-times-")); } catch { return null; } })();
     const rfile = tdir && path.join(tdir, "times.jsonl");
-    const reporterArgs = rfile ? ["--test-reporter=spec", "--test-reporter-destination=stdout",
-        `--test-reporter=${path.join(ROOT, "scripts", "test-times-reporter.mjs")}`, `--test-reporter-destination=${rfile}`] : [];
     const genreOf = (f) => Object.entries(GENRES).find(([n, g]) => n !== "core" && g.files.includes(path.basename(f)))?.[0] ?? "core";
     // After a failing run, the command that asks CI's history whether each failure is a known flake. Printed, never run: no network,
     // no effect on the exit code (scripts/ci-flaky.mjs).
@@ -293,7 +255,8 @@ function runFiles(list) {
     };
     // `watchRunner`, not a bare `on("exit")`: a runner that vanished without its exit firing used to hold this
     // process — and the machine-wide slot with it — forever (20261109T094442-4a6b50). A hang now fails loudly.
-    const child = spawn(process.execPath, [...NODE_ARGS, ...reporterArgs, ...ordered.map((f) => `tests/${f}`)],
+    // Not `node --test`, which sorts the files by name (scripts/run-test-files.mjs).
+    const child = spawn(process.execPath, [...IMPORTS, path.join(ROOT, "scripts", "run-test-files.mjs"), `--jobs=${JOBS}`, ...(rfile ? [`--times=${rfile}`] : []), ...ordered.map((f) => `tests/${f}`)],
         { cwd: ROOT, stdio: "inherit" });
     watchRunner(child).then(
         (c) => { timings(); process.exit(c); },
