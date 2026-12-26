@@ -207,6 +207,13 @@
           "items": {
             "$ref": "#/$defs/ExportedAsk"
           }
+        },
+        "deletedFiles": {
+          "description": "The attached files the person deleted from the session, at most 200, the newest. A message's file entry with the same `id` names one of them. A record that lacks a field below, or holds a value the field cannot have, is left out whole. Absent when none was deleted, when none is left, and when the exporting page did not know.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportDeletedFile"
+          }
         }
       },
       "required": [
@@ -697,7 +704,7 @@
     },
     "AttachedFileInfo": {
       "type": "object",
-      "description": "What a transcript keeps of an attached file: everything but the text, which the message holds. A PDF has `pages` (the count the file states) and `lines` 0.",
+      "description": "What a transcript keeps of an attached file: everything but the text, which the message holds. A PDF has `pages` (the count the file states) and `lines` 0. `id` is its `@file:` pointer's, by which a delete finds its place in the conversation; absent on a message stored before 2026-12-25 and on a file that has no pointer.",
       "properties": {
         "name": {
           "type": "string"
@@ -713,6 +720,9 @@
         },
         "pages": {
           "type": "number"
+        },
+        "id": {
+          "type": "string"
         }
       },
       "required": [
@@ -4434,6 +4444,44 @@
         "at",
         "afterMs",
         "dropped"
+      ],
+      "additionalProperties": true
+    },
+    "ExportDeletedFile": {
+      "type": "object",
+      "description": "An attached file the person deleted: what is kept of it, never its bytes, a hash or a path.",
+      "properties": {
+        "id": {
+          "description": "The id its `@file:` pointer had, which a message's file entry carries as `id`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "description": "In bytes.",
+          "type": "number"
+        },
+        "turn": {
+          "description": "The message it first came with, 1-based.",
+          "type": "number"
+        },
+        "at": {
+          "description": "When it was deleted, in ms since the epoch.",
+          "type": "number"
+        },
+        "by": {
+          "type": "string",
+          "const": "person"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "size",
+        "turn",
+        "at",
+        "by"
       ],
       "additionalProperties": true
     }

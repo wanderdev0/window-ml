@@ -1033,6 +1033,12 @@ textarea.cinput { resize: none; overflow-y: auto; line-height: 1.5; font: inheri
 .file-pill-info:hover, .file-pill-info:focus-visible { color: var(--fg-dim); }
 .file-pill.refused { border-color: var(--warn); border-radius: 14px; }
 .file-pill.refused .el-pill-txt { color: var(--warn); white-space: normal; }
+/* A file deleted since it was sent: dashed, its name dimmed and cut when long, the line saying when beside it, or under
+   it where there is no room, and never cut. */
+.file-pill.deleted { flex-wrap: wrap; column-gap: 8px; min-width: 0; padding-right: 8px; border-style: dashed; border-radius: 14px; }
+.file-pill-what { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.file-pill.deleted .el-pill-txt { min-width: 0; color: var(--fg-faint); }
+.file-pill-gone { color: var(--fg-dim); }
 /* A file of a send still going to the runtime (`UploadStrip`): its chip over a bar of the share the runtime accepted. */
 .cupload { display: inline-flex; flex-direction: column; gap: 3px; max-width: 100%; }
 /* The determinate bar under an uploading file's chip: its width is the share of chunks the runtime accepted. */
