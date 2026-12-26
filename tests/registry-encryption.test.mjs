@@ -338,6 +338,45 @@ test("the last repair is the commit point: a write that fails leaves the older l
     await encrypted([A]);
 });
 
+const NAME_IS_VALUE = { error: "The name is the same as a secret's value. Choose a different name." };
+const VALUE_IS_NAME = { error: "The value is the same as a saved secret's name. Remove that secret first, then add it under a different name." };
+
+for (const form of ["older", "encrypted"]) {
+    test(`over an ${form} list, a name that is a secret's value and a value that is a stored name are refused, and nothing is stored or recorded`, async () => {
+        const HELD = { name: "HELD_KEY", value: "STORED_VALUE_1" };
+        if (form === "older") await start([HELD]);
+        else { await start([]); await op("add", HELD.name, HELD.value); await settle(); }
+        const before = text(), said = records.length;
+        assert.deepEqual(await op("add", HELD.value, "abcdefgh"), NAME_IS_VALUE);
+        assert.deepEqual(await op("add", "SAME_TEXT_1", "SAME_TEXT_1"), NAME_IS_VALUE);
+        assert.deepEqual(await op("add", "NEW_KEY", HELD.name), VALUE_IS_NAME);
+        assert.equal(text(), before);
+        assert.equal(records.length, said, "no record");
+        assert.equal(await crossed(HELD), marks(HELD), "the stored entry is still in force");
+        assert.ok((await op("add", "NEW_KEY", "abcdefgh")).data, "another pair is added");
+    });
+}
+
+test("an entry that cannot be read has its name compared, and no value", async () => {
+    await start([BAD("UNREAD_KEY")]);
+    assert.deepEqual(await op("add", "UNREAD_KEY", "UNREAD_KEY"), NAME_IS_VALUE);
+    assert.ok((await op("add", "UNREAD_KEY", "abcdefgh")).data, "entered again");
+});
+
+test("upgrade: a stored pair whose name is its value loads, is scrubbed, is encrypted with the rest and can be removed, and then its name takes a new value", async () => {
+    const PAIR = { name: "SAME_TEXT_1", value: "SAME_TEXT_1" };
+    await start([PAIR, B]);
+    assert.equal(await crossed(PAIR, B), marks(PAIR, B));
+    await R._upgradeForTest();
+    assert.ok(!text().includes(B.value), "control: stored encrypted");
+    await start();
+    assert.equal(await crossed(PAIR, B), marks(PAIR, B));
+    assert.deepEqual(await op("add", PAIR.name, "abcdefgh"), NAME_IS_VALUE, "not replaced in place");
+    assert.deepEqual((await op("remove", PAIR.name)).data.names, [B.name]);
+    assert.equal(await crossed(B), marks(B));
+    assert.deepEqual((await op("add", PAIR.name, "abcdefgh")).data.names, [B.name, PAIR.name], "its name is free once it is gone");
+});
+
 // --- what cannot be read, and why ---
 
 /** Stores A and B encrypted, then lets `spoil` change the stored thing, and starts a worker over it. */
