@@ -177,8 +177,8 @@ test("a full suite that finds a free slot here but no room goes to the box; one 
 
 test("a box run that was stopped, or was over too soon to be a suite, is no measurement of one", async () => {
     const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
-    for (const flag of ["memoryStopped", "timedOut"]) {
-        const attemptBoxJob = async () => ({ ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
+    for (const flag of ["memoryStopped", "timedOut", "noResult"]) {
+        const attemptBoxJob = async () => (flag === "noResult" ? { ok: false, fallback: false, reason: "still running at this script's limit" } : { ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
         const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), attemptBoxJob } });
         assert.equal(r[flag], true, "routeToBox passes the stop on");
         recordBoxRun(dir, r, 20 * MIN);

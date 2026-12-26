@@ -490,6 +490,11 @@ on real captured output in its PR.
   storage holds then, so two sent together both land. The body of every error and warning on the page is a fixed
   sentence of ours; its only variable part is the names of the entries that cannot be read, drawn as text. When the
   browser fails a read or a write, its own message is not shown.
+- **A value is typed in a dialog.** "Add secret" opens it, and so does "Enter again", with the name filled in. The value
+  is held by the open dialog only and leaves it once, in the `add` message. It stays in the field, hidden, while the add
+  runs and after a refusal; the field's text can be shown again only by the person's own press of the eye. Closing the
+  dialog in any way empties it, and a success closes it. Closing does not cancel an add that is running; if that add is
+  refused, the page says so with the secret's name and the same fixed sentence.
 - **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
   refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
   would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage

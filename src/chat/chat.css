@@ -1976,6 +1976,10 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-settings-body .set-note { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; line-height: 1.5; }
 /* A warning card is the note's shape in its own red or amber: the tint says it, with no outline. */
 .chat-settings-body .warn-card { margin: 0; padding: 12px 16px; border: none; border-radius: 14px; font-size: .92em; line-height: 1.5; }
+/* The button box beside a secret's name (sidebar.css) is taller here: the x's, and the button of the row for names that
+   cannot be read. */
+.chat-settings-body .secrets-row:not(.secrets-bad) { --btn-box: 26px; }
+.chat-settings-body .secrets-unnamed { --btn-box: 33px; }
 .chat-settings-body .pol-row .warn-card { margin: 8px 0 0; }
 .chat-settings-body .warn-head { gap: 8px; }
 .chat-settings-body .warn-card .pol-actions { margin-top: 10px; gap: 8px; }
