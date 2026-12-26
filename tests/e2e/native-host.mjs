@@ -43,9 +43,13 @@ export function registerNativeHost(userDataDir, extensionId, binary) {
     }, null, 2));
 }
 
-/** A fresh, empty workspace folder for ml.sh, removed by the caller. Resolved, since macOS's tmpdir is a symlink. */
+/**
+ * A fresh, empty workspace folder for ml.sh, removed by the caller. Resolved, since macOS's tmpdir is a symlink. On
+ * Linux it is under `/var/tmp`: the host refuses to mount a folder at, under or above `/tmp`, a path its cells reserve.
+ */
 export function tempWorkspace() {
-    return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wml-ws-")));
+    const base = process.platform === "linux" ? "/var/tmp" : os.tmpdir();
+    return fs.realpathSync(fs.mkdtempSync(path.join(base, "wml-ws-")));
 }
 
 /** A fresh, empty browser profile directory, which `launchExtension({ userDataDir })` uses and the caller removes. */
