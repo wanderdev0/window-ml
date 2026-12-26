@@ -106,11 +106,11 @@ test("a stopped call gets no pointer, and a dereference naming the one it would 
     assert.equal(tokenStore.size, 0);
     let n = 0; const answers = [];
     await L.runAgentLoop("y", { tools: [{ name: "dereference" }], ...opts, seqBase: 5 }, {
-        callModel: async () => n++ ? { content: "done" } : { content: "", tool_calls: [{ id: "d1", name: "dereference", arguments: { ref: `@tool:${toolToken("abcd1234", done[0].seq)}` } }] },
+        callModel: async () => n++ ? { content: "done" } : { content: "", tool_calls: [{ id: "d1", name: "dereference", arguments: { token: `@tool:${toolToken("abcd1234", done[0].seq)}` } }] },
         runTool: async () => ({ result: "not reached" }), approve: async () => true, autoApprove: () => null,
         buildMessages: () => [], pushAssistant() {}, pushToolResult: (_m, _c, r) => answers.push(r), emit() {},
     });
-    assert.match(answers[0], /^No pointers captured/);
+    assert.match(answers[0], /MemoryFault: pointer '@tool:\w+' does not exist/);
     assert.ok(!answers[0].includes("SLEEP START"), answers[0]);
 });
 
