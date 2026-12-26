@@ -1000,6 +1000,49 @@ for (const [name, world, field, hash] of [
     });
 }
 
+// What a Stop takes back is answered as a refused send: the whole of it returns to a box, under the Stop's own sentence.
+const STOPPED = ["Your message was not sent: you stopped all runs.", "Your message was not sent: you stopped this session."];
+const ATTACHED = { image: ["shot.png", "image/png", "png"], text: ["notes.txt", "text/plain", "line one\n"], pdf: ["report.pdf", "application/pdf", "%PDF-1.7"] };
+/** Attach files through a box's file input, as a person picks them. */
+async function attach(u, input, picked) {
+    const el = await u.el(input);
+    Object.defineProperty(el, "files", { configurable: true, value: picked.map(([name, type, body]) => new u.win.File([body], name, { type })) });
+    el.dispatchEvent(new u.win.Event("change", { bubbles: true }));
+}
+/** What a send carried, without its own number and what made it. */
+const carried = ({ sent: _sent, made: _made, ...m }) => plain(m);
+
+for (const [name, world, field, input, hash, kinds, backField] of [
+    ["session composer", session, ".composer .cinput", ".composer input[type=file]", "m1", ["image", "text", "pdf"], ".composer .cinput"],
+    ["corner composer", appending, ".card-cmp-input", ".card-foot input[type=file]", "c1", ["image", "text", "pdf"], ".card-cmp-input"],
+    // A reply that is not taken comes back in the corner composer.
+    ["reply box", replying, ".card-reply-in", ".card-reply input[type=file]", "f1", ["image"], ".card-cmp-input"],
+]) {
+    for (const sentence of STOPPED) {
+        test(`${name}, "${sentence}": the text and what was attached are back under that sentence, and Send sends the same again`, T, async () => {
+            const u = await world();
+            const typed = u.$(field).value;
+            const names = kinds.filter((k) => k !== "image").map((k) => ATTACHED[k][0]);
+            const held = () => u.$$(".cthumbs img").length === 1 && u.$$(".cfiles > *").length === names.length;
+            await attach(u, input, kinds.map((k) => ATTACHED[k]));
+            await until(held, "what was attached");
+            keydown(u.win, u.$(field), "Enter");
+            const m = await until(() => u.toHost("sessionSend")[0], "the send");
+            assert.equal(m.images.length, 1, "the image went");
+            assert.deepEqual(plain((m.files ?? []).map((f) => f.name)), names, "the files went");
+            await u.w.flush();
+            await notTaken(u, { hash, sent: m.sent, text: sentence });
+            const box = await until(() => u.$$(backField).find((e) => e.value), "the text to come back");
+            assert.equal(box.value, typed);
+            await until(held, "what was attached to come back");
+            assert.ok(u.$$(".card-cmp-err").some((e) => e.textContent === sentence), "the sentence is shown");
+            keydown(u.win, box, "Enter");
+            const again = await until(() => u.toHost("sessionSend")[1], "the second send");
+            assert.deepEqual(carried(again), carried(m));
+        });
+    }
+}
+
 test("a message refused twice goes back into its box once", T, async () => {
     const u = await session();
     const field = ".composer .cinput", typed = u.$(field).value;

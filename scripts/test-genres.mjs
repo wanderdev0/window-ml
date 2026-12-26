@@ -617,7 +617,9 @@ const GENRES = {
         "send-dedupe.test.mjs",
         "send-during-move-gates.test.mjs",
         "send-during-move.test.mjs",
+        "send-move-replaced.test.mjs",
         "send-refused-composer.test.mjs",
+        "send-stopped.test.mjs",
     ] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: [
         "handover-offer.test.mjs",
@@ -724,6 +726,7 @@ const GENRES = {
         "python-read-csv-inside.test.mjs",
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
+        "python-returned-table.test.mjs",
         "python-run-namespace-py.test.mjs",
         "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
@@ -771,6 +774,7 @@ const GENRES = {
     ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
+        "page-tool-equal-routes.test.mjs",
         "page-tool-help-label.test.mjs",
         "page-tool-prompt.test.mjs",
         "page-tool-route.test.mjs",
@@ -780,13 +784,24 @@ const GENRES = {
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        about: "the test runner's own tools: the start of the test files, the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: [
             "live-rows.test.mjs",
+            "run-test-files.test.mjs",
             "test-cover.test.mjs",
             "test-index.test.mjs",
             "test-slot.test.mjs",
             "test-times.test.mjs",
+        ],
+    },
+    // The queue's other half: what of it may run on the test box instead of here.
+    "test-box": {
+        about: "sending a test run to the test box: the client, what of a change may go, and which waiting run goes by itself",
+        files: [
+            "box-patch.test.mjs",
+            "test-slot-box.test.mjs",
+            "test-slot-part.test.mjs",
+            "test-slot-place.test.mjs",
         ],
     },
     // What a page may do through window.ml, as the worker decides it: the answer caps, the gate on a page-started message,

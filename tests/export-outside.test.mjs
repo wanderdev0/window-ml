@@ -54,6 +54,8 @@ const PLACES = {
     "a put's path": step({ asks: [ask({ kind: "put", facts: { path: T }, outcome: { put: { path: T, size: 1 } } })] }),
     "a task ask": run({ taskAsks: [{ ...ask({ state: "denied", note: T, facts: { argv: [T] } }), task: { id: "t1", step: 1 } }] }),
     "a call that ran without asking": step({ shCalls: [{ program: "rg", durationMs: 1, unasked: { by: "policy", policy: T, argv: ["rg", T], hiddenSecrets: [T], outcome: { ran: "host-sandbox", envelope: null, protectedChanged: [] } } }] }),
+    "a call a policy refused": step({ shRefused: [{ call: "ml.sh", argv: ["rm", T], policy: T, at: 1 }] }),
+    "a call allowed, then refused by a policy": step({ asks: [ask({ id: "zz", state: "allowed" })], shRefused: [{ call: "ml.sh", argv: ["rm"], policy: T, at: 1, ask: "zz" }] }),
     "a cell's facts": step({ cell: { lang: "js", ran: "inside", realm: "worker", why: { kind: "name", name: T } } }),
     "an input table's name": pin({ name: T, source: { kind: "page", label: "p" }, columns: ["a"], rows: [[1]] }),
     "an input table's source, unread": pin({ name: "df", source: { kind: "fetch", label: T } }),

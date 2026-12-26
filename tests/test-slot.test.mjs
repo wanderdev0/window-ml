@@ -313,7 +313,7 @@ const runOf = (cmd, opts = {}) => runShape(cmd, { cwd: ROOT, ...opts });
 
 test("runShape: --files counts the distinct test files named, with or without the tests/ prefix and in any order", () => {
     assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs")), { files: 1, jobs: null });
-    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "a.test.mjs", "b.test.mjs")), { files: 2, jobs: null }, "tests/a.test.mjs and a.test.mjs are one file, as the runner's node --test dedupes them");
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "a.test.mjs", "b.test.mjs")), { files: 2, jobs: null }, "tests/a.test.mjs and a.test.mjs are one file, as the runner dedupes them");
     assert.deepEqual(runOf(["node", "scripts/test.mjs", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null }, "the relative runner path from the repo root");
 });
 
@@ -332,8 +332,8 @@ test("runShape: --test-name-pattern beside files leaves the count at the file co
 });
 
 test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
-    assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
-    assert.deepEqual(GENRES.runner.files, ["live-rows.test.mjs", "test-cover.test.mjs", "test-index.test.mjs", "test-slot.test.mjs", "test-times.test.mjs"], "the runner genre holds the runner's five tests, not files another genre owns");
+    assert.deepEqual(runOf(testMjs("runner")), { files: 6, jobs: null });
+    assert.deepEqual(GENRES.runner.files, ["live-rows.test.mjs", "run-test-files.test.mjs", "test-cover.test.mjs", "test-index.test.mjs", "test-slot.test.mjs", "test-times.test.mjs"], "the runner genre holds the runner's six tests, not files another genre owns");
     assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
     assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
     assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
@@ -616,7 +616,7 @@ test("booking: a three-file job is granted 3 workers, not the kind's 8; its gran
 test("booking: genre runs, no argument, node --test and npm test -- --files are each booked for their file count (or kind cap)", () => {
     const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
     const cases = [
-        [testMjs("runner"), [5, 5, 5]],
+        [testMjs("runner"), [6, 6, 6]],
         [testMjs("live"), [1, 1, 1]],
         [testMjs(), [ALL.length, 8, 8]],
         [["node", "--import", "tsx", "--test", "tests/a.test.mjs"], [1, 1, 1]],
@@ -1058,7 +1058,7 @@ test("batch: the CLI takes --kind batch --workers N and refuses a bad count with
 });
 
 test("batch: a job asking for longer than BATCH_TIME_CAP_MS is refused at submit; the cap is 20 min, above the 15 min overrun mark", () => {
-    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 10]);
+    assert.deepEqual([BATCH_OVERRUN_MS, BATCH_TIME_CAP_MS, BATCH_CAP_VERSION, SCRIPT_VERSION], [15 * 60_000, 20 * 60_000, 3, 11]);
     const refusal = "a batch job may run at most 20 minutes; split the work into chunks and submit each chunk as its own batch job";
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS), null);
     assert.equal(batchTimeRefusal(BATCH_TIME_CAP_MS + 1), refusal);
@@ -1211,7 +1211,7 @@ const queueRec = (dir, ticket) => queueRecs(dir).find((j) => j.ticket === ticket
 
 test("short: only the five exact command arrays are short, whatever kind the submitter names", () => {
     assert.deepEqual(SHORT_COMMANDS.map((a) => [...a]), [["npm", "run", "build:all"], ["npx", "tsc", "--noEmit", "-p", "."], ["npm", "run", "-s", "build:all"], ["npm", "run", "build"], ["npm", "run", "-s", "build"]]);
-    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 10]);
+    assert.deepEqual([SHORT_MEMORY_BYTES, SHORT_CAP_MS, SCRIPT_VERSION], [2 * GB, 2 * 60_000, 11]);
     for (const cmd of SHORT_COMMANDS) assert.equal(shortCommandFor([...cmd]), "short");
     for (const cmd of [["npm", "test"], ["npm", "run", "build", "-s"], ["npm", "-s", "run", "build"], ["npm", "run", "-s", "build", "--", "--watch"], ["npm", "run", "-s", "test"], ["npm", "run", "build:all", "--silent"], ["npm", "run", " build:all"], ["sh", "-c", "npm run build:all"], ["npx", "tsc", "--noEmit"], ["npx", "tsc", "--noEmit", "-p", "./"], ["./node_modules/.bin/tsc", "--noEmit", "-p", "."], ["node", "scripts/test.mjs"], ["npm", "run", "build:all", 1], [], "npm run build:all", null, undefined]) assert.equal(shortCommandFor(cmd), null, JSON.stringify(cmd));
     const deps = noRoom(), t1 = tree();

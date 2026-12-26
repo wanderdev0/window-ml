@@ -1378,6 +1378,17 @@
             "$ref": "#/$defs/ShCallSpan"
           }
         },
+        "shRefused": {
+          "description": "The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShPolicyRefusal"
+          }
+        },
+        "shRefusedMore": {
+          "description": "How many more were refused than `shRefused` lists. Absent when it lists them all.",
+          "type": "number"
+        },
         "cell": {
           "description": "What the cell (exec / python_exec) did, recorded by the worker: where it ran, why it was not inside the dialect, the step meter, the functions it called. Never model-facing. Absent means unknown, never inside nor outside (docs/spec/CELL_FACTS.md).",
           "$ref": "#/$defs/CellFacts"
@@ -3566,6 +3577,56 @@
         "by",
         "argv",
         "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "ShPolicyRefusal": {
+      "type": "object",
+      "description": "One `ml.sh` call of a step that a policy refused, so it never ran: drawn as a denied line under the step in the sidebar and both exports. Kept beside the step's ShCallSpans and never among them, since every reader takes a span for a call that ran. Never sent to the model.",
+      "properties": {
+        "call": {
+          "type": "string",
+          "enum": [
+            "ml.sh",
+            "ml.sh.put"
+          ]
+        },
+        "argv": {
+          "description": "What was judged: the argv as the host resolved it, or for a put `ml.sh.put`, the file's reference and the path.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policy": {
+          "description": "The policy's label.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The policy's id, and whether it held for every session (`global`) or for this run: what finds the policy, since two can share a label and one can be renamed or removed later. Absent from a step stored before they were kept.",
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global",
+            "run"
+          ]
+        },
+        "at": {
+          "description": "When it was refused, in epoch milliseconds (the worker's clock).",
+          "type": "number"
+        },
+        "ask": {
+          "description": "The ask (`StepAsk.id`) that had allowed the call before the policy refused it. Absent when no one was asked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call",
+        "argv",
+        "policy",
+        "at"
       ],
       "additionalProperties": true
     },

@@ -29,10 +29,10 @@ remote's branches cannot be read (the message says which).
 ## What the job does
 
 It prepares the unpatched tree once and packs it. The control runs first: a fresh copy, no patch, the named files. Only a
-green control opens the mutants. Each patch is then applied to its own fresh copy, built, and run by `node` directly with
-the options of the unpatched `scripts/test.mjs`, so that file and what it imports may be mutated. A mutant that would be
-killed has its failing files run again without the patch; if they fail there too, the kill does not count. The copies are
-deleted after the job; the scheduler's run history keeps the patches for 3 days, with the run's state and log. The job's
+green control opens the mutants. Each patch is then applied to its own fresh copy, built, and run by `node --test`
+directly with the preloads of the unpatched `scripts/test.mjs`, so that file and what it imports may be mutated. A mutant
+that would be killed has its failing files run again without the patch; if they fail there too, the kill does not count.
+The copies are deleted after the job; the scheduler's run history keeps the patches for 3 days, with the run's state and log. The job's
 environment holds no key and never sets `USE_ENV`, `E2E_BACKEND`, `E2E_MODEL`, `E2E_KEY` or `LIVE`.
 
 ## What may be patched

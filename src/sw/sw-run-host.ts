@@ -104,12 +104,12 @@ import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColum
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { surveyTail, tasksCall, type TasksCall } from "./sw-ml-tasks";
 import { TaskCallError, type CodeCell } from "./task-waits";
-import { compileView, heldValues, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, noteViewAsks, unreadErrorsNote, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { fsCallFor, withDeletedSaid, withNoSpace } from "./sw-fs-call";
-import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
+import { shPut, shRead, shRun, takeInnerCuts, takeShRefusals, takeShSpans } from "./sw-shell-call";
 import { focusLineFor, namesFocus, withFocus } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { reachabilityNote } from "./page-reachable";
@@ -168,8 +168,8 @@ async function againIfHandedOver<T>(call: () => Promise<T>): Promise<T> {
 
 /**
  * Run one tool call and attach the `ml.sh` calls it made to its result, for the event lane, with how many registered
- * values the scrub took out of what crossed into its script (`strippedInside`). A call that throws drops both, so they
- * are not left for a later step with the same seq (a resumed turn).
+ * values the scrub took out of what crossed into its script (`strippedInside`), and the calls a policy refused
+ * (`shRefused`). A call that throws drops all of them, so they are not left for a later step with the same seq (a resumed turn).
  * @param runId the run
  * @param seq the step's offset seq, or undefined for a call with no step
  * @param tool the dispatch
@@ -177,10 +177,11 @@ async function againIfHandedOver<T>(call: () => Promise<T>): Promise<T> {
  */
 async function withShCalls(runId: string, seq: number | undefined, tool: () => Promise<ToolRunResult>): Promise<ToolRunResult> {
     let r: ToolRunResult;
-    try { r = await tool(); } catch (e) { if (seq !== undefined) { takeShSpans(runId, seq); takeInnerCuts(runId, seq); } throw e; }
+    try { r = await tool(); } catch (e) { if (seq !== undefined) { takeShSpans(runId, seq); takeInnerCuts(runId, seq); takeShRefusals(runId, seq); } throw e; }
     const spans = seq === undefined ? undefined : takeShSpans(runId, seq);
     const inside = seq === undefined ? undefined : takeInnerCuts(runId, seq);
-    return spans || inside ? { ...r, ...(spans ? { shCalls: spans } : {}), ...(inside ? { strippedInside: inside } : {}) } : r;
+    const refused = seq === undefined ? undefined : takeShRefusals(runId, seq);
+    return spans || inside || refused ? { ...r, ...(spans ? { shCalls: spans } : {}), ...(inside ? { strippedInside: inside } : {}), ...(refused ? { shRefused: refused.calls, ...(refused.more ? { shRefusedMore: refused.more } : {}) } : {}) } : r;
 }
 
 const STREAM_EMIT_MS = 90;   // min gap between live `agent-stream` deltas — smooth enough to read, not a flood
@@ -2080,6 +2081,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
                             // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
                             const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
+                            // Every ml.view request's answer, a refused one's included, whether or not the script waited for it.
+                            const viewAsks: Promise<IsoAnswer>[] = [];
                             const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
                                 (r, t, h, k, name) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel, name)); }) : undefined;
                             const view = viewCall ? async (template: string, handle: string, name?: string | false): Promise<IsoAnswer> => {
@@ -2115,15 +2118,19 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.tasks, ml.fs and ml.view.
-                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) })),
+                                serve: ctl.guard(noteViewAsks(viewAsks, isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(tasks ? { tasks } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) }))),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),
                                 ...(snap && execNames(js).current ? { current: async () => hostCurrent(snap, eventsForRun(await runLog.all(), runId), js) } : {}),
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
+                            // A compile the script did not wait for is still finished here, so its view or its refusal is not lost.
+                            const viewAnswers = (await Promise.all(viewAsks)).map((a) => "error" in a ? { error: a.error } : a.ok as import("../contract").ViewCompileResult);
                             const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
-                            const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []), ...(views.length ? { views } : {}) };
+                            // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
+                            const unread = unreadErrorsNote(viewAnswers, out.result);
+                            const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             }).catch((e) => { if (isoCell) cellEnded(isoCell, false); throw e; });
