@@ -7169,7 +7169,8 @@ function seekReplacement(page, action) {
         const ghosts = deck ? [...deck.querySelectorAll(".task-ask-ghost")] : [];
         if (ghosts.length !== 1) return { ghosts: ghosts.length };
         const ghost = ghosts[0];
-        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime));
+        // The replacement's own animations: the answers' dimming while they are held (answer-hold.ts) is a separate, longer one.
+        const anims = deck.getAnimations({ subtree: true }).filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime) && !a.effect.target.matches(".appr-btn"));
         const total = Math.max(0, ...anims.map((a) => a.effect.getComputedTiming().endTime));
         const own = ghost.getAnimations().map((a) => a.effect.getComputedTiming().endTime);
         for (const a of anims) a.pause();
