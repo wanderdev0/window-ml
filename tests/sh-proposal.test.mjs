@@ -1594,7 +1594,9 @@ test("a call refused before the registered secrets are read records the held-bac
             const v = await decidePut({ runId: run, seq: 2, signal: new AbortController().signal }, put, "@file:abc");
             assert.ok(v.refused, "control: the policy refused it");
             const log = (await runLog.forRun(run)).filter((e) => e.kind === "deny");
-            return [log.map((e) => e.detail.label), takeShRefusals(run, 2).calls.map((c) => c.policy)];
+            const taken = takeShRefusals(run, 2);
+            assert.equal(takeShRefusals(run, 2), undefined, "taken once: a later step with the same seq does not show it again");
+            return [log.map((e) => e.detail.label), taken.calls.map((c) => c.policy)];
         };
         const sentence = "[held back: the registered secrets are not read yet]";
         assert.deepEqual(await seen(() => _coldRegistryForTest()), [[sentence], [sentence]]);
