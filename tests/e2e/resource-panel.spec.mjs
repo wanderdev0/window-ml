@@ -5126,3 +5126,115 @@ test("resource panel: swiping the window back and forth keeps its width, and it 
         }
     } finally { await ext.close(); await fake.stop(); }
 });
+
+// --- the chat page's session information: the header and the chart at any phone width ---
+
+/** The chat page's session information on its Resources tab, the narrowest place the panel is drawn. No stored view, so
+ *  it opens on Overview, whose one track is headed "% of each pool". */
+async function openSessionResources(fake, ext) {
+    await configureExtension(ext.sw, {
+        chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+        model: "fake-model", debugMode: "overlay",
+    });
+    fake.setScript([{ content: "hello" }]);
+    const site = await ext.context.newPage();
+    await site.goto(`${fake.url}/api/version`);
+    await waitForMl(site);   // a page for the run to start on
+    const chat = await ext.context.newPage();
+    await chat.setViewportSize({ width: 1100, height: 850 });
+    await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
+    await chat.locator(".chat-start-box textarea").fill("hi");
+    await chat.locator(".chat-start-box textarea").press("Enter");
+    await chat.waitForFunction(() => /#\/s\//.test(location.hash), null, { timeout: 20000 });
+    const session = await chat.evaluate(() => location.hash.split("/summary")[0]);
+    await chat.goto(`chrome-extension://${ext.extensionId}/chat.html${session}/summary/resources`);
+    const dialog = chat.locator(".chat-dialog");
+    await expect(dialog.locator(".vram-head .rc-scope")).toBeVisible({ timeout: 25000 });
+    await expect(dialog.locator(".rc-track").first()).toBeVisible({ timeout: 25000 });
+    return { chat, dialog };
+}
+
+/** Every phone width in steps of ten, and a desktop's. */
+const PANEL_WIDTHS = [...Array.from({ length: 13 }, (_, i) => 340 + i * 10), 1100];
+
+/** What is cut or outside the panel among the elements under `root` (a selector inside the dialog): a box past the
+ *  panel's or the card's edge, a box narrower than its own content, or words past any box that holds them. */
+const cutIn = (dialog, root) => dialog.evaluate((card, selector) => {
+    const panel = card.querySelector(".vram");
+    const c = card.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    const left = Math.max(c.left, p.left), right = Math.min(c.right, p.right);
+    const out = (r, a, b) => r.left < a - 0.5 || r.right > b + 0.5;
+    const name = (el) => el.getAttribute("class")?.split(" ").join(".") || el.tagName.toLowerCase();
+    const bad = [];
+    for (const top of card.querySelectorAll(selector)) {
+        for (const el of [top, ...top.querySelectorAll("*")]) {
+            if (el.closest(".tt-pop, svg")) continue;
+            const r = el.getBoundingClientRect();
+            if (!r.width) continue;
+            if (out(r, left, right)) bad.push(`${name(el)} is outside the panel`);
+            const words = [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+            if (!words.length) continue;
+            if (el.clientWidth && el.scrollWidth > el.clientWidth) bad.push(`${name(el)} is cut`);
+            for (const n of words) {
+                const range = document.createRange();
+                range.selectNodeContents(n);
+                const t = range.getBoundingClientRect();
+                for (let a = el; a !== panel; a = a.parentElement) {
+                    const box = a.getBoundingClientRect();
+                    if (box.width && out(t, box.left, box.right)) { bad.push(`"${n.data.trim()}" is cut by ${name(a)}`); break; }
+                }
+                if (out(t, left, right)) bad.push(`"${n.data.trim()}" is outside the panel`);
+            }
+        }
+    }
+    return bad;
+}, root);
+
+/** `cutIn` at each width, as `{width: what is cut}` for the widths where anything is. */
+async function cutAtEachWidth(chat, dialog, root) {
+    const found = {};
+    for (const width of PANEL_WIDTHS) {
+        await chat.setViewportSize({ width, height: 850 });
+        await chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const bad = await cutIn(dialog, root);
+        if (bad.length) found[width] = bad;
+    }
+    return found;
+}
+
+for (const [figures, held, cardBytes, model] of [
+    ["short", 18 * GiB, IDLE + GiB, "gemma4:31b"],
+    ["long", 188 * GiB, 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
+]) {
+    const fill = async (fake) => {
+        const capacity = box(cardBytes - held, IDLE);
+        for (const gpu of capacity.compute.supported_gpus) gpu.total_memory = gpu.physical_memory = cardBytes;
+        fake.setCapacity(capacity);
+        fake.setResident([resident(model, held, 0)]);
+    };
+
+    test(`resource panel: with ${figures} figures, no header text is cut at any width of the session information`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            await fill(fake);
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".vram-total")).toContainText(`${(held / GiB).toFixed(2)} GiB`, { timeout: 25000 });
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            // A larger text size moves the width the header runs out at.
+            await chat.addStyleTag({ content: ".chat-dialog .vram { font-size: 18px !important; }" });
+            expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+        } finally { await ext.close(); await fake.stop(); }
+    });
+
+    test(`resource panel: with ${figures} figures, the chart and "% of each pool" stay inside at any width`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            await fill(fake);
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".rc-head .rc-total").first()).toContainText("% of each pool");
+            expect(await cutAtEachWidth(chat, dialog, ".rc")).toEqual({});
+        } finally { await ext.close(); await fake.stop(); }
+    });
+}

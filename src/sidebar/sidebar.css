@@ -115,19 +115,18 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram-grip::after { content: ""; width: 34px; height: 3px; border-radius: 2px; background: var(--panel-2);
                     opacity: .55; transition: width .12s ease, opacity .12s ease; }
 .vram-grip:hover::after { width: 52px; opacity: 1; background: var(--panel-2-hover); }
-/* ONE ROW, always. The header gains and loses controls as you use the panel — the zoom chip appears when you
+/* ONE ROW while it fits. The header gains and loses controls as you use the panel — the zoom chip appears when you
    scrub, the view picker only once capacity is known — and a row that reflows when one arrives shifts every
-   surface below it, including the strip you are mid-drag on. So it never wraps, and the total (the longest
-   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut.
-   The one exception is a panel too narrow to hold the figure and both scope labels (a 360px phone): there it wraps. */
+   surface below it, including the strip you are mid-drag on. So the total (the longest item) gives up width first:
+   its "in use" goes, whole, and its figure is never cut. Only when the figure and the controls still do not fit does
+   the row wrap, so nothing in it is cut at any width or text size. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
-/* Only where the header sits in the panel itself: a dock's tab bar sizes its slot from the content, which a size
-   container would report as nothing. */
-.vram > .vram-headbox { container: vramhead / inline-size; }
-@container vramhead (max-width: 289px) {
-    .vram-head { flex-wrap: wrap; }
-    .vram-head > .rc-scope { flex-shrink: 0; }
-}
+/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. A line is broken by the
+   total's figure alone (basis 0, held at its min-content), which then grows back to its words before the spacer
+   takes anything. */
+.vram > .vram-headbox > .vram-head { flex-wrap: wrap; }
+.vram > .vram-headbox > .vram-head > .vram-total { flex: 1000 1 0px; max-width: max-content; }
+.vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
 .vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
@@ -199,13 +198,14 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* Tracks TILE rather than stretch. Stacked in a 300px sidebar, side by side once there is room for a second
    readable column — a 1400px-wide, 44px-tall sparkline is a worse chart than two 700px ones, and dragging the
    sidebar out to a full page is exactly when you are looking closely. auto-fit does the deciding, so there is
-   no breakpoint to keep in sync with the panel's real width. */
+   no breakpoint to keep in sync with the panel's real width. A panel narrower than a column takes its own width, so the
+   one column never runs past the panel's edge. */
 /* Tracks on one line SHARE THEIR ROWS: each track is a subgrid of four (header, phase strip, plot, legend), so a
    legend that wraps to two lines on one card (a long model name) grows that row for the whole line instead of
    squeezing that card's plot, and a strip on one card pushes every plot beside it down by the same amount. With
    one `1fr` row per track the plots on a line came out different heights and started at different tops. The
    plot row is the one that takes a dragged panel's extra height. */
-.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--rc-col, 300px), 1fr));
+.rc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--rc-col, 300px), 100%), 1fr));
       grid-auto-rows: auto auto 1fr auto; gap: 8px; margin: 0 0 2px; flex: 1 1 auto; }
 /* One rule, not two: a second `.rc-track {` later in the file made the first look like it carried the flex
    sizing when it didn't. `position: relative` so a tip escaping the plot is still contained by something sane. */
