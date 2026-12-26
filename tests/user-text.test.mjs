@@ -2,6 +2,7 @@
 // opens it, decided by the drawn height, and a short one is drawn as it is. The images sent with it sit under it as tiles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 
@@ -27,13 +28,13 @@ async function drawn(text, lines) {
 
 test("a short message is drawn as it is: no fold, no button", async () => {
     const r = await drawn("hi", 3);
-    assert.equal(r.querySelector(".utext.folded"), null);
-    assert.equal(r.querySelector(".utext-more"), null);
+    sameNode(r.querySelector(".utext.folded"), null);
+    sameNode(r.querySelector(".utext-more"), null);
 });
 
 test("a message only just past the limit is not folded: hiding a line or two costs a click for nothing", async () => {
     const r = await drawn("x", 10);
-    assert.equal(r.querySelector(".utext-more"), null);
+    sameNode(r.querySelector(".utext-more"), null);
 });
 
 test("a long one folds, and its chevron opens it and folds it again, saying which it does", async () => {
@@ -44,7 +45,7 @@ test("a long one folds, and its chevron opens it and folds it again, saying whic
     assert.match(btn.getAttribute("aria-label"), /Show all/);
     btn.click();
     await flush();
-    assert.equal(r.querySelector(".utext.folded"), null, "open");
+    sameNode(r.querySelector(".utext.folded"), null, "open");
     assert.equal(r.querySelector(".utext-more").getAttribute("aria-expanded"), "true");
     assert.match(r.querySelector(".utext-more").getAttribute("aria-label"), /Show less/);
     r.querySelector(".utext-more").click();
@@ -57,7 +58,7 @@ test("the images sent with a message are tiles, one per image, and none when the
     render(h(SentImages, { images: ["data:image/png;base64,AA==", "data:image/png;base64,BB=="] }), root);
     assert.equal(root.querySelectorAll(".sent-tiles img").length, 2);
     render(h(SentImages, { images: [] }), root);
-    assert.equal(root.querySelector(".sent-tiles"), null);
+    sameNode(root.querySelector(".sent-tiles"), null);
 });
 
 // --- a message arriving: the wrapper the reading view grows it up in (chat.css, `.msg-arrive`) ---
@@ -88,7 +89,7 @@ test("a message that just arrived is wrapped to grow, and the growing layout com
 
 test("history is drawn bare: an old message, and a new one mounted in a transcript's first paint", async () => {
     for (const r of [await arriving(Date.now() - 60_000), await arriving(Date.now(), true), await arriving(undefined)]) {
-        assert.equal(r.querySelector(".msg-arrive"), null);
+        sameNode(r.querySelector(".msg-arrive"), null);
         assert.ok(r.querySelector(".msg.user"));
     }
 });

@@ -3,6 +3,7 @@
 // What the worker does is tests/crash-ends-turn*.mjs.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -77,11 +78,11 @@ test("drawn when the crash names this surface's own tab; not when it names anoth
     mount(s, 5);
     assert.equal(root().querySelector("[data-crash]")?.textContent.includes("This tab's page crashed, so the turn ended."), true);
     mount(s, 9);   // the side panel is viewing tab 9; tab 5 crashed
-    assert.equal(root().querySelector("[data-crash]"), null);
+    sameNode(root().querySelector("[data-crash]"), null);
     mount(s, null);
-    assert.equal(root().querySelector("[data-crash]"), null);
+    sameNode(root().querySelector("[data-crash]"), null);
     mount(fresh("cr3"), 5);   // no crash on the session
-    assert.equal(root().querySelector("[data-crash]"), null);
+    sameNode(root().querySelector("[data-crash]"), null);
 });
 
 // --- the words ---
@@ -112,5 +113,5 @@ test("Reload calls services().reloadCrashed with the session hash, is disabled w
     release({ error: "No tab to reload <b>x</b>" }); await tick();
     assert.equal(btn().disabled, false);
     assert.equal(root().querySelector(".arun-crash-err").textContent, "No tab to reload <b>x</b>");
-    assert.equal(root().querySelector(".arun-crash-err b"), null, "plain text, not markup");
+    sameNode(root().querySelector(".arun-crash-err b"), null, "plain text, not markup");
 });

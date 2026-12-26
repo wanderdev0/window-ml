@@ -28,7 +28,7 @@ const changesEffect = (f) => (f.effects?.length ?? 0) > 0 || f.valueIsPath || f.
 // --- the shipped manifests ---
 
 test("the first set from PROGRAM_MANIFEST.md ships, one file per program", () => {
-    assert.deepEqual(Object.keys(manifests).sort(), ["awk", "cat", "cp", "find", "gh", "git", "head", "jq", "ls", "mv", "rg", "rm", "rmdir", "sed", "tail", "unlink", "wc"]);
+    assert.deepEqual(Object.keys(manifests).sort(), ["awk", "cat", "cp", "find", "gh", "git", "head", "jq", "ls", "mv", "pwd", "rg", "rm", "rmdir", "sed", "tail", "unlink", "wc"]);
     for (const [file, m] of Object.entries(manifests)) assert.equal(m.program, file, `${file}.json names ${m.program}`);
 });
 
@@ -78,6 +78,41 @@ for (const [name, fx] of Object.entries(fixtures)) {
         }
     });
 }
+
+// --- pwd prints the current folder: no operand, no effect, and anything else asks ---
+
+/** pwd as the shipped list describes it, and whether the built-in default lets it run on each placement. */
+async function pwdCall(argv) {
+    const { manifestFor } = await import("../src/shell/sh-call.ts");
+    const m = manifestFor(argv);
+    assert.ok(m, "pwd ships a manifest");
+    const d = describeCall(argv, m);
+    return { d, free: ["host-plain", "host-sandbox"].map((p) => free(d.effects, boundFor(p))) };
+}
+
+test("pwd with no flag, -L, -P or a GNU long name has no effect, so it runs without asking", async () => {
+    for (const argv of [["pwd"], ["/bin/pwd"], ["pwd", "-L"], ["pwd", "-P"], ["pwd", "-LP"], ["pwd", "--logical"], ["pwd", "--physical"], ["pwd", "--help"], ["pwd", "--version"], ["pwd", "--"]]) {
+        const { d, free: runs } = await pwdCall(argv);
+        assert.deepEqual([d.described, d.effects, d.pathArgs, d.actsOnDir, d.runner, d.echoes], [true, [], [], false, false, false], `${argv.join(" ")}: ${d.why.join("; ")}`);
+        assert.deepEqual(runs, [true, true], argv.join(" "));
+    }
+});
+
+test("pwd with an operand or a flag it does not list is unknown, so it asks", async () => {
+    for (const argv of [["pwd", "x"], ["pwd", "-"], ["pwd", "x", "-L"], ["pwd", "--", "x"], ["pwd", "--", "-L"], ["pwd", "-Z"], ["pwd", "-LZ"], ["pwd", "--wml-not-a-flag"], ["pwd", "--logical=x"], ["pwd", "--log"]]) {
+        const { d, free: runs } = await pwdCall(argv);
+        assert.deepEqual([d.described, d.effects], [false, "unknown"], argv.join(" "));
+        assert.deepEqual(runs, [false, false], argv.join(" "));
+    }
+});
+
+test("pwd with an environment entry in the call is described as without one: PWD names the same folder or is ignored", () => {
+    for (const envSet of [["PWD"], ["LC_ALL"], ["PWD", "HOME"]]) for (const argv of [["pwd"], ["pwd", "-L"], ["pwd", "-P"]]) {
+        const d = describeCall(argv, manifests.pwd, { envSet });
+        assert.deepEqual([d.described, d.effects], [true, []], `${envSet} ${argv.join(" ")}`);
+    }
+    assert.equal(describeCall(["pwd", "x"], manifests.pwd, { envSet: ["PWD"] }).effects, "unknown");
+});
 
 // --- describeCall's rules, independent of any one program ---
 
@@ -366,6 +401,7 @@ const AFTER_OPERAND = {
     rm: { argv: ["rm", "a", "-r"], described: false },
     rmdir: { argv: ["rmdir", "a", "-v"], described: false },
     unlink: { argv: ["unlink", "a", "-v"], described: false },
+    pwd: { argv: ["pwd", "a", "-L"], described: false },
     sed: { argv: ["sed", "p", "f", "-n"], described: false },
     awk: { argv: ["awk", "{print}", "f", "-F:"], described: false },
     find: { argv: ["find", ".", "-L"], described: false, measured: "find's own grammar: after the first operand -L is an expression, which the manifest does not list (macOS find: \"-L: unknown primary or operator\")" },
@@ -427,7 +463,7 @@ const FLAVOURED_CALLS = new URL("./fixtures/program-calls-flavoured/", import.me
 /** The described calls again, as the description before resolution plus a fixed fake resolver recorded per row. */
 const RESOLVED = new URL("./fixtures/program-calls-resolved/", import.meta.url);
 
-const VECTOR_PIN = "638c08748c5299f8b4a5b47bed8dd1d81a06826232a203fd4e7d47a7c90e712b";
+const VECTOR_PIN = "abb0cf8bb4b576e54826a11273967f278eaf37e3f75d95effdfcbdd1d03555bf";
 
 test("the manifests and call fixtures hash to the pin the host holds", () => {
     const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
@@ -689,9 +725,9 @@ test("a flavour's hardening is added after the core's, only for that flavour", (
 });
 
 test("upgrade: a manifest without flavours describes every fixture call identically whatever the flavour says", () => {
-    // The 15 manifests shipped before flavours declare none; each vector under each detection state is today's description.
+    // The 16 manifests without flavours; each of their vectors under each detection state is today's description.
     const plain = Object.entries(fixtures).filter(([name]) => !manifests[name].flavours);
-    assert.equal(plain.length, 15);
+    assert.equal(plain.length, 16);
     for (const [name, fx] of plain) {
         for (const c of fx.calls) {
             const today = describeCall(c.argv, manifests[name], { version: fx.version });

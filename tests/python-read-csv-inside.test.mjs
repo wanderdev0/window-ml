@@ -8,6 +8,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
+import { startPackages } from "../src/python/python-env.ts";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript, LOADERS_INSTALL } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_READ_CSV_KEYWORDS, DIALECT_READ_CSV_MAX_BYTES, DIALECT_READ_CSV_BYTES_PER_STEP } from "../src/python/python-dialect-run.ts";
@@ -28,7 +29,8 @@ before(async () => {
     const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
     py = await loadPyodide({ indexURL: PYODIDE_DIR });
     if (py.runPython(`import importlib.util; importlib.util.find_spec("_restricted") is None`)) { skip = "dist/pyodide is the stock core, not the restricted-mode fork"; return; }
-    await py.loadPackage(["numpy", "pandas", "pillow"]);
+    // What the worker loads and prepares: with pyarrow there, pandas keeps text, and every column name, in its arrays.
+    await startPackages(py);
     // As the worker does (dialectReason): the loader redirect first, so the setup registers the `pd.read_csv` a cell reaches.
     await py.runPythonAsync("import pandas as pd\nfrom PIL import Image\n" + LOADERS_INSTALL, { globals: py.globals.get("dict")() });
     assert.strictEqual(String(await py.runPythonAsync(dialectSetup(FILES))), "");
@@ -59,6 +61,9 @@ async function cell(code, full = false) {
     if (err) return { error: String(err) };
     return { value: JSON.parse(String(ns.get("_json_result"))) };
 }
+
+/** What read_csv's registered check says of the value under `name`, called as the gate calls it. */
+const direct = (name) => py.runPython(`import restricted\ntry:\n    restricted._ml_read_csv_check(None, None, (_v,), {})\n    said = "runs"\nexcept restricted.NotInDialect:\n    said = "asks"\nsaid`, { globals: py.toPy({ _v: ns.get(name) }) });
 
 // --- a /files file or the cell's own buffer is read inside, into a frame the cell owns ---
 
@@ -171,14 +176,22 @@ test("ADVERSARIAL: a buffer an approved (full) cell made is not the inside cell'
     if (skip) return t.skip(skip);
     await cell(`import io\nbuf = io.StringIO(${JSON.stringify(CSV)})\n1`, true);
     const r = await cell(`import pandas as pd\npd.read_csv(buf)`);
-    assert.match(r.refused ?? "", /did not make/, JSON.stringify(r));
+    assert.match(r.refused ?? "", /the name buf\b/, JSON.stringify(r));
+    assert.strictEqual(py.runPython("buf.tell()", { globals: ns }), 0, "nothing of it was read");
+    // Below the name check on purpose: no cell reaches read_csv with such a buffer, so its own check is called directly.
+    assert.strictEqual(direct("buf"), "asks");
+    assert.strictEqual(py.runPython("buf.tell()", { globals: ns }), 0, "nor by the check on its own");
 });
 
 test("ADVERSARIAL: a str that names a /files/ path does not turn a refused source into an admitted one: an open file object asks", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     await cell(`fh = open("/files/attached/h1/sales.csv")\n1`, true);
     const r = await cell(`import pandas as pd\npd.read_csv(fh)`);
-    assert.match(r.refused ?? "", /of a TextIOWrapper/, JSON.stringify(r));
+    assert.match(r.refused ?? "", /the name fh\b/, JSON.stringify(r));
+    assert.strictEqual(py.runPython("fh.tell()", { globals: ns }), 0, "nothing of it was read");
+    // Below the name check on purpose, as above.
+    assert.strictEqual(direct("fh"), "asks");
+    assert.strictEqual(py.runPython("fh.tell()", { globals: ns }), 0, "nor by the check on its own");
 });
 
 test("ADVERSARIAL: a file over the cap asks before it is read", { timeout: 120000 }, async (t) => {

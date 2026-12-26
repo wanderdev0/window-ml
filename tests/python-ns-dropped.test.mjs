@@ -283,14 +283,14 @@ test("PY_HAS_RUN answers the count of the names the last cell reported, and {hel
     const has = (run) => send({ type: "PY_HAS_RUN", run });
     assert.deepEqual(await has("h-none"), { held: false });
     await cellWith("h-two", ["a", "b"]);
-    assert.deepEqual(await has("h-two"), { held: true, count: 2 });
+    assert.deepEqual(await has("h-two"), { held: true, count: 2, marked: true }, "marked: the cell ran outside the dialect in the run's sandbox");
     await cellWith("h-three", ["a", "b", "c"]);
     await cellWith("h-three", ["a"]);
-    assert.deepEqual(await has("h-three"), { held: true, count: 1 }, "the last cell's report");
+    assert.deepEqual(await has("h-three"), { held: true, count: 1, marked: true }, "the last cell's report");
     await cellWith("h-nocount", undefined);
-    assert.deepEqual(await has("h-nocount"), { held: true }, "held, no cell reported names: no count");
+    assert.deepEqual(await has("h-nocount"), { held: true, marked: true }, "held, no cell reported names: no count");
     const w = await cellWith("h-gone", ["x"]);
     await release("h-gone", w, "person");
-    assert.deepEqual(await has("h-gone"), { held: false });
+    assert.deepEqual(await has("h-gone"), { held: false, marked: true }, "the names are gone, the marked sandbox is not");
     assert.deepEqual(await send({ type: "PY_HAS_RUN", run: "h-two" }, { id: "test", tab: { id: 1 } }), undefined, "a tab sender is not answered");
 });

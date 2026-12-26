@@ -2,7 +2,7 @@
 // worker opens the tab, waits for its load, and the run moves onto it at its next step boundary.
 
 import type { RenderDescriptor } from "../contract";
-import { queueNavMove } from "./move-run";
+import { personMoveWaits, queueNavMove } from "./move-run";
 import { recordRunLog } from "./sw-run-log";
 import { privacyRefusal, sessionCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
@@ -58,6 +58,9 @@ export async function noTabNavRender(url: string): Promise<RenderDescriptor | un
     return { type: "action", verb: "open a new tab at", target: dest.href, ...(open ? {} : { note: noAccessText(dest.origin) }) };
 }
 
+/** What the model reads when its navigate meets a move the person asked for, which is made instead. */
+const PERSON_MOVES = "The person asked to move this run to another tab: it goes there before your next step, and you are told what is on it then.";
+
 /**
  * Run an APPROVED navigate of a run with no tab: open the destination in a new tab, wait for its load, and queue the
  * run's move onto it (move-run.ts `queueNavMove`). Nothing of the run is on the tab until that move, at the next step
@@ -76,6 +79,7 @@ export async function navigateFromNoTab(runId: string, url: string, stopped: Sto
     // Nor a run privacy mode covers by a page recorded for it (`runCovered`): its own navigate does not take it off that
     // page. Before the tab opens, so nothing is opened or queued; the model reads the fixed text.
     if (await runCovered(runId, null)) return { result: privacyRefusal("placement", { runId }) };
+    if (personMoveWaits(runId)) return { result: `Error: no tab was opened. ${PERSON_MOVES}` };
     if (stopped()) return { result: `Error: ${TURN_STOPPED}.` };   // no await between this and the open
     const tab = await Promise.resolve(chrome.tabs.create({ url: dest.href, active: true })).catch((e) => ({ error: String((e as Error)?.message || e) }));
     if ("error" in tab || tab.id == null) return { result: "Error: the browser did not open a tab." };
@@ -84,7 +88,10 @@ export async function navigateFromNoTab(runId: string, url: string, stopped: Sto
         recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "nav-open-failed", reason: "no-load", detail: { tab: tab.id } });
         return { result: `Error: the tab opened at ${dest.href} did not finish loading. The run still has no tab.` };
     }
-    queueNavMove(runId, tab.id, dest.href);
+    if (!queueNavMove(runId, tab.id, dest.href)) {
+        recordRunLog(runId, { subsystem: "tab", kind: "nav-opened", reason: "person-moves", detail: { tab: tab.id, url: dest.href } });
+        return { result: `Opened ${dest.href} in a new tab, but this run does not move onto it; the tab stays open. ${PERSON_MOVES}` };
+    }
     recordRunLog(runId, { subsystem: "tab", kind: "nav-opened", detail: { tab: tab.id, url: dest.href } });
     return { result: `Opened ${dest.href} in a new tab. The run moves onto it before your next step, and you are told what is on it then.` };
 }

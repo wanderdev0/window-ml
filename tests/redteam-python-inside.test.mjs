@@ -284,7 +284,7 @@ test("P5-calls: run-time refusals for modules, open, js and dunder paths (each r
         ["import subprocess", /import 'subprocess'/],
         ["import js", /import 'js'/],
         ["import pyodide.http", /import 'pyodide\.http'/],
-        ["open('/etc/passwd')", /call on builtin_function_or_method/],
+        ["open('/etc/passwd')", /not in dialect: the name open \(line 1\)/],
         ["getattr(int, 'to_bytes')", /call on builtin_function_or_method/],
         ["type(1).mro()", /attribute 'mro'/],
         ["(1).__class__", /the attribute __class__/],

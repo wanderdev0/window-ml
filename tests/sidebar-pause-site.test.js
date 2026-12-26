@@ -5,6 +5,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep } = require("./sidebar-helpers");
 
@@ -71,8 +72,8 @@ test("a call written over two lines: the box covers both, whichever rows the pan
     assert.equal(boxText(w).replace(/\s/g, ""), "ml.sh.run(['echo','hi'])");
     const paused = [...w.shadow.querySelectorAll(".r-py-in .cline-paused")];
     assert.ok(paused[0].querySelector(".cline-pause-arrow"), "the arrow is on the line the call starts");
-    for (const r of paused.slice(1)) assert.equal(r.querySelector(".cline-pause-arrow"), null);
-    assert.equal(w.shadow.querySelector(".r-py-in .cline:not(.cline-paused) .site-box"), null, "no box outside the tinted rows");
+    for (const r of paused.slice(1)) sameNodeLoose(r.querySelector(".cline-pause-arrow"), null);
+    sameNodeLoose(w.shadow.querySelector(".r-py-in .cline:not(.cline-paused) .site-box"), null, "no box outside the tinted rows");
 });
 
 test("code the panel reflows for reading keeps the box on the same tokens", async () => {
@@ -188,7 +189,7 @@ test("a boxed call the highlighter cuts into several pieces: each ask's badge si
         assert.ok(before?.classList.contains("site-box-last"), `the badge of ${id} follows the last piece of a box`);
         assert.ok(before.getAttribute("data-ask").endsWith(id), "and the box of its own ask");
     }
-    assert.equal(badges(w, ".r-py-in")[0].previousElementSibling, pieces[pieces.length - 1], "the first ask's badge follows its box's last piece");
+    sameNodeLoose(badges(w, ".r-py-in")[0].previousElementSibling, pieces[pieces.length - 1], "the first ask's badge follows its box's last piece");
     assert.equal(boxText(w), first + "ml.sh.run(['x'])", "no badge inside a box's text");
 });
 

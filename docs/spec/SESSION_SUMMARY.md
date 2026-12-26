@@ -270,25 +270,27 @@ built): `CHAT_PAGE.md`, "The tasks pill and a task's detail".
 
 | Field | Status | Source | Gap |
 | --- | --- | --- | --- |
-| One row per task: tool, summary, status, started, elapsed, run and step, survives mark, waiting mark, Stop | partial | `TaskRow` via `services().tasks()`; a fixture on the web build | The feed (async lane, step 5). |
+| One row per task: summary, then its kind and state with the time it took, survives mark, waiting mark, Stop; id, run, step and start in its tip and its detail | partial | `TaskRow` via `services().tasks()`; a fixture on the web build | The feed (async lane, step 5). |
 
 What a row draws, and from which field (the same component draws the `#/tasks` page's rows, `CHAT_PAGE.md`, "Background
 tasks"):
 
-- The tool, mapped from `kind`: `sh` → `ml.sh`, `python` → `python_exec`, `exec` → `exec`, `fetch` → `fetch`. Its tip
-  says the lifetime: "Ran past its turn" (`overran`), "Started in the background" (`background`), "Keeps running when
-  the browser closes" (`survives`).
-- The summary, as TEXT, never markup or a link: it is model-written. One line, cut by CSS where the row is narrow; the
-  whole line is in its tip, as text (a text node: a string tip is drawn as Markdown).
-- The status, as the transcript's dot and a word: running, done, failed (with `end.code` when it is a number: "failed,
-  exit 2"), cancelled, and "not confirmed stopped" for `orphaned`, the one wording wherever a stop went unconfirmed. A
-  task the host keeps after the browser closes (5b) is `running` with lifetime `survives`, never `orphaned`. No new
-  colours: running pulses, done is green, failed red, cancelled and not confirmed amber with their own tips.
-- Started: the transcript's `Stamp`, moved onto this client's clock by the feed's `at`.
-- Elapsed: to `end.ms` once ended; while running, to now, ticking once a second, never negative.
-- The run and step: "run <run>, step <step>", or "run <run>" with no step. On the tasks page it opens the session (a
-  step has no address yet); it never cancels.
-- The survives mark, for `lifetime: "survives"`; the waiting mark, "Result not read yet", while `waiting`.
+- First the summary, as TEXT, never markup or a link: it is model-written. One line, cut by CSS where the row is narrow;
+  the whole line is in the row's tip and in its detail, as text (a text node: a string tip is drawn as Markdown).
+- Under it one grey line: the kind's word (`sh` → Shell, `python` → Python, `exec` → Script, `fetch` → Fetch), then the
+  status in words: "running for 3m 3s", "done in 4.2s", "failed after 1m 1s, exit 2" (the code when `end.code` is a
+  number; in red), "cancelled after 1m", and "not confirmed stopped" for `orphaned`, the one wording wherever a stop went
+  unconfirmed, with no duration since the task may still run. A queued row says what it waits for instead
+  (`CHAT_PAGE.md`). A task the host keeps after the browser closes (5b) is `running` with lifetime `survives`, never
+  `orphaned`. The time is to `end.ms` once ended; while running, to now, ticking once a second, never negative.
+- The status dot is the transcript's, with no new colours: running pulses, done is green, failed red, cancelled and not
+  confirmed amber with their own tips.
+- In the row's tip, and in the detail for a phone, which has no hover: the task's id, "run <run>, step <step>" (or "run
+  <run>" with no step), when it started, moved onto this client's clock by the feed's `at`, and a note where its
+  lifetime needs one: "Started in the background" (`background`), "Keeps running when the browser closes" (`survives`);
+  `overran` has none.
+  On the tasks page the session's heading opens the session; it never cancels.
+- The survives mark, for `lifetime: "survives"`; the waiting mark, "result not read yet", while `waiting`.
 - Stop, only while running. Its tip and `aria-description` say what it does, by `stopCost`: "Ends the process."
   (`kills-process`), "May reset Python: the run's Python names are lost." (`may-reset-python`), "Aborts the request."
   (`aborts-request`), "The run stops waiting; the call itself goes on." (`stops-waiting`). Only a `may-reset-python`

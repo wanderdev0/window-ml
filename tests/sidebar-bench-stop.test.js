@@ -2,6 +2,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 
 after(closeSidebarWorlds);
@@ -70,7 +71,7 @@ test("python bench: a Stop answered `running: false` (the run has not reached th
     assert.equal(count("PYTHON_INTERRUPT"), 2, "a stop that did not land does not swallow the next one");
     // Nothing was interrupted, so the run's own KeyboardInterrupt is its own error, not Stopped.
     held[0].cb({ data: { ok: false, stdout: "", error: KI } }); await w.tick();
-    assert.equal(w.shadow.querySelector(".bench-lost"), null);
+    sameNodeLoose(w.shadow.querySelector(".bench-lost"), null);
 });
 
 // --- how a Stop ends ---
@@ -89,7 +90,7 @@ test("python bench: a KeyboardInterrupt nobody asked for is the script's own err
     const { w, held, btn } = await heldBench();
     btn().click(); await w.tick();
     held[0].cb({ data: { ok: false, stdout: "", error: KI } }); await w.tick();
-    assert.equal(w.shadow.querySelector(".bench-lost"), null);
+    sameNodeLoose(w.shadow.querySelector(".bench-lost"), null);
 });
 
 test("python bench: a restart (stopped: restarted) shows the response's own text and the variables-lost notice", async () => {

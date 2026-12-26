@@ -10,7 +10,7 @@
 import { signal, type Signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { MANAGE_SENTENCE, isAgentPath } from "../session/files-manage";
+import { MANAGE_SENTENCE, isAgentPath, isAttachedFilePath } from "../session/files-manage";
 import { READ_SENTENCE } from "../session/files-read";
 import type { FileListEntry, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
@@ -40,17 +40,21 @@ const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/"
  * What a row offers, decided in this one place. All of them need the `/files/` shelf, a page listed with `detail` and a name
  * no sibling shares (the commands resolve shown names). Rename, Move and Delete also need a runtime that manages files and a
  * path under `agent/`, and Rename and Move a row that is not hidden, since a hiding rule would not follow the new path.
+ * One attached file, `attached/<handle>/<name>`, takes Delete too, hidden or not, and never Rename or Move.
  * Download needs a runtime that reads files and a FILE that is not hidden, anywhere on the shelf.
  */
 export function rowActions(r: { mount?: string; detail: boolean; manageFiles: boolean; readFiles?: boolean; kind?: FileListEntry["kind"]; path: string; shared: boolean; hidden: boolean }): Offer {
     if (r.mount || !r.detail || r.shared) return NO_OFFER;
     const download = r.readFiles && r.kind === "file" && !r.hidden ? { download: true } : {};
-    if (!r.manageFiles || !isAgentPath(r.path)) return { ...NO_OFFER, ...download };
+    if (!r.manageFiles) return { ...NO_OFFER, ...download };
+    if (r.kind !== "dir" && isAttachedFilePath(r.path)) return { ...NO_OFFER, remove: true, ...download };
+    if (!isAgentPath(r.path)) return { ...NO_OFFER, ...download };
     return { rename: !r.hidden, move: !r.hidden, remove: true, ...download };
 }
 
-/** One row an action is about: its shown path (its selection key), its entry, and whether its page carried `detail`. */
-export interface ActRow { path: string; entry: FileListEntry; detail: boolean }
+/** One row an action is about: its shown path, its entry, whether its page carried `detail`, and its selection key where
+ *  that is not the path (a handle folder drawn as its file). */
+export interface ActRow { path: string; entry: FileListEntry; detail: boolean; key?: string }
 
 /** The row a selection key names among the open folders, or null: a shared name's key holds a NUL and names none. */
 export function findRow(dirs: Dirs, key: string): ActRow | null {
@@ -72,13 +76,21 @@ export function drawnRow(dirs: Dirs, key: string, asTree: boolean): ActRow | nul
     return drawn.handle == null ? row : { path: join(key, drawn.entry.name), entry: drawn.entry, detail: row.detail };
 }
 
-/** What the row with this key offers. Rename, Move and Delete are about the row's own entry, Download about what it draws. */
+/** What the row with this key offers. Rename, Move and Delete are about the row's own entry, Download about what it draws,
+ *  and so is Delete where that is an attached file, which a person deletes by the row its handle folder is drawn as. */
 export function offerAt(dirs: Dirs, key: string, can: { manage: boolean; read: boolean }, mount?: string, asTree = false): Offer {
     const offerOf = (row: ActRow) => rowActions({ mount, detail: row.detail, manageFiles: can.manage, readFiles: can.read, kind: row.entry.kind, path: row.path, shared: false, hidden: row.entry.hidden });
     const row = findRow(dirs, key), drawn = drawnRow(dirs, key, asTree);
     if (!row || !drawn) return NO_OFFER;
     const { rename, move, remove } = offerOf(row);
-    return { rename, move, remove, ...(offerOf(drawn).download ? { download: true } : {}) };
+    const its = offerOf(drawn);
+    return { rename, move, remove: remove || (its.remove && isAttachedFilePath(drawn.path)), ...(its.download ? { download: true } : {}) };
+}
+
+/** The row a command for this key is sent for: the key's own, or the attached file its handle folder is drawn as. */
+function commandRow(dirs: Dirs, key: string): ActRow {
+    const drawn = drawnRow(dirs, key, false)!;
+    return drawn.path !== key && isAttachedFilePath(drawn.path) ? { ...drawn, key } : findRow(dirs, key)!;
 }
 
 /** The rows a command is sent for: a row inside another of them that is a folder is covered by that folder. */
@@ -121,7 +133,7 @@ export async function countForDelete(rows: readonly ActRow[], list: ListPage, st
     const out: DeleteRow[] = [];
     for (const row of rows) {
         const name = rowLabel(row.entry);
-        if (row.entry.kind !== "dir") { out.push({ name, kind: "file", hidden: row.entry.hidden ? 1 : 0 }); continue; }
+        if (row.entry.kind !== "dir") { out.push({ name, kind: "file", hidden: row.entry.hidden ? 1 : 0, ...(isAttachedFilePath(row.path) ? { attached: true } : {}) }); continue; }
         let files = 0, hidden = 0;
         const todo = [row.path];
         while (todo.length) {
@@ -493,7 +505,7 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
     const rowsFor = (keys: readonly string[], action: "rename" | "move" | "remove"): ActRow[] | null => {
         const dirs = tree.dirs.value;
         if (!keys.length || !keys.every((k) => offerAt(dirs, k, { manage, read }, mount)[action])) return null;
-        return keys.map((k) => findRow(dirs, k)!);
+        return keys.map((k) => commandRow(dirs, k));
     };
     const answer = (r: { ok: boolean; error?: { message: string } }) => (r.ok ? { ok: true as const } : { ok: false as const, message: r.error!.message });
     const sendRename: SendRename = async (from, to) => answer(await store.send({ type: "files.rename", session: id!, from, to }, { quiet: true }));
@@ -672,7 +684,7 @@ export function useFileActions({ store, sessionKey, tree, mount }: { store: Chat
     const acts: FileActs = {
         manage, read, renaming, renameBusy, renameRefusal, dropOn, notes,
         masked: masked.value, dismissMasked: (note) => { masked.value = masked.value.filter((n) => n !== note); },
-        dialogFor: moving?.rows[0]?.path ?? deleting?.rows[0]?.path ?? null,
+        dialogFor: moving?.rows[0]?.path ?? deleting?.rows[0]?.key ?? deleting?.rows[0]?.path ?? null,
         startRename, commitRename: (typed) => void commitRename(typed), cancelRename,
         move, remove: (keys) => void remove(keys), download: (key, asTree) => void download(key, asTree),
         selectionChanged: () => { walk.current++; },

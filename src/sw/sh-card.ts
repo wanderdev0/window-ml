@@ -42,7 +42,7 @@ export const SH_CARD = {
     placement: { "host-sandbox": "in the sandbox on this computer", "host-plain": "on this computer without the sandbox", container: "in a container" } as Readonly<Record<string, string>>,
     /** Heads the warnings. An ask or a deny allows nothing: the same items are calls it covers. */
     also: { allow: "This also allows:", ask: "This also covers:", deny: "This also covers:" } satisfies Record<PolicyEffect, string>,
-    flag: { runner: "runs a program", writes: "writes a file", network: "reaches the network", "path-flag": "names a path" },
+    flag: { runner: "runs a program", writes: "writes a file", "api-writes": "changes data online", network: "reaches the network", "path-flag": "names a path" },
     outside: `a path outside your ${folders}`, outsideCwd: `a working folder outside your ${folders}`, secret: "a secret file",
     unannotated: "no manifest describes this program, so what it can do is unknown",
     label: "The model calls this rule",
@@ -259,6 +259,23 @@ function oneCommand(b: Breadth, flags: readonly Extract<BreadthWarning, { flag: 
 }
 
 /**
+ * What a rule covers besides its rows, as the card's box. The box is closed under a line that names every
+ * kind in it: our words and counts, no text of the rule. A line marked `outside` is not in the closed part.
+ * @param effect the rule's effect
+ * @param effects each kind of effect with the options that have it
+ * @param lines the warnings no option carries
+ */
+function alsoBox(effect: PolicyEffect, effects: ReadonlyMap<string, ReadonlySet<string>>, lines: readonly { code?: string; text: string; outside?: boolean }[]): NonNullable<RuleCard["also"]> {
+    const kinds = [...effects].map(([label, f]) => `${label[0].toLowerCase()}${label.slice(1)} (${f.size})`);
+    const inside = lines.filter((l) => !l.outside).map((l) => l.text);
+    return {
+        title: SH_CARD.also[effect].replace(/:$/, ""), effects: [...effects].map(([label, f]) => ({ label, flags: [...f] })), lines: [...lines],
+        // With no option in the box the line would say all of it, so there is nothing to open.
+        ...(kinds.length ? { closed: `${SH_CARD.also[effect]} ${[...kinds, ...inside].join(", ")}` } : {}),
+    };
+}
+
+/**
  * The card's facts as fields, the ones {@link shCardNote} says in prose. A warning whose words a row already says is not
  * said again; every other one is.
  * @param p the checked proposal, with its tree and breadth
@@ -271,20 +288,20 @@ export function shRuleCard(p: PolicyProposal, record: ShCallRecord): RuleCard {
     const flags = breadth.warnings.filter((w): w is Extract<BreadthWarning, { flag: string }> => "flag" in w);
     const bare = oneCommand(breadth, flags);
     const effects = new Map<string, Set<string>>();
-    const lines = new Map<string, { code?: string; text: string }>();
+    const lines = new Map<string, { code?: string; text: string; outside?: boolean }>();
     for (const w of breadth.warnings) {
         if ("flag" in w) {
             const words = SH_CARD.flag[w.kind], label = words[0].toUpperCase() + words.slice(1);
             effects.set(label, (effects.get(label) ?? new Set()).add(plain(bare ? w.flag : [w.program, ...w.under, w.flag].join(" "))));
-        } else if (w.kind === "unannotated") lines.set(warning(w), { code: plain(w.program), text: SH_CARD.unannotated });
-        else if (!saidByRow(w, rows)) lines.set(warning(w), { text: warning(w) });
+        } else if (w.kind === "unannotated") lines.set(warning(w), { code: plain(w.program), text: SH_CARD.unannotated, outside: true });
+        else if (!saidByRow(w, rows)) lines.set(warning(w), { text: warning(w), ...(p.effect === "allow" ? { outside: true } : {}) });   // what an allow lets run is never one click away
     }
     return {
         effect: p.effect, title: SH_CARD.title[p.effect],
         under: reach(p),
         // A wide value is a risk only where the rule lets a call run.
         rows: p.effect === "allow" ? rows : rows.map(({ wide: _, ...x }) => x),
-        ...(effects.size || lines.size ? { also: { title: SH_CARD.also[p.effect].replace(/:$/, ""), effects: [...effects].map(([label, f]) => ({ label, flags: [...f] })), lines: [...lines.values()] } } : {}),
+        ...(effects.size || lines.size ? { also: alsoBox(p.effect, effects, [...lines.values()]) } : {}),
         matches: matches(p, record), label: { title: SH_CARD.label, text: plain(p.label) }, sentence: inWords(tree), sentenceOpen: !rowsSayAll(tree, rows),
         // A place in the call's arguments, never the model's text: the drawing reads that from the step's own arguments.
         ...(p.written !== undefined ? { written: p.written } : {}),

@@ -209,7 +209,7 @@ const posts = {
     comments: [
         { id: 111, user: { login: "bob" }, body: "Please also cover the hub." },
         { id: 222, user: { login: "carol" }, body: "looks fine" },
-        { id: 333, user: { login: "dave" }, body: "CI looks red\n<!-- pr-conflicts -->" },
+        { id: 333, user: { login: "github-actions[bot]", type: "Bot" }, body: "CI looks red\n<!-- pr-conflicts -->" },
     ],
     inline: [{ id: 444, user: { login: "erin" }, body: "Missing index on user_id" }],
 };
@@ -264,6 +264,41 @@ test("a post marked as the merging session's still blocks until --read names it:
     assert.equal(pickUnread(mine, {})[0].own, false);
 });
 
+// --- the conflicts notice: skipped only when the repository's own workflow posted it ---
+
+const CONFLICTS_NOTICE = "This branch conflicts with main.\n<!-- pr-conflicts -->";
+const WORKFLOW = { login: "github-actions[bot]", type: "Bot" };
+for (const [list, kind] of [["reviews", "review"], ["comments", "comment"], ["inline", "inline"]]) {
+    /** What pickUnread lists for one post of this kind carrying the notice's marker, by `user` (absent when undefined). */
+    const listed = (user, read = []) => pickUnread({ [list]: [{ id: 71, body: CONFLICTS_NOTICE, ...(user && { user }) }] }, { read }).map((u) => [u.kind, u.id, u.author]);
+
+    test(`conflicts notice (${kind}): from github-actions[bot] of type Bot it is skipped`, () => {
+        assert.deepEqual(listed(WORKFLOW), []);
+    });
+
+    test(`conflicts notice (${kind}): the marker from another login is listed until --read names it`, () => {
+        assert.deepEqual(listed({ login: "dave", type: "User" }), [[kind, "71", "dave"]]);
+        assert.deepEqual(listed({ login: "other-app[bot]", type: "Bot" }), [[kind, "71", "other-app[bot]"]]);
+        assert.deepEqual(listed({ login: "dave", type: "User" }, ["71"]), []);
+    });
+
+    test(`conflicts notice (${kind}): the marker from login github-actions[bot] with type User, or no type, is listed`, () => {
+        assert.deepEqual(listed({ ...WORKFLOW, type: "User" }), [[kind, "71", WORKFLOW.login]]);
+        assert.deepEqual(listed({ login: WORKFLOW.login }), [[kind, "71", WORKFLOW.login]]);
+    });
+
+    test(`conflicts notice (${kind}): the marker with no user at all is listed`, () => {
+        assert.deepEqual(listed(undefined), [[kind, "71", "?"]]);
+        assert.deepEqual(listed(null), [[kind, "71", "?"]]);
+    });
+
+    test(`conflicts notice (${kind}): a post from the workflow without the marker is listed until --read names it`, () => {
+        const unmarked = (read = []) => pickUnread({ [list]: [{ id: 71, body: "CI looks red", user: WORKFLOW }] }, { read }).map((u) => [u.kind, u.id, u.author]);
+        assert.deepEqual(unmarked(), [[kind, "71", WORKFLOW.login]]);
+        assert.deepEqual(unmarked(["71"]), []);
+    });
+}
+
 // --- --await-review's count: awaitCount over everything on file, and the dates both printed surfaces carry ---
 
 test("awaitCount over everything on file: the #1425 shape, a post predating the head, is not a review of it", () => {
@@ -278,7 +313,7 @@ test("awaitCount over everything on file: the #1425 shape, a post predating the 
     const undated = { reviews: [], comments: [{ id: 9, body: "LGTM", user: { login: "bob" } }], inline: [] };
     for (const none of [own, undated, at("2026-11-07T12:03:15Z")]) assert.equal(awaitCount(none, { session: SESSION, headAt }), 0, JSON.stringify(none));
     // The conflicts notice is not a post at all.
-    assert.equal(awaitCount({ reviews: [], comments: [{ id: 9, body: "CI looks red\n<!-- pr-conflicts -->", user: { login: "dave" }, created_at: "2026-11-07T13:00:00Z" }], inline: [] }, { session: SESSION, headAt }), 0);
+    assert.equal(awaitCount({ reviews: [], comments: [{ id: 9, body: "CI looks red\n<!-- pr-conflicts -->", user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-11-07T13:00:00Z" }], inline: [] }, { session: SESSION, headAt }), 0);
 });
 
 test("the pending reason and the printed unread line carry both times, so a post predating the head reads as one", () => {

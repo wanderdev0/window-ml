@@ -4,6 +4,7 @@
 // and the Secrets section the click lands on. The step's DONE carrying its cuts is tests/secret-scrub-crossings.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -102,7 +103,7 @@ test("where Settings can be opened, a click names the secret and opens Secrets; 
     secretAsked.value = null;
     assert.equal(redactedTip(NAME, true), "A secret was stripped here: the value of `PLUG_PASSWORD`. The model saw only this placeholder. Click to open it in Secrets.");
     render(h(RedactedMark, { name: "window-ml-api-key" }), root);
-    assert.equal(root.querySelector("button.utext-mark"), null);
+    sameNode(root.querySelector("button.utext-mark"), null);
     assert.equal(root.querySelector(".utext-mark").tagName, "SPAN");
     installServices({ ...services(), openAddress: null });
 });
@@ -212,7 +213,7 @@ test("the Secrets section marks the row of a secret a pill named, with no line",
     secretAsked.value = NAME;
     render(h(SecretsSectionBody, { initial: { names: [NAME, "DB_PASSWORD"], count: 2 } }), root);
     await until(() => secretAsked.value === null);   // the effect clears the ask, then marks the row in the same pass
-    assert.equal(root.querySelector(".secrets-gone"), null);
+    sameNode(root.querySelector(".secrets-gone"), null);
     assert.ok(root.querySelector(`[data-secret-name="${NAME}"]`).classList.contains("set-marked"));
     render(null, root);
 });

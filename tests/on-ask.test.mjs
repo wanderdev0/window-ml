@@ -167,7 +167,7 @@ test("an unattended run the worker drives is sent on_ask nowhere; the same store
 });
 
 test("a page-built run the worker does not drive is sent on_ask nowhere, though its tools hold expect_ms", T, async () => {
-    const r = worker({ openTabs: [{ ...SITE, url: BUILDER }] });
+    const r = worker({ openTabs: [{ ...SITE, url: BUILDER, documentId: "doc-1" }] });
     try {
         const sender = { tab: { id: SITE.id, url: BUILDER }, url: BUILDER, origin: new URL(BUILDER).origin, frameId: 0, documentId: "doc-1" };
         void r.bg.send({ type: "START_RUN", payload: payload("on-ask-page") }, sender);

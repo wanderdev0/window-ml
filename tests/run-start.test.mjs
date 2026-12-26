@@ -576,7 +576,8 @@ test("a PDF and a text file sent with a later message are held as that turn's po
     assert.deepEqual(rows.map((row) => [row.format, row.held]).sort(), [["bytes", true], ["paged", true], ["text", true]], "held for the session");
     const say = fanned(w.bg, "agent-say").at(-1);
     assert.equal(say.text, said, "the raw view is what the model got");
-    assert.deepEqual(JSON.parse(JSON.stringify(say.display)), { typed: "read these", context: [{ kind: "file", file: { name: "report.pdf", type: "application/pdf", bytes: 15, lines: 0, pages: 2 } }, { kind: "file", file: { name: "notes.txt", type: "text/plain", bytes: 11, lines: 2 } }] });
+    const [pdfId, notesId] = [...said.matchAll(/pointer="@file:([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(JSON.parse(JSON.stringify(say.display)), { typed: "read these", context: [{ kind: "file", file: { name: "report.pdf", type: "application/pdf", bytes: 15, lines: 0, pages: 2, id: pdfId } }, { kind: "file", file: { name: "notes.txt", type: "text/plain", bytes: 11, lines: 2, id: notesId } }] });
     // The next message counts on from the stored payload.
     await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "send", text: "and", files: [{ name: "c.txt", type: "text/plain", text: "c" }], surface: "hud" } }, fromTab);
     await w.waitChats(3);

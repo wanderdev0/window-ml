@@ -3,6 +3,7 @@
 // window, driven against the fake native host with the worker's modules imported directly.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { FileShelf } from "../src/pointers/file-pointer.ts";
 import "fake-indexeddb/auto";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { wireCall, wireRun } from "./ml-wire-harness.mjs";
@@ -41,6 +42,7 @@ globalThis.chrome = {
 };
 const { shPut, shRun, setOnCallEnd } = await import("../src/sw/sw-shell-call.ts");
 const { panelMounts, hintMountsTouched, MOUNT_HINT_MS } = await import("../src/sw/sw-files-mounts.ts");
+const { PANEL_MOUNTS_MAX } = await import("../src/session/files-mounts.ts");
 const { storeHeld } = await import("../src/sw/sw-values.ts");
 const { addGlobalPolicy, removePolicy } = await import("../src/sw/sw-policies.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
@@ -281,15 +283,20 @@ test("the end names the cwd, the repository `git -C` acts in, and the paths give
     ]);
 });
 
-test("touches: a root holds itself and what is under it, never a sibling that shares its prefix, and counts after the mount cap lets its mount go", T, async () => {
+test("touches: a root holds itself and what is under it, never a sibling that shares its prefix, and counts after the mount cap drops its token, until the panel is released", T, async () => {
     const { a } = world();
     await open("under", 0);
     const t = (dirs, writes = []) => panelMounts.touches("under", dirs, writes);
     assert.deepEqual([t([a]), t([`${a}/sub`]), t([], [`${a}/x.txt`])], [true, true, true]);
     assert.deepEqual([t([`${a}-old`]), t([], [`${a}x`]), t(["/w"]), t([])], [false, false, false, false]);
     assert.equal(panelMounts.touches("never-listed", [a], []), false, "a session that listed nothing hears nothing of another's folder");
-    for (const rec of panelMounts.tokens.values()) if (rec.hash === "under") rec.mount = undefined;
+    const [{ token }] = await panelMounts.roots("under");
+    for (let i = 0; i < PANEL_MOUNTS_MAX; i++) await open(`cap-${i}`, 0);
+    assert.equal((await panelMounts.list("under", token, "", {})).fail, "invalid", "the cap dropped the token");
     assert.equal(t([`${a}/sub`]), true);
+    await panelMounts.release("under");
+    assert.equal(t([`${a}/sub`]), false);
+    for (let i = 0; i < PANEL_MOUNTS_MAX; i++) await panelMounts.release(`cap-${i}`);
 });
 
 test("ml.sh.put: a committed put hints for the file it landed; one whose commit is refused reports no end", T, async () => {
@@ -310,6 +317,17 @@ test("ml.sh.put: a committed put hints for the file it landed; one whose commit 
     assert.ok("error" in await put("put-no"));
     settled();
     assert.deepEqual([ends.length, hints], [1, ["put-ok"]]);
+});
+
+test("ml.sh.put of a file the person deleted says so and sends nothing; a handle the run never held stays unknown", T, async () => {
+    world();
+    const files = new FileShelf();
+    files.nameShown = (n) => n;
+    files.noteDeleted({ id: "aaaaaa1", name: "x.txt", size: 3, turn: 1, at: Date.UTC(2026, 11, 25, 14, 3), by: "person" });
+    const put = (ref) => shPut(ctxFor("put-gone", { origin: () => ({}), tokens: { files } }), [ref, "x.txt"]);
+    assert.equal((await put("@file:aaaaaa1")).error, "ml.sh.put: '/files/attached/aaaaaa1/x.txt' was deleted at 2026-12-25 14:03 UTC by the person; its contents are gone.");
+    assert.equal((await put("@file:bbbbbb2")).error, "ml.sh.put: ValueMissing: @file:bbbbbb2 is not a file this run holds");
+    assert.deepEqual(ends, []);
 });
 
 // --- what the event carries, on every route ---

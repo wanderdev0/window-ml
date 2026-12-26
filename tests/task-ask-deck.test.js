@@ -6,6 +6,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
@@ -88,9 +89,9 @@ test("a waiting task ask draws one deck after the run's last step: region, no co
     assert.ok(d, "no .task-ask-deck");
     assert.equal(d.getAttribute("role"), "region");
     assert.equal(d.getAttribute("aria-label"), "Calls from earlier cells waiting for you");
-    assert.equal(w.shadow.querySelector(".task-ask-deck-count"), null);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-prev"), null);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-next"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-count"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-prev"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-next"), null);
     assert.equal(cards(w).length, 1);
     const steps = [...w.shadow.querySelectorAll(".astep.tool")];
     assert.ok(steps.length && steps.every((st) => st.compareDocumentPosition(d) & 4), "after every step");
@@ -129,7 +130,7 @@ test("Approve, Deny and Deny the rest each post one approval under task.seq and 
         assert.deepEqual([m.hash, m.seq, m.decision, m.ask, m.rest], [`tdk2${which}`, 7, decision, aid(1), rest]);
         assert.notEqual(m.seq, 3, "never the step");
         assert.notEqual(m.seq, 2, "never the turn's step");
-        assert.equal(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null, "the card left at once");
+        sameNodeLoose(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null, "the card left at once");
     }
 });
 
@@ -166,19 +167,19 @@ test("an arrival with less time left changes nothing under the person: same card
     const before = shown(w);
     const d = deck(w);
     d.focus();
-    assert.equal(w.window.document.activeElement, d, "the deck took focus for the test");
+    sameNodeLoose(w.window.document.activeElement, d, "the deck took focus for the test");
     await w.dispatch(taskAsk("tdk4", ask(4, { expiresAt: Date.now() + 50_000 })));
     await settle(w);
-    assert.equal(shown(w), before, "the same element");
+    sameNodeLoose(shown(w), before, "the same element");
     assert.equal(shownId(w), aid(2));
     assert.equal(count(w), "1 of 4");
     assert.equal(live(w), "Another call is waiting for you: 4 in all.");
-    assert.equal(w.window.document.activeElement, d, "focus did not move");
+    sameNodeLoose(w.window.document.activeElement, d, "focus did not move");
     const b = btn(w, "yes");
     b.focus();
     await w.dispatch(taskAsk("tdk4", ask(5)));
     await settle(w);
-    assert.equal(w.window.document.activeElement, b);
+    sameNodeLoose(w.window.document.activeElement, b);
     assert.equal(count(w), "1 of 5");
 });
 
@@ -288,12 +289,12 @@ test("at the shown card's expiresAt its buttons and time left go, the expiry lin
     const c = shown(w);
     assert.equal(c.getAttribute("data-ask-id"), aid(1), "the card stays until the worker settles it");
     assert.equal(c.querySelectorAll(".appr-btn").length, 0);
-    assert.equal(c.querySelector(".task-ask-left"), null);
+    sameNodeLoose(c.querySelector(".task-ask-left"), null);
     assert.ok(c.querySelector(".task-ask-expiry"));
     assert.equal(foot(w) || "", "", "no foot line yet");
     await w.dispatch(taskAsk("tdk11", ask(1, { state: "timeout", answeredAt: Date.now() })));
     await settle(w);
-    assert.equal(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null);
+    sameNodeLoose(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null);
     assert.equal(foot(w), "Step 2's cell stopped waiting: no one answered in time: denied.");
 });
 
@@ -340,7 +341,7 @@ test("time left never reads negative or 0 s while the answer buttons are present
         await wait(8);
     }
     assert.ok(sawButtons > 3, "sampled the live card");
-    assert.equal(btn(w, "yes"), null, "the buttons are gone after expiresAt");
+    sameNodeLoose(btn(w, "yes"), null, "the buttons are gone after expiresAt");
 });
 
 // --- the foot ---
@@ -396,7 +397,7 @@ test("a settled, a born-refused, a malformed-id and a no-task.seq ask draw no de
     };
     for (const [name, a] of Object.entries(cases)) {
         const w = await detached(`tdk16${name}`, [a]);
-        assert.equal(deck(w), null, `${name}: no .task-ask-deck`);
+        sameNodeLoose(deck(w), null, `${name}: no .task-ask-deck`);
     }
 });
 
@@ -431,7 +432,7 @@ test("a second task's ask at one card keeps the same card node and draws the cou
     assert.ok(!deck(w).classList.contains("has-head"), "no has-head at one card");
     await w.dispatch(taskAsk("tdk21", ask(2)));
     await settle(w);
-    assert.equal(shown(w), before, "the same element");
+    sameNodeLoose(shown(w), before, "the same element");
     assert.equal(shownId(w), id);
     assert.equal(count(w), "1 of 2");
     assert.equal(deck(w).querySelector(".task-ask-deck-head .task-ask-deck-count")?.textContent.trim(), "1 of 2");
@@ -448,15 +449,15 @@ test("answering one of two cards leaves one card with no count and no arrows", a
     await settle(w);
     assert.equal(cards(w).length, 1);
     assert.notEqual(shownId(w), id);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-count"), null);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-prev"), null);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-next"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-count"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-prev"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck-next"), null);
 });
 
 test("the deck's head is drawn from two cards on: none at one card, one at three", async () => {
     const one = await detached("tdk23", [ask(1)]);
     assert.ok(deck(one), "the deck is drawn");
-    assert.equal(one.shadow.querySelector(".task-ask-deck-head"), null, "m = 1");
+    sameNodeLoose(one.shadow.querySelector(".task-ask-deck-head"), null, "m = 1");
     const three_ = await detached("tdk24", three());
     assert.equal(count(three_), "1 of 3");
     assert.ok(three_.shadow.querySelector(".task-ask-deck-head"), "m = 3");
@@ -470,7 +471,7 @@ test("at one card ArrowRight, ArrowLeft and a horizontal wheel throw nothing and
     await wheel(w, 60);
     await wait(350);
     await wheel(w, -60);
-    assert.equal(shown(w), before);
+    sameNodeLoose(shown(w), before);
     assert.equal(shownId(w), aid(1));
     assert.equal(cards(w).length, 1);
 });
@@ -525,23 +526,23 @@ test("Show the whole cell draws every line and Hide the whole cell goes back to 
 
 test("an ask with no site draws no excerpt and no toggle, and its facts as before", async () => {
     const w = await detachedCode("tde3", CELL, [ask(1)]);
-    assert.equal(excerpt(w), null);
-    assert.equal(toggle(w), undefined);
+    sameNodeLoose(excerpt(w), null);
+    sameNodeLoose(toggle(w), undefined);
     assert.match(shown(w).textContent, /git --no-pager status/);
     assert.equal(btn(w, "yes").textContent.trim(), "Approve");
 });
 
 test("a stale site (a line past the stored code) draws no excerpt and no toggle", async () => {
     const w = await detachedCode("tde4", CELL, [withSite(1, { line: 40, col: 0, endLine: 40, endCol: 5 })]);
-    assert.equal(excerpt(w), null);
-    assert.equal(toggle(w), undefined);
+    sameNodeLoose(excerpt(w), null);
+    sameNodeLoose(toggle(w), undefined);
 });
 
 test("when the copy the step draws is not the length of the code the offsets are into, the site is dropped: no excerpt, no mark, no toggle", async () => {
     const w = await detachedCode("tde5", CELL, [withSite(1, spanIn(CELL, 4, CALL1))], CELL + "\n");
-    assert.equal(excerpt(w), null);
-    assert.equal(toggle(w), undefined);
-    assert.equal(w.shadow.querySelector(".task-ask-deck .site-box"), null);
+    sameNodeLoose(excerpt(w), null);
+    sameNodeLoose(toggle(w), undefined);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck .site-box"), null);
     assert.equal(btn(w, "yes").textContent.trim(), "Approve", "the card still answers");
 });
 
@@ -553,8 +554,8 @@ test("a step that is not a python_exec cell gives its ask no excerpt, whatever `
     await w.dispatch(taskAsk("tde6", withSite(1, spanIn(CELL, 4, CALL1))));
     w.shadow.querySelector(".row").click();
     await w.tick();
-    assert.equal(excerpt(w), null);
-    assert.equal(toggle(w), undefined);
+    sameNodeLoose(excerpt(w), null);
+    sameNodeLoose(toggle(w), undefined);
 });
 
 test("two tasks detached from one step: each card's excerpt marks its own span", async () => {
@@ -575,9 +576,9 @@ test("a cell line holding markup is drawn as text in the excerpt: no element mad
     const code = ["import os", evil, "b = 2", `r = await ${CALL1}`, "c = 3", "d = 4"].join("\n");
     const w = await detachedCode("tde8", code, [withSite(1, spanIn(code, 4, CALL1))]);
     assert.ok(excerpt(w));
-    assert.equal(excerpt(w).querySelector("img"), null, "no img inside the excerpt");
+    sameNodeLoose(excerpt(w).querySelector("img"), null, "no img inside the excerpt");
     assert.ok(exLines(w).includes(evil), "the line's text is there literally");
-    assert.equal(w.shadow.querySelector(".task-ask-deck img"), null);
+    sameNodeLoose(w.shadow.querySelector(".task-ask-deck img"), null);
 });
 
 test("a call line past 240 characters is cut in the excerpt with the call still boxed, and the whole cell shows it whole", async () => {
@@ -658,7 +659,7 @@ test("a cut with < and & at its boundary draws every character whole, the box on
         assert.equal(exMark(w), CALL1, `pre=${JSON.stringify(pre)}`);
         assert.match(drawn, /^…[&<"]*[p"x = ]*[&<]*/, "the characters are the cell's own");
         assert.equal(excerpt(w).querySelectorAll(".lcode")[1].innerHTML.replace(/<[^>]*>/g, "").replace(/&(lt|amp|gt|quot|#x27|#39);/g, "").includes("&"), false, "no entity was split");
-        assert.equal(excerpt(w).querySelector("img, script"), null);
+        sameNodeLoose(excerpt(w).querySelector("img, script"), null);
     }
 });
 

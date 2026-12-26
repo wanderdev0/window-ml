@@ -287,6 +287,19 @@ test("a fetch that fails past its lease arrives as a failed task, its Error: tex
     await r.close();
 });
 
+test("a fetch that gets an HTTP error past its lease is a DONE task, not a failed one: the server answered", T, async () => {
+    const r = run();
+    const u = r.url("missing");
+    let res;
+    sites.set(u, () => new Promise((a) => { res = a; }));
+    r.approve(u);
+    const id = idOf(await r.tool.run({ url: u }));
+    res(Object.defineProperty(new Response("not here", { status: 404, headers: { "content-type": "text/plain" } }), "url", { value: u }));
+    const item = await arrived(r);
+    assert.match(item.text, new RegExp(`^\\[task ${id} done after \\d+ s: [\\s\\S]*HTTP 404`));
+    await r.close();
+});
+
 // --- the records the task leaves ---
 
 test("the run log has fetch/detached with the step seq, and fetch/cancelled on a cancel; the stored task row carries the step", T, async () => {

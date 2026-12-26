@@ -4,7 +4,7 @@
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
 import { pythonResumeParts } from "../../python/ns-reset";
-import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentImages, UserActions, UserText } from "./user-text";
+import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, hasFileContext, useAttachmentsWatch, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
 import { useState, useEffect, useRef, useContext } from "preact/hooks";
@@ -31,6 +31,8 @@ import {
     FieldBusy, Code, CopyBtn, SheetChip, Stamp, Dot, InlineFold,
     decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
+import { readTasks, stepTaskDot, useStepTasks } from "../step-tasks";
+import { stepLimit, type StepLimit } from "../step-limit";
 import { Disclosure } from "../disclosure";
 import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
@@ -86,7 +88,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause, args, limit }: { label: string; tip?: string; preview: ComponentChildren; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[]; args?: unknown; limit?: StepLimit | null }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -128,7 +130,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     console when there is one, after the last section when there is not), so exactly one is
                     ever drawn. This is the case it matters most for: the number moving is what says the
                     thing is alive rather than stuck. */}
-                {live && !render ? <RanFor live since={ranSince} /> : null}
+                {live && !render ? <RanFor live since={ranSince} limit={limit} /> : null}
             </div>
         </details>
     );
@@ -593,6 +595,19 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // call. The step keeps its own state; only the live chrome is withheld.
     const cut = !!st.pending && !live;
     const inFlight = !!st.pending && !cut;
+    // What this call left running in the background (step-tasks.ts). Its dot says that instead of "Completed", and
+    // where this surface has the session information dialog it is a button to the Tasks tab, beside the head (a
+    // button cannot hold a button) over a space the head keeps for it.
+    const tasks = useStepTasks(hash ? sessionMap.get(hash) : undefined, st.seq, !!st.pending);
+    // How long this call may run before it moves to the background, beside how long it has (step-limit.ts).
+    const limit = inFlight && !awaiting && !askWaiting && !gateOnComputer(st) && hash ? stepLimit(sessionMap.get(hash), st, tasks) : null;
+    const taskDot = stepTaskDot(tasks.rows, { canOpen: !!tasks.open, stepFailed: toolFailed(st.result) });
+    const dotOpens = taskDot ? tasks.open : null;
+    const dot = taskDot
+        ? <Dot {...taskDot} ts={st.ts} onOpen={dotOpens ?? undefined} onLook={readTasks} />
+        : <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
+            tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
+            warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />;
     // The rail is drawn on a gate held open too, STILL (it cannot be folded yet): the line is there through the whole approval and
     // becomes the control in place when the call is decided, instead of appearing under the click.
     const railed = focusMode.value;
@@ -611,9 +626,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     gutter, the duration in the Out block — which is to say behind a scroll and behind a disclosure,
                     while the dot is what the eye is on when the question is asked. `toolMs` is the TOOL's clock and
                     not the step's, because a step's time is mostly a human standing at an approval gate. */}
-                <Dot status={inFlight ? "pending" : toolFailed(st.result) ? "err" : "ok"} ts={st.ts} ms={st.toolMs}
-                    tip={inFlight && !cut && (awaiting || askWaiting) ? (awaiting ? "Waiting for your approval to run it." : "Running, and waiting for your answer to the command it started.") : undefined}
-                    warn={cut ? (awaiting ? "The run ended before anyone answered, so this call never ran." : "The run ended before this call finished.") : undefined} />
+                {dotOpens ? <span class="dot-space" aria-hidden="true" /> : dot}
                 {/* Tool-authored short summary (contract MlTool.summary) → hover tooltip, both surfaces. */}
                 {/* THE MODEL'S OWN ACCOUNT of this call (the reserved `title` argument), where it wrote one. It is a
                     CLAIM about what it meant to do — not derived from anything, not checked against anything — so
@@ -632,8 +645,12 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
                 {issues ? <span class="arg-warn" {...cursorTipPlain(visibleControls(issues.join("; ")))}><IconWarn />{issues.length}</span> : null}
-                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…{limit ? null : <RunningFor since={st.ts} />}</span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {/* Outside the preview, which a narrow row ellipsises, the reading view hides, and streamed output fills: a figure with
+                    a limit is always here, a plain elapsed time only for the reading view. */}
+                {!open && inFlight && !awaiting && !askWaiting && !gateOnComputer(st) ? <span class={`astep-time${limit ? " always" : ""}`}><RunningFor since={st.ts} limit={limit} /></span> : null}
             </button>
+            {dotOpens ? dot : null}
             {open
                 ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
@@ -667,7 +684,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                         /* HOW LONG IT RAN. `toolMs` is the tool's own wall clock, not the step's — a human at
                            an approval gate is the step's time and none of the machine's work. Live, it ticks
                            from when the step started, which is the difference between "slow" and "stuck". */
-                        live={inFlight} ranMs={st.toolMs} ranSince={st.ts} lineMap={inMap} remoteMs={st.remoteMs}
+                        live={inFlight} ranMs={st.toolMs} ranSince={st.ts} limit={limit} lineMap={inMap} remoteMs={st.remoteMs}
                         preview={inFlight ? (st.streamOutput ? inlineText(st.streamOutput) : "running…") : inlineText(st.result || "")} render={outRender}
                         raw={inFlight
                             ? (st.streamOutput != null
@@ -940,7 +957,7 @@ export function SteerSeen({ seen }: { seen: boolean }) {
  *  @gallery you {"text": "Build it and run the tests.", "ts": 0}
  *  @gallery site {"text": "Summarise this page.", "ts": 0, "site": "https://news.example"}
  *  @gallery task {"text": "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout @tool:3f9a2c1 (2418 B): \"Compiling…\"; stderr empty]", "ts": 0, "task": "t1a2b3c"} */
-export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all" }) {
+export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted, session, turn }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; /** the session's key, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later message's is not known here */ turn?: number }) {
     const [raw, setRaw] = useState(false);
     const shown = display && !raw ? display.typed : text;
     return (
@@ -952,7 +969,7 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin, 
             </div>
             <SentImages images={images} />
             {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
-            {display && !raw ? <SentContext context={display.context} /> : null}
+            {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
             <SentAsIs names={display?.asIs} />
         </ArrivingMsg>
     );
@@ -1108,6 +1125,8 @@ export function AgentRunView({ s }: { s: Session }) {
     // Skip an empty step group — one carrying only a usage sample (final-answer token counts), no
     // thought/reasoning/tool. KEEP a reasoning-only turn (the final-answer turn shows its thinking here).
     const groups = groupTurns(s.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
+    // Asked here too, not only by the chips: the window may not draw the message with the file, and an export reads it.
+    useAttachmentsWatch(s.hash, hasFileContext(s.taskDisplay?.context) || !!s.says?.some((x) => hasFileContext(x.display?.context)));
     // The whole session is a CHAT LOG: user messages (task + follow-ups + says) and answers interleaved
     // with the turn step-groups, ordered by step position. `atStep + fraction` slots an answer just after
     // its turn's steps, and a following user message just after that.
@@ -1174,7 +1193,7 @@ export function AgentRunView({ s }: { s: Session }) {
     const settleIn = noteSteps(s.hash, s.steps || []);
     useEffect(() => { const ms = Math.min(settleIn || Infinity, foldWait || Infinity); if (ms === Infinity) return; const t = setTimeout(() => { rev.value++; }, ms + 20); return () => clearTimeout(t); });
     const items: { pos: number; ts: number; el: preact.JSX.Element; weight?: number }[] = [
-        { pos: -1, ts: s.createdTs, el: <UserBubble key="task" pin="task" text={s.task || ""} ts={s.createdTs} images={s.taskImages} display={s.taskDisplay} site={s.site} /> },
+        { pos: -1, ts: s.createdTs, el: <UserBubble key="task" pin="task" text={s.task || ""} ts={s.createdTs} images={s.taskImages} display={s.taskDisplay} site={s.site} session={s.hash} turn={1} /> },
         // A RUN OF THE SAME TOOL folds into one row in the reading view — eight `exec` rows with empty previews say
         // "exec" eight times, and the busy view is the developer's whole trace and keeps all of them. The fold only
         // happens once the streak has ENDED, so a live run is never collapsing out from under you.
@@ -1189,7 +1208,7 @@ export function AgentRunView({ s }: { s: Session }) {
                 // `live` is the same answer `foldStreaks` is given, and it is what lets the streak tell a fold
                 // happening IN VIEW (collapse the rows you were reading) from one drawn into a transcript you just
                 // opened (already folded, no animation).
-                ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
+                ? { pos: g.step, ts: 0, weight: g.turns.length, el: <StepStreak key={`k${g.step}`} s={g} hash={s.hash} render={t => <AgentTurn key={`t${t.step}${t.half ?? ""}`} turn={t} max={s.maxSteps} hash={s.hash} />} /> }
                 : { pos: g.step, ts: 0, el: <AgentTurn key={`t${g.step}${g.half ?? ""}`} turn={g} max={s.maxSteps} hash={s.hash} /> }),
         // A page-transition divider right after each SUCCESSFUL navigate turn (skip a denied/errored one — the
         // page didn't actually change). Sits at step+0.3: after the navigate group, before its next turn/answer.
@@ -1211,7 +1230,7 @@ export function AgentRunView({ s }: { s: Session }) {
             ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
             : sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
-            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
+            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} session={s.hash} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
     ].sort((a, b) => a.pos - b.pos || a.ts - b.ts);

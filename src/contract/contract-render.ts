@@ -135,8 +135,8 @@ export interface RuleCard {
     under: string[];
     /** what the rule admits, by dimension. `code`: the value is the rule's own constant; `wide`: it leaves an allow open, drawn as a warning */
     rows: { label: string; value: string; code?: boolean; wide?: boolean }[];
-    /** what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry */
-    also?: { title: string; effects: { label: string; flags: string[] }[]; lines: { code?: string; text: string }[] };
+    /** what else the rule covers, never cut: each effect with the options that have it, then the lines no option and no row's words carry. `closed`: the box is drawn closed under this line, which names every kind in it, and a line marked `outside` is drawn beside it; absent, the box is open */
+    also?: { title: string; effects: { label: string; flags: string[] }[]; lines: { code?: string; text: string; outside?: boolean }[]; closed?: string };
     /** how many of the run's own calls it matches */
     matches: string;
     /** the model's name for the rule, and the words that say it is the model's */

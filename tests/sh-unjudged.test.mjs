@@ -114,7 +114,10 @@ test("a resource's kind shows a field only where every resource of that kind has
     assert.deepEqual([...new Set(members.map((m) => m.kind))].sort(), [...RESOURCE_KINDS].sort());
     const shown = [];
     for (const kind of RESOURCE_KINDS) for (const [field, t] of [["path", IN], ["host", HOST]]) {
-        const { fields } = unjudgedOn(rule(`${GIT} && ${W(`r.kind === "${kind}" && ${t}`)}`).tree);
+        const body = `${GIT} && ${W(`r.kind === "${kind}" && ${t}`)}`;
+        // The one kind a rule cannot name: no rule with it reaches the analysis.
+        if (kind === "api") { assert.match(checkShRule(`(c) => ${body}`, "deny").error ?? "", /the resource kind api, which the rule language does not have/, field); continue; }
+        const { fields } = unjudgedOn(rule(body).tree);
         if (fields.length) { assert.deepEqual(fields, [field]); continue; }
         shown.push(`${kind} ${field}`);
         for (const m of members.filter((x) => x.kind === kind)) assert.ok(m.always.includes(field), `every ${kind} resource has a ${field}`);

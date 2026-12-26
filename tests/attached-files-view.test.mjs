@@ -4,6 +4,7 @@
 // (no `display` on the event) render and export as they always did.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -85,14 +86,14 @@ test("dev view: the raw switch shows exactly what the model received, the <file>
     raw.click();
     await flush();
     assert.equal(root.querySelector(".utext").textContent, framed.text);
-    assert.equal(root.querySelector(".file-pill"), null, "the chip is the rendered half");
+    sameNode(root.querySelector(".file-pill"), null, "the chip is the rendered half");
 });
 
 test("a message of only a file draws the chip and no empty bubble text", async () => {
     const only = framePrompt("", null, [LOG]);
     onDebug(chatEvent("c6", { request: { ...chatEvent("c6").request, messages: [{ role: "user", content: only.text }] }, display: only.display }));
     const root = await mount(h(MessageTurn, { t: sessionMap.get("c6").turns[0], hash: "c6" }));
-    assert.equal(root.querySelector(".utext"), null);
+    sameNode(root.querySelector(".utext"), null);
     assert.ok(root.querySelector(".msg.user.no-text"));
     assert.equal(root.querySelectorAll(".file-pill").length, 1);
 });
@@ -108,8 +109,8 @@ test("UPGRADE: a message with no display (a session from before the feature) is 
     onDebug(chatEvent("c7", { request: { ...chatEvent("c7").request, messages: [{ role: "user", content: "old message" }] } }));
     const root = await mount(h(MessageTurn, { t: sessionMap.get("c7").turns[0], hash: "c7" }));
     assert.equal(root.querySelector(".utext").textContent, "old message");
-    assert.equal(root.querySelector(".rr-toggle"), null, "no rendered/raw switch where there is nothing to switch");
-    assert.equal(root.querySelector(".file-pill"), null);
+    sameNode(root.querySelector(".rr-toggle"), null, "no rendered/raw switch where there is nothing to switch");
+    sameNode(root.querySelector(".file-pill"), null);
 });
 
 // --- the exports carry what the model saw ---

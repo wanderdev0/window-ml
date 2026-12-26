@@ -6,6 +6,7 @@
 // about.
 const { test } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose, sameNodes } = require("./same-node.mjs");
 const { loadDomWorld, loadPageWorld, ownRepo } = require("./helpers");
 const { AnswerSet } = require("../src/pointers/answer-set.ts");
 const { PAGE_CONTEXT_HEAD } = require("../src/agent/output-clip.ts");
@@ -74,7 +75,7 @@ test("_elPath escapes selector-illegal Tailwind classes → a VALID, queryable p
     assert.match(path, /border-gray-100\\\/30/);       // the `/` is backslash-escaped
     const hit = ml._queryAll(path);                     // and the whole path resolves
     assert.equal(hit.length, 1);
-    assert.equal(hit[0], btn);
+    sameNodeLoose(hit[0], btn);
 });
 
 // ---- queryAll (:contains / :has-text shim) ----
@@ -588,7 +589,7 @@ test("verify without a vision model → no capture, an honest note (never crashe
 
 test("wait verify (vision driver): folds a settled-VIEWPORT screenshot in (area-first, not the waited element)", async () => {
     const { ml, document } = loadDomWorld('<div id="x">here</div>');
-    ml.screenshot = async (target) => { assert.equal(target, null, "wait verify screenshots the whole VIEWPORT (null target), not a crop"); return "data:image/png;base64,VIEW"; };
+    ml.screenshot = async (target) => { sameNodeLoose(target, null, "wait verify screenshots the whole VIEWPORT (null target), not a crop"); return "data:image/png;base64,VIEW"; };
     const wait = ml.domTools.find(t => t.name === "wait");
     const res = await wait.run({ selector: "#x", verify: true }, visionCtx(true));   // #x already present → appears immediately
     assert.equal(res.image, "data:image/png;base64,VIEW", "the viewport is injected as an inline image");
@@ -1276,7 +1277,7 @@ test("answer(selector) ≡ ml.queryAll(selector): the designated nodes are EXACT
     await answer.run({ selector: ".card" }, { answer: set });
     const expected = ml.queryAll(".card");
     assert.equal(expected.length, 2, "sanity: two .card nodes");
-    assert.deepEqual(set.elements(), expected, "res.elements would be EXACTLY ml.queryAll('.card')");
+    sameNodes(set.elements(), expected, "res.elements would be EXACTLY ml.queryAll('.card')");
 });
 
 test("autoApproveSelfSource: an uncredentialed read of the OWN repo source auto-approves; an issue / OFF gates", async () => {
@@ -3955,7 +3956,7 @@ test("lookTool with no selector screenshots the whole page to orient", async () 
     world.ml.screenshot = async (t = null) => { target = t; return "data:image/png;base64,VIEW"; };
 
     const out = await world.ml.lookTool().run({});          // no selector
-    assert.equal(target, null, "whole-page screenshot (no element target)");
+    sameNodeLoose(target, null, "whole-page screenshot (no element target)");
     assert.equal(out.content, "an Amazon search results page");
 });
 

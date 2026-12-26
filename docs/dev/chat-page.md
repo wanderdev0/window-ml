@@ -565,6 +565,24 @@ are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. On a phone the `＋` sits at the foot beside send: the choices row has no room for a 40px target.
 
+### The files panel's folders on disk
+
+What a person sees, and where the runtime's token lives, is `docs/spec/FILE_ATTACHMENTS.md`, "The panel shows the
+roots". What to keep when changing it:
+
+- **A root is its NAME everywhere but `src/chat/files-roots.ts`.** `FilesRoots` holds name to token per session, and
+  `ChatStore.askRoot` puts the token in as the command is sent. A component that needs a root takes the name (`mount`).
+- **A root listed again under a new token is another listing.** `onRootRenewed` makes the panel retire its tree
+  (`FilesTree.retire`) and build a new one, then open again the folders that were open and still exist. An answer still
+  on its way to the old tree is dropped, so when the tree's own request finds the renewal, that one folder is sent
+  twice. After three renewals (`RENEWALS_MAX`), each less than a minute after the one before (`RENEWALS_APART_MS`), the
+  panel stops rebuilding; a clean listing does not end the row.
+- **A refused cursor is not a refused token.** Both answer `invalid`; the sentence (`MOUNT_SENTENCE`) tells them apart.
+  A refused cursor lists that folder again from its start, once.
+- **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
+- **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
+  `visibleControlsLine`.
+
 ### The files panel's rename, move, delete and download
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
@@ -575,7 +593,8 @@ from the event: the rows are held by the panel from dragstart, and the event mus
 Nothing is updated optimistically: `files-changed` re-lists.
 
 Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one file is that file, though its key is the
-folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
+folder's. Delete on an attached file is about the drawn file too: the command takes `attached/<handle>/<name>`, and the row
+keeps the folder's key, so focus goes back to it. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
 is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
 
 A save in which registered values were replaced (`masked` on the download) leaves a note in the panel of the

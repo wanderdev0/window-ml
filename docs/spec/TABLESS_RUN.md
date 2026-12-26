@@ -290,10 +290,18 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   has no page again." An arrival no policy covers passes, as a tab run's does. A move after the turn judges it the
   same way, as an arrival between turns (`holdStands`). The in-call commit wait (`navStalled`, `passArrival`) is not
   run: the call opened a tab that is not the run's yet, and the move is where its page is judged.
+- **It never replaces a move the person asked for** (`personMoveWaits`). When one waits as the navigate runs, no tab is
+  opened and the model reads "Error: no tab was opened. The person asked to move this run to another tab: it goes there
+  before your next step, and you are told what is on it then." When the person asks while the navigate's tab loads, the
+  tab stays open with nothing of the run on it, and the model reads "Opened <url> in a new tab, but this run does not
+  move onto it; the tab stays open." and the same second sentence. The person's own move replaces a navigate's.
 - **The as-you grant is for the page the person approved, only**: the card's approval grants the origin it named
   (`grantRunOrigin`), as a tab run's approved navigate does. The move grants nothing, so a landed origin that differs
   gets no as-you grant; an `allow` row covering it consents it for navigation only (`navOnlyOrigins`), and an approved
-  arrival card grants it as the person, as on a tab run.
+  arrival card grants it as the person, as on a tab run. A page whose arrival is held is stored as the run's page with no
+  origin (`pageOrigin`), so a later turn holds that origin only if the person approved it. A page no policy covers is
+  the run's page like any other, and a later turn may navigate back to it
+  without a card.
 - **Only an absolute http(s) URL** (`noTabNavTarget`: a spelled `http://` or `https://`, then `new URL`): a relative,
   scheme-relative, `https:host` or `https:\\host` spelling and every other scheme are refused by the loop's
   `unrunnable`, before any card, and open nothing.
@@ -338,6 +346,14 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
   resume writes the note afresh (the first went, unread, with the eviction), so the model reads the line once. Nothing new is kept,
   so `docs/dev/state.md` needs no row: the hold is its finished-run row's `bgRuns`, the note the declared `run.moved`.
   Row: `tests/no-tab-run.test.mjs`, "a run resumed with no tab and evicted before its next message is not held".
+  With a result of a detached call waiting, the new worker's row keeps `background.noTab` (the run has no open tab, and the
+  count puts the mark back), so a client sends with no resume first. `session.send` then does the resume's hold itself from
+  the stored history, with its divider, and takes the message; `session.continue` does the same, on a run that stopped at
+  its step limit or failed. A run with no tab whose last page privacy mode covers is
+  sent to the same way before and after an eviction, the note names no page, and its navigate from no tab stays refused
+  ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)); a run on a covered tab is refused (RULED 2026-12-25).
+  Rows: `tests/no-tab-send.test.mjs`, for the covered page "a run with no tab whose last page privacy mode covers takes a
+  message before and after an eviction, is told of no page, and cannot navigate".
 - **The line is given once** (Shane, 2026-11-29, in the coordinator's session). A resume with no tab stores the note
   it gives on the run's payload (`noTabTold`, run state `run.noTabTold`) and gives none when the note it would write is
   string-equal to `noTabTold`, so an eviction after each turn does not repeat it. Every way onto a tab removes it (`offNoTab`: a move

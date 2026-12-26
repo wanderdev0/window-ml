@@ -6,6 +6,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
 
@@ -41,7 +42,7 @@ const stepEl = (w) => [...w.shadow.querySelectorAll(".astep.tool")].find((el) =>
 
 test("a waiting task ask draws no line on its step; settled, it reads its line on the step that detached the cell", async () => {
     const w = await detached("tac12", [ask()]);
-    assert.equal(stepEl(w).querySelector(".task-ask-line"), null, "no line while it waits");
+    sameNodeLoose(stepEl(w).querySelector(".task-ask-line"), null, "no line while it waits");
     await w.dispatch(taskAsk("tac12", ask({ state: "denied", rest: true, answeredAt: Date.now() })));
     await w.tick();
     const line = stepEl(w).querySelector(".task-ask-line");
@@ -72,7 +73,7 @@ test("a policy label is drawn as text, never as markup", async () => {
     const w = await detached("tac14", [ask({ state: "denied", by: { policy: "**bold** <b>x</b>" }, answeredAt: Date.now() })]);
     const line = stepEl(w).querySelector(".task-ask-line");
     assert.match(line.textContent, /\*\*bold\*\* <b>x<\/b>/);
-    assert.equal(line.querySelector("b, strong"), null);
+    sameNodeLoose(line.querySelector("b, strong"), null);
 });
 
 // --- calls refused without a card ---

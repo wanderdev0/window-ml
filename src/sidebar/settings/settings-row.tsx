@@ -36,10 +36,11 @@ export function RowHead({ name, actions, chips }: { name: ComponentChildren; act
  * @param note a second, grey block under the first
  * @param actions buttons drawn inside the card
  * @param class extra classes on the card
+ * @param role `alert` for a card that appears while the person is on the page, so a screen reader says it at once
  */
-export function WarnCard({ tone, title, children, note, actions, class: cls = "" }: { tone: "red" | "amber"; title: string; children: ComponentChildren; note?: ComponentChildren; actions?: ComponentChildren; class?: string }) {
+export function WarnCard({ tone, title, children, note, actions, class: cls = "", role }: { tone: "red" | "amber"; title: string; children: ComponentChildren; note?: ComponentChildren; actions?: ComponentChildren; class?: string; role?: "alert" }) {
     return (
-        <div class={`warn-card warn-card-${tone}${cls ? ` ${cls}` : ""}`}>
+        <div class={`warn-card warn-card-${tone}${cls ? ` ${cls}` : ""}`} role={role}>
             <div class="warn-head"><IconWarn /><span class="warn-title">{title}</span></div>
             <div class="warn-body">{children}</div>
             {note ? <div class="warn-body warn-note">{note}</div> : null}

@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { openSettings, chatStart, chatResult, agentStart, agentResult } = require("./sidebar-helpers");
 
@@ -176,7 +177,7 @@ test("a window-ml:setting link in a chat reply is a button; clicking it opens Se
     assert.ok(btn, "the link renders as a button");
     assert.equal(btn.textContent, "Let scripts run programs");
     assert.equal(btn.getAttribute("data-tip"), "Opens Settings → Advanced → Programs (ml.sh), at shellEnabled");
-    assert.equal(w.shadow.querySelector('a[href^="window-ml"]'), null, "never an <a href>");
+    sameNodeLoose(w.shadow.querySelector('a[href^="window-ml"]'), null, "never an <a href>");
     btn.click();
     await new Promise((r) => setTimeout(r, 100));
     await w.flush();
@@ -202,7 +203,7 @@ test("after a link opened Settings, the panel's back control returns to the sess
     assert.equal(back.getAttribute("aria-label"), "Back", "a return, not the way to the sessions list");
     back.click();
     await w.flush();
-    assert.equal(w.shadow.querySelector(".set-body"), null, "Settings closed");
+    sameNodeLoose(w.shadow.querySelector(".set-body"), null, "Settings closed");
     assert.ok(w.shadow.querySelector('span.md-addr[data-addr="setting/shellEnabled"]'), "the reply with its link is drawn again: the session, not the list");
 });
 
@@ -233,7 +234,7 @@ test("an unresolved window-ml address in a reply renders as its label, with no b
     w.shadow.querySelector(".row").click();
     await w.tick();
     const md = [...w.shadow.querySelectorAll(".md")].find((e) => /context size/.test(e.textContent));
-    assert.equal(md.querySelector("span.md-addr"), null);
+    sameNodeLoose(md.querySelector("span.md-addr"), null);
     assert.match(md.textContent, /See the context size and nowhere\./);
 });
 
@@ -250,5 +251,5 @@ test("on the HUD card, which draws no Settings, a link is a button that asks the
     for (const b of buttons) b.click();
     await w.flush();
     assert.deepEqual(w.openChatCalls, [{ address: "setting/shellEnabled" }, { address: "settings/extension/advanced/shell" }]);
-    assert.equal(w.shadow.querySelector(".set-body"), null, "the card itself opened no Settings");
+    sameNodeLoose(w.shadow.querySelector(".set-body"), null, "the card itself opened no Settings");
 });

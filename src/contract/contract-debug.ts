@@ -69,6 +69,9 @@ interface DebugBase {
      *  field's name for that field, or `"all"` for the stub that keeps only which event it is. Set on the WIRE to a
      *  remote device only; never in the store, an export or what the model reads. Absent: the event is whole. */
     omitted?: string[] | "all";
+    /** On a run's start and its ends as the worker writes them: a page was refused an end of this run once, so the worker
+     *  tells every end of it and a page's is dropped (sw-answer-gate.ts). Read only off the worker's own events. */
+    workerEnds?: true;
 }
 
 /** A chat turn STARTED. Emitted before the request goes out, so a turn is visible while it is still running
@@ -477,6 +480,9 @@ export interface SubcallUsage { prompt: number; completion: number; calls: numbe
 /** An agent run ENDED, and how: an answer, the step cap, a cancel, or an error. Every run emits exactly one,
  *  which is what lets a reader tell a finished run from one whose page went away. */
 export interface DebugAgentResult extends DebugBase { kind: "agent-result"; summary: string; steps: number; hitCap: boolean; cancelled?: boolean; error?: string | null; answerMedia?: AnswerMedia[];
+    /** The refusal the page that started this turn was given in place of its answer, when it might no longer have it as the
+     *  turn ended (sw-answer-gate.ts). The worker writes it, and that page may write no end of its own for the turn. */
+    withheld?: string;
     /** the curated answer SET resolved to markdown (AgentResult.answer) — the card renders it when it carries a
      *  `@tool:` citation (a designated tool output, e.g. a table/image), which the plain summary can't show. */
     answer?: string; }
@@ -661,6 +667,10 @@ export interface TaskRow {
      *  with lifetime `survives`, never `orphaned`. */
     status: "running" | "done" | "failed" | "cancelled" | "orphaned";
     startedMs: number;
+    /** The id of the task this one waits for, while `status` is `running`: nothing of it has run, and `startedMs` is when it
+     *  was queued. Absent once it starts or ends. A field rather than a status, so a client that does not know it still
+     *  reads the row. */
+    queuedBehind?: string;
     /** `session` is the runtime:hash key (split on the LAST ':'). A live session's header reads its title from the session
      *  list; when `gone`, the header uses `title`, the last known title, drawn as text, null if none was known. */
     owner: { session: string; run: string; step: number | null; gone: boolean; title: string | null };
@@ -671,6 +681,11 @@ export interface TaskRow {
     /** What Stop really does; the UI owns the words. */
     stopCost: "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
 }
+
+/** What the person's Stop on one task answers (TASK_CANCEL). `owed`: the client sent `ifQueued` (it skipped the confirm
+ *  because its row showed the task queued) and the task had started by the time the worker read it, so nothing was stopped
+ *  and the confirm is still to be asked. An older worker never sends it. */
+export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" }
 
 /** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
  *  when it answered (epoch ms). */

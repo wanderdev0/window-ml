@@ -134,7 +134,7 @@ test("a registered secret in a kept JSON body reaches code faked, exactly as one
     const r = await runOn("userScripts", [() => `${read("hotels")}`, () => `${read("notes")}`], {
         fetches: [{ url: HOTELS, token: "hotels" }, { url: NOTES, token: "notes" }],
         bodies: { [HOTELS]: json, [NOTES]: text }, types: { [HOTELS]: "application/json", [NOTES]: "text/plain" },
-        localExtra: { ml_secret_registry: [{ name: "gh", value: SECRET }] },
+        localExtra: { ml_secret_registry: [{ name: "GH", value: SECRET }] },
     });
     const [hotels, notes] = r.results.map((x) => JSON.parse(x.split("\n\n(Ran in an isolated world")[0]));
     assert.deepEqual(notes, { secret: false, marker: true }, "control: the over-preview text body's read is faked");

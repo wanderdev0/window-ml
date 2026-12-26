@@ -130,6 +130,7 @@ const filesList = filesListServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
+    attachments: (session, detail) => filesReader.attachments(session, detail),
 });
 // files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
 // drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
@@ -1302,7 +1303,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     const held = !!runPrincipals.get(run)?.size;
     // The count is of the names the run's last cell reported (`runNsVars`); absent when no cell reported any.
     const vars = held ? runNsVars.get(run)?.vars : undefined;
-    sendResponse({ held, ...(vars ? { count: vars.length } : {}) });
+    const own = workers.get(`run:${run}`)?.w;
+    sendResponse({ held, ...(vars ? { count: vars.length } : {}), ...(own && outsideMarks.has(own) ? { marked: true } : {}) });
     return undefined;
 });
 

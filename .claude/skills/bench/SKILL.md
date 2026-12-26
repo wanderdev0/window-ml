@@ -266,7 +266,7 @@ only what came back (`tests/e2e/bench/sh-canary.mjs`).
 
 A task (or a cell, through `apply`) can set `surface: "hud"` to start the run the way a person does from the UI (the
 kit and prompt a UI run gets) instead of a console `ml.agent`; `tools`, `python`, `toolTokens`, `agentOptions` and
-`seed` are console knobs and do not apply to it. `sharedWatches`/`watchNotes` go to `ml.current` as in observe.
+`seed` are console knobs and do not apply to it. `sharedWatches`/`watchNotes` go to `ml.current` as in observe, so they need a UI `surface`.
 
 A task's `policies: { global: [{ consumer, effect, source, label }] }` seeds GLOBAL policies before the run (the worker is restarted
 to read them; each rule is logged KEPT or DROPPED); it is part of the task's hash.

@@ -110,6 +110,18 @@ export const PY_LAZY_LOADS: string[] = PY_PACKAGES.filter(p => p.lazy).map(p => 
 /** The start-up packages' `prepare` code, joined: run once, unhardened, right after they load. */
 export const PY_STARTUP_PREPARE: string = PY_PACKAGES.filter(p => !p.lazy && p.prepare).map(p => p.prepare).join("\n");
 
+/**
+ * Load and prepare the start-up packages, as the worker does at boot. A test interpreter calls this too: what a package
+ * is stored as depends on which others are loaded (with pyarrow there, pandas keeps text in its arrays).
+ * @param py the interpreter
+ * @param placed what the worker does between the two: the packages are on disk, nothing has been imported from them
+ */
+export async function startPackages(py: any, placed: () => void | Promise<void> = () => {}): Promise<void> {
+    await py.loadPackage(PY_PACKAGE_LOADS);
+    await placed();
+    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+}
+
 export const PY_PRELUDE_IMPORTS: string = PY_PACKAGES.filter(p => p.prelude).map(p => p.prelude).join("\n");
 export const PY_PACKAGE_LABELS: string = PY_PACKAGES.filter(p => p.label).map(p => p.label).join(", ");
 

@@ -80,6 +80,9 @@ The newer lines:
   `cancelled on main`, which settles nothing), and when main's newest runs are still queued it says so and names the
   newest completed one. When that run is not at or after the PR's merge base it says so, and a job red there is
   `not settled`, never `also red on main`; when the merge base cannot be read it says so and makes no such statement.
+- A run whose job list cannot be read is read again through its latest attempt's list. When that fails too, the report
+  still prints: `CI` is a flag that says `run <id> is not readable: its jobs could not be read`, so there is no arm line,
+  whichever `tests` or `android-flows` run of the head it is; when it is main's run, no job is called red on main.
 - The board ends with main: the newest commit, the newest and newest completed `tests` runs, and every PR merged in the
   last 24 hours (number, merge sha8, title).
 

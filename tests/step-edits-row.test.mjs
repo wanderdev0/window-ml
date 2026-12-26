@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -76,8 +77,8 @@ test("a path and a row's text are drawn as text: markup in either is not markup"
     const evil = { files: [{ path: "agent/<img src=x onerror=alert(1)>.py", change: "new", after: 3, rows: [{ kind: "add", text: "<b>bold</b>", b: 1 }] }] };
     render(h(StepEditsRow, { edits: evil }), root);
     toggle(root).click(); await flush();
-    assert.equal(root.querySelector("img"), null, "the path became an element");
-    assert.equal(root.querySelector("b"), null, "the row text became an element");
+    sameNode(root.querySelector("img"), null, "the path became an element");
+    sameNode(root.querySelector("b"), null, "the row text became an element");
     assert.ok(root.textContent.includes("<img src=x onerror=alert(1)>"));
     render(null, root);
 });
@@ -112,7 +113,7 @@ test("opened with two files or more, it is a list by default and Cards shows one
 
 test("one file has no switch: it is the list", async () => {
     const root = await opened(undefined, { files: [EDITS.files[0]] });
-    assert.equal(root.querySelector(".stedits-mode"), null);
+    sameNode(root.querySelector(".stedits-mode"), null);
     assert.equal(root.querySelectorAll(".stedits-file").length, 1);
     render(null, root);
 });

@@ -3,6 +3,7 @@
 // browser would refuse.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -151,7 +152,7 @@ test("choosing Encrypted with no keyring shows the recovery-key set-up, not a fo
     [...host.querySelectorAll("button")].find((b) => /^Switch to/.test(b.textContent)).click(); await flush();
     assert.match(host.textContent, /Set up backup encryption/);
     assert.doesNotMatch(host.textContent, SWITCH_NOTICE);
-    assert.equal(host.querySelector('input[type="radio"]'), null, "the set-up replaces the choice while it is up");
+    sameNode(host.querySelector('input[type="radio"]'), null, "the set-up replaces the choice while it is up");
     assert.deepEqual(sent, []);
     // Cancelling leaves the form as it was.
     [...host.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click(); await flush();
@@ -262,7 +263,7 @@ test("needs-key with no keyring at all (a new machine): the folder's key is the 
     assert.deepEqual(got, [["AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG", "2026-08"]]);
     [...host.querySelectorAll("button")].find((b) => b.textContent === "Set up a new key instead").click(); await flush();
     assert.match(host.textContent, /Set up backup encryption/, "the same set-up as the form choice");
-    assert.equal(host.querySelector(".arch-adopt"), null);
+    sameNode(host.querySelector(".arch-adopt"), null);
 });
 
 test("a new folder whose form is unchosen and holds encrypted months offers the folder's key above the form choice, and leaves the new-key set-up to it", () => {
@@ -274,8 +275,8 @@ test("a new folder whose form is unchosen and holds encrypted months offers the 
 });
 
 test("no skipped encrypted months, no field", () => {
-    assert.equal(show({ report: conn({ skipped: [skip("2026-07", "unreadable")] }) }).querySelector(".arch-adopt"), null);
-    assert.equal(show({ report: conn() }).querySelector(".arch-adopt"), null);
+    sameNode(show({ report: conn({ skipped: [skip("2026-07", "unreadable")] }) }).querySelector(".arch-adopt"), null);
+    sameNode(show({ report: conn() }).querySelector(".arch-adopt"), null);
 });
 
 // --- forgetting a retired key (part 3d) ---
@@ -291,7 +292,7 @@ test("retired keys: short id, the date or 'retired earlier', and how many months
     assert.doesNotMatch(host.textContent, /9f3a1c7e2b40d815/, "the id is shown in groups of four, as everywhere");
     const order = [...host.querySelectorAll(".arch-form, .arch-retired")].map((e) => e.className);
     assert.deepEqual(order, ["arch-form", "arch-retired"]);
-    assert.equal(show({ report: conn() }).querySelector(".arch-retired"), null, "nothing retired: no list");
+    sameNode(show({ report: conn() }).querySelector(".arch-retired"), null, "nothing retired: no list");
 });
 
 test("retired keys with the folder unreadable here: the list without counts", () => {
@@ -308,7 +309,7 @@ test("forget says what it costs once, then acts only on the second click; cancel
     const ask = host.querySelector(".arch-rk-ask");
     assert.match(ask.textContent, /Files under this key will ask for its passphrase or recovery key on this install\. 3 months in the folder are still under it and will be skipped until another install rewrites them\./);
     [...ask.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click(); await flush();
-    assert.equal(host.querySelector(".arch-rk-ask"), null);
+    sameNode(host.querySelector(".arch-rk-ask"), null);
     assert.deepEqual(got, []);
     [...host.querySelectorAll(".arch-rk button")][0].click(); await flush();
     [...host.querySelectorAll(".arch-rk-ask button")].find((b) => b.textContent === "Forget this key").click();

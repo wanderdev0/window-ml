@@ -4,6 +4,7 @@
 // measured against a real iframe) is in tests/e2e/tooltips.spec.mjs.
 import { test, before } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -112,7 +113,7 @@ test("the cursor tip goes on the replay", async () => {
     await c.show();
     assert.ok(c.tip(), "shown");
     await act(() => G.pointerGone());
-    assert.equal(c.tip(), null, "gone");
+    sameNodeLoose(c.tip(), null, "gone");
     stop();
 });
 
@@ -123,11 +124,11 @@ test("the cursor tip goes when anything scrolls, and when the window loses focus
     await c.show();
     assert.ok(c.tip());
     await act(() => { doc.body.dispatchEvent(new win.Event("scroll")); });
-    assert.equal(c.tip(), null, "a scroll moves the content out from under a still pointer");
+    sameNodeLoose(c.tip(), null, "a scroll moves the content out from under a still pointer");
     await c.show();
     assert.ok(c.tip());
     await act(() => { win.dispatchEvent(new win.Event("blur")); });
-    assert.equal(c.tip(), null, "another window or tab took focus");
+    sameNodeLoose(c.tip(), null, "another window or tab took focus");
     // Down means the listeners are gone too: a later scroll with no tip up does nothing.
     doc.body.dispatchEvent(new win.Event("scroll"));
 });
@@ -145,7 +146,7 @@ test("a scroll that leaves the trigger under the pointer keeps the tip; one that
         assert.ok(c.tip(), "still on its trigger: the tip stays");
         doc.elementFromPoint = () => doc.body;
         await act(() => { doc.body.dispatchEvent(new win.Event("scroll")); });
-        assert.equal(c.tip(), null, "something else slid under the pointer: gone");
+        sameNodeLoose(c.tip(), null, "something else slid under the pointer: gone");
     } finally { doc.elementFromPoint = real; }
 });
 
@@ -228,7 +229,7 @@ test("uninstalling the layer removes its focus listeners", () => {
     doc.body.insertAdjacentHTML("beforeend", `<span class="tt" id="kb2"><button id="kbb2">?</button><span class="tt-pop">p</span></span>`);
     const b2 = doc.getElementById("kbb2");
     b2.dispatchEvent(new win.FocusEvent("focusin", { bubbles: true }));
-    assert.equal(doc.querySelector(".tt-layer"), null, "no layer, nothing raised");
+    sameNodeLoose(doc.querySelector(".tt-layer"), null, "no layer, nothing raised");
     doc.getElementById("kb2").remove();
 });
 

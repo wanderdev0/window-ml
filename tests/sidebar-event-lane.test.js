@@ -4,6 +4,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, STACKED_LAYOUT, INFO_2CARD, sidebarCss, cssRule } = require("./sidebar-helpers");
 
@@ -82,7 +83,7 @@ test("event lane: spans render, a tool step is one phased block, and clicking op
     // A separator is a BORDER on the section it opens, never an element of its own — a standalone rule can
     // end up with nothing on one side of it, which this tooltip produced three different ways.
     assert.ok(tip.querySelector(".sep"), "the two halves are separated, not run together");
-    assert.equal(tip.querySelector(".rc-tip-rule"), null, "…and not by a floating line");
+    sameNodeLoose(tip.querySelector(".rc-tip-rule"), null, "…and not by a floating line");
 
     // A bar is a button to a keyboard and a screen reader: focusable, named by its event. (It is a shape in the lane's
     // one SVG, not a <button>, so this is asserted rather than given.)
@@ -180,7 +181,7 @@ test("event lane: an eviction rules through the plot and names itself", async ()
     assert.match(tips[0].textContent, /left memory here/, "…and what the line means");
     assert.ok(tips[0].querySelector(".rc-tip-dot"), "in the model's own colour");
     // It belongs to the plot the rule is in, not to a sibling track.
-    assert.equal(tips[0].closest(".rc-track"), rule.closest(".rc-track"));
+    sameNodeLoose(tips[0].closest(".rc-track"), rule.closest(".rc-track"));
 });
 
 // A sub-call means something only next to the step that spawned it: hovering one lights its lineage — the
@@ -265,7 +266,7 @@ test("event lane: moving off a bar onto empty lane takes its tip down", async ()
     assert.ok(w.shadow.querySelector(".rc-tip-event"), "the bar's tip is up");
     bar.dispatchEvent(new w.window.MouseEvent("pointerleave"));
     await w.flush();
-    assert.equal(w.shadow.querySelector(".rc-tip-event"), null, "off the bar, still in the lane: gone");
+    sameNodeLoose(w.shadow.querySelector(".rc-tip-event"), null, "off the bar, still in the lane: gone");
 });
 
 test("event lane: the tooltip's model line carries the model's colour", async () => {
@@ -294,7 +295,7 @@ test("event lane: the tooltip's model line carries the model's colour", async ()
     await w.flush();
     const tip = w.shadow.querySelector(".rc-tip-event");
     // A phased block is several colours, so its header (the whole block) has no swatch; the phases carry them.
-    assert.equal(tip.querySelector(".rc-tip-line:first-child .rc-tip-dot"), null, "no swatch on the header of a phased block");
+    sameNodeLoose(tip.querySelector(".rc-tip-line:first-child .rc-tip-dot"), null, "no swatch on the header of a phased block");
     const dot = tip.querySelector(".rc-tip-dot");
     assert.ok(dot, "the model phase has a dot");
     // The SAME colour the row below uses — a different one would be a second colour scheme for one model.

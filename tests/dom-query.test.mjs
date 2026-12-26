@@ -7,6 +7,7 @@
 // reads the global at call time, so swapping globalThis.document between cases is enough.
 import { test } from "node:test";
 import assert from "node:assert";
+import { sameNodes } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { queryAll, shadowHostReport, firstHopSealed } from "../src/dom/dom.ts";
 import { anonymousTag, isOwnUiId } from "../src/ids.ts";
@@ -297,7 +298,7 @@ test("queryAll skips an anonymous host the shell marked as its own, and still re
     ours.attachShadow({ mode: "open" }).innerHTML = '<button id="hud">HUD</button>';
     globalThis.__mlOwnHosts = new WeakSet([ours]);
     try {
-        assert.deepEqual(queryAll(tag), [theirs], "our host is skipped by identity; the page's element of the same tag is not");
+        sameNodes(queryAll(tag), [theirs], "our host is skipped by identity; the page's element of the same tag is not");
         assert.deepEqual(queryAll("button").map((e) => e.id), ["page"], "nothing inside our host's root is reached");
         assert.deepEqual(queryAll(tag, true).length, 2, "includeExtensionUi re-includes it");
     } finally { delete globalThis.__mlOwnHosts; }

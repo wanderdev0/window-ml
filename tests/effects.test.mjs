@@ -235,7 +235,7 @@ test("a question about an operation or kind outside the algebra throws, on a des
         assert.throws(() => s.has("wirte"), /no operation 'wirte'/);
         assert.throws(() => s.has("write", "files"), /no resource kind 'files'/);
         assert.throws(() => s.uses(""), /secret's name/);
-        for (const op of OPS) for (const kind of ["heap", "fs", "net", "process", "entropy", "secret", "unknown"]) s.has(op, kind);
+        for (const op of OPS) for (const kind of ["heap", "fs", "net", "api", "process", "entropy", "secret", "unknown"]) s.has(op, kind);
     }
 });
 
@@ -351,4 +351,45 @@ test("write-names projects to a write marked names, keyed apart from a plain wri
     assert.equal(effectSet(named).writes.length, 1, "a policy reading c.effects.writes sees it as a write");
     assert.equal(union(named, fromProgramEffect("write", { paths: [p] })).length, 2, "not de-duplicated into the plain write");
     assert.deepEqual(keys(fromProgramEffect("write-names", { paths: [fs("/r/a")] })), ["write-names:fs:/r/a:?:?"], "unresolved keys as the vectors do");
+});
+
+// --- an api resource: what a program acts on beyond the filesystem (EFFECTS.md, PROGRAM_MANIFEST.md "Resources") ---
+
+const merge = { resource: "repo", family: "pr.merge", op: "write" };
+
+test("a resource term is its operation on that api resource, with a null target when nobody could tell", () => {
+    assert.deepEqual(fromProgramEffect(merge, { target: "o/r" }), [{ op: "write", res: { kind: "api", scope: "repo", family: "pr.merge", target: "o/r" } }]);
+    for (const facts of [undefined, {}, { target: null }, { paths: [fs("/r/a", true, false)], host: "a.com" }]) {
+        assert.deepEqual(fromProgramEffect(merge, facts), [{ op: "write", res: { kind: "api", scope: "repo", family: "pr.merge", target: null } }]);
+    }
+    assert.deepEqual(keys(fromProgramEffect({ ...merge, op: "read" }, { target: "o/r" })), ["read:api:repo:pr.merge:o/r"]);
+});
+
+test("an api key keeps the operation, the family and the target apart, and an unknown target reads `?`", () => {
+    const at = (family, target, op = "write") => ({ op, res: { kind: "api", scope: "repo", family, target } });
+    assert.equal(effectKey(at("pr.merge", null)), "write:api:repo:pr.merge:?");
+    const all = [at("pr.merge", "o/r"), at("pr.merge", "o/s"), at("pr.close", "o/r"), at("pr.merge", null), at("pr.merge", "o/r", "read")];
+    assert.equal(union(all, all).length, all.length);
+});
+
+test("no enforcer bounds an api resource, so a call that carries one is never free", () => {
+    for (const p of ["main-world", "worker-survey", "python-dialect", "container", "host-sandbox", "host-plain"]) {
+        const bound = boundFor(p, { entropy: true, netAllowlist: ["*"] });
+        for (const op of ["read", "write"]) for (const target of ["o/r", null]) {
+            assert.equal(free(fromProgramEffect({ ...merge, op }, { target }), bound), false, `${op} ${target} at ${p}`);
+        }
+    }
+});
+
+test("a policy reads an api resource's scope, family and target, and other kinds have them undefined", () => {
+    const s = effectSet([...fromProgramEffect(merge, { target: "o/r" }), { op: "write", res: net("a.com") }]);
+    assert.deepEqual([s.writes[0].scope, s.writes[0].family, s.writes[0].target], ["repo", "pr.merge", "o/r"]);
+    assert.equal(s.writes[1].target, undefined);
+    assert.equal(s.has("write", "api"), true);
+    assert.equal(effectSet(fromProgramEffect(merge)).writes[0].target, null, "null survives: an allow that reads it never fires");
+});
+
+test("mentionsApi: a source that looks at an api resource by kind, family or target, and no other", () => {
+    for (const s of ['(c) => c.effects.writes.every((r) => r.kind === "api")', "(c) => c.effects.writes.some((r) => r.kind === 'api')", "(c) => c.effects.writes[0].target === 'o/r'", "(c) => c.effects.writes[0].family.startsWith('pr.')"]) assert.equal(effectsModule.mentionsApi(s), true, s);
+    for (const s of ['(c) => c.argv[1] === "apis"', '(c) => c.effects.has("write")', "(c) => c.credential.held"]) assert.equal(effectsModule.mentionsApi(s), false, s);
 });

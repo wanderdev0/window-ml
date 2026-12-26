@@ -8,6 +8,7 @@
 
 import { serverOutcomeLines } from "../tools/server-ask";
 import type { CallDescription, Flavour, ProgramManifest } from "./program-manifest";
+import type { RepoRemote } from "./resource-target";
 import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefusal } from "./program-manifest";
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
 import type { HostDone, HostDoneEnvelope, HostEnvelope, HostFacts, HostPathArg, HostPlacement, HostProtectedChange, HostSpawn, HostStream, HostTilde, HostFilesMapped } from "./host-protocol";
@@ -23,6 +24,7 @@ import head from "./manifests/head.json";
 import jq from "./manifests/jq.json";
 import ls from "./manifests/ls.json";
 import mv from "./manifests/mv.json";
+import pwd from "./manifests/pwd.json";
 import rg from "./manifests/rg.json";
 import rm from "./manifests/rm.json";
 import rmdir from "./manifests/rmdir.json";
@@ -34,7 +36,7 @@ import type { ShCallSpan, ShUnasked, StepAsk } from "../contract";
 /** The manifests shipped with the extension, by program name. A program not here is unannotated: its effects are
  *  `unknown`, the host resolves none of its arguments as paths, and every call to it asks. */
 export const SHIPPED_MANIFESTS: Readonly<Record<string, ProgramManifest>> = Object.freeze(Object.fromEntries(
-    ([cat, cp, find, gh, git, head, jq, ls, mv, rg, rm, rmdir, tail, unlink, wc] as unknown as ProgramManifest[]).map((m) => [m.program, m]),
+    ([cat, cp, find, gh, git, head, jq, ls, mv, pwd, rg, rm, rmdir, tail, unlink, wc] as unknown as ProgramManifest[]).map((m) => [m.program, m]),
 ));
 
 /** Whether `m` is a shipped manifest's own object (not a stored copy of one): only those carry a credential, and only
@@ -425,7 +427,8 @@ export interface ShFacts {
     env: { set: string[]; free: boolean };
     secrets: string[];
     paths: ShPathFact[];
-    repo: { root: string; reasons: string[] } | null;
+    /** `remotes`: null when the host could not tell (`remotesWhy` says why) or is too old to say. */
+    repo: { root: string; reasons: string[]; remotes: RepoRemote[] | null; remotesWhy?: string } | null;
     repoConfigRunsCode: boolean | null;
     effects: EffectsData;
     /** Whether the manifest describes this call; `why` says what it could not describe (or that there is no manifest). */
@@ -547,7 +550,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
             // An argument the host was not asked to resolve has no root or secret answer, which no bound covers.
             return f ? { kind: "fs", path: f.path, inRoot: f.inRoot && !unnamedLink(f, facts.cwd.path), secret: f.secret || secretBeneath(f.containsSecret), exists: f.exists, ...placeBoth(f, place?.roots, facts.cwd.path) } : { kind: "fs", path: p.given };
         };
-        const d = describeCall(facts.argv, m, { envSet: facts.env.set, resolve, ...(version !== null ? { version } : {}), ...(fl ? { flavour: fl.flavour } : {}) });
+        const d = describeCall(facts.argv, m, { envSet: facts.env.set, resolve, remotes: remotesOf(facts.repo), ...(version !== null ? { version } : {}), ...(fl ? { flavour: fl.flavour } : {}) });
         effects = d.effects;
         described = d.described;
         runner = d.runner;
@@ -571,7 +574,7 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         env: { set: [...facts.env.set], free: facts.env.free },
         secrets: [...facts.env.secrets],
         paths: facts.paths.map((p) => ({ arg: p.arg, given: p.given, path: p.path, inRoot: p.inRoot && !unnamedLink(p, facts.cwd.path), secret: p.secret, exists: p.exists, ...placeBoth(p, place?.roots, facts.cwd.path), ...(p.link !== undefined ? { link: p.link } : {}), ...(p.containsSecret !== undefined ? { containsSecret: p.containsSecret } : {}), ...(p.sha256 !== undefined ? { sha256: p.sha256 } : {}), ...(p.hiddenBy !== undefined ? { hiddenBy: p.hiddenBy, hiddenRule: place?.hideRules?.[p.hiddenBy] ?? `the hiding rule ${p.hiddenBy}` } : {}) })),
-        repo: facts.repo ? { root: facts.repo.root, reasons: [...facts.repo.reasons] } : null,
+        repo: facts.repo ? { root: facts.repo.root, reasons: [...facts.repo.reasons], remotes: remotesOf(facts.repo), ...(typeof facts.repo.remotesWhy === "string" ? { remotesWhy: facts.repo.remotesWhy } : {}) } : null,
         repoConfigRunsCode: facts.repoConfigRunsCode,
         effects, described, annotated: m !== undefined, why, runner,
         mode: facts.mode, sandboxed: facts.sandboxed, placement: facts.placement,
@@ -582,6 +585,19 @@ export function shFacts(facts: HostFacts, version: string | null = null, place?:
         hiddenSecrets: Array.isArray(facts.hiddenSecrets) ? facts.hiddenSecrets.filter((p): p is string => typeof p === "string") : [],
         files: (facts.files ?? []).map((m) => ({ ...m })),
     };
+}
+
+/** The host's `repo.remotes`, or null: a list with any entry of another shape is unknown, never a shorter list that
+ *  would read as every remote. */
+function remotesOf(repo: HostFacts["repo"]): RepoRemote[] | null {
+    const list: unknown = repo?.remotes;
+    if (!Array.isArray(list)) return null;
+    const out: RepoRemote[] = [];
+    for (const r of list) {
+        if (typeof r?.name !== "string" || typeof r.host !== "string" || typeof r.target !== "string") return null;
+        out.push({ name: r.name, host: r.host, target: r.target });
+    }
+    return out;
 }
 
 /** Where a call's facts are described: the roots, the manifests, `hello.platform` (for `flavourOf`), the programs listed as
@@ -793,6 +809,7 @@ export function shCardLines(f: ShFacts, applied?: HostDoneEnvelope | null, asked
     if (f.credential?.held) lines.push({ label: "Sends", value: f.credential.sends, warn: true });
     // Named by the manifest, not injected: unsandboxed the program uses its own login; sandboxed it has none.
     else if (f.credential) lines.push({ label: "Sends", value: f.sandboxed ? `nothing: this host cannot send ${f.credential.sends} under its sandbox, where the program cannot read its own login either` : `${f.credential.sends}, read by the program itself`, warn: true });
+    lines.push(...scopeLines(f));
     if (applied !== undefined) lines.push(sandboxAppliedLine(applied, asked));
     if (f.env.set.length) lines.push({ label: "Sets", value: f.env.set.join(", "), ...(f.env.free ? {} : { warn: true }) });
     for (const p of f.paths) {
@@ -826,6 +843,23 @@ function doesTip(f: ShFacts): string {
     return `${what} Here it is unknown: ${f.why.length ? `${f.why.join("; ")}. ` : ""}${shell ? "A shell does whatever the script it is given says, so read the command above before approving. " : ""}Approving it is approving whatever it does, inside the sandbox.`;
 }
 
+/** One line per thing beyond the filesystem the call acts on (an `api` resource): the operation, on which one, and that
+ *  nothing holds the call to it. Who enforces a scope is the provider's word (`CREDENTIAL_PROVIDERS`), never the
+ *  manifest's. */
+function scopeLines(f: ShFacts): ShCardLine[] {
+    if (f.effects === "unknown") return [];
+    const provider = f.credential && Object.hasOwn(CREDENTIAL_PROVIDERS, f.credential.provider) ? CREDENTIAL_PROVIDERS[f.credential.provider] : undefined;
+    const note = (scope: string) => provider?.scopeEnforced ? "" : f.credential?.held ? ` (decided by your policy, not enforced: the token sent reaches every ${scope} it can)` : " (not enforced: the program can reach others)";
+    const why = f.repo?.remotes === null && f.repo.remotesWhy ? ` The remotes of the repository it runs in were not used: ${f.repo.remotesWhy}.` : "";
+    return f.effects.flatMap((e) => e.res.kind !== "api" ? [] : [{
+        label: "Scope", value: `${apiText(e.op, e.res)}${note(e.res.scope)}`,
+        ...(e.res.target === null ? { warn: true, tip: `The arguments and the repository this call runs in do not name one ${e.res.scope} it acts on.${why}` } : {}),
+    }]);
+}
+
+/** An operation on an `api` resource in words: `write pr.merge in repo owner/name`. */
+const apiText = (op: string, r: Resource & { kind: "api" }): string => `${op} ${r.family} in ${r.target === null ? `a ${r.scope} it could not tell` : `${r.scope} ${r.target}`}`;
+
 /** An argument as the card prints it: bare when it is plain, else JSON-quoted, so a space or a quote cannot hide where
  *  one argument ends. */
 export function quoteArg(a: string): string {
@@ -836,7 +870,7 @@ export function quoteArg(a: string): string {
 export function effectsText(e: EffectsData): string {
     if (e === "unknown") return "unknown";   // why is the card's own line: no manifest, an unknown flag, no version
     if (!e.length) return "nothing beyond running";
-    return e.map((x) => `${x.res.kind === "fs" && x.res.names ? "create, remove or rename" : x.op} ${x.res.kind === "fs" ? x.res.path + (x.res.inRoot === false ? " (outside the roots)" : claimsTopLevelName(x) ? " (a name at the top of a workspace root)" : "") : x.res.kind === "net" ? `network ${x.res.host}` : x.res.kind === "secret" ? `secret ${x.res.name}` : x.res.kind}`).join("; ");
+    return e.map((x) => x.res.kind === "api" ? apiText(x.op, x.res) : `${x.res.kind === "fs" && x.res.names ? "create, remove or rename" : x.op} ${x.res.kind === "fs" ? x.res.path + (x.res.inRoot === false ? " (outside the roots)" : claimsTopLevelName(x) ? " (a name at the top of a workspace root)" : "") : x.res.kind === "net" ? `network ${x.res.host}` : x.res.kind === "secret" ? `secret ${x.res.name}` : x.res.kind}`).join("; ");
 }
 
 /** How much of each stream the script is handed with the result; the rest is read by range. 64 KiB. */

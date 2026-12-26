@@ -7,6 +7,7 @@
 // should do, and its `NOTE:` line says why.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { CHAT_URL, loadPopup, loadedModel, loadedModel2, ollamaWorld, presets } from "./helpers-popup-fixture.mjs";
 
 const SHEETS = ["https://docs.google.com/*", "https://accounts.google.com/*", "https://*.googleusercontent.com/*"];
@@ -381,7 +382,7 @@ test("popup: with all three hosts granted Google Sheets reads Enabled, green, an
     assert.equal(text(p, "permsStatus"), "Permissions ✓ Google Sheets");
     assert.equal(el(p, "perms").open, false);
     assert.equal(text(p, "sheetsHint"), "Google Sheets access granted.");
-    assert.equal(el(p, "hostList").querySelector(".perm-chip"), null, "the Sheets hosts are not in the host list");
+    sameNode(el(p, "hostList").querySelector(".perm-chip"), null, "the Sheets hosts are not in the host list");
 });
 
 test("popup: Enable requests the three Sheets hosts, and a grant flips the row; a refusal says where to allow it", async () => {
@@ -435,7 +436,7 @@ test("popup: Open settings that cannot open a tab says so with the address to op
 test("popup: a browser with no incognito API loses the row, and one that throws too", async () => {
     for (const incognito of ["missing", "throws"]) {
         const p = await loadPopup({ preset: presets.connected(), incognito });
-        assert.equal(el(p, "incognitoSection"), null, incognito);
+        sameNode(el(p, "incognitoSection"), null, incognito);
     }
 });
 

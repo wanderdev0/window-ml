@@ -122,10 +122,13 @@ test("storage writes of the run's snapshot per step: turn start, the call's STAR
         autoApprovePython: false, autoApproveReadonly: false, surface: "devtools",
     } }, { tab: { id: 3 } });
     const marks = log.map((s) => (s.inFlight ? "start" : s.messages.at(-1)?.role ?? "none"));
-    // One write at the turn's start (empty history: a first turn), one naming the call at its START, one after its result.
+    // One write at the turn's start (a first turn: its user message alone), one naming the call at its START, one after its result.
     // A reply with text adds one at its thought. Before the cut call: the turn start, the thought, the DONE (without the
     // result) and one per streamed-output chunk.
-    assert.deepEqual(marks, ["none", "start", "tool"], JSON.stringify(marks));
+    assert.deepEqual(marks, ["user", "start", "tool"], JSON.stringify(marks));
+    assert.deepEqual(log[0].messages.map((m) => m.role), ["user"], "the turn's start stores the turn's message, and no system prompt");
+    assert.match(log[0].messages[0].content, /: go$/, "it is the task");
+    assert.deepEqual(log[0].messages, log.at(-1).messages.filter((m) => m.role === "user"), "as the history the model was sent holds it");
     assert.equal(log.filter((s) => s.inFlight).length, 1, "exactly one write names the call");
 });
 
@@ -363,7 +366,7 @@ test("storage writes per step for a reply WITH text: the thought's snapshot, and
         await new Promise((r) => setTimeout(r, 200));
         // The snapshot: the turn's start, the step's thought (a reply with text; before the reply is pushed, so the history
         // still ends at the task), the call's START, and its result. Nothing per streamed chunk, nothing at DONE.
-        assert.deepEqual(events.filter((e) => e.startsWith("snap:")), ["snap:none@0", "snap:user@1", "snap:start@1", "snap:tool@1"], JSON.stringify(events));
+        assert.deepEqual(events.filter((e) => e.startsWith("snap:")), ["snap:user@0", "snap:user@1", "snap:start@1", "snap:tool@1"], JSON.stringify(events));
         // The saved history: each position put once, in order, and none put again.
         assert.deepEqual(events.filter((e) => e.startsWith("hput:")), ["hput:0:system", "hput:1:user", "hput:2:assistant", "hput:3:tool", "hput:4:assistant"], JSON.stringify(events));
     } finally { IDBObjectStore.prototype.put = put; }

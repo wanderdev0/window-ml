@@ -4,6 +4,7 @@
 // side of `LIBRARIES` is tests/libraries-message.test.mjs.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -78,7 +79,7 @@ test("the remove button sends the entry's id and says how many sandboxes restart
     row(host, "lib-1").querySelector("button").click();
     await until(() => host.querySelector(".lib-note"), "the remove's note");
     assert.deepEqual(sent.at(-1), { type: "LIBRARIES", payload: { op: "remove", id: "lib-1" } });
-    assert.equal(row(host, "lib-1"), null);
+    sameNode(row(host, "lib-1"), null);
     assert.match(host.querySelector(".lib-note").textContent, /^Removed stats_lib\. 2 Python sandboxes restarted, so no cell can still import it\.$/);
     answer = (p) => p.op === "remove" ? { data: { libraries: [], restarted: 0 } } : { data: VIEW };
     row(host, "lib-2").querySelector("button").click();

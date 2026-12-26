@@ -24,7 +24,8 @@ import { MAX_STORED_READ_CELLS } from "../../table/table-data";
 import { previewSize } from "../../table/table-preview";
 import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_CODE_KEY, surface, codeLineNumbers, openBench, benchTimes } from "../store";
 import { poolColor } from "../palette";
-import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
+import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks, fmtAge } from "../timestamps";
+import { limitAt, type StepLimit } from "../step-limit";
 import { markdown, truncate, pretty, highlight } from "../format";
 import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
 import { localHostOf } from "../../local-address";
@@ -1545,7 +1546,7 @@ function Traceback({ text, map }: { text: string; map?: number[] | null }) {
 /** A COLLAPSED step's live elapsed time. "running…" says a thing is alive; it does not say whether it has
  *  been alive for two seconds or two minutes, which is the difference between waiting and going to look.
  *  Silent under half a second, so an ordinary fast tool does not flash a number on its way past. */
-export function RunningFor({ since }: { since?: number }) {
+export function RunningFor({ since, limit }: { since?: number; limit?: StepLimit | null }) {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (since == null) return;
@@ -1555,6 +1556,9 @@ export function RunningFor({ since }: { since?: number }) {
         return () => clearInterval(id);
     }, [since]);
     const ms = since == null ? 0 : Math.max(0, now - since);
+    // With a limit both figures are there from the first draw, in whole seconds, until the time has passed it.
+    const most = limitAt(limit, ms);
+    if (most) return <span class="astep-elapsed" {...cursorTipPlain(most.tip)}> ({fmtAge(ms)} / {fmtAge(most.ms)})</span>;
     if (ms < 500) return null;
     return <span class="astep-elapsed"> ({fmtDur(ms)})</span>;
 }
@@ -1562,7 +1566,7 @@ export function RunningFor({ since }: { since?: number }) {
 /** HOW LONG A SCRIPT RAN, under its output — ticking while it is in flight, settled once it lands. A
  *  first `python_exec` splits its COLD START from the script, because one figure would charge the code
  *  for the seconds spent fetching a runtime. */
-export function RanFor({ live, ms, since, remote }: { live?: boolean; ms?: number; since?: number; remote?: { durationMs: number; bootMs?: number } | null }) {
+export function RanFor({ live, ms, since, remote, limit }: { live?: boolean; ms?: number; since?: number; remote?: { durationMs: number; bootMs?: number } | null; limit?: StepLimit | null }) {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (!live || since == null) return;
@@ -1572,7 +1576,11 @@ export function RanFor({ live, ms, since, remote }: { live?: boolean; ms?: numbe
         const id = setInterval(() => setNow(Date.now()), 100);
         return () => clearInterval(id);
     }, [live, since]);
-    if (live && since != null) return <div class="r-ranfor live">running… {fmtDur(Math.max(0, now - since))}</div>;
+    if (live && since != null) {
+        const ran = Math.max(0, now - since), most = limitAt(limit, ran);
+        if (most) return <div class="r-ranfor live">running… <span class="astep-elapsed" {...cursorTipPlain(most.tip)}>{fmtAge(ran)} / {fmtAge(most.ms)}</span></div>;
+        return <div class="r-ranfor live">running… {fmtDur(ran)}</div>;
+    }
     if (ms == null) return null;
     // A COLD START is not the script. The first python_exec of a session spends seconds fetching Pyodide and
     // its wheels before a line of the code runs, and a single figure charges the script for time it never

@@ -4,6 +4,7 @@
 // Real scrolling (which needs layout) is covered by tests/e2e/output-scroll.spec.mjs — jsdom has no layout.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
+import { sameNodeLoose } from "./same-node.mjs";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
@@ -255,8 +256,8 @@ test("output cell: renders a scroller, no grip until it overflows, and no find b
     assert.ok(cell.querySelector(".r-outscroll"), "the content scrolls inside the cell");
     // This cell now wraps EVERY tool's output, so a short one-line result must not grow a drag handle.
     // (jsdom has no layout → nothing overflows here; the real overflow case is the e2e scroll spec.)
-    assert.equal(cell.querySelector(".r-outgrip"), null, "no resize grip while there's nothing to resize");
-    assert.equal(cell.querySelector(".r-find"), null, "find is closed until Ctrl+F");
+    sameNodeLoose(cell.querySelector(".r-outgrip"), null, "no resize grip while there's nothing to resize");
+    sameNodeLoose(cell.querySelector(".r-find"), null, "find is closed until Ctrl+F");
 });
 
 test("find bar: Ctrl+F opens it, typing reports the match count, Esc closes it", async () => {
@@ -267,7 +268,7 @@ test("find bar: Ctrl+F opens it, typing reports the match count, Esc closes it",
     assert.equal(await type(cell, "zzz"), "No results", "a miss says so rather than showing 0 of 0");
     cell.querySelector(".r-find-q").dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await tick();
-    assert.equal(cell.querySelector(".r-find"), null, "Esc closes it");
+    sameNodeLoose(cell.querySelector(".r-find"), null, "Esc closes it");
 });
 
 test("find bar: the Aa toggle switches to case-sensitive matching", async () => {
@@ -408,7 +409,7 @@ test("timestamp gutter: the Settings toggle hides it without touching the text",
     render(null, host);
     render(h(TimedOutput, { text: "aaa\nbbb", marks }), host);
     await tick();
-    assert.equal(host.querySelector(".r-ts"), null, "toggled off → no gutter");
+    sameNodeLoose(host.querySelector(".r-ts"), null, "toggled off → no gutter");
     assert.match(host.textContent, /aaa[\s\S]*bbb/, "…and the output itself is untouched");
     showOutTimes.value = true;
 });
@@ -428,7 +429,7 @@ test("find bar: only ONE cell owns it at a time (the highlight registry is globa
     assert.ok(cells[0].querySelector(".r-find"), "find opened in the first cell");
     await openIn(cells[1]);
     assert.ok(cells[1].querySelector(".r-find"), "…and moves to the second");
-    assert.equal(cells[0].querySelector(".r-find"), null, "the first closes — two live searches would fight one registry");
+    sameNodeLoose(cells[0].querySelector(".r-find"), null, "the first closes — two live searches would fight one registry");
 });
 
 /* ---------------- find in a rendered CODE BLOCK (a python In, an exec's code) ---------------- */
@@ -449,7 +450,7 @@ for (const [kind, d] of [
     test(`code block find (${kind}): Ctrl+F on the focused block opens the bar, Esc closes it`, async () => {
         const block = await mountCode(d);
         assert.equal(block.tabIndex, 0, "the block is focusable, so the shortcut is scoped to it and not the page");
-        assert.equal(block.querySelector(".r-find"), null);
+        sameNodeLoose(block.querySelector(".r-find"), null);
         assert.equal(block.classList.contains("finding"), false, "no bar, no `finding`");
         await openFind(block);
         assert.ok(block.querySelector(".code-find .r-find"), "the bar opens in the block's sticky holder");
@@ -458,7 +459,7 @@ for (const [kind, d] of [
         assert.equal(await type(block, "total"), "1 of 2");
         block.querySelector(".r-find-q").dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         await tick();
-        assert.equal(block.querySelector(".r-find"), null, "Esc closes it");
+        sameNodeLoose(block.querySelector(".r-find"), null, "Esc closes it");
         assert.equal(block.classList.contains("finding"), false, "and the class goes with it");
     });
 
@@ -487,7 +488,7 @@ test("code block find: the block and an output cell share ONE owner", async () =
     cell.querySelector(".r-outscroll").dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
     await tick();
     assert.ok(cell.querySelector(".r-find"), "find moves to the cell");
-    assert.equal(block.querySelector(".r-find"), null, "and closes in the block");
+    sameNodeLoose(block.querySelector(".r-find"), null, "and closes in the block");
 });
 
 /* ---------------- a returned VALUE as a JSON tree ---------------- */
@@ -510,7 +511,7 @@ test("value tree: text by default; the corner button draws the tree and back", a
     assert.ok(btn, "an object gets the button");
     btn.click(); await tick();
     assert.ok(cell.querySelector(".jt-value .jt-node"), "the tree is drawn");
-    assert.equal(cell.querySelector("pre.code"), null);
+    sameNodeLoose(cell.querySelector("pre.code"), null);
     assert.match(cell.querySelector(".jt-value").textContent, /"name":"qwen3"/);
     treeBtn(cell).click(); await tick();
     assert.ok(cell.querySelector("pre.code"), "and back to the text");
@@ -523,7 +524,7 @@ test("value tree: treeFirst (the calm view) opens a JSON value as the tree, with
     await tick();
     const cell = host.querySelector(".r-outcell");
     assert.ok(cell.querySelector(".jt-value .jt-node"), "the tree is what is drawn first");
-    assert.equal(cell.querySelector("pre.code"), null);
+    sameNodeLoose(cell.querySelector("pre.code"), null);
     assert.equal(treeBtn(cell).textContent, "text", "the button offers the way back");
     treeBtn(cell).click(); await tick();
     assert.ok(cell.querySelector("pre.code"), "text is one click away");
@@ -532,7 +533,7 @@ test("value tree: treeFirst (the calm view) opens a JSON value as the tree, with
     render(h(ValueOut, { text: "plain words", treeFirst: true }), host);
     await tick();
     assert.ok(host.querySelector(".r-outcell pre.code"), "a non-JSON value stays text");
-    assert.equal(host.querySelector(".jt-value"), null);
+    sameNodeLoose(host.querySelector(".jt-value"), null);
 });
 
 test("value tree: an exec's console stays text and visible beside a tree-first value", async () => {
@@ -547,7 +548,7 @@ test("value tree: an exec's console stays text and visible beside a tree-first v
         assert.ok(con, "the console section is still there");
         assert.match(con.textContent, /loading page/);
         assert.match(con.textContent, /"logged":1/, "a JSON line logged to the console stays the text that was logged");
-        assert.equal(con.querySelector(".jt-value"), null, "the console is never a tree");
+        sameNodeLoose(con.querySelector(".jt-value"), null, "the console is never a tree");
         assert.ok(host.querySelector(".r-py-val .jt-value .jt-node"), "only the returned value is");
     } finally { focusMode.value = false; }
 });
@@ -555,7 +556,7 @@ test("value tree: an exec's console stays text and visible beside a tree-first v
 test("value tree: no button for a value that is not an object or array", async () => {
     for (const text of [`42`, `"a string"`, `plain words`, `{'python': True}`]) {
         const cell = await mountValue(text);
-        assert.equal(treeBtn(cell), undefined, text);
+        sameNodeLoose(treeBtn(cell), undefined, text);
     }
 });
 
@@ -590,7 +591,7 @@ test("value seen: the text view marks what the model was never sent", async () =
     assert.equal(cell.querySelector(".r-unseen").textContent, text.slice(seen), "everything after it, dimmed");
     // Whole value, no seen boundary: no label.
     const whole = await mountValue(text);
-    assert.equal(whole.querySelector(".r-unseen-lbl"), null);
+    sameNodeLoose(whole.querySelector(".r-unseen-lbl"), null);
 });
 
 test("value seen: the tree puts a marker between the last row the model got whole and the rest, and dims the rest", async () => {
@@ -626,7 +627,7 @@ test("value tree: a long array draws a page of members, then 'show more'", async
     assert.equal(count(), 400);
     cell.querySelector(".jt-more").click(); await tick();
     assert.equal(count(), 450);
-    assert.equal(cell.querySelector(".jt-more"), null);
+    sameNodeLoose(cell.querySelector(".jt-more"), null);
 });
 
 // --- the value tree takes its colours from the code theme ---
@@ -795,7 +796,7 @@ test("scrollerX: picks the scrolling descendant, not the cell that contains it",
     const code = fakeEl({ scrollWidth: 900, clientWidth: 300 });   // the highlighted block does
     const text = doc.createTextNode("a long line");
     cell.appendChild(code); code.appendChild(text);
-    assert.equal(scrollerX(text, cell), code, "the element with the overflow, found from the match's text node");
+    sameNodeLoose(scrollerX(text, cell), code, "the element with the overflow, found from the match's text node");
 });
 
 test("scrollerX: null when nothing between the match and the cell scrolls", () => {
@@ -805,7 +806,7 @@ test("scrollerX: null when nothing between the match and the cell scrolls", () =
     const code = fakeEl({ scrollWidth: 300, clientWidth: 300 });
     const text = doc.createTextNode("wrapped");
     cell.appendChild(code); code.appendChild(text);
-    assert.equal(scrollerX(text, cell), null);
+    sameNodeLoose(scrollerX(text, cell), null);
 });
 
 test("scrollerX: a one-pixel overflow is not a scroller", () => {
@@ -815,7 +816,7 @@ test("scrollerX: a one-pixel overflow is not a scroller", () => {
     const code = fakeEl({ scrollWidth: 301, clientWidth: 300 });
     const text = doc.createTextNode("x");
     cell.appendChild(code); code.appendChild(text);
-    assert.equal(scrollerX(text, cell), null);
+    sameNodeLoose(scrollerX(text, cell), null);
 });
 
 test("scrollerX: stops AT the cell — a match never scrolls the panel or the page", () => {
@@ -825,14 +826,14 @@ test("scrollerX: stops AT the cell — a match never scrolls the panel or the pa
     const cell = fakeEl({ scrollWidth: 300, clientWidth: 300 });
     const text = doc.createTextNode("x");
     outer.appendChild(cell); cell.appendChild(text);
-    assert.equal(scrollerX(text, cell), null, "the walk ends at the cell, not at the panel above it");
+    sameNodeLoose(scrollerX(text, cell), null, "the walk ends at the cell, not at the panel above it");
 });
 
 test("scrollerX: the cell itself is used when IT is the scroller", () => {
     const cell = fakeEl({ scrollWidth: 900, clientWidth: 300 });
     const text = doc.createTextNode("x");
     cell.appendChild(text);
-    assert.equal(scrollerX(text, cell), cell);
+    sameNodeLoose(scrollerX(text, cell), cell);
 });
 
 test("scrollerX: an element node is accepted as well as a text node", () => {
@@ -840,8 +841,8 @@ test("scrollerX: an element node is accepted as well as a text node", () => {
     const cell = fakeEl({ scrollWidth: 300, clientWidth: 300 });
     const code = fakeEl({ scrollWidth: 900, clientWidth: 300 });
     cell.appendChild(code);
-    assert.equal(scrollerX(code, cell), code);
-    assert.equal(scrollerX(null, cell), null, "…and a missing container is not a crash");
+    sameNodeLoose(scrollerX(code, cell), code);
+    sameNodeLoose(scrollerX(null, cell), null, "…and a missing container is not a crash");
 });
 
 test("scrollerX: an element whose content merely OVERFLOWS is not a scroller", () => {
@@ -854,14 +855,14 @@ test("scrollerX: an element whose content merely OVERFLOWS is not a scroller", (
     const row = fakeEl({ scrollWidth: 4200, clientWidth: 629, overflowX: "visible" });   // wide, but not a scroller
     const text = doc.createTextNode("far to the right");
     cell.appendChild(row); row.appendChild(text);
-    assert.equal(scrollerX(text, cell), cell, "skips the merely-overflowing row and finds the real scroller");
+    sameNodeLoose(scrollerX(text, cell), cell, "skips the merely-overflowing row and finds the real scroller");
 });
 
 test("scrollerX: `hidden` still counts — it clips visually but accepts a programmatic scrollLeft", () => {
     const cell = fakeEl({ scrollWidth: 4200, clientWidth: 629, overflowX: "hidden" });
     const text = doc.createTextNode("x");
     cell.appendChild(text);
-    assert.equal(scrollerX(text, cell), cell);
+    sameNodeLoose(scrollerX(text, cell), cell);
 });
 
 // --- the focus-fold note goes once the reader has opened or closed the section ---
@@ -1002,7 +1003,7 @@ test("output links: text with no http(s) URL draws the unchanged code block, and
     render(null, host);
     render(h(PlainOutput, { text: "nothing\nto see" }), host);
     await tick();
-    assert.equal(host.querySelector("a"), null);
+    sameNodeLoose(host.querySelector("a"), null);
     const plain = host.querySelector("pre.code").outerHTML;
     assert.match(plain, /hljs/);
     // a numbered cell keeps its gutter, and the copy text (the line cells) is the output verbatim

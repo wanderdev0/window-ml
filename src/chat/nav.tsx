@@ -49,13 +49,17 @@ export function openSearch(runtime?: string): void {
  * date or the page's margin took focus away and left no key that closed it. `own` is an input that handles Escape
  * itself first (the search box clears what was typed), and a menu or dialog open over the sheet gets the key instead.
  */
-export function useEscapeCloses(own?: { current: Element | null }): void {
+export function useEscapeCloses(own?: { current: Element | null }, first?: () => boolean): void {
+    const ahead = useRef(first);   // state: plumbing (the latest `first`, for the listener added once)
+    ahead.current = first;
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key !== "Escape" || e.defaultPrevented || (own && e.target === own.current)) return;
             // `:not(.leaving)` for the same reason the dock's guard has it: a menu animating away (use-dismiss.ts)
             // is still in the DOM and must not swallow the Escape meant for the sheet underneath it.
             if (document.querySelector(".chat-menu:not(.leaving), .chat-dialog")) return;
+            // Something of the view's own to put away first: this press does that, and the next one closes.
+            if (ahead.current?.()) { e.preventDefault(); return; }
             mainView.value = null;
         };
         document.addEventListener("keydown", onKey);

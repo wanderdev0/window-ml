@@ -664,6 +664,87 @@ test("the board reads main's runs once across its rows", () => {
     assert.equal(calls, 1);
 });
 
+// --- a run whose job list cannot be read ---
+
+/** `fakeGh` whose job-list reads fail as `gh` does on a 404, for each endpoint in `gone`; `asked` collects the list reads. */
+function goneGh(table, gone, asked = []) {
+    const gh = fakeGh(table);
+    return { ...gh, list: (e, key) => { asked.push(e); if (gone.includes(e)) throw new m.ToolError(`gh api ${e} exited 1: HTTP 404`); return gh.list(e, key); } };
+}
+const jobsAt = (id) => `repos/${R}/actions/runs/${id}/jobs`;
+const attemptAt = (id, n) => `repos/${R}/actions/runs/${id}/attempts/${n}/jobs`;
+const RED_JOBS = { jobs: [{ name: "e2e", status: "completed", conclusion: "failure" }] };
+/** The finished report of a named PR at head H over these head runs, read through `gh`. */
+function reportOverRuns(runs, gh) {
+    const pr = { number: 9, state: "OPEN", headRefOid: H, headRefName: "x", title: "feat: x", labels: [{ name: "@core" }], mergeStateStatus: "CLEAN", body: "text\n<!-- agent-post: x -->" };
+    const files = [{ filename: "src/a.ts", status: "modified", additions: 1, deletions: 0 }];
+    const ci = m.judgeCi(runs, m.headJobs(R, runs, gh), ["@core"]);
+    const checks = m.buildChecks(pr, [{ sha: H, parents: 1, message: "feat: x" }], files, [named(3, "2026-01-03")], ci, { commitChecks: [], clean: {}, ofMain: {} });
+    return m.finishReport(pr, files, checks, ci, { repo: R, session: "s", gh });
+}
+const ciOf = (r) => r.checks.find((c) => c.name === "CI");
+
+test("a run whose job list fails is read through its latest attempt's list, attempt 1 when none is known", () => {
+    const asked = [];
+    const gh = goneGh({ [attemptAt(1, 3)]: RED_JOBS, [attemptAt(2, 1)]: { jobs: [] } }, [jobsAt(1), jobsAt(2)], asked);
+    assert.deepEqual(m.jobsOfRun(R, { id: 1, run_attempt: 3 }, gh), RED_JOBS.jobs);
+    assert.deepEqual(m.jobsOfRun(R, { id: 2 }, gh), []);
+    assert.deepEqual(asked, [jobsAt(1), attemptAt(1, 3), jobsAt(2), attemptAt(2, 1)]);
+    const skipped = run(2, "android-flows", "completed", "skipped");
+    const r = reportOverRuns([run(1, "tests", "completed", "success"), skipped], goneGh({ [jobsAt(1)]: { jobs: [] }, [attemptAt(2, 1)]: { jobs: [] } }, [jobsAt(2)]));
+    assert.equal(ciOf(r).level, "ok");
+    assert.equal(r.armLine, ARM_PREFIX + "3");
+});
+
+test("a run whose job list and attempt list both fail is said to be not readable, and the report gives no arm line", () => {
+    const success = run(1, "tests", "completed", "success");
+    const r = reportOverRuns([success], goneGh({}, [jobsAt(1), attemptAt(1, 1)]));
+    assert.equal(ciOf(r).detail, "`tests` not readable; run 1 is not readable: its jobs could not be read");
+    assert.equal(ciOf(r).state, "not readable");
+    assert.equal(r.armLine, "not armable: CI");
+    assert.equal(m.exitCode(r.checks), 1);
+    assert.ok(!m.renderReport(r.checks, r.armLine).includes("merge-when-green"));
+    // a run that does not decide the CI state withholds the line as well
+    const other = reportOverRuns([success, run(2, "android-flows", "completed", "skipped")], goneGh({ [jobsAt(1)]: { jobs: [] } }, [jobsAt(2), attemptAt(2, 1)]));
+    assert.equal(ciOf(other).detail, "`tests` completed with success; run 2 is not readable: its jobs could not be read");
+    assert.equal(other.armLine, "not armable: CI");
+});
+
+test("a failed run of the head that is not readable gets no comparison with main", () => {
+    const r = reportOverRuns([run(1, "tests", "completed", "failure")], goneGh({}, [jobsAt(1), attemptAt(1, 1)]));
+    assert.ok(!r.checks.some((c) => c.name === "CI vs main"));
+    assert.equal(r.armLine, "not armable: CI");
+});
+
+test("main's run is read through its latest attempt, and when it is not readable no job is called red on main", () => {
+    const mainRun = { ...mrun(10, C, "completed", "failure", "2026-01-01"), run_attempt: 2 };
+    const table = { [RUNS]: { workflow_runs: [mainRun] }, [attemptAt(10, 2)]: RED_JOBS };
+    assert.equal(m.ciVsMain(R, ["e2e"], goneGh(table, [jobsAt(10)])).detail, "1 of 1 failed job(s) also red on main at cccccccc");
+    const c = m.ciVsMain(R, ["e2e"], goneGh(table, [jobsAt(10), attemptAt(10, 2)]));
+    assert.equal(c.level, "info");
+    assert.equal(c.detail, "main's newest completed run 10 is not readable: its jobs could not be read; whether any failed job is red on main too is unknown");
+    assert.deepEqual(c.items, []);
+});
+
+test("main's newest queued run that is not readable is said so, and stays queued", () => {
+    const gh = goneGh({ [RUNS]: { workflow_runs: [mrun(12, A, "queued", null, "2026-01-03"), mrun(10, C, "completed", "failure", "2026-01-01")] }, [jobsAt(10)]: RED_JOBS }, [jobsAt(12), attemptAt(12, 1)]);
+    const { newest } = m.mainCi(R, gh);
+    assert.equal(newest.status, "queued");
+    assert.deepEqual(m.ciVsMain(R, ["e2e"], gh).items.slice(0, 2), ["main's newest runs are still queued; newest completed is cccccccc", "main's newest run 12 is not readable: its jobs could not be read"]);
+    const line = m.formatMainLine({ head: { sha8: "aaaaaaaa", subject: "s" }, newest, completed: null, merged: [] });
+    assert.ok(line.includes("newest tests aaaaaaaa queued (run 12 is not readable: its jobs could not be read)"), line);
+});
+
+test("a readable run is read once and judged as before, and an error other than a failed read is still thrown", () => {
+    const asked = [];
+    const runs = [run(1, "tests", "completed", "success")];
+    const r = reportOverRuns(runs, goneGh({ [jobsAt(1)]: { jobs: [] } }, [], asked));
+    assert.deepEqual(asked, [jobsAt(1)]);
+    assert.deepEqual(ciOf(r), { name: "CI", level: "ok", detail: "`tests` completed with success", items: ["tests: completed/success (attempt 1, run 1)"], state: "success", failedJobs: [] });
+    assert.equal(r.armLine, ARM_PREFIX + "3");
+    assert.throws(() => m.headJobs(R, runs, { list: () => { throw new SyntaxError("bad JSON"); } }), SyntaxError);
+});
+
 // --- the board's main lines ---
 
 test("the board's main lines: newest commit, newest and newest completed tests runs, merges of the last 24 h", () => {

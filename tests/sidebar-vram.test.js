@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { chatStart, chatResult } = require("./sidebar-helpers");
 
@@ -65,7 +66,7 @@ test("VRAM monitor shows each model's quantization, with its size and family beh
     assert.equal(badge.firstChild.textContent.trim(), "4-bit weights");
     assert.match(badge.querySelector(".tt-pop").textContent, /Q4_K_M: Weights stored as 4-bit integers/);
     assert.match(badge.querySelector(".tt-pop").textContent, /31\.3B parameters, gemma4 family/);
-    assert.equal(rows[1].querySelector(".vram-quant"), null, "nothing reported, nothing drawn — never a guess");
+    sameNodeLoose(rows[1].querySelector(".vram-quant"), null, "nothing reported, nothing drawn — never a guess");
 });
 
 test("VRAM monitor shows the context a model was LOADED with (Ollama preallocates the KV cache)", async () => {

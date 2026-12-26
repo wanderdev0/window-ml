@@ -29,11 +29,12 @@ import { stalenessReport } from "./check-dist-fresh.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
 import { loadWeights, parseShard, partition, slimTimings } from "./test-shards.mjs";
-import { acquire } from "./test-slot.mjs";
+import { acquire, stopBackgroundCompile } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
 import { flakeHintFromReport } from "./ci-flaky.mjs";
 
+stopBackgroundCompile();   // every path below ends with process.exit
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // THE NODE THE REPO PINS (.nvmrc, `engines`): CI runs the exact patch .nvmrc names (every CI job installs it), and a

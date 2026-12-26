@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createHash } from "node:crypto";
 import { JSDOM } from "jsdom";
 import { staticPage } from "../tests/e2e/bench/serve.mjs";
@@ -52,7 +53,7 @@ test("an answer is text: markup a model wrote (or copied off a hostile page) is 
 
 test("a sweep with no interview has no Answers card, and one with nothing run shows its runs as queued", async () => {
     const doc = await dashboard({ runs: [{ combo: {}, who: "x", taskId: "t", repeat: 0, state: "pending" }] });
-    assert.equal(card(doc, "Answers"), null);
+    sameNode(card(doc, "Answers"), null);
     assert.match(card(doc, "Runs").textContent, /queued/);
 });
 
@@ -162,7 +163,7 @@ test("the timeline draws each run that has events as its own lane, on one shared
     assert.match(tip.textContent, /2\.0s|2s/);
     tl.querySelector(".rc-ev-gen").dispatchEvent(new win.PointerEvent("pointerleave", { bubbles: false }));
     await tick();
-    assert.equal(tl.querySelector(".rc-tip"), null, "and gone when the pointer leaves");
+    sameNode(tl.querySelector(".rc-tip"), null, "and gone when the pointer leaves");
     // A chip per value of the dimension hides that value's runs, and shows them again.
     const chip = (v) => [...tl.querySelectorAll(".tlfilter .rc-lane-chip")].find((c) => c.textContent.startsWith(v));
     assert.deepEqual([...tl.querySelectorAll(".tlfilter .rc-lane-chip")].map((c) => c.textContent), ["runs 2", "calls 2", "a 1", "b 1"]);
@@ -283,7 +284,7 @@ test("turns added to a held run are their own card, apart from the interview's g
     assert.ok(cont.querySelector('a[href$="outbox/turn-2.md"]'), "links the turn's own report");
     assert.ok(!card(doc, "Answers").textContent.includes("which tools did you use"), "never in the interview's grid");
     const none = await dashboard({ dims: ["model"], runs: [{ ...r, continued: undefined }], interviews: { iv: ["q1"] } });
-    assert.equal(card(none, "Continued"), null);
+    sameNode(card(none, "Continued"), null);
 });
 
 test("one running run's badges count together: the Running card, the Answers header and the Runs table", async (t) => {
@@ -353,7 +354,7 @@ test("barShape: every phase kind is one segment with a paint the lane can draw, 
 test("every card after the summary folds to its header from the chevron in its corner; the summary does not", async () => {
     const doc = await dashboard({ dims: ["m"], runs: [{ combo: { m: "a" }, taskId: "t", repeat: 0, state: "done", who: "a", ok: true }],
         rows: [{ combo: { m: "a" }, taskId: "t", agg: { runs: 1, errors: 0 } }], columns: [] });
-    assert.equal(doc.querySelector("main > .card").querySelector(".foldbtn"), null, "the summary has no fold");
+    sameNode(doc.querySelector("main > .card").querySelector(".foldbtn"), null, "the summary has no fold");
     const results = card(doc, "Results");
     const btn = results.querySelector(":scope > .foldbtn");
     assert.equal(btn.getAttribute("aria-expanded"), "true");

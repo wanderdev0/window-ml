@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { ChatStore } from "../chat/chat-store";
 import { LocalHost } from "../chat/local-host";
 import { DeleteConfirm, RenameDialog, SessionActions } from "../chat/row-menu";
-import { SessionSummaryDialog, SessionTasksPill } from "../chat/session-summary";
+import { SessionSummaryDialog, SessionTasksPill, summaryFor, summaryTab } from "../chat/session-summary";
+import { taskHost } from "./step-tasks";
 import { IconMore } from "./icons";
 import { bareHash, services } from "./services";
 import { useDismissAt } from "./use-dismiss";
@@ -26,6 +27,14 @@ export function acquireSessionStore(): ChatStore | null {
     const store = new ChatStore(host);
     store.start();
     lease = { store, host, holders: 1 };
+    // A step's status dot opens the Tasks tab of the dialog `DetailSessionMenu` mounts (step-tasks.ts).
+    taskHost.value = {
+        session: (hash) => {
+            const bare = bareHash(hash);
+            const s = [...store.index.value.values()].find((x) => x.id.hash === bare && store.isLocal(x.id.runtime));
+            return s ? { background: s.background, open: () => { summaryTab.value = "tasks"; summaryFor.value = `${s.id.runtime}:${s.id.hash}`; } } : null;
+        },
+    };
     return store;
 }
 
@@ -35,6 +44,7 @@ export function releaseSessionStore(): void {
     lease.store.dispose();
     lease.host.dispose();
     lease = null;
+    taskHost.value = null;
 }
 
 /** How many headers hold the leased store, and whether its port is open: for a test. */

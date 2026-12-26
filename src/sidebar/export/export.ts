@@ -32,6 +32,8 @@ import { findViewRecord, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
+import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import type { SessionAttachments } from "../../session/session-host";
 
 // A rough token estimate for a string — the ubiquitous ~4-chars/token heuristic (good enough to gauge how much
 // of the context window the system prompt / tool schemas eat; it's labelled ~approx, not exact). Paired with the
@@ -293,11 +295,16 @@ function htmlSink() {
 
 /** The meta rows naming what a person ATTACHED to a message as context: a right-clicked element's role, selector and
  *  first line, which is how they would recognise it; a text file's name and size. */
-function attachedRows(display?: PromptDisplay): [string, string][] {
-    const rows = (display?.context || []).map((c): [string, string] => {
-        if (c.kind === "file") return ["File", `${fileSummary(c.file)}, ${c.file.bytes} bytes`];
+function attachedRows(display?: PromptDisplay, attachments?: SessionAttachments, turn?: number): [string, string][] {
+    const rows = (display?.context || []).flatMap((c): [string, string][] => {
+        if (c.kind === "file") {
+            const file: [string, string] = ["File", `${fileSummary(c.file)}, ${c.file.bytes} bytes`];
+            // As the transcript's chip matches it (`SentChips`): no known turn, no match for an entry with no id.
+            const gone = attachments && slotDeleted(c.file, turn, attachments.held, attachments.deleted, attachments.partial);
+            return gone ? [file, ["Status", deletedLine(gone)]] : [file];
+        }
         const first = (c.element.text || "").split("\n").find((l) => l.trim())?.trim() || "";
-        return ["Element", `${c.element.role || "element"} \`${c.element.selector}\`${first ? ` · "${truncate(first, 80)}"` : ""}`];
+        return [["Element", `${c.element.role || "element"} \`${c.element.selector}\`${first ? ` · "${truncate(first, 80)}"` : ""}`]];
     });
     // The registered values the person sent as they were (SECRET_HANDLES.md): names only, never a token.
     const asIs = sentAsIsNames(display?.asIs);
@@ -327,6 +334,14 @@ function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
 const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
     : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
 
+/** A card's note or reason as a block of plain text, since it can hold text from outside: its line breaks stay, and each
+ *  line's hidden characters are marked as on the other cards. */
+function cardNoteBlock(note: string | undefined, d: Sink): void {
+    if (!note) return;
+    const line = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
+    d.block("Note", note.split(/\r?\n/).map(line).join("\n"), "text");
+}
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -334,10 +349,11 @@ function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
 
 // --- the walk (one per session kind), written through a Sink ---------------
 function writeAgent(s: Session, d: Sink): void {
+    const attachments = services().sessionAttachments?.(s.hash);
     d.title(`Agent run · ${s.model || "default"} · ${s.hash}`);
     const meta: [string, string][] = [
         ["Task", s.taskDisplay ? promptLine(s.task || "", s.taskDisplay) : s.task || ""],
-        ...attachedRows(s.taskDisplay),
+        ...attachedRows(s.taskDisplay, attachments, 1),
         ["Started", fullStamp(s.createdTs)],
         ["Finished", fullStamp(s.lastTs)],
         ["Steps", `${turnsRun(s.steps)}${s.maxSteps ? ` / ${s.maxSteps}` : ""}`],
@@ -429,7 +445,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (!x.sayDisplay) { d.prose(x.say || ""); return; }
             // Context folded in: what was typed, what was attached, and the text the model got, whole.
             if (x.sayDisplay.typed) d.prose(x.sayDisplay.typed);
-            for (const [k, v] of attachedRows(x.sayDisplay)) d.note(`${k}: ${v}`);
+            for (const [k, v] of attachedRows(x.sayDisplay, attachments)) d.note(`${k}: ${v}`);
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
         }
@@ -517,7 +533,18 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("In", pin.code, "python");
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "code") {
-            d.block("In", st.renderIn.format ? beautifyJs(st.renderIn.text) : st.renderIn.text, st.renderIn.lang || "javascript");
+            const ri = st.renderIn, lang = ri.lang || "javascript";
+            const shown = (code: string): string => ri.format ? beautifyJs(code) : code;
+            // Several rules: each rule's code with its own note under it, in place of the joined text and note.
+            const rules = ri.rules;
+            if (rules && rules.length > 1) rules.forEach((r, i) => {
+                d.block("In", shown(`// Rule ${i + 1} of ${rules.length}: ${r.effect}\n${r.source}`), lang);
+                cardNoteBlock(r.note, d);
+            });
+            else {
+                d.block("In", shown(ri.text), lang);
+                cardNoteBlock(ri.note, d);
+            }
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "packages") {
             // python_install's card as the person saw it: every file with its full sha256, index text escaped as on the
@@ -539,7 +566,7 @@ function writeAgent(s: Session, d: Sink): void {
             d.block("Now", settingValueLines(ri.from).map(esc).join("\n"));
             d.block("New", settingValueLines(ri.to).map(esc).join("\n"));
             const notes = [ri.reason ? `Always asks: ${ri.reason}.` : "", ri.why ? `The agent says: "${esc(ri.why)}"` : "", ri.synced ? "Applies to every browser signed in to this profile." : ""].filter(Boolean);
-            if (notes.length) d.note(notes.join(" "), true);
+            cardNoteBlock(notes.join(" "), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "files-rule") {
             // propose_files_rule's card as the person saw it: the rule, the reason, and a show's paths, escaped as on the card.
@@ -547,7 +574,7 @@ function writeAgent(s: Session, d: Sink): void {
             const esc = (t: string): string => { const s = shownText(t); return s.hidden.length ? `${s.text} [${s.hidden.join(" ")}]` : s.text; };
             d.inline(ri.title, esc(ri.rule), { code: true });
             const lines = [esc(ri.reason), ...ri.before, ...(ri.paths ?? []).map(esc), ...ri.after];
-            d.note(lines.join("\n"), true);
+            cardNoteBlock(lines.join("\n"), d);
             renderedIn = true;
         } else if (st.renderIn && st.renderIn.type === "action" && st.renderIn.ask) {
             // fetch `ask` mode: a clean In — the URL, the FULL question, and who answered it + the tokens spent
@@ -693,6 +720,7 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
 }
 
 function writeChat(s: Session, d: Sink): void {
+    const attachments = services().sessionAttachments?.(s.hash);
     d.title(`Chat · ${shownModel(s)} · ${s.hash}`);
     const meta: [string, string][] = [];
     if (s.title) meta.push(["Title", s.title]);
@@ -708,7 +736,7 @@ function writeChat(s: Session, d: Sink): void {
             // Files folded in: the words, the files named, and the text the model got, whole (a `<file>` tag written
             // bare would vanish from a rendered Markdown page).
             d.speech("User", null, promptLine(t.user || "", t.display));
-            for (const [k, v] of attachedRows(t.display)) d.note(`${k}: ${v}`);
+            for (const [k, v] of attachedRows(t.display, attachments)) d.note(`${k}: ${v}`);
             d.details("User · raw (as the model got it)", () => d.code(t.user || ""));
         }
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
@@ -948,7 +976,7 @@ export function exportSessionJson(hash: string): void {
     // version only moves on releases, and a page served from a build has no such number at all. The uncommitted
     // diff is left out of a file the user is about to download and share — see ExportProvenance.includeDirtyDiff.
     const version = services().appVersion ?? undefined;
-    services().saveFile(`${baseName(s)}.json`, new Blob([serializeSessionJson(s, { version, build: BUILD_INFO })], { type: "application/json" }));
+    services().saveFile(`${baseName(s)}.json`, new Blob([serializeSessionJson(s, { version, build: BUILD_INFO }, services().sessionAttachments?.(hash)?.deleted)], { type: "application/json" }));
 }
 
 /** Whether a PDF can be produced HERE. It is really "print this document and choose Save as PDF", so it needs a

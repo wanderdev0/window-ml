@@ -705,9 +705,18 @@ test("a refused theme change puts the document back on the stored theme", T, asy
 });
 
 test("the process host is measured after a changed setting is stored, however long the worker takes to answer", T, async () => {
-    for (const how of ["lets it", "refuses"]) {
+    /** Each kind of control, and how a person changes it: a toggle is pressed, a list is typed in and left. */
+    const changes = [
+        ["[data-setting='shellEnabled'] input", (u, box) => press(u.win, box, "pointer")],
+        ...["shellRoots", "shellPath"].map((key) => [`[data-setting='${key}'] textarea`, (u, box) => {
+            box.value = "/opt/work";
+            box.dispatchEvent(new u.win.Event("input", { bubbles: true }));
+            return turns().then(() => { mouse(u.win, u.doc.body, "pointerdown"); box.dispatchEvent(new u.win.FocusEvent("blur")); });
+        }]),
+    ];
+    for (const [sel, change] of changes) for (const how of ["lets it", "refuses"]) {
         const u = await settings("Advanced", { sync: { shellEnabled: false } });
-        const box = await u.el("[data-setting='shellEnabled'] input"), prior = u.answer, d = deferred(), order = [];
+        const box = await u.el(sel), prior = u.answer, d = deferred(), order = [];
         u.answer = (m) => {
             if (m.type === "MAY_DECIDE") return d.promise;
             if (m.type === "SHELL_STATUS") order.push("measured");
@@ -715,12 +724,12 @@ test("the process host is measured after a changed setting is stored, however lo
         };
         const set = u.win.chrome.storage.sync.set;
         u.win.chrome.storage.sync.set = async (o) => { await turns(2); await set(o); order.push("stored"); };
-        press(u.win, box, "pointer");
+        await change(u, box);
         await new Promise((r) => setTimeout(r, 120));
-        assert.deepEqual(order, [], "nothing before the answer");
+        assert.deepEqual(order, [], `${sel}: nothing before the answer`);
         d.resolve(WORKER[how]());
         await until(() => order.includes("measured"), "the measurement");
-        assert.deepEqual(order, how === "refuses" ? ["measured"] : ["stored", "measured"], how);
+        assert.deepEqual(order, how === "refuses" ? ["measured"] : ["stored", "measured"], `${sel}, ${how}`);
         u.win.close();
     }
 });

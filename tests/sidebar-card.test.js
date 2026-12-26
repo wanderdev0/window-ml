@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, agentSay, agentSaySeen, streamConfig } = require("./sidebar-helpers");
 
@@ -91,7 +92,7 @@ test("card surface: a broken-policy approval says which policy and why, has no r
     const line = doc.querySelector(".appr-askwhy");
     assert.ok(line, "the card says why");
     assert.equal(line.querySelector("span").textContent, why.line);
-    assert.equal(doc.querySelector(".appr-btn.remember, .appr-grant"), null, "no remember");
+    sameNodeLoose(doc.querySelector(".appr-btn.remember, .appr-grant"), null, "no remember");
     [...line.querySelectorAll("button")].find((b) => b.textContent === "Edit policy").click();
     assert.deepEqual(sent.map((m) => m.payload), [{ address: "settings/extension/permissions/policies" }], "the HUD cannot draw Settings: the section opens on the chat page");
 });
@@ -308,12 +309,12 @@ test("card composer: the header is the switch: New task or Move session, the cho
     const tabs = () => [...d.querySelectorAll(".card-head [role=tab]")].map((t) => `${t.textContent}:${t.getAttribute("aria-selected")}`);
     assert.deepEqual(tabs(), ["New task:true", "Move session:false"]);
     assert.ok(d.querySelector(".card-head .cmp-model"), "a new task shows the model picker");
-    assert.equal(d.querySelector(".card-foot .card-mode-bring"), null, "the switch is not in the footer");
+    sameNodeLoose(d.querySelector(".card-foot .card-mode-bring"), null, "the switch is not in the footer");
     d.querySelector(".card-head .card-mode-bring").click();
     await w.flush();
     assert.deepEqual(tabs(), ["New task:false", "Move session:true"]);
-    assert.equal(d.querySelector(".card-head .cmp-model"), null, "moving a session takes no model");
-    assert.equal(d.querySelector(".card-bring-back"), null, "the header replaces the Back link");
+    sameNodeLoose(d.querySelector(".card-head .cmp-model"), null, "moving a session takes no model");
+    sameNodeLoose(d.querySelector(".card-bring-back"), null, "the header replaces the Back link");
     d.querySelector(".card-head [role=tab]").click();
     await w.flush();
     assert.ok(d.querySelector(".card-cmp-input"), "New task brings the input back");
@@ -1370,8 +1371,8 @@ test("HUD card: a streaming answer renders as CLEAN text — no DevTools activit
     const answer = body.querySelector(".card-answer.md");
     assert.ok(answer, "the streaming answer is a clean markdown block (like the finished answer)");
     assert.match(answer.textContent, /Fourteen servers/, "the streamed content shows");
-    assert.equal(body.querySelector(".card-working"), null, "no 'Running JavaScript…' activity line in the HUD");
-    assert.equal(body.querySelector(".model-name"), null, "no model chip (that's DevTools/sidebar chrome)");
+    sameNodeLoose(body.querySelector(".card-working"), null, "no 'Running JavaScript…' activity line in the HUD");
+    sameNodeLoose(body.querySelector(".model-name"), null, "no model chip (that's DevTools/sidebar chrome)");
 });
 
 test("HUD card: a streaming follow-up collapses an open 'Show work' and keeps it ABOVE the answer (no reflow spam)", async () => {
@@ -1399,8 +1400,8 @@ test("HUD card: a streaming follow-up collapses an open 'Show work' and keeps it
     const answer = body.querySelector(".card-answer.md");
     assert.ok(answer, "the streaming answer renders as a clean markdown block");
     assert.match(answer.textContent, /Only one uses http/, "the streamed content is shown");
-    assert.equal(body.querySelector(".card-working"), null, "no 'Running JavaScript…' activity line during answer streaming");
-    assert.equal(body.querySelector(".model-name"), null, "no DevTools model chip (CopyModel) in the HUD");
+    sameNodeLoose(body.querySelector(".card-working"), null, "no 'Running JavaScript…' activity line during answer streaming");
+    sameNodeLoose(body.querySelector(".model-name"), null, "no DevTools model chip (CopyModel) in the HUD");
     // And the trace stays ABOVE the streaming answer (same order as the done state) — no bottom↔top jump.
     const work = body.querySelector(".card-work");
     assert.ok(work && (work.compareDocumentPosition(answer) & w.window.Node.DOCUMENT_POSITION_FOLLOWING), "Show work stays ABOVE the streaming answer");

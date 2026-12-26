@@ -5,6 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -179,7 +180,7 @@ test("the scoreboard puts the verdict first, in scores.md and on its page, the f
     const d = w.document;
     const card = [...d.querySelectorAll("section.card")].find((s) => /Regression suite/.test(s.querySelector("h2")?.textContent ?? ""));
     assert.ok(card, "a regression card");
-    assert.equal(d.querySelector("section.card"), card, "above the models");
+    sameNode(d.querySelector("section.card"), card, "above the models");
     assert.match(card.querySelector("tr.flagged").textContent, /^t2harder/);
     assert.equal(card.querySelectorAll("tbody")[1].querySelectorAll("tr").length, 2, "μ for b1 and b2");
     w.close();

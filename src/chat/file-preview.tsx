@@ -8,6 +8,8 @@ import { IconBack, IconClose, IconForward, IconRows } from "../sidebar/icons";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import { extOf, renderFile } from "../sidebar/transcript/file-renderers";
 import type { ChatStore } from "./chat-store";
+import { visibleControlsLine } from "../agent/security";
+import { Name } from "../sidebar/visible-text";
 import { OverlayShell } from "./overlay-shell";
 import { SheetGrid, SheetNames, sheetNotice } from "./sheet-table";
 
@@ -17,6 +19,8 @@ export type PreviewGone = "gone" | "hidden";
 /** The file the overlay is open for, or null. Only WHICH file: the bytes it read live in the overlay's own state and go with it. */
 export interface OpenPreview {
     key: SessionKey; path: string; name: string; gone?: PreviewGone;
+    /** the folder on disk the path is in, by name; absent, the session's files */
+    mount?: string;
     /** the workbook sheet the person chose; absent, the runtime's default, as it is again for every file opened */
     sheet?: number;
 }
@@ -29,7 +33,7 @@ export interface PreviewStep { path: string; name: string }
 
 /** The previewable files of the open file's folder, in the order the panel draws them; the panel supplies it. `more`: the
  *  folder's listing has pages not read, so there may be further files. */
-export const previewSteps = signal<{ key: SessionKey; items: readonly PreviewStep[]; more?: boolean } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
+export const previewSteps = signal<{ key: SessionKey; mount?: string; items: readonly PreviewStep[]; more?: boolean } | null>(null);   // state: ui (paths and names the overlay steps through; dropped on close, never file bytes)
 
 /** Where `path` sits in `items` and what is on either side, or null when there is nothing to step: not listed, or alone. */
 export function stepAround(items: readonly PreviewStep[], path: string): { at: number; total: number; prev?: PreviewStep; next?: PreviewStep } | null {
@@ -41,7 +45,7 @@ export function stepAround(items: readonly PreviewStep[], path: string): { at: n
 /** The steps the open overlay offers now: none when closed, when its file is gone, or when the list is another session's. */
 function openSteps(): (NonNullable<ReturnType<typeof stepAround>> & { more?: boolean }) | null {
     const open = filePreviewOpen.value, steps = previewSteps.value;
-    if (!open || open.gone || steps?.key !== open.key) return null;
+    if (!open || open.gone || steps?.key !== open.key || steps.mount !== open.mount) return null;
     const around = stepAround(steps.items, open.path);
     return around && { ...around, more: steps.more };
 }
@@ -49,11 +53,11 @@ function openSteps(): (NonNullable<ReturnType<typeof stepAround>> & { more?: boo
 /** The fixed sentence for a file the next listing no longer offers. */
 export const GONE_SENTENCE: Record<PreviewGone, string> = { gone: "This file is no longer listed.", hidden: "This file is hidden from the model now." };
 
-/** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it */
-export function openFilePreview(key: SessionKey, path: string, name: string): void {
+/** Open the overlay for a file: replaces any file already open. @param name the file's name as the row shows it @param mount the folder on disk it is in, absent for the session's files */
+export function openFilePreview(key: SessionKey, path: string, name: string, mount?: string): void {
     const held = previewSteps.value;   // a list without this file is another folder's or session's
-    if (held && (held.key !== key || !held.items.some((s) => s.path === path))) previewSteps.value = null;
-    filePreviewOpen.value = { key, path, name };
+    if (held && (held.key !== key || held.mount !== mount || !held.items.some((s) => s.path === path))) previewSteps.value = null;
+    filePreviewOpen.value = { key, path, name, ...(mount ? { mount } : {}) };
 }
 
 /** Close the overlay; its answer is dropped with it. */
@@ -71,9 +75,9 @@ export function goneAfterListing(entry: FileListEntry | undefined): PreviewGone 
 }
 
 /** Mark the open overlay as no longer showing its file, once; a listing that agrees with it changes nothing. */
-export function noteListing(key: SessionKey, path: string, entry: FileListEntry | undefined): void {
+export function noteListing(key: SessionKey, path: string, entry: FileListEntry | undefined, mount?: string): void {
     const cur = filePreviewOpen.value;
-    if (!cur || cur.key !== key || cur.path !== path) return;
+    if (!cur || cur.key !== key || cur.path !== path || cur.mount !== mount) return;
     const gone = goneAfterListing(entry);
     if (gone && cur.gone !== gone) filePreviewOpen.value = { ...cur, gone };
 }
@@ -140,8 +144,9 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     const [body, setBody] = useState<Body>({ s: "loading", id: "" });   // state: ui (the answer for the open file; dropped on close, on another file and on a listing that drops the file)
     const [raw, setRaw] = useState(false);   // state: ui (rendered or raw; rendered first)
     const gen = useRef(0);   // state: plumbing (which open an answer belongs to: a late one for a closed or replaced file is dropped)
-    const id = open ? `${open.key}\u0000${open.path}` : "";
-    const gone = open?.gone ?? null;
+    const id = open ? `${open.key}\u0000${open.mount ?? ""}\u0000${open.path}` : "";
+    // a folder on disk that is no longer listed ends its file's text too, whether or not a panel is there to say so
+    const gone: PreviewGone | null = open?.gone ?? (open?.mount && !store.filesRoots.value.get(open.key)?.includes(open.mount) ? "gone" : null);
     const asked = open?.sheet;
     useEffect(() => {
         const mine = ++gen.current;
@@ -149,7 +154,7 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
         setBody((prev) => ({ s: "loading", id, sheets: prev.id === id && !gone ? prev.sheets : undefined }));
         setRaw(false);
         if (!open || gone) return;
-        void store.filePreview(open.key, open.path, asked).then((r: CommandResult<"files.preview">) => {
+        void store.filePreview(open.key, open.path, asked, open.mount).then((r: CommandResult<"files.preview">) => {
             if (gen.current !== mine) return;
             setBody((prev) => r.ok ? { s: "read", data: r.data, id, asked, sheets: r.data.table?.sheets } : { s: "refused", message: r.error.message, id, asked, sheets: prev.sheets });
         });
@@ -168,7 +173,7 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
             e.stopPropagation();
             const to = e.key === "ArrowLeft" ? around.prev : around.next;
             // a held key is consumed but takes no step, so it asks for no file it only flashes past
-            if (to && !e.repeat) openFilePreview(filePreviewOpen.value!.key, to.path, to.name);
+            if (to && !e.repeat) openFilePreview(filePreviewOpen.value!.key, to.path, to.name, filePreviewOpen.value!.mount);
         };
         const behind = (e: Event) => !!(e.target as Element | null)?.closest?.(".fp");
         const down = (e: KeyboardEvent) => { if (behind(e)) onKey(e); };
@@ -179,21 +184,21 @@ export function FilePreviewOverlay({ store }: { store: ChatStore }) {
     }, []);
     const around = openSteps();
     if (!open) return null;
-    const stepTo = (to: PreviewStep | undefined) => { if (to) openFilePreview(open.key, to.path, to.name); };
+    const stepTo = (to: PreviewStep | undefined) => { if (to) openFilePreview(open.key, to.path, to.name, open.mount); };
     // an answer is drawn only for the file and sheet it was asked for: the render that opens another must not show the last one's
-    const shown = open.gone ? null : body.id !== id || (body.s !== "loading" && body.asked !== open.sheet) ? ({ s: "loading", id } as Body) : body;
+    const shown = gone ? null : body.id !== id || (body.s !== "loading" && body.asked !== open.sheet) ? ({ s: "loading", id } as Body) : body;
     const data = shown?.s === "read" ? shown.data : null;
     const view = data ? readBody(data, open.path, raw) : null;
-    const sheets = !open.gone && body.id === id ? body.sheets : undefined;
+    const sheets = !gone && body.id === id ? body.sheets : undefined;
     const cut = data?.table ? sheetNotice(data.table)
         : sheets && shown?.s === "loading" ? sheetNotice()
         : data?.stopped ? `Showing the first ${formatBytes(data.read)} of ${formatBytes(data.size)}` : null;
-    const content = open.gone ? <p class="chat-preview-note" role="status">{GONE_SENTENCE[open.gone]}</p>
+    const content = gone ? <p class="chat-preview-note" role="status">{GONE_SENTENCE[gone]}</p>
         : !shown || shown.s === "loading" ? <p class="chat-preview-note" role="status">Loading…</p>
         : shown.s === "refused" ? <p class="chat-preview-note" role="alert">{shown.message}</p>
         : view!.node;
     return (
-        <OverlayShell label={`File ${open.name}`} name={open.name} onClose={closeFilePreview} notice={cut}
+        <OverlayShell label={visibleControlsLine(`File ${open.name}`)} name={<Name text={open.name} />} onClose={closeFilePreview} notice={cut}
             steps={around ? (
                 <div class="chat-preview-steps">
                     <button class="hbtn" aria-label="Previous file" disabled={!around.prev} {...cursorTipOn("Previous file (←)")} onClick={() => stepTo(around.prev)}><IconBack /></button>

@@ -205,6 +205,28 @@ test("a source outside the fragment stays code with a reason, and the lifter nev
     }
 });
 
+test("a rule that names the resource kind api stays code, and the same rule with a kind the tree has lifts", () => {
+    const WHY = "the resource kind api, which the rule language does not have";
+    for (const [rule, why] of [
+        [(k) => `(c) => c.effects.writes.every((r) => r.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => ${k} === r.kind)`, WHY],
+        [(k) => `(c) => c.effects.writes.some((r) => r.kind !== ${k})`, WHY],
+        [(k) => `(c) => !c.effects.writes.some((r) => r.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.pairs.some((p) => p.res.kind === ${k})`, WHY],
+        [(k) => `(c) => c.effects.reads.every((r) => [${k}].includes(r.kind))`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => ["net", ${k}].includes(r.kind))`, WHY],
+        [(k) => `(c) => c.effects.writes.every((r) => [${k}, "net"].includes(r.kind))`, WHY],
+        [(k) => `const K = ${k}; (c) => c.effects.writes.every((r) => r.kind === K)`, WHY],
+        [(k) => `(c) => c.effects.has("write", ${k})`, "has of an operation or kind outside the algebra"],
+    ]) {
+        assert.deepEqual(liftPolicy(rule('"api"'), "sh"), { why }, rule('"api"'));
+        assert.ok(liftPolicy(rule('"fs"'), "sh").tree, `control: ${rule('"fs"')} lifts`);
+        assert.ok(liftPolicy(rule('"net"'), "sh").tree, `control: ${rule('"net"')} lifts`);
+    }
+    // The word is refused as a resource's kind only.
+    for (const src of ['(c) => c.argv[1] === "api"', '(c) => c.effects.writes.every((r) => r.name === "api")']) assert.ok(liftPolicy(src, "sh").tree, src);
+});
+
 test("includes on a list fact stays code, and the form its reason advises lifts, on every list a call has", () => {
     const LISTS = {
         sh: ["argv", "env.set", "secrets", "why", "paths", "effects.pairs", "effects.reads", "effects.writes"],

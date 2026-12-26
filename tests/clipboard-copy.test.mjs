@@ -2,6 +2,7 @@
 // and a chip that says "copied" only when something was copied.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -45,7 +46,7 @@ test("copyText falls back to the textarea when the API is absent or rejects, and
         assert.deepEqual(copied, ["x"], api);
         clipboard({ api, exec: false });
         await assert.rejects(copyText("x"), /execCommand copy failed/, api);
-        assert.equal(doc.querySelector("textarea"), null, "the textarea is removed either way");
+        sameNode(doc.querySelector("textarea"), null, "the textarea is removed either way");
     }
 });
 

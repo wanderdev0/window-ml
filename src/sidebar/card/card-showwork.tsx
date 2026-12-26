@@ -44,11 +44,11 @@ export function ShowWork({ run }: { run: Session }) {
     // Answers and says share one positional base (atStep + 0.5); TS breaks the tie — see AgentRunView for
     // why a fixed answer-before-say fraction mis-orders a chat-style turn that ran no tool steps.
     const traceItems: { pos: number; ts: number; el: preact.JSX.Element }[] = [
-        ...(run.task || run.taskImages?.length ? [{ pos: -1, ts: run.createdTs || 0, el: <CardTraceMsg key="task" label="you asked" text={run.task || ""} cls="acard-you" images={run.taskImages} display={run.taskDisplay} /> }] : []),
+        ...(run.task || run.taskImages?.length ? [{ pos: -1, ts: run.createdTs || 0, el: <CardTraceMsg key="task" label="you asked" text={run.task || ""} cls="acard-you" images={run.taskImages} display={run.taskDisplay} session={run.hash} turn={1} /> }] : []),
         ...(run.says || []).map((s, i) => ({ pos: s.atStep + 0.5, ts: s.ts, el: s.task
             // A task's result is no one's prompt: the HUD card is a calm surface, so it gets the quiet line (task-line.tsx).
             ? <TaskResultLine key={`say${i}`} task={s.task} text={s.text} end={s.taskEnd} />
-            : <CardTraceMsg key={`say${i}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} /> })),
+            : <CardTraceMsg key={`say${i}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} session={run.hash} /> })),
         ...pastAnswers.map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: <CardTraceMsg key={`ans${i}`} label={a.cancelled ? "cancelled" : a.hitCap ? "stopped early" : "answered"} text={a.text || "(no reply)"} cls="acard-ans" /> })),
         ...turns.map(t => ({ pos: t.step, ts: 0, el: <AgentTurn key={`t${t.step}`} turn={t} max={run.maxSteps} hash={run.hash} /> })),
     ].sort((a, b) => a.pos - b.pos || a.ts - b.ts);
@@ -106,7 +106,7 @@ export function ShowWork({ run }: { run: Session }) {
 // → ask → …). Collapsed with a one-line preview; expand for the full text. This is how a multi-turn HUD run
 // stays legible: you can tell which steps belonged to which of your prompts. A prompt with a `display` (context
 // folded into `text`) shows what was typed and the attachment, with the same rendered/raw switch as the transcript.
-export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, atStep, display }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; atStep?: number; display?: PromptDisplay }) {
+export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, scope, atStep, display, session, turn }: { label: string; text: string; cls: string; images?: string[]; steer?: { seen?: boolean }; run?: Session; scope?: readonly AgentStep[]; atStep?: number; display?: PromptDisplay; /** a prompt's session, by which a deleted file is known */ session?: string; /** 1 for the run's task; a later prompt's is not known here */ turn?: number }) {
     const [open, setOpen] = useState(false);
     const [raw, setRaw] = useState(false);
     const text = display && !raw ? display.typed : modelText;
@@ -120,7 +120,7 @@ export function CardTraceMsg({ label, text: modelText, cls, images, steer, run, 
             </button>
             {open && display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}
             {images?.length ? <div class="thumbs">{images.map((src, i) => <ClickableImg key={i} src={src} />)}</div> : null}
-            {display && !raw ? <SentContext context={display.context} /> : null}
+            {display && !raw ? <SentContext context={display.context} session={session} turn={turn} /> : null}
             {/* A PAST ANSWER (given `run`) resolves its @tool citations via AnswerBody — same as the card body /
                 sidebar reply — so a `![…](@tool:…)` renders the actual output, not raw markdown. A user prompt
                 (no `run`) is plain text. AnswerBody handles the no-token case, so passing `run` is always safe. */}
@@ -169,12 +169,12 @@ export function RunTaskBlockView({ run, block, index, last }: { run: Session; bl
             </button>
             {open ? (
                 <div class="run-block-body">
-                    <CardTraceMsg label="you asked" text={block.prompt} cls="acard-you" images={block.promptImages} display={block.promptDisplay} />
+                    <CardTraceMsg label="you asked" text={block.prompt} cls="acard-you" images={block.promptImages} display={block.promptDisplay} session={run.hash} turn={index === 0 ? 1 : undefined} />
                     {/* Turns + any MID-RUN steers, interleaved by step so a steer sits where it was sent, not
                         appended after all the work (and never mis-nested into a different block). */}
                     {[
                         ...block.turns.map(t => ({ pos: t.step, el: <AgentTurn key={`t${t.step}`} turn={t} max={run.maxSteps} hash={run.hash} /> })),
-                        ...block.steers.map((s, k) => ({ pos: s.atStep + 0.5, el: <CardTraceMsg key={`st${k}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} /> })),
+                        ...block.steers.map((s, k) => ({ pos: s.atStep + 0.5, el: <CardTraceMsg key={`st${k}`} label="you asked" text={s.text} cls="acard-you" images={s.images} steer={s.id ? { seen: s.seen } : undefined} display={s.display} session={run.hash} /> })),
                     ].sort((a, b) => a.pos - b.pos).map(x => x.el)}
                     {/* Scope the answer's @tool aliases to THIS block's steps so a prior block's `@tool:python_exec`
                         points at its OWN call, not a later turn's (buildRunBlocks already split the turns per task). */}

@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
@@ -158,7 +159,7 @@ test("under a stored head the leading gap counts records, not the header; a dele
     assert.equal(shown.el.querySelector(".csvr-gap").textContent, `⋮ ${e.rows[0].skipped - 1} unchanged records`, "the leading gap counted the header");
     shown.done();
     const one = await drawn(csvRowsView([gap(1), del("a,1", 2), add("a,2", 2)], "id,qty"));
-    assert.equal(one.el.querySelector(".csvr-gap"), null, "a gap over the header alone drew an empty gap");
+    sameNode(one.el.querySelector(".csvr-gap"), null, "a gap over the header alone drew an empty gap");
     one.done();
     const two = await drawn(csvRowsView([gap(5), del("a,1", 6), add("a,2", 6), gap(4), del("b,1", 11), add("b,2", 11)], "id,qty"));
     assert.deepEqual([...two.el.querySelectorAll(".csvr-gap")].map((g) => g.textContent), ["⋮ 4 unchanged records", "⋮ 4 unchanged records"], "a gap after the first lost a record");
@@ -185,12 +186,12 @@ test("a file whose type draws a view gets the rendered|raw switch, rendered firs
     const edits = { files: [{ path: "agent/t.csv", change: "edited", before: 9, after: 9, head: "id,qty", rows: [gap(18), del("a,1", 20), add("a,2", 20)] }] };
     const { el, done } = await drawn(h(StepEditsRow, { edits, defaultOpen: true }));
     assert.ok(el.querySelector(".r-df-scroll > .r-df-table"), "no grid");
-    assert.equal(el.querySelector(".dline-add"), null, "the line rows were drawn beside the grid");
+    sameNode(el.querySelector(".dline-add"), null, "the line rows were drawn beside the grid");
     const [rendered, raw] = el.querySelectorAll(".rr-toggle button");
     assert.ok(rendered.classList.contains("on"));
     raw.click();
     await flush();
-    assert.equal(el.querySelector(".r-df-table"), null, "raw still drew the grid");
+    sameNode(el.querySelector(".r-df-table"), null, "raw still drew the grid");
     assert.match(el.querySelector(".dline-add").textContent, /a,2/);
     done();
 });
@@ -198,7 +199,7 @@ test("a file whose type draws a view gets the rendered|raw switch, rendered firs
 test("a file whose renderer returns nothing draws the line rows with no switch", async () => {
     const edits = { files: [{ path: "agent/t.csv", change: "edited", before: 9, after: 9, rows: [gap(18), del("a,1", 20), add("a,2", 20)] }, { path: "agent/a.py", change: "edited", before: 3, after: 3, rows: [del("x = 1", 1), add("x = 2", 1)] }] };
     const { el, done } = await drawn(h(StepEditsRow, { edits, defaultOpen: true }));
-    assert.equal(el.querySelector(".rr-toggle"), null, "a switch with nothing to switch to");
+    sameNode(el.querySelector(".rr-toggle"), null, "a switch with nothing to switch to");
     assert.equal(el.querySelectorAll(".dlines").length, 2);
     done();
 });
@@ -216,8 +217,8 @@ test("a step stored at 98e644c1 draws the table where its rows hold line 1 and t
             assert.ok(el.querySelector(".rr-toggle"));
         } else {
             assert.equal(f.path, "agent/long.csv");
-            assert.equal(el.querySelector(".r-df-table"), null, "an old entry with no header drew a table");
-            assert.equal(el.querySelector(".rr-toggle"), null, "a switch with nothing to switch to");
+            sameNode(el.querySelector(".r-df-table"), null, "an old entry with no header drew a table");
+            sameNode(el.querySelector(".rr-toggle"), null, "a switch with nothing to switch to");
             assert.ok(el.querySelector(".dline-add"));
         }
         done();

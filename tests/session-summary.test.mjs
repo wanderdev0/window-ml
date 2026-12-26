@@ -3,6 +3,7 @@
 // (src/sidebar/session-menu.tsx), which opens its port through services() and closes it with the last holder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 
 // The session list FIRST, as a page loads it (the gallery did): the page's status words once came through an import
 // cycle from it, and loaded in this order they were still undefined, so the state line went missing.
@@ -95,6 +96,42 @@ test("the sidebar's session store opens one port through services() and closes i
         assert.equal(opened, 2, "a later header opens a fresh one");
         releaseSessionStore();
     } finally { installServices(before); }
+});
+
+test("the leased store is the Tasks tab's host: this browser's sessions only, and none once the last holder releases", async () => {
+    const { installServices, services } = await import("../src/sidebar/services.ts");
+    const { acquireSessionStore, releaseSessionStore } = await import("../src/sidebar/session-menu.tsx");
+    const { taskHost } = await import("../src/sidebar/step-tasks.ts");
+    const { summaryFor, summaryTab } = await import("../src/chat/session-summary.tsx");
+    const before = services();
+    let deliver;
+    const port = () => ({ postMessage() {}, onMessage: { addListener(f) { deliver = f; } }, onDisconnect: { addListener() {} }, disconnect() {} });
+    let held = 0;
+    try {
+        installServices({ ...before, connectSessions: port });
+        acquireSessionStore(); held++;
+        acquireSessionStore(); held++;
+        const background = { running: 2, waiting: 1 };
+        deliver({ type: "runtime", runtime: rt() });
+        deliver({ type: "index", update: { type: "upsert", session: row({ background }) } });
+        deliver({ type: "index", update: { type: "upsert", session: row({ id: { runtime: "lab", hash: "b2b2b2b2" }, background }) } });
+        summaryFor.value = null; summaryTab.value = "summary";
+        const there = taskHost.value.session("a1b2c3d4");
+        assert.ok(there);
+        assert.deepEqual(there.background, background);
+        there.open();
+        assert.equal(summaryFor.value, "local:a1b2c3d4");
+        assert.equal(summaryTab.value, "tasks");
+        assert.equal(taskHost.value.session("b2b2b2b2"), null, "another runtime's session");
+        releaseSessionStore(); held--;
+        assert.ok(taskHost.value, "a holder remains");
+        releaseSessionStore(); held--;
+        assert.equal(taskHost.value, null);
+    } finally {
+        while (held-- > 0) releaseSessionStore();
+        summaryFor.value = null; summaryTab.value = "summary";
+        installServices(before);
+    }
 });
 
 // --- the row's hover card: the short form ---
@@ -209,7 +246,7 @@ test("a list row with the hover card in place still opens its session on click, 
     const btn = host.querySelector("button.chat-row");
     assert.ok(btn, "the row is drawn");
     assert.ok(btn.querySelector(".hc"), "its title is a hover-card trigger");
-    assert.equal(btn.querySelector(".hc-card"), null, "no card until the pointer rests");
+    sameNode(btn.querySelector(".hc-card"), null, "no card until the pointer rests");
     assert.equal(btn.parentElement.children.length, 2, "the row's menu is still the button's sibling, not inside it");
     btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
@@ -327,7 +364,7 @@ test("the resources tab: with a panel it mounts it for this session key; without
     rev.value++;
     render(h(ResourcesTab, { s, rt: rt(), extras: undefined }), host);
     await tick();
-    assert.equal(host.querySelector(".fake-panel"), null);
+    sameNode(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /This runtime does not report its machine's memory and GPU\./);
     assert.equal(host.querySelectorAll(".sum-chart circle").length, 2, "one prompt mark per call");
     assert.equal(host.querySelectorAll(".sum-chart path.sum-m-completion").length, 2);
@@ -339,7 +376,7 @@ test("the resources tab: with a panel it mounts it for this session key; without
     sessionMap.set("a1b2c3d4", sessionMap.get("local:a1b2c3d4"));
     render(h(ResourcesTab, { s, rt: local, extras, sidebar: true, bareKeys: true }), host);
     await tick();
-    assert.equal(host.querySelector(".fake-panel"), null);
+    sameNode(host.querySelector(".fake-panel"), null);
     assert.match(host.textContent, /sidebar's own resource panel/);
     assert.ok(host.querySelector(".sum-chart"));
     render(null, host);
@@ -374,7 +411,7 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     const key = (k) => plot.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     const tipText = () => { const n = cursorTip.value?.node; if (!n) return null; const d = dom.window.document.createElement("div"); render(n, d); return d.textContent; };
 
-    assert.equal(host.querySelector(".rc-cross"), null, "nothing until pointed at");
+    sameNode(host.querySelector(".rc-cross"), null, "nothing until pointed at");
     move(190);   // fraction .95: the last call
     await tick();
     assert.match(tipText(), /Prompt400Completion40Total440/);
@@ -399,7 +436,7 @@ test("the usage chart reads one call: the pointer snaps to the nearest, arrows s
     assert.match(tipText(), /Prompt100/, "stops at the first");
     key("Escape"); await tick();
     assert.equal(cursorTip.value, null);
-    assert.equal(host.querySelector(".rc-cross"), null);
+    sameNode(host.querySelector(".rc-cross"), null);
 
     // Unmounting with a tip up takes it down.
     move(100); await tick();

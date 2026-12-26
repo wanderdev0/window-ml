@@ -1,0 +1,10 @@
+scripts/build-web.mjs
+scripts/gen-api-docs.mjs
+scripts/gen-build-info.mjs
+scripts/gen-core-env.mjs
+scripts/gen-export-schema.mjs
+scripts/gen-isolated-kit.mjs
+scripts/gen-pkg-core.mjs
+scripts/gen-pkg-shipped.mjs
+scripts/manifest-schema-overlay.mjs
+scripts/mutation-excluded.txt

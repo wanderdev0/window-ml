@@ -45,7 +45,7 @@ const rebuildFor = (tools, driverSees = true) => ({
  */
 function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = "navigate", sees = true, ocrModel = "", onPage = () => undefined }) {
     const bodies = [];
-    const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
+    const tab = { id: 7, documentId: "doc-1", windowId: 3, active: true, url, title: "Tab" };
     let bg;
     bg = loadBackground({
         config: { ...config, ocrModel }, openTabs: [tab], siteGate: true, local,
@@ -291,7 +291,7 @@ const GOLDEN_CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "sk
 const goldenSend = (loadBackground, jsonResponse, first) => {
     const bodies = [];
     const bg = loadBackground({
-        config: GOLDEN_CONFIG, openTabs: [{ id: 7, windowId: 3, active: true, url: GOLDEN_SITE, title: "Tab" }], siteGate: true, local: { ml_site_always: ["https://site.example"] },
+        config: GOLDEN_CONFIG, openTabs: [{ id: 7, documentId: "doc-1", windowId: 3, active: true, url: GOLDEN_SITE, title: "Tab" }], siteGate: true, local: { ml_site_always: ["https://site.example"] },
         onFetch: (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "default-model" }] });
             if (call.url.endsWith("/api/show")) return jsonResponse({ capabilities: ["completion", "tools"], model_info: {} });

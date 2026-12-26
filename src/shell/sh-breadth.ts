@@ -196,14 +196,17 @@ export function programPin(tree: PolicyTree): boolean {
 
 // --- the breadth ---
 
-/** One warning: a flag or primary the tree may admit that runs a program, writes, reaches the network or names a
- *  path; a path argument (or the cwd) outside the folders given, or a secret one; or a program the tree pins that no
- *  manifest describes, whose effects are unannotated. */
+/** One warning: a flag or primary the tree may admit that runs a program, writes a file, changes data through a declared
+ *  API resource, reaches the network or names a path; a path argument (or the cwd) outside the folders given, or a
+ *  secret one; or a program the tree pins that no manifest describes, whose effects are unannotated. */
 export type BreadthWarning =
-    | { kind: "runner" | "writes" | "network" | "path-flag"; program: string; under: string[]; flag: string }
+    | { kind: "runner" | "writes" | "api-writes" | "network" | "path-flag"; program: string; under: string[]; flag: string }
     | { kind: "outside-root"; where: "paths" | "cwd" }
     | { kind: "secret-path" }
     | { kind: "unannotated"; program: string };
+
+/** What a flag or primary can do that is worth a warning. `writes` is a file; `api-writes` a change to a declared API resource. */
+export type FlagKind = Extract<BreadthWarning, { flag: string }>["kind"];
 
 /** What an sh tree admits, by dimension (the plan's derived block), or that it is past the atom cap or the reach cap. */
 export type ShBreadth =
@@ -233,12 +236,15 @@ function argvReach(tree: PolicyTree): number {
 }
 
 /** Why a flag or primary is worth a warning, from its manifest entry. */
-export function flagKinds(spec: FlagSpec | PrimarySpec): ("runner" | "writes" | "network" | "path-flag")[] {
-    const out: ("runner" | "writes" | "network" | "path-flag")[] = [];
+export function flagKinds(spec: FlagSpec | PrimarySpec): FlagKind[] {
+    const out: FlagKind[] = [];
     const eff = spec.effects ?? [];
     if (spec.runner || eff.includes("runs-code")) out.push("runner");
+    // A term on a declared resource is a request to its API: every op reaches the network, and any op but a read counts as a change.
+    const resourceOps = eff.flatMap((e) => (typeof e === "object" && "resource" in e ? [e.op as string] : []));
     if (eff.includes("write") || eff.includes("write-names") || (spec as FlagSpec).valueIsPath === "write" || (spec as PrimarySpec).argIsPath === "write") out.push("writes");
-    if (eff.some((e) => typeof e === "object" && "network" in e)) out.push("network");
+    if (resourceOps.some((op) => op !== "read")) out.push("api-writes");
+    if (resourceOps.length || eff.some((e) => typeof e === "object" && "network" in e)) out.push("network");
     if ((spec as FlagSpec).valueIsPath || (spec as FlagSpec).valueIsDir || (spec as PrimarySpec).argIsPath) out.push("path-flag");
     return [...new Set(out)];
 }

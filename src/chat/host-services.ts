@@ -9,11 +9,13 @@ import type { Command, RuntimeId, SessionKey } from "../session/session-host";
 import { parseSessionKey } from "../session/session-host";
 import type { SidebarServices } from "../sidebar/services";
 import { view } from "../sidebar/store";
+import { taskHost } from "../sidebar/step-tasks";
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
 import type { ClientPlatform } from "./platform";
 import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
+import { summaryFor, summaryTab } from "./session-summary";
 
 /**
  * What the ENTRY knows about a runtime's box that the chat core cannot ask for itself. `modelResident` answers for
@@ -39,6 +41,8 @@ export interface HostReadings {
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
     crashReload?: { here(runtime: RuntimeId): boolean; send(hash: string): Promise<{ ok: true } | { error: string }> };
+    /** The `detachedTaskMaxMin` setting of THIS browser, where the entry can read it (the extension's own chat page). */
+    detachCapMin?(): number | undefined;
 }
 
 /** The services for a chat page over `store`'s host. `readings` is what the entry can tell about a runtime's box. */
@@ -52,7 +56,17 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         const rt = store.runtime(id.runtime);
         return rt && rt.online && mayCommand(rt, type, { key, summary: summaryOf(key) }, store.host.self) ? { id, rt } : null;
     };
+    // A step's status dot opens the Tasks tab of the page's session information dialog (step-tasks.ts). Only where the
+    // entry has a task feed: without one no dot says anything of a task.
+    taskHost.value = readings.tasks ? {
+        session: (hash) => {
+            const s = summaryOf(hash as SessionKey);
+            return s ? { background: s.background, open: () => { summaryTab.value = "tasks"; summaryFor.value = hash as SessionKey; } } : null;
+        },
+    } : null;
     return {
+        // The store keeps it from the same root answer as the files count, and re-asks on `files-changed`.
+        sessionAttachments: (key) => store.attachments.value.get(key as SessionKey),
         sideCalls: (key) => {
             const id = idOf(key);
             // Reads the runtimes signal, so a render that asks stays subscribed to the answer changing.
@@ -176,6 +190,13 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         cancelTask: readings.tasks?.cancel ?? null,
         taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
+        // Only a runtime that is this page's own browser runs this bundle's limits.
+        detachClock: (key) => {
+            const id = idOf(key as SessionKey);
+            if (!id || !store.isLocal?.(id.runtime)) return null;
+            const capMin = readings.detachCapMin?.();
+            return capMin === undefined ? {} : { capMin };
+        },
         savePref: (key, value) => platform.prefs.set(key, value),
         saveFile: (name, data) => platform.saveFile(name, data),
         printDoc: platform.printDoc ?? null,

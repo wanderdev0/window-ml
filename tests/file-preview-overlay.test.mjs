@@ -3,6 +3,7 @@
 // open (R14); what the next listing of the file's folder does to it; and a late answer. Over the fake host, as files-panel.test.mjs.
 import { test, before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -85,7 +86,7 @@ test("the bar has the file's name at the left and the rendered/raw switch then C
     const bar = d.querySelector(".chat-overlay-bar");
     assert.equal(bar.firstElementChild.textContent, "data.csv", "the name is the first thing in the bar");
     const ctl = bar.querySelector(".chat-overlay-ctl");
-    assert.equal(bar.lastElementChild, ctl);
+    sameNode(bar.lastElementChild, ctl);
     const kids = [...ctl.children];
     assert.ok(kids[0].classList.contains("chat-preview-seg"), "the switch comes first");
     assert.equal(kids[kids.length - 1].getAttribute("aria-label"), "Close", "Close is last");
@@ -95,7 +96,7 @@ test("Esc closes the overlay", async () => {
     await setup(TREE());
     await openFile("notes.txt");
     await esc();
-    assert.equal(dialog(), null);
+    sameNode(dialog(), null);
     assert.equal(filePreviewOpen.value, null);
 });
 
@@ -107,7 +108,7 @@ test("a click on the backdrop closes it, a click in the body or the bar does not
     await click(dialog().querySelector(".chat-overlay-bar"));
     assert.ok(dialog(), "the bar keeps it open");
     await click(dialog());
-    assert.equal(dialog(), null, "the backdrop closes it");
+    sameNode(dialog(), null, "the backdrop closes it");
 });
 
 test("the image lightbox still opens on the shell, has Save and Close, and Esc closes it", async () => {
@@ -120,14 +121,14 @@ test("the image lightbox still opens on the shell, has Save and Close, and Esc c
     await flush();
     const d = box.querySelector('[role="dialog"]');
     assert.equal(d.getAttribute("aria-label"), "Image");
-    assert.equal(d.querySelector(".chat-overlay-name"), null, "an image has no name");
+    sameNode(d.querySelector(".chat-overlay-name"), null, "an image has no name");
     assert.ok(d.querySelector(".chat-lightbox-bar [aria-label='Save this image']"));
     assert.equal(d.querySelector("img").getAttribute("src"), png);
     await click(d.querySelector("[aria-label='Save this image']"));
     assert.ok(box.querySelector('[role="dialog"]'), "Save does not close it");
     await frame();   // the shell's Esc listener is installed after paint
     await esc();
-    assert.equal(box.querySelector('[role="dialog"]'), null, "Esc closes it");
+    sameNode(box.querySelector('[role="dialog"]'), null, "Esc closes it");
     lightboxSrc.value = png;
     await flush();
     await click(box.querySelector("[aria-label='Close']"));
@@ -142,11 +143,11 @@ test("CSV text draws the grid, and the switch shows the numbered lines and back"
     await openFile("data.csv");
     const d = dialog();
     assert.ok(d.querySelector("table.csvr"), "the grid is drawn first");
-    assert.equal(d.querySelector(".chat-preview-lines"), null);
+    sameNode(d.querySelector(".chat-preview-lines"), null);
     const [rendered, raw] = d.querySelectorAll(".chat-seg-opt");
     assert.equal(rendered.getAttribute("aria-checked"), "true");
     await click(raw);
-    assert.equal(d.querySelector("table.csvr"), null);
+    sameNode(d.querySelector("table.csvr"), null);
     const lines = [...d.querySelectorAll(".chat-preview-lines .cline")].map((l) => l.textContent);
     assert.deepEqual(lines.slice(0, 2), ["1name,qty", `2${MARK},1`]);
     await click(d.querySelectorAll(".chat-seg-opt")[0]);
@@ -158,8 +159,8 @@ test("a .txt draws numbered lines and no switch", async () => {
     await openFile("notes.txt");
     const d = dialog();
     assert.deepEqual([...d.querySelectorAll(".cline")].map((l) => l.textContent), ["1first", `2second ${MARK}`, "3third"]);
-    assert.equal(d.querySelector(".chat-preview-seg"), null);
-    assert.equal(d.querySelector("table"), null);
+    sameNode(d.querySelector(".chat-preview-seg"), null);
+    sameNode(d.querySelector("table"), null);
 });
 
 test("a binary file says it is not a text file and its size", async () => {
@@ -220,7 +221,7 @@ test("a hidden file and a name two files share never call filePreview", async ()
     await frame();
     for (const t of [...root.querySelectorAll(".fp-tile")].filter((r) => ["keys.env", "twin.txt"].includes(r.querySelector(".fp-name").textContent))) await openRow(t);
     await flush();
-    assert.equal(dialog(), null);
+    sameNode(dialog(), null);
     assert.equal(previews().length, 0);
 });
 
@@ -228,7 +229,7 @@ test("a runtime that lists no filePreview has no opener; the runtime refuses a m
     await setup(TREE(), { runtime: { ...runtime, capabilities: { chat: true, agent: true } } });
     await openRow(rowOf("notes.txt"));
     assert.equal(rowOf("notes.txt").hasAttribute("data-opens"), false);
-    assert.equal(dialog(), null);
+    sameNode(dialog(), null);
     assert.equal(previews().length, 0);
     // The panel only ever draws the shelf; a mount path is what the runtime refuses.
     await setup(TREE());
@@ -323,7 +324,7 @@ test("an answer that arrives after the overlay closed is discarded", async () =>
     await flush();
     release();
     await flush(10);
-    assert.equal(dialog(), null);
+    sameNode(dialog(), null);
     assert.equal(document.body.innerHTML.includes(MARK), false);
     openFilePreview(KEY, "blob.bin", "blob.bin");
     await until(() => /Not a text file/.test(dialog()?.textContent ?? ""));
@@ -346,7 +347,7 @@ test("an answer for a file replaced by another open is discarded", async () => {
 test("a tap opens the preview; a mouse click only selects the row", async () => {
     await setup(TREE());
     await click(rowOf("notes.txt"));
-    assert.equal(dialog(), null, "a mouse click selects");
+    sameNode(dialog(), null, "a mouse click selects");
     assert.equal(rowOf("notes.txt").closest("li").getAttribute("aria-selected"), "true");
     // jsdom has no `onpointerdown`, so Preact listens under the cased name
     for (const t of ["pointerdown", "PointerDown"]) rowOf("notes.txt").dispatchEvent(Object.assign(new dom.window.Event(t, { bubbles: true }), { pointerType: "touch" }));
@@ -409,7 +410,7 @@ test("the room of the rendered/raw switch is held on a file that has none, so pr
     await click(nextBtn());
     await until(() => ctl().querySelector(".chat-preview-seg"));
     assert.equal(ctl().children.length, 2, "the switch takes the same place");
-    assert.equal(ctl().querySelector(".chat-preview-segroom"), null);
+    sameNode(ctl().querySelector(".chat-preview-segroom"), null);
 });
 
 test("the grid steps in listing order; the list steps in its sort, and follows a sort changed while open", async () => {
@@ -545,7 +546,7 @@ test("the open file gone: the sentence, no steps, and the arrows do nothing", as
     host.setFiles(KEY, STEPS().filter((f) => f.name !== "m.txt"));
     store.filesChanged(KEY);
     await until(() => /no longer listed/.test(dialog()?.textContent ?? ""));
-    assert.equal(nextBtn(), null);
+    sameNode(nextBtn(), null);
     assert.equal(position(), null);
     await key("ArrowRight");
     assert.deepEqual(read(), ["m.txt"]);
@@ -556,8 +557,8 @@ test("a folder with one previewable file, or an open with no listing of its fold
     await openFile("only.txt");
     await flush(60);
     assert.equal(position(), null);
-    assert.equal(nextBtn(), null);
-    assert.equal(dialog().querySelector(".chat-preview-segroom"), null);
+    sameNode(nextBtn(), null);
+    sameNode(dialog().querySelector(".chat-preview-segroom"), null);
     openFilePreview(KEY, "sub/inner.txt", "inner.txt");
     await flush(60);
     assert.equal(position(), null, "sub/ was never listed");
