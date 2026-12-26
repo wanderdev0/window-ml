@@ -31,15 +31,17 @@ const CONTROL = /[\x00-\x1f\x7f]/;
 const TRAILING = new Set([".", ",", ";", ":", "!", "?", ")", "]", "}", "'", '"']);
 const PAIR: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
-/** Strip the punctuation a sentence puts after a URL, keeping a closer that a bracket INSIDE the URL opened. */
+/** Strip the punctuation a sentence puts after a URL, keeping a closer that a bracket INSIDE the URL opened. The brackets
+ *  of a kind are counted once, at its first closer, so a long run of closers costs one pass per kind. */
 function trimTrailing(s: string): string {
+    const surplus = new Map<string, number>();   // closers more than openers, in what is left
     let end = s.length;
     while (end > 0 && TRAILING.has(s[end - 1])) {
         const c = s[end - 1], open = PAIR[c];
         if (open) {
-            const body = s.slice(0, end);
-            const opens = body.split(open).length - 1, closes = body.split(c).length - 1;
-            if (closes <= opens) break;
+            const over = surplus.get(c) ?? s.split(c).length - s.split(open).length;
+            if (over <= 0) break;
+            surplus.set(c, over - 1);
         }
         end--;
     }
