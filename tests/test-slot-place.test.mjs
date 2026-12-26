@@ -175,6 +175,16 @@ test("a full suite that finds a free slot here but no room goes to the box; one 
     assert.equal(judged([running("r"), queued("first", { submittedAt: iso(NOW - FULL_AGE_MS) }), at(10)], 4.5).chosen, "box", "one the pass never reached does not start either");
 });
 
+test("the wait for room: only while a slot is free, until the FIRST running job ends, and never less than the wait for a slot", () => {
+    // guards: scripts/test-slot.mjs placeWaiting
+    const dir = tmpDir(), SUITE = 1_500_000, USUAL = 180_000;
+    const at = (jobs, waited) => { const job = queued("full", { fits: false, submittedAt: iso(NOW - waited * MIN) }); return placeWaiting({ job, state: { jobs: [...jobs, job] }, box: null, dir, now: NOW }).est.laptop - SUITE; };
+    const older = running("a", { grantedAt: iso(NOW - 2 * MIN) });
+    assert.equal(at([running("a"), running("b"), running("c")], 10), USUAL, "every slot taken: the wait is for a slot, whatever it has waited");
+    assert.equal(at([older, running("b")], 0), USUAL - 2 * MIN, "two runs: the one that ends first");
+    assert.equal(at([older, queued("x", { full: undefined }), queued("y", { full: undefined }), queued("z", { full: undefined })], 0), USUAL, "three jobs ahead of it take the free slots first");
+});
+
 test("a box run that was stopped, or was over too soon to be a suite, is no measurement of one", async () => {
     const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
     for (const flag of ["memoryStopped", "timedOut"]) {

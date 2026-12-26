@@ -190,6 +190,18 @@ Only one command shape may auto-route, and the box receives only the job name an
 
 **On the laptop a full suite needs three workers**, alone or not; with two it does not finish inside the runner's 45 min limit. `npm test -- --jobs 2` still gets two. The waiting line names the reason: do not submit again. After 30 min a full suite is not held any more, and no later test or batch job passes it, except when nothing runs and it still does not fit.
 
+**A waiting run of named test files or genres may go to the box too, once a second switch file is there**: `auto_route_parts`, beside `auto_route`. Without it such a run never leaves by itself. The run must be the whole command, as `npm test -- core`, `node scripts/test.mjs --files <files>` or `node --test <files>`: one with a name filter, a reporter option or a shell around it stays here. It moves only while the box has a free slot for parts and would finish it more than 10 s earlier, set-up included, so a short run that can start here stays. It gets one try. With no result from the box it is back in its old place, after one line that says why. A failed test on the box is the run's result, with the failed names printed. The result line says `box part`: it is no whole suite.
+
+What such a run may send is the worktree's own setting, `testslot.box`:
+
+| Value | What may go by itself |
+| --- | --- |
+| unset | a pushed commit with no tracked change; an untracked file is not sent and does not matter unless it is named |
+| `changes` | also the tracked uncommitted changes, within the limits of `--with-changes`; with an untracked file in the tree the run stays |
+| `never` | nothing, clean commits and full suites included |
+
+Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. A named file that is not in the commit keeps the run here, and its name is not sent.
+
 Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 
 ## Opt-outs

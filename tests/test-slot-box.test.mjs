@@ -113,7 +113,7 @@ function attempt(box, extra = {}) {
         job: "unit", sha: SHA, cwd: "/fake/repo",
         configDir: dir, logDir, pollMs: 0, maxPolls: 3, requestTimeoutMs: 100,
         cleanTree: () => true,
-        headSha: () => SHA,
+        boxMark: () => "commits", headSha: () => SHA,
         remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
         remoteHeads: () => [SHA],
         isAncestor: () => false,
@@ -157,7 +157,7 @@ test("boxRefusal refuses an unknown job, short sha, dirty tree, other remote and
         const common = {
             cwd: "/fake/repo", configDir: configFor(box.base), logDir: TMP(),
             cleanTree: () => true,
-            headSha: () => SHA,
+            boxMark: () => "commits", headSha: () => SHA,
             remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [HEAD],
             isAncestor: () => false,
@@ -191,10 +191,10 @@ test("boxRefusal accepts a commit equal to a pushed head or an ancestor of one, 
     };
     assert.deepEqual(boxRefusal({ ...base, sha: HEAD.toUpperCase(), headSha: () => HEAD, isAncestor: () => false }), { ok: true, sha: HEAD });
     const seen = [];
-    assert.deepEqual(boxRefusal({ ...base, sha: SHA, headSha: () => SHA, isAncestor: (_cwd, sha, head) => { seen.push([sha, head]); return true; } }), { ok: true, sha: SHA });
+    assert.deepEqual(boxRefusal({ ...base, sha: SHA, boxMark: () => "commits", headSha: () => SHA, isAncestor: (_cwd, sha, head) => { seen.push([sha, head]); return true; } }), { ok: true, sha: SHA });
     assert.deepEqual(seen, [[SHA, HEAD]]);
     assert.match(boxRefusal({ ...base, sha: SHA, headSha: () => HEAD, isAncestor: () => true }).refused, /must equal the checked-out HEAD/);
-    assert.match(boxRefusal({ ...base, sha: SHA, headSha: () => SHA, isAncestor: () => false }).refused, /not reachable from a pushed branch/);
+    assert.match(boxRefusal({ ...base, sha: SHA, boxMark: () => "commits", headSha: () => SHA, isAncestor: () => false }).refused, /not reachable from a pushed branch/);
 });
 
 test("isWindowMlRemote accepts window-ml's GitHub remote shapes and rejects every other repository or URL", () => {
@@ -988,7 +988,7 @@ test("a config URL with credentials, a query or another scheme is refused as unr
             if (bad) { fs.writeFileSync(path.join(dir, "url"), bad); fs.writeFileSync(path.join(dir, "laptop_key"), KEY); }
             const r = await attemptBoxJob({
                 job: "unit", sha: SHA, cwd: "/c", configDir: dir, logDir: TMP(),
-                cleanTree: () => true, headSha: () => SHA,
+                cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA,
                 remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                 remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0,
             });
@@ -1006,7 +1006,7 @@ test("missing config or missing key files fall back unreachable without a reques
         fs.writeFileSync(path.join(dir, "url"), box.base);
         const r = await attemptBoxJob({
             job: "unit", sha: SHA, cwd: "/c", configDir: dir, logDir: TMP(),
-            cleanTree: () => true, headSha: () => SHA,
+            cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA,
             remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0,
         });
@@ -1682,7 +1682,7 @@ test("auto routing is off without the fixed switch file, even when TEST_SLOT_BOX
         const r = await routeToBox({
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env, log: (s) => said.push(s), out: (s) => said.push(s),
-            deps: { autoRouteConfigDir: empty, headSha: () => SHA },
+            deps: { autoRouteConfigDir: empty, boxMark: () => "commits", headSha: () => SHA },
         });
         assert.equal(r, null);
         assert.equal(box.requests.length, 0, "no box request when the fixed switch is absent");
@@ -1696,9 +1696,9 @@ test("auto routing is off without the fixed switch file, even when TEST_SLOT_BOX
 
 const unitCmd = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
 const autoBoxDeps = (dir, extra = {}) => ({
-    autoRouteConfigDir: dir, headSha: () => SHA,
+    autoRouteConfigDir: dir, boxMark: () => "commits", headSha: () => SHA,
     boxAttemptOptions: {
-        cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+        cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
         remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
         ...extra,
     },
@@ -1960,9 +1960,9 @@ test("routeToBox sends only the named job and commit sha, writes the raw log loc
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs"), "--jobs=4"], cwd: ROOT, kind: "unit",
             env, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, headSha: () => SHA,
+                autoRouteConfigDir: dir, boxMark: () => "commits", headSha: () => SHA,
                 boxAttemptOptions: {
-                    cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+                    cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
                 },
             },
@@ -2001,9 +2001,9 @@ test("a box failure in automatic routing prints the fixed line once and returns 
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, headSha: () => SHA,
+                autoRouteConfigDir: dir, boxMark: () => "commits", headSha: () => SHA,
                 boxAttemptOptions: {
-                    cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+                    cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
                 },
             },
@@ -2023,9 +2023,9 @@ test("a box failure in automatic routing prints the fixed line once and returns 
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said2.push(s), out: (s) => said2.push(s),
             deps: {
-                autoRouteConfigDir: noConfig, headSha: () => SHA,
+                autoRouteConfigDir: noConfig, boxMark: () => "commits", headSha: () => SHA,
                 boxAttemptOptions: {
-                    cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+                    cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false,
                     fetchImpl: async () => { fetches++; throw new Error("must not fetch"); },
                 },
@@ -2052,9 +2052,9 @@ test("acquire returns a box result before spawning a supervisor, with the box la
             cmd: [process.execPath, path.join(ROOT, "scripts", "test.mjs")], cwd: ROOT, kind: "unit",
             env: { TEST_SLOT_DIR: TMP() }, log: (s) => said.push(s), out: (s) => said.push(s),
             deps: {
-                autoRouteConfigDir: dir, headSha: () => SHA,
+                autoRouteConfigDir: dir, boxMark: () => "commits", headSha: () => SHA,
                 boxAttemptOptions: {
-                    cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+                    cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
                     remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
                 },
             },
@@ -2073,9 +2073,9 @@ test("auto routing leaves build shapes, env-selected runs and below-floor copies
     fs.writeFileSync(path.join(configDir, "auto_route"), "");
     const unit = [process.execPath, path.join(ROOT, "scripts", "test.mjs")];
     const deps = {
-        autoRouteConfigDir: configDir, headSha: () => SHA,
+        autoRouteConfigDir: configDir, boxMark: () => "commits", headSha: () => SHA,
         boxAttemptOptions: {
-            cleanTree: () => true, headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
+            cleanTree: () => true, boxMark: () => "commits", headSha: () => SHA, remoteUrl: () => "https://github.com/wanderdev0/window-ml.git",
             remoteHeads: () => [SHA], isAncestor: () => false, pollMs: 0, maxPolls: 3,
         },
     };
@@ -2207,7 +2207,7 @@ test("acquire leaves no signal handlers behind after a box result or a rejected 
     const names = ["SIGINT", "SIGTERM", "SIGHUP"];
     const counts = () => Object.fromEntries(names.map((s) => [s, process.listenerCount(s)]));
     const before = counts();
-    const baseDeps = { autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA };
+    const baseDeps = { autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => SHA };
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {},
         deps: {
@@ -2235,7 +2235,7 @@ test("acquire passes the caller's own signal to the box attempt and installs no 
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: TMP() }, log: () => {}, out: () => {}, signal: ac.signal,
         deps: {
-            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => SHA,
             attemptBoxJob: async ({ signal }) => {
                 seenSignal = signal;
                 during = counts();
@@ -2256,7 +2256,7 @@ test("a signal during a box attempt that then falls back returns cancelled with 
     const r = await acquire({
         cmd, cwd: ROOT, kind: "unit", env: { TEST_SLOT_DIR: queueDir }, log: () => {}, out: () => {},
         deps: {
-            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
+            autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => SHA,
             attemptBoxJob: async () => {
                 const added = process.listeners("SIGINT").filter((fn) => !beforeSIGINT.has(fn));
                 assert.equal(added.length, 1, "acquire installed one SIGINT handler");
