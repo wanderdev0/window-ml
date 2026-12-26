@@ -495,6 +495,11 @@ on real captured output in its PR.
   runs and after a refusal; the field's text can be shown again only by the person's own press of the eye. Closing the
   dialog in any way empties it, and a success closes it. Closing does not cancel an add that is running; if that add is
   refused, the page says so with the secret's name and the same fixed sentence.
+- **A name is never a secret's value.** Names are shown, so an `add` is refused when its name equals its own value or the
+  value of a stored entry, and when its value equals a stored entry's name. The comparison is equality only. The page
+  holds no stored value, so it checks the typed pair and the stored names, and the worker checks all of it. The refusal
+  of a name is drawn without the name. An entry that cannot be read has no value to compare. A pair stored by an older
+  build stays, is scrubbed as before and can be removed.
 - **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
   refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
   would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage
