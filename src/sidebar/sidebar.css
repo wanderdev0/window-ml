@@ -863,6 +863,25 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-section[open] > summary.set-group::before { transform: rotate(90deg); }
 .set-section > summary.set-group:hover { color: var(--fg); }
 .set-field { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }
+/* Notices: a stack at the bottom, above the composer's reach but never over the send button for long. */
+/* `left` is the reading column's middle, set by `Notices` from the column itself; 50% is the fallback before it has. */
+.chat-notices { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 50; width: min(92vw, 460px); }
+/* A notice RISES into place. It arrives unannounced, over whatever is being read, and at the bottom of the window
+   where nothing else moves — appearing fully formed in one frame reads as a glitch rather than as something new, and
+   the eye has nothing to follow to it. Fourteen pixels and a fade is enough to say "this just came in" without the
+   message being unreadable while it travels. It is not animated OUT, because the only thing that would buy is a
+   prettier departure for something the reader has already finished with. */
+.chat-notice { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3);
+    animation: chat-notice-in .24s cubic-bezier(0, 0, .2, 1) both; }
+@keyframes chat-notice-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-notice { animation: none; } }
+.chat-notice.error { border-color: var(--err); }
+.chat-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chat-notice-x { background: none; border: none; color: var(--fg-dim); font-size: 1.2em; cursor: pointer; min-width: 32px; min-height: 32px; }
+/* The pin on a pinned row OUTSIDE a Pinned group (a "Needs you" row, the sidebar's list): being in that group is the mark everywhere else,
+   and up here there is no group to be in — so the press that pinned it would otherwise have shown nothing. */
+.chat-row-pin { display: inline-flex; color: var(--fg-faint); }
+.chat-row-pin svg { width: 12px; height: 12px; }
 /* A field's label, in a settings field or over a dialog's box (`.chat-dialog-label`). */
 .set-field > span, .chat-dialog-label { color: var(--fg-dim); font-size: 0.92em; }
 /* `.pol-source-input`: the multi-line source box of a policy or a program manifest. It takes the text field skin below. */

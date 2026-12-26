@@ -2,6 +2,7 @@
 // agent run's final answer), the user/assistant turn pair, and the session-list row. Extracted from
 // app.tsx; a leaf view layer over ui-kit + answer-render (no agent-detail / HUD deps, so agent-detail
 // can import ReplyBubble without a cycle).
+import { PinMark } from "../../chat/row-menu";
 import { ThoughtAway, thinkingQuiet } from "./thinking-quiet";
 import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentGroup, SentImages, UserActions, UserText } from "./user-text";
 import { cssDurationMs } from "../use-close";
@@ -377,11 +378,14 @@ export const EmbedBadge = () => <span class="agent-badge embed-badge">embed</spa
 
 // The model name is intentionally NOT shown here — the list gets busy with tags,
 // and the resolved model is one tap away in the detail header.
-export function SessionRow({ s, profile }: { s: Session; profile: "utility" | "default" | null }) {
+export function SessionRow({ s, profile, given, pinned }: { s: Session; profile: "utility" | "default" | null;
+    /** the title a person gave the session, which replaces what the row would otherwise show */
+    given?: string;
+    pinned?: boolean }) {
     // An EMBED session is named by what was INVOKED, not by a turn. Its turns are calls, and their text is
     // ours ("embed 24 inputs") — using one as the title presents a description we wrote as something the user
     // typed, which is the whole reason it read as a chat.
-    const title = s.kind === "embed"
+    const title = given ? given : s.kind === "embed"
         ? `ml.embed() · ${s.turns.length} call${s.turns.length === 1 ? "" : "s"}`
         : (s.title || (s.task && promptLine(s.task, s.taskDisplay)) || s.turns[0]?.user || "(no prompt)");
     return (
@@ -390,11 +394,12 @@ export function SessionRow({ s, profile }: { s: Session; profile: "utility" | "d
             <Stamp ts={s.lastTs} snap="right" />
             {/* key flips fb→ai when the AI-summarised title lands, remounting the element so ml-reveal
                 plays once (a plain text swap wouldn't animate). Only the AI title animates, not the fallback. */}
-            <b class={`row-title${s.title ? " ml-reveal" : ""}`} key={s.title ? "t-ai" : "t-fb"}>{truncate(title, 80)}</b>
+            <b class={`row-title${s.title && !given ? " ml-reveal" : ""}`} key={given ? "t-given" : s.title ? "t-ai" : "t-fb"}>{truncate(title, 80)}</b>
             <div class="row-meta">
                 {s.kind === "agent" ? <AgentBadge /> : s.kind === "embed" ? <EmbedBadge /> : <TagBadge tag={s.tag} />}
                 <ProfileBadge profile={profile} />
                 <Hash hash={bareHash(s.hash)} stop />
+                {pinned ? <PinMark /> : null}
             </div>
         </button>
     );

@@ -45,7 +45,7 @@ import { exportSession, exportSessionJson, printSession } from "./export/export"
 import { applyTheme, applyFont, applyCodePrefs, applyFocus, initThemeStyle } from "./prefs";
 import { installMermaid } from "../mermaid/mermaid-client";
 import { DEFAULT_CODE_THEME } from "../code-themes";
-import { DetailSessionMenu, DetailTasksPill, HeaderMenu } from "./session-menu";
+import { DetailSessionMenu, DetailTasksPill, HeaderMenu, useListedSessions } from "./session-menu";
 import { IconWarn, IconTimer, IconGear, IconExport, IconVram, IconBench, IconTools, IconBrain, IconClose, IconCollapse } from "./icons";
 import { HousekeepingView } from "./housekeeping-log";
 import { Settings, openSettingsAt } from "./settings/settings";
@@ -64,9 +64,9 @@ function ListView() {
     // here (reads config) keeps that signal read out of SessionRow. Retained in
     // data-rev so the subscription survives minification.
     const r = rev.value;
-    const list = [...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs);
+    const list = useListedSessions([...sessionMap.values()].sort((a, b) => b.lastTs - a.lastTs), sidebarOpen.value);
     if (!list.length) return <EmptySessions rev={r} />;
-    return <div class="list" data-rev={r}>{list.map(s => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} />)}</div>;
+    return <div class="list" data-rev={r}>{list.map(({ s, title, pinned }) => <SessionRow key={s.hash} s={s} profile={sessionProfile(s)} given={title} pinned={pinned} />)}</div>;
 }
 
 /** The shortcut that opens the HUD composer on THIS install, or "" when the user cleared it. Read live from

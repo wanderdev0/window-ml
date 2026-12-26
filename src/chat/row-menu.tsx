@@ -50,6 +50,11 @@ export function isPinned(s: SessionSummary): boolean {
     return pinned.value.has(`${s.id.runtime}:${s.id.hash}`) || !!s.pinned;
 }
 
+/** The mark a pinned session's row carries where no Pinned group says it. */
+export function PinMark() {
+    return <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span>;
+}
+
 /**
  * Pin or unpin: this device's copy (which orders the Pinned section) at once, and the runtime's where it can take
  * one, which is the pin that keeps the session. The runtime's answer is not assumed: the row's `pinned` changes when
@@ -191,7 +196,11 @@ export function deleteFolderNote(archive: ArchiveCapability | undefined): string
 
 /** The one confirmation a delete goes through, mounted once by the page. Deleting cannot be undone — the runtime drops
  *  the transcript from its own storage — so it asks, names the session, and puts the focus on Cancel. */
-export function DeleteConfirm({ store }: { store: ChatStore }) {
+export function DeleteConfirm({ store, onDeleted }: {
+    store: ChatStore;
+    /** told once the runtime has accepted a delete, for a surface that draws the session from somewhere else than the store */
+    onDeleted?: (s: SessionSummary) => void;
+}) {
     const c = confirming.value;
     const [busy, setBusy] = useState(false);
     const cancel = useRef<HTMLButtonElement>(null);
@@ -205,6 +214,7 @@ export function DeleteConfirm({ store }: { store: ChatStore }) {
         // A failure is already a notice (ChatStore.send); the dialog closes either way rather than sitting on an error.
         if (r.ok) { dropPin(key); forgetInGroups(key); forgetDraft(key); }
         confirming.value = null;
+        if (r.ok) onDeleted?.(c.s);
     };
     return (
         <Dialog onClose={() => (confirming.value = null)} labelledBy="chat-del-h" describedBy="chat-del-p" alert initialFocus={cancel}>

@@ -18,7 +18,7 @@ import { useFadeEdges } from "./fade-edges";
 import { mayCommand, speaksOurContract } from "./grants";
 import { openSession, mainView, openSearch, TasksButton } from "./nav";
 import { startableOn, type StartKind, StartMenu } from "./new-session";
-import { isPinned, RowMenu } from "./row-menu";
+import { isPinned, RowMenu, PinMark } from "./row-menu";
 import { toggleRuntime, foldedRuntimes, pinned, ListToggle, orderPins, readState, sessionGroups, editGroups } from "./view-mode";
 import { endingSeen, isUnread } from "./read-marks";
 import { pinnedInOrder } from "./pin-order";
@@ -104,7 +104,7 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
                         {/* A PIN TAKEN WHERE IT CANNOT MOVE THE ROW. Pinning from "Needs you" is real — it is stored,
                             and the row drops into Pinned once the gate is answered — but nothing moved at the time,
                             so the press read as a press that did nothing. */}
-                        {showPin && isPinned(s) ? <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span> : null}
+                        {showPin && isPinned(s) ? <PinMark /> : null}
                         {/* OUT OF ITS GROUP, the machine is what the row is missing, so it is said. The page host and the
                             robot that marked an agent run are NOT on the row (Shane, 2026-12-16: down every row they were
                             noise): the hover card names the kind and the tab the session is on now, and the session's

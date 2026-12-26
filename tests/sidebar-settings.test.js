@@ -965,6 +965,145 @@ test("header ⋮: the session's dialogs are mounted while the menu is closed (th
     assert.ok(w.shadow.querySelector('[role="dialog"]'), "the summary dialog, with no menu ever opened");
 });
 
+// --- what the header ⋮'s commands change in the sidebar: the list, and the note that says a refusal -----------
+
+/**
+ * A sidebar world over a sessions port whose index, command answers and open state a row controls. Sessions are
+ * reduced oldest first, so the list's own order (newest first) is the reverse of `ids`.
+ */
+async function loadPortWorld(ids, { index = {}, unknown = [], answer = () => ({ ok: true, data: {} }), stored = null, hold = false } = {}) {
+    const w = await loadSidebarWorld();
+    if (stored) Object.defineProperty(w.window, "localStorage", { configurable: true, value: { getItem: (k) => (k === "wml-chat:view.pinned" ? JSON.stringify(stored) : null), setItem() {} } });
+    const port = { opened: 0, closed: 0, sent: [] };
+    const row = (hash) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, page: { tabId: 7 }, ...index[hash] });
+    let held = [];
+    w.window.chrome.runtime.connect = () => {
+        let index = false;   // other views open a port of their own for one question; only the session store asks for the index
+        const hear = [];
+        const say = (m) => queueMicrotask(() => hear.forEach((f) => f(m)));
+        port.say = say;
+        return {
+            onMessage: { addListener: (f) => hear.push(f) }, onDisconnect: { addListener() {} }, disconnect() { if (index) port.closed++; },
+            postMessage: (m) => {
+                if (m.type === "cmd") {
+                    port.sent.push(m.command);
+                    say({ type: "result", id: m.id, result: answer(m.command, say) });
+                }
+                if (m.type !== "sessions") return;
+                index = true;
+                port.opened++;
+                const send = () => {
+                    say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, persistence: true, screenshots: true }, grants: [{ scope: "view" }, { scope: "drive" }, { scope: "screen" }] } });
+                    say({ type: "index", update: { type: "snapshot", runtime: "local", sessions: ids.filter((h) => !unknown.includes(h)).map(row) } });
+                };
+                if (hold) held.push(send); else send();
+            },
+        };
+    };
+    let ts = Date.now();
+    for (const h of ids) {
+        await w.dispatch({ ...agentStart(h, `task ${h}`), ts: ts++ });
+        await w.dispatch({ ...agentResult(h, "done", 1), ts: ts++ });
+    }
+    w.port = port;
+    w.release = async () => { hold = false; for (const send of held.splice(0)) send(); await w.flush(); };
+    w.open = async (on) => { await w.raw({ __mlSidebarOpen: on }); await w.flush(); };
+    return w;
+}
+/** The list's rows, top to bottom: each one's title, and whether it carries the pin mark. */
+const listed = (w) => [...w.shadow.querySelectorAll(".view .row")].map((r) => `${r.querySelector(".row-title").textContent}${r.querySelector('.chat-row-pin[aria-label="Pinned"]') ? " (pinned)" : ""}`);
+/** Open the listed session with this title, then its ⋮, and press the row with this label. */
+async function pickFor(w, title, label) {
+    [...w.shadow.querySelectorAll(".view .row")].find((r) => r.querySelector(".row-title").textContent === title).click();
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    [...w.shadow.querySelectorAll('.sb-head-menu:not(.leaving) [role="menuitem"]')].find((i) => i.querySelector(".chat-menu-label").firstChild.textContent === label).click();
+    await w.flush();
+}
+/** Press the confirmation's Delete. */
+async function confirmDelete(w) {
+    [...w.shadow.querySelectorAll('[role="alertdialog"] button')].find((b) => b.textContent === "Delete").click();
+    await w.flush();
+    await w.flush();
+}
+/** The plain note's sentences, the chat page's own (`.chat-notice`). */
+const notes = (w) => [...w.shadow.querySelectorAll(".chat-notice.error > span")].map((e) => e.textContent);
+
+test("header ⋮ Delete, accepted: the session leaves the list and its view goes to the list; an unindexed row stays", async () => {
+    const w = await loadPortWorld(["aa000001", "aa000002", "aa000003"], {
+        unknown: ["aa000001"],
+        answer: (c, say) => {
+            if (c.type === "session.delete") say({ type: "index", update: { type: "remove", id: c.session } });
+            return { ok: true, data: {} };
+        },
+    });
+    await w.open(true);
+    await pickFor(w, "task aa000002", "Delete…");
+    await confirmDelete(w);
+    assert.deepEqual(w.port.sent.map((c) => c.type), ["session.delete"]);
+    sameNodeLoose(w.shadow.querySelector(".composer"), null, "the view left the deleted session");
+    assert.deepEqual(listed(w), ["task aa000003", "task aa000001"]);
+});
+
+test("header ⋮ Delete, refused: the view and the list are unchanged, and a note says why", async () => {
+    const w = await loadPortWorld(["bb000001", "bb000002"], { answer: () => ({ ok: false, error: { code: "conflict", message: "stop the session before deleting it" } }) });
+    await w.open(true);
+    await pickFor(w, "task bb000001", "Delete…");
+    await confirmDelete(w);
+    assert.ok(w.shadow.querySelector(".composer"), "still on the session");
+    assert.match(notes(w).join(), /stop the session before deleting it/);
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.deepEqual(listed(w), ["task bb000002", "task bb000001"]);
+});
+
+test("header ⋮ Look at the page, refused: the plain note shows the runtime's sentence, and its × takes it away", async () => {
+    const w = await loadPortWorld(["cc000001"], { answer: (c) => (c.type === "tab.screenshot" ? { ok: false, error: { code: "conflict", message: "the run's tab is not in front in its window" } } : { ok: true, data: {} }) });
+    await w.open(true);
+    await pickFor(w, "task cc000001", "Look at the page");
+    assert.match(notes(w).join(), /the run's tab is not in front in its window/);
+    w.shadow.querySelector(".chat-notice-x").click();
+    await w.flush();
+    assert.deepEqual(notes(w), []);
+});
+
+test("sidebar list: a person's title from the index replaces the task; a generated one in the index does not", async () => {
+    const long = "A name a person typed for this run";
+    const w = await loadPortWorld(["dd000001", "dd000002"], { index: { dd000001: { title: long, renamed: true }, dd000002: { title: "a generated title" } } });
+    await w.open(true);
+    assert.deepEqual(listed(w), ["task dd000002", long]);
+});
+
+test("sidebar list: pinned sessions first with the pin mark, in the chat page's pin order; the rest keep theirs", async () => {
+    const ids = ["ee000001", "ee000002", "ee000003", "ee000004", "ee000005"];
+    const w = await loadPortWorld(ids, {
+        unknown: ["ee000005"],
+        index: { ee000001: { pinned: true }, ee000003: { pinned: true } },
+        stored: ["local:ee000001", "local:ee000003"],
+    });
+    await w.open(true);
+    assert.deepEqual(listed(w), ["task ee000001 (pinned)", "task ee000003 (pinned)", "task ee000005", "task ee000004", "task ee000002"]);
+});
+
+test("sidebar list: the sessions port is held only while the sidebar is open, and rows are drawn before the index answers", async () => {
+    const w = await loadPortWorld(["ff000001", "ff000002"], { index: { ff000001: { pinned: true } }, hold: true });
+    assert.equal(w.port.opened, 0, "a closed sidebar opens none");
+    await w.open(true);
+    assert.equal(w.port.opened, 1);
+    assert.deepEqual(listed(w), ["task ff000002", "task ff000001"], "drawn from the sidebar's own sessions");
+    await w.release();
+    assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"]);
+    [...w.shadow.querySelectorAll(".view .row")][0].click();
+    await w.flush();
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 0], "the list takes the detail view's port over");
+    await w.open(false);
+    assert.deepEqual([w.port.opened, w.port.closed], [1, 1], "closed with the sidebar");
+    assert.deepEqual(listed(w), ["task ff000001 (pinned)", "task ff000002"], "and nothing reorders as it slides shut");
+});
+
 // --- searching every setting, across the tabs --------------------------------------------------------------
 
 test("settings search: finds a flag on another tab by what it does, and clearing it gives the tabs back", async () => {
