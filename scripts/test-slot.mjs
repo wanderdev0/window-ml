@@ -117,7 +117,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxNoResultLine, endsWithoutLaptop, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
 import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
@@ -2160,7 +2160,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
                     console.error(`raw log: ${boxed.rawLogPath}`);
                     process.exit(boxed.exit);
                 }
-                if (boxShard || boxed.fallback === false) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
+                if (endsWithoutLaptop(boxArg, boxed)) { console.error(boxNoResultLine(boxed.reason)); process.exit(BOX_NO_RESULT_EXIT); }
                 console.error(boxFailureLine(boxed.reason));
             }
             const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime, ...(boxArg != null ? { deps: { autoRouteEnabled: () => false } } : {}) }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });

@@ -17,8 +17,9 @@ export const BOX_SHARDS = ["1", "2", "3", "4"];
 /** A box job's name in every printed line: the job, and for the browser suite its shard. */
 export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} ${shard}/${BOX_SHARDS.length}`);
 
-/** The closed list of box failure reasons; output names one of these and never raw error text. */
+/** The reason of a run that was still going when this script's own wait ended. */
 const STILL_RUNNING = "still running at this script's limit";
+/** The closed list of box failure reasons; output names one of these and never raw error text. */
 export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state", STILL_RUNNING];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
@@ -513,13 +514,16 @@ export function formatBoxSummary({ job, sha, state, logText = null, shard = null
 /** The notice when a browser shard got no result from the box; the laptop never runs the shard instead. */
 export const boxNoResultLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); no result, and nothing runs on the laptop instead`;
 
+/** Whether a named box job that gave no result ends there, with no run on the laptop: a browser shard always, any job that was still running at the limit. */
+export const endsWithoutLaptop = (job, boxed) => job === "e2e" || boxed.fallback === false;
+
 /** The fallback notice; the reason is always one from {@link BOX_REASONS}, never server or transport text. */
 export const boxFailureLine = (reason) => `test-slot: box job unavailable (${BOX_REASONS.includes(reason) ? reason : "bad reply"}); falling back to the laptop queue`;
 
 /**
  * Run one named box job to its end: enqueue it under an id chosen here, poll that run, and download its log. Returns
- * `{ ok: true, state, reply, logText, abandon }`, `{ cancelled: true }`, or `{ ok: false, fallback: true, reason }` with
- * a fixed reason (`enqueueStatus` too when the enqueue itself was answered with an error). Only this run's own id is
+ * `{ ok: true, state, reply, logText, abandon }`, `{ cancelled: true }`, or `{ ok: false, fallback, reason }` with
+ * a fixed reason, `fallback` false only for a run still going at the poll limit (`enqueueStatus` too when the enqueue itself was answered with an error). Only this run's own id is
  * ever stopped. The log text is the caller's to save; it is never printed here.
  */
 export async function runBoxJob({

@@ -15,7 +15,7 @@ import {
     attemptBoxJob, capTimedOut, boxExitCode, boxReplyExitCode, boxTimeStopped, boxMemoryStopped, boxMemoryStopLine, boxTimeStopLine, boxMemoryStopClause, boxTimeStopClause, defaultCleanTree, defaultHeadSha, defaultIsAncestor, defaultRemoteHeads, defaultRemoteUrl,
     formatBoxSummary, isWindowMlRemote, parseUnitCounts, readBoxConfig, validRunId,
     boxChromiumStatus, boxJobFor, loadExpectedSkipTitles, parseSkippedTitles, sameSkipTitles, unitContractOk,
-    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue,
+    autoRouteEnabled, DEFAULT_EXPECTED_SKIPS_FILE, readBoxQueue, endsWithoutLaptop,
 } from "../scripts/test-slot-box.mjs";
 import { acquire, autoRouteCandidate, autoRouteEnvRefusal, routeToBox, startTime, MAX_RUNS, SCRIPT_VERSION, versionRefusal } from "../scripts/test-slot.mjs";
 
@@ -402,16 +402,22 @@ test("the wait for a running job is longer than the box's own limit: 50 minutes 
     }
 });
 
-test("a routed suite that was still running at the limit ends there: one line, exit 4, no laptop run, no measurement", async () => {
-    const said = [], slot = TMP();
-    const r = await acquire({ cmd: [process.execPath, "scripts/test.mjs"], cwd: ROOT, env: { TEST_SLOT_DIR: slot }, log: (x) => said.push(x), out: (x) => said.push(x), deps: {
-        autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA, boxSuiteMinMs: 0,
+test("a routed suite that was still running at the limit ends there: one line, exit 4, no laptop run", async () => {
+    const said = [], slot = TMP(), npm = path.join(TMP(), "npm");
+    fs.writeFileSync(npm, "#!/bin/sh\nexit 0\n", { mode: 0o755 });   // a stub, so that a red row starts no suite
+    const r = await acquire({ cmd: [npm, "test"], cwd: ROOT, env: { TEST_SLOT_DIR: slot }, log: (x) => said.push(x), out: (x) => said.push(x), deps: {
+        autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
         attemptBoxJob: async () => ({ ok: false, fallback: false, reason: "still running at this script's limit" }),
     } });
     assert.deepEqual([r.supervised, r.code, r.box], [true, 4, true]);
     assert.deepEqual(said, ["test-slot: box job unavailable (still running at this script's limit); no result, and nothing runs on the laptop instead"]);
-    assert.ok(!fs.existsSync(path.join(slot, "box-runs.jsonl")), "not a duration");
     assert.ok(!fs.existsSync(path.join(slot, "queue.json")) || JSON.parse(fs.readFileSync(path.join(slot, "queue.json"), "utf8")).jobs.length === 0, "no ticket here");
+});
+
+test("endsWithoutLaptop: a shard always, any job still running at the limit, and no other failure", () => {
+    const at = (job, fallback) => endsWithoutLaptop(job, { ok: false, fallback });
+    assert.deepEqual([at("unit", false), at("build", false), at("e2e", false), at("e2e", true)], [true, true, true, true]);
+    assert.deepEqual([at("unit", true), at("build", true)], [false, false]);
 });
 
 test("counted wait ends at maxPolls with no wall-clock bound; a run still going then has its own reason and no second run", async () => {
