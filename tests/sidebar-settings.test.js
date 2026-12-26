@@ -1188,6 +1188,50 @@ test("policy page: Add sends op add with the effect, label and source typed", as
     sameNodeLoose(dialog(w), null, "an add the worker took closes the dialog");
 });
 
+/** A Policies page whose `edit` is answered by `reply`, the rest by the stored view; its edit dialog open on policy a, with a new label typed. */
+async function editingPolicy(reply) {
+    const w = await loadSidebarWorld();
+    const real = w.window.chrome.runtime.sendMessage;
+    w.window.chrome.runtime.sendMessage = (msg, cb) => {
+        if (!msg || msg.type !== "POLICIES") return real(msg, cb);
+        cb(msg.payload?.op === "edit" ? reply : { data: policyView() });
+    };
+    await openSettings(w, "Permissions");
+    await w.flush(); await w.flush();
+    const row = () => section(w, "Policies").querySelector('.pol-row[data-policy-id="a"]');
+    press(row(), "Edit");
+    await w.flush();
+    const label = field(w, "Label"); label.value = "typed"; fire(w, label, "input");
+    await w.flush();
+    return { w, row };
+}
+
+test("policy page: an edit that gets no answer keeps the dialog open and says the extension could not be reached", async () => {
+    const { w } = await editingPolicy(undefined);
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(dialog(w)?.textContent ?? "", /The extension could not be reached\./);
+    assert.equal(field(w, "Label").value, "typed", "what was typed is still there");
+});
+
+test("policy page: an edit the worker took updates the row from its answer and closes the dialog", async () => {
+    const view = policyView();
+    view.global[0].label = "as the worker stored it";
+    const { w, row } = await editingPolicy({ data: view });
+    press(dialog(w), "Save");
+    await w.flush(); await w.flush();
+    assert.match(row().textContent, /as the worker stored it/);
+    sameNodeLoose(dialog(w), null);
+});
+
+// The dialog holds no focus trap, so a keyboard reaches the row's Edit button behind it.
+test("policy page: Edit pressed again behind an open dialog starts the form afresh from the stored policy", async () => {
+    const { w, row } = await editingPolicy(undefined);
+    press(row(), "Edit");
+    await w.flush();
+    assert.equal(field(w, "Label").value, "label a");
+});
+
 // --- the approval card of a broken policy (ruling 108): which policy, why in plain words, and an edit that opens it ---
 
 const BROKEN_WHY = {
