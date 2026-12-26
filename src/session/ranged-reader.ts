@@ -8,6 +8,8 @@ import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsErr
 import { AgentFilesError, BEFORE_CELL_MAX, BEFORE_FILE_MAX, type AgentOp, type CellSide, type CellTouched, type LostWrite } from "./agent-files";
 import { cellEdits, type EditInput, type EditSide } from "./cell-edits";
 import { holdsRefusedChar, NEW_NAME_SENTENCE } from "./new-name";
+import { deletedSaid } from "../pointers/file-pointer";
+import { ATTACHMENTS_MAX, type SessionAttachments } from "./session-host";
 import { fsError, VNode, AgentStore, FilesSource, Volume, filesVolume } from "./files-volume";
 import { Writer, absolute, TxnState, pendingDir, noSpace, overwrite, zeros, isBrowserFull, browserFull } from "./files-txn";
 
@@ -205,6 +207,37 @@ export class RangedReader {
         return Object.assign(ch, { removeTree: remove! });
     }
 
+    /**
+     * The attached files a session holds and those deleted from it, for a client to mark a deleted one's place in the
+     * conversation (`FilesListing.attachments`). Nothing when none was deleted.
+     * @param s the session
+     * @param detail for this browser's own pages: stored names, and the hidden files too. Without it a name is the shown
+     *  one and a file a rule hides is in neither list; a rule that cannot be read hides.
+     * @returns both lists, newest {@link ATTACHMENTS_MAX} of each, or undefined
+     */
+    async attachments(s: string, detail: boolean): Promise<SessionAttachments | undefined> {
+        const gone = (await this.source.deleted?.(s)) ?? [];
+        if (!gone.length) return undefined;
+        const held = (await this.source.attached(s)).map((f) => ({ id: f.handle, name: f.name, size: f.bytes, turn: f.turn ?? 0 }));
+        let partial = false;
+        const forms = detail ? [] : await this.source.secretForms(s);
+        const said = async <T extends { id: string; name: string }>(files: readonly T[], newest: (f: T) => number): Promise<T[]> => {
+            const out: T[] = [];
+            for (const f of [...files].sort((a, b) => newest(b) - newest(a))) {
+                if (out.length === ATTACHMENTS_MAX) { partial = true; break; }
+                if (!detail) {
+                    let hidden = true;
+                    try { hidden = await this.hidden(s, `attached/${f.id}`) || await this.hidden(s, `attached/${f.id}/${f.name}`); } catch { /* hidden */ }
+                    if (hidden) { partial = true; continue; }
+                }
+                out.push(detail ? f : { ...f, name: maskName(f.name, forms) });
+            }
+            return out;
+        };
+        const lists = { held: await said(held, (f) => f.turn), deleted: await said(gone.map((d) => ({ id: d.id, name: d.name, size: d.size, turn: d.turn, at: d.at, by: "person" as const })), (d) => d.at) };
+        return lists.deleted.length ? { ...lists, ...(partial ? { partial: true as const } : {}) } : undefined;
+    }
+
     /** {@link openChannel}'s channel, over a resolved volume. */
     private channel(vol: Volume, formsOnce: boolean, person?: (removeTree: PersonChannel["removeTree"]) => void, onMasked?: () => void): FilesChannel {
         const reader = this;
@@ -276,6 +309,25 @@ export class RangedReader {
         };
         /** The rule's answer for one path, hidden when the rule throws or rejects. */
         const isHidden = async (s: string, p: string): Promise<boolean> => { try { return await reader.hidden(s, p); } catch { return true; } };
+        /**
+         * A read's ENOENT. A path that named an attached file the person deleted (its folder, or the file under its
+         * stored or its shown name) says so, with the name as shown; every other path is Node's plain ENOENT, a path a
+         * hiding rule covers included, so no answer tells that a hidden file was deleted.
+         * @param p the path as written, which names nothing now
+         */
+        const missing = async (s: string, p: string, syscall: string): Promise<FsError> => {
+            const plain = fsError("ENOENT", syscall, p);
+            const [top, id, name, ...rest] = p.split("/");
+            if (vol !== reader.volumes.files || top !== "attached" || !id || rest.length || !reader.source.deleted) return plain;
+            try {
+                const d = (await reader.source.deleted(s)).find((x) => x.id === id);
+                if (!d) return plain;
+                const shown = maskName(d.name, await formsNow(s));
+                if (name !== undefined && name !== d.name && name !== shown) return plain;
+                if (await isHidden(s, `attached/${id}`) || await isHidden(s, `attached/${id}/${d.name}`)) return plain;
+                return { ...plain, message: deletedSaid(d, shown), why: "deleted" };
+            } catch { return plain; }
+        };
         /** The secrets' forms now, asked at each call that shows or matches a name (once a session on a `formsOnce`
          *  channel); malformed is a failed call, and is not kept. */
         const formsNow = async (s: string): Promise<readonly FakedForm[]> => {
@@ -528,14 +580,14 @@ export class RangedReader {
                 if (opts?.txn != null) txnOf(s, opts.txn, "stat");
                 const p = canonical(path, "stat");
                 const { path: q, node: n } = await lookup(s, p, "stat");
-                if (!n) throw fsError("ENOENT", "stat", p);
+                if (!n) throw await missing(s, p, "stat");
                 return await statOf(s, q, n);
             }),
             opendir: (path, opts) => call("opendir", async (s): Promise<DirPage> => {
                 if (opts?.txn != null) txnOf(s, opts.txn, "opendir");
                 const p = canonical(path, "opendir");
                 const { path: dirPath, node: n } = await lookup(s, p, "opendir");
-                if (!n) throw fsError("ENOENT", "opendir", p);
+                if (!n) throw await missing(s, p, "opendir");
                 if (n.kind !== "dir") throw fsError("ENOTDIR", "opendir", p);
                 if (!Number.isInteger(opts?.limit) || opts.limit < 1) throw fsError("EINVAL", "opendir", p);
                 let after: { ord: number; shown: string } | undefined;
@@ -581,7 +633,7 @@ export class RangedReader {
                 if (opts?.txn != null) txnOf(s, opts.txn, "open");
                 const p = canonical(path, "open");
                 const { path: q, node: n } = await lookup(s, p, "open");
-                if (!n) throw fsError("ENOENT", "open", p);
+                if (!n) throw await missing(s, p, "open");
                 if (n.kind === "dir") throw fsError("EISDIR", "open", p);
                 if (await isHidden(s, q)) throw hiddenRefusal("open", p);
                 const blob = await n.blob!();
@@ -629,7 +681,7 @@ export class RangedReader {
             statfs: (path) => call("statfs", async (s): Promise<FsSpace> => {
                 const p = canonical(path, "statfs");
                 const { node: n } = await lookup(s, p, "statfs");
-                if (!n) throw fsError("ENOENT", "statfs", p);
+                if (!n) throw await missing(s, p, "statfs");
                 return await reader.space(s, p);
             }),
             begin: () => call("begin", (s) => { const t = reader.nextId++; txns.set(t, s); return t; }),
@@ -643,7 +695,7 @@ export class RangedReader {
                 // The source as a read finds it, in agent/ or attached/; a folder is EISDIR, hidden is EACCES.
                 const given = canonical(from, "copyfile");
                 const { path: src, node: sn } = await lookup(s, given, "copyfile");
-                if (!sn) throw fsError("ENOENT", "copyfile", given);
+                if (!sn) throw await missing(s, given, "copyfile");
                 if (sn.kind === "dir") throw fsError("EISDIR", "copyfile", given);
                 if (await isHidden(s, src)) throw hiddenRefusal("copyfile", given);
                 if (flags !== "w" && flags !== "x") throw fsError("EINVAL", "copyfile", given);

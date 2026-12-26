@@ -215,8 +215,11 @@ test("RED TEAM: only an object's own `token` DATA field crosses; a getter, a pro
     assert.ok(asked.every((q) => q.op === "view" && q.call === "compile" && q.args.length === 2), "a request took another shape");
 });
 
-test("RED TEAM: a plain value where a handle is expected crosses as null and is refused by name, never as its string form", async () => {
-    for (const d of ["42", "{ token: 7 }", '["@tool:a1b2c3d"]', "null", "undefined"]) {
+test("RED TEAM: a list holding one handle string crosses as that handle, and every other plain value where a handle is expected crosses as null", async () => {
+    const list = await inWorld(`{ await ml.view.compile("x", ["@tool:a1b2c3d"]); return 0; }`);
+    assert.deepEqual(list.asked.map((q) => q.args), [["x", "@tool:a1b2c3d"]]);
+    assert.equal(list.out.threw, undefined);
+    for (const d of ["42", "{ token: 7 }", "null", "undefined"]) {
         const { out, asked } = await inWorld(`{ await ml.view.compile("x", ${d}); return 0; }`);
         assert.deepEqual(asked.map((q) => q.args[1]), [null], d);
         assert.equal(out.threw, undefined);

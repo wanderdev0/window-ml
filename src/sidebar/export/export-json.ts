@@ -14,7 +14,7 @@ import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
 import type { TokenUsage } from "../../contract/contract-chat";
 import type {
-    ExportDocument, ExportSession, ExportBuild, ExportPage, ExportResume, ExportStep, ExportMessage,
+    ExportDocument, ExportDeletedFile, ExportSession, ExportBuild, ExportPage, ExportResume, ExportStep, ExportMessage,
     ExportOutcome, ExportTotals, ExportModelUsage, ExportStatus, IsoTimestamp,
     ExportEvent, ExportEventCost,
 } from "../../export-schema";
@@ -39,6 +39,7 @@ export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";
+import { isTurn } from "../../session/deleted-slot";
 
 /** Epoch ms → ISO 8601. Invalid/absent stamps are dropped rather than exported as an
  *  epoch-zero date, which would read as a real 1970 timestamp to a consumer. */
@@ -392,13 +393,26 @@ function pageOf(s: Session): ExportPage | undefined {
     return compact<ExportPage>({ url: url || undefined, origin, title: s.pageTitle || undefined });
 }
 
+/** The deleted files' records an export writes: each rebuilt from the published fields, and one that does not fit
+ *  {@link ExportDeletedFile} left out whole, never repaired. Undefined when none is left. */
+function exportedDeletedFiles(deleted: readonly unknown[] | undefined): ExportDeletedFile[] | undefined {
+    const out = (deleted ?? []).flatMap((x): ExportDeletedFile[] => {
+        const d = x as Partial<ExportDeletedFile> | null | undefined;
+        if (!d || typeof d.id !== "string" || !d.id || typeof d.name !== "string" || d.by !== "person") return [];
+        if (!Number.isSafeInteger(d.size) || d.size! < 0 || !isTurn(d.turn) || !Number.isFinite(d.at) || Math.abs(d.at!) > 8.64e15) return [];
+        return [{ id: d.id, name: d.name, size: d.size!, turn: d.turn, at: d.at!, by: "person" }];
+    });
+    return out.length ? out : undefined;
+}
+
 /** A session as the PUBLISHED machine-readable document — the one to DIFF two runs with, and the one a
  *  Python or Go consumer generates models from (docs/spec/export.schema.json is normative). Carries
  *  `session.events`: the resource panel's whole timeline, derived by the same `eventsFrom` the panel
  *  uses, so a consumer never redoes arithmetic that is wrong in the same three places every time.
  *
- *  `prov` is build provenance, and a bare STRING is read as the version — the short form most callers pass. */
-export function sessionToJson(s: Session, prov?: ExportProvenance | string): ExportDocument {
+ *  `prov` is build provenance, and a bare STRING is read as the version — the short form most callers pass.
+ *  `deleted` is the session's deleted attached files, where the caller knows them. */
+export function sessionToJson(s: Session, prov?: ExportProvenance | string, deleted?: readonly ExportDeletedFile[]): ExportDocument {
     const p: ExportProvenance = typeof prov === "string" ? { version: prov } : (prov || {});
     const isAgent = s.kind === "agent";
 
@@ -441,6 +455,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
             : undefined,
         // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
         taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
+        deletedFiles: exportedDeletedFiles(deleted),
     });
 
     const build = buildOf(p);
@@ -455,6 +470,6 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
 }
 
 /** The document as a `.json` file body: 2-space indent, so a human can read a diff. */
-export function serializeSessionJson(s: Session, prov?: ExportProvenance | string): string {
-    return JSON.stringify(sessionToJson(s, prov), null, 2) + "\n";
+export function serializeSessionJson(s: Session, prov?: ExportProvenance | string, deleted?: readonly ExportDeletedFile[]): string {
+    return JSON.stringify(sessionToJson(s, prov, deleted), null, 2) + "\n";
 }
