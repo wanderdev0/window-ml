@@ -240,3 +240,203 @@ test("a session that has published nothing since its runtime connected: no key, 
         assert.equal(got.at(-1).pos, 5);
     } finally { w.close(); }
 });
+
+// --- a command given while the hub connection is coming back ---
+
+const RT = "ab".repeat(32);
+const LAPTOP = { id: RT, name: "Work laptop", online: true, lastSeen: 0, role: Role.ROLE_RUNTIME };
+/** Let every promise already settled run its followers; `setImmediate` is never mocked here. */
+const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+/** `poll` for a test whose `setTimeout` is mocked, where poll's own sleep would never end. */
+const comes = async (what, fn) => {
+    for (const until = Date.now() + 5000; !fn(); await flush()) if (Date.now() > until) assert.fail(`waiting for ${what}: it never happened`);
+};
+
+/** A hub connection made of plain objects: `name(peer)` is presence, `end()` the socket going away, `sent` what went out. */
+function fakeConn(label, log) {
+    const peers = new Map(), hears = new Set(), closes = new Set();
+    const conn = {
+        sent: [], ownScopes: () => ["view", "drive"], hubClient: { revoker: { state: "unknown" } },
+        onPeers(l) { hears.add(l); l([...peers.values()]); return () => hears.delete(l); },
+        onClose(l) { closes.add(l); return () => closes.delete(l); },
+        peer: (id) => peers.get(id),
+        subscribe: () => { log.push(`${label} subscribe`); return () => {}; },
+        send(command, opts) {
+            if (command.type === "runtime.info") return Promise.resolve({ ok: false, error: { code: "unsupported", message: "" } });
+            log.push(`${label} ${command.type}`);
+            conn.sent.push([command, opts]);
+            if (!peers.has(RT)) return Promise.resolve({ ok: false, error: { code: "not-found", message: "no such runtime on this hub" } });
+            return conn.answer ?? Promise.resolve({ ok: true, data: { on: label } });
+        },
+        name(peer) { peers.set(peer.id, peer); for (const l of hears) l([...peers.values()]); },
+        end(reason = "gone") { for (const l of [...closes]) l(reason); },
+        close() { conn.closed = true; },
+    };
+    return conn;
+}
+
+/** A host whose first connection named the laptop and then dropped, with `opens` answering each open after that one and
+ *  the one second reconnect timer waiting. Timers are the test's to move. */
+async function dropped(t, ...opens) {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const log = [], first = fakeConn("first", log);
+    let calls = 0;
+    const host = HubHost.reconnecting(() => { const n = calls++; return n === 0 ? Promise.resolve(first) : opens[n - 1](); }, await ChannelKey.generate(), { id: "me", kind: "device", name: "phone" });
+    t.after(() => host.close());
+    await flush();
+    first.name({ ...LAPTOP });
+    const drop = () => { log.length = 0; first.end(); };
+    return { host, first, log, drop, calls: () => calls };
+}
+const TABS = { type: "tabs.list", runtime: RT };
+/** A promise's value so far, or "waiting": whether a command was answered yet. */
+const soFar = async (p) => { await flush(); return Promise.race([p, Promise.resolve("waiting")]); };
+
+test("a command given while the hub reconnect timer runs opens the connection at once and is sent once, when the runtime is named", async (t) => {
+    const second = fakeConn("second", []);
+    const s = await dropped(t, () => Promise.resolve(second));
+    s.drop();
+    const opts = { signal: new AbortController().signal };
+    const command = { ...TABS, idempotencyKey: "k1" };
+    const answer = s.host.send(command, opts);
+    assert.equal(await soFar(answer), "waiting", "connected, and presence has not named the runtime yet");
+    assert.equal(s.calls(), 2, "no wait for the timer");
+    assert.equal(second.sent.length, 0);
+    second.name({ ...LAPTOP });
+    assert.deepEqual(await answer, { ok: true, data: { on: "second" } });
+    assert.deepEqual(second.sent, [[command, opts]], "once, as it was given");
+    t.mock.timers.tick(60_000);
+    await flush();
+    assert.equal(s.calls(), 2, "the reconnect timer was cancelled");
+});
+
+test("a command given while the hub connection is being opened waits for it, and starts no second one", async (t) => {
+    const second = fakeConn("second", []);
+    let arrive;
+    const s = await dropped(t, () => new Promise((r) => { arrive = r; }));
+    s.drop();
+    t.mock.timers.tick(1_000);
+    const answers = [s.host.send(TABS), s.host.send({ type: "session.stop", session: { runtime: RT, hash: "aaaa0001" } })];
+    assert.equal(await soFar(answers[0]), "waiting");
+    second.name({ ...LAPTOP });
+    arrive(second);
+    for (const a of answers) assert.equal((await a).ok, true);
+    assert.deepEqual(second.sent.map(([c]) => c.type), ["tabs.list", "session.stop"], "in the order they were given");
+    assert.equal(s.calls(), 2);
+});
+
+test("a command given while the hub is away is sent after the re-subscriptions", async (t) => {
+    const log = [], second = fakeConn("second", log);
+    second.name({ ...LAPTOP });
+    const s = await dropped(t, () => Promise.resolve(second));
+    s.host.events({ runtime: RT, hash: "aaaa0001" }, () => {});
+    await comes("the stream", () => s.log.includes("first subscribe"));
+    s.drop();
+    assert.equal((await s.host.send(TABS)).ok, true);
+    assert.equal(log.at(-1), "second tabs.list");
+    assert.ok(log.includes("second subscribe"));
+});
+
+test("a command whose hub reconnect fails is refused, and the retry schedule goes on", async (t) => {
+    const third = fakeConn("third", []);
+    const s = await dropped(t, () => Promise.reject(new Error("no network")), () => Promise.resolve(third));
+    s.drop();
+    const r = await s.host.send(TABS);
+    assert.deepEqual(r, { ok: false, error: { code: "unavailable", message: "not connected to the hub" } });
+    t.mock.timers.tick(1_999);
+    await flush();
+    assert.equal(s.calls(), 2, "the next step of the backoff is two seconds");
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(s.calls(), 3);
+    third.name({ ...LAPTOP });
+    await flush();
+    assert.equal(third.sent.length, 0, "a refused command is not kept");
+});
+
+test("a command given while the hub is away is not sent once its signal fires", async (t) => {
+    const second = fakeConn("second", []);
+    const s = await dropped(t, () => Promise.resolve(second));
+    s.drop();
+    const stop = new AbortController();
+    const answer = s.host.send(TABS, { signal: stop.signal });
+    await flush();
+    stop.abort();
+    assert.equal((await answer).error.code, "aborted");
+    assert.equal((await s.host.send(TABS, { signal: stop.signal })).error.code, "aborted", "nor one whose signal had fired before");
+    second.name({ ...LAPTOP });
+    await flush();
+    assert.equal(second.sent.length, 0);
+});
+
+test("a command does not wait for the hub for ever: a connection that never opens, and a runtime that is never named", async (t) => {
+    const third = fakeConn("third", []);
+    let refuse;
+    const s = await dropped(t, () => new Promise((_, no) => { refuse = no; }), () => Promise.resolve(third));
+    s.drop();
+    const first = s.host.send(TABS);
+    t.mock.timers.tick(9_999);
+    assert.equal(await soFar(first), "waiting");
+    t.mock.timers.tick(1);
+    assert.deepEqual((await first).error, { code: "unavailable", message: "not connected to the hub" });
+    refuse(new Error("timed out"));
+    await flush();
+
+    const second = s.host.send(TABS);
+    await flush();
+    t.mock.timers.tick(1_999);
+    assert.equal(await soFar(second), "waiting", "presence comes just after the connection");
+    t.mock.timers.tick(1);
+    assert.deepEqual((await second).error, { code: "unavailable", message: "Work laptop is not connected" });
+    assert.equal(third.sent.length, 0);
+    const later = await soFar(s.host.send(TABS));
+    assert.equal(later.error?.code, "unavailable", "and one after that is answered at once");
+});
+
+test("a command waiting for the hub is answered when the host closes, or the new connection drops before the runtime is named", async (t) => {
+    const second = fakeConn("second", []);
+    const s = await dropped(t, () => Promise.resolve(second), () => new Promise(() => {}));
+    s.drop();
+    const cut = s.host.send(TABS);
+    await flush();
+    second.end();
+    assert.equal((await cut).error.code, "unavailable");
+    const closing = s.host.send(TABS);
+    assert.equal(await soFar(closing), "waiting");
+    s.host.close();
+    assert.equal((await closing).error.code, "unavailable");
+    const calls = s.calls();
+    assert.equal((await s.host.send(TABS)).error.code, "unavailable");
+    assert.equal(s.calls(), calls, "a closed host opens nothing for a command");
+});
+
+test("a command already on the connection when it dropped is never sent again", async (t) => {
+    const second = fakeConn("second", []);
+    second.name({ ...LAPTOP });
+    const s = await dropped(t, () => Promise.resolve(second));
+    let settle;
+    s.first.answer = new Promise((r) => { settle = r; });
+    const inFlight = s.host.send(TABS);
+    s.drop();
+    settle({ ok: false, error: { code: "unavailable", message: "the hub closed: gone" } });
+    assert.equal((await inFlight).error.message, "the hub closed: gone");
+    assert.equal((await s.host.send({ type: "session.stop", session: { runtime: RT, hash: "aaaa0001" } })).ok, true);
+    assert.deepEqual(second.sent.map(([c]) => c.type), ["session.stop"]);
+});
+
+test("over a real hub: a command given just after the connection dropped is answered by the runtime", LIVE, async () => {
+    const w = await world();
+    const tb = await tablet(w);
+    const host = HubHost.reconnecting(tb.open, w.channels, tb.self);
+    try {
+        await poll("the runtime", () => host.connection?.peer(w.id));
+        const statuses = [];
+        host.status((s) => statuses.push(s.state));
+        drop(host.connection);
+        await poll("offline", () => statuses.includes("offline"));
+        const t0 = Date.now();
+        const r = await host.send({ type: "tabs.list", runtime: w.id });
+        assert.equal(r.error?.code, "unsupported", "the runtime's own answer");
+        assert.ok(Date.now() - t0 < 900, "sooner than the one second retry");
+    } finally { host.close(); w.close(); }
+});

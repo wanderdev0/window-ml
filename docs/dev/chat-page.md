@@ -179,8 +179,8 @@ transcript alone cannot tell a resume from a full replay.
 **A command given while the port is down.** `LocalHost.send` does not wait out the backoff: when a reconnect only waits
 for its timer, it connects at once and posts the command once, after the re-subscriptions. A command already posted when
 the port dropped is answered `unavailable` and never posted again, since it may have run. When the attempt fails, the
-command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` has no such step: with no
-connection it answers `unavailable` while its retry timer runs. A subscription waits for the worker with no bound.
+command is answered `unavailable` and the backoff goes on from its next step. `HubHost.send` does the same, and waits,
+because its connection opens asynchronously (docs/dev/hub-client.md). A subscription waits for the worker with no bound.
 
 **Paging back (`store.earlier`, `store.loadEarlier(key)`).** A `backfilled` with `from > 0` makes the session
 pageable: `earlier` holds `{ from, more, truncated, loading, error? }`, and `loadEarlier` asks
