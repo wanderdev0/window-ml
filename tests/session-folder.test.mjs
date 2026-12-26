@@ -251,7 +251,7 @@ test("FolderGone: a new folder is made and recorded, the spec's line is said onc
     assert.equal(r.made, true);
     // The old name is free again on disk, so the new folder takes it: the record says which folder is the session's.
     assert.deepEqual(r.folder, { root: WS, name: "2026-11-20-q3-sales-7c41e2" });
-    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from ${WS}/window-ml-files; a new one was made.` }]);
+    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from proj/window-ml-files; a new one was made.` }]);
     assert.deepEqual(logs.map((l) => l.kind), ["folder-gone", "folder-made"]);
     assert.equal(logs[0].path, `${WS}/window-ml-files/2026-11-20-q3-sales-7c41e2`);
 });
@@ -270,7 +270,7 @@ test("read-only: never a create; with no record no folder, and a gone one is sai
     assert.ok(host.calls.every((c) => !c.create));
     assert.equal(g.folder, null);
     assert.deepEqual(g.gone, { root: WS, name: "2026-11-20-q3-sales-7c41e2" });
-    assert.equal(notes.at(-1).text, `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from ${WS}/window-ml-files; a new one is made at the next read-write mount.`);
+    assert.equal(notes.at(-1).text, `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from proj/window-ml-files; a new one is made at the next read-write mount.`);
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: "2026-11-20-q3-sales-7c41e2" });
 });
 
@@ -313,8 +313,23 @@ test("a folder recorded in another workspace: that workspace mounts with no uplo
     assert.deepEqual(host.calls, [{ session: "7c41e2aa", path: other, mode: "rw" }, { session: "7c41e2aa", path: other, mode: "rw" }]);
     assert.equal(r.folder, null);
     assert.deepEqual(r.elsewhere, { root: WS, name: "2026-11-20-q3-sales-7c41e2" });
-    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder is ${WS}/window-ml-files/2026-11-20-q3-sales-7c41e2; in ${other}, /files is the browser copy, not a folder on disk.` }]);
+    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder is proj/window-ml-files/2026-11-20-q3-sales-7c41e2; in other, /files is the browser copy, not a folder on disk.` }]);
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: "2026-11-20-q3-sales-7c41e2" });
+});
+
+test("every sentence names a workspace by its last folder name: a POSIX path, a Windows path, a trailing slash", async () => {
+    for (const [ws, named] of [["/Users/p/git/proj", "proj"], ["C:\\Users\\p\\git\\proj", "proj"], ["/Users/p/git/proj/", "proj"], ["C:\\Users\\p\\git\\proj\\", "proj"]]) {
+        const host = fakeHost();
+        const { f, notes } = world();
+        await f.mount(host, HELLO, { session: "7c41e2aa", workspace: ws, mode: "rw", startedBy: "person" });
+        await f.mount(host, HELLO, { session: "7c41e2aa", workspace: "/Users/p/git/other/", mode: "rw", startedBy: "person" });
+        host.disk.clear();
+        await f.mount(host, HELLO, { session: "7c41e2aa", workspace: ws, mode: "rw", startedBy: "person" });
+        assert.deepEqual(notes.map((n) => n.text), [
+            `This session's folder is ${named}/window-ml-files/2026-11-20-q3-sales-7c41e2; in other, /files is the browser copy, not a folder on disk.`,
+            `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from ${named}/window-ml-files; a new one was made.`,
+        ], ws);
+    }
 });
 
 test("a run a page started, or anything but startedBy 'person': no mount call, no record read or written, even for an id with a folder", async () => {
@@ -366,7 +381,7 @@ test("FolderTaken: the recorded folder is another session's, so a new one is mad
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: `${NAME}-2` });
     assert.equal(host.markers.get(KEY), "7c41e2ff");
     assert.equal(host.markers.get(`${KEY}-2`), "7c41e2aa");
-    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session, so a new one was made: ${NAME}-2. The other folder was not changed.` }]);
+    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder ${NAME} in proj/window-ml-files belongs to another session, so a new one was made: ${NAME}-2. The other folder was not changed.` }]);
     assert.deepEqual(logs.map((l) => [l.kind, l.path]), [["folder-taken", KEY], ["folder-made", `${KEY}-2`]]);
 });
 
@@ -381,7 +396,7 @@ test("FolderTaken on a read-only mount: no create, no folder, the record stays, 
     assert.deepEqual(r.taken, { root: WS, name: NAME });
     assert.deepEqual(host.calls.at(-1), { session: "7c41e2aa", path: WS, mode: "ro" });
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: NAME });
-    assert.deepEqual(notes.map((n) => n.text), [`This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session; a new one is made at the next read-write mount.`]);
+    assert.deepEqual(notes.map((n) => n.text), [`This session's folder ${NAME} in proj/window-ml-files belongs to another session; a new one is made at the next read-write mount.`]);
     assert.deepEqual(logs.map((l) => l.kind), ["folder-taken"]);
 });
 
@@ -426,7 +441,7 @@ test("NameRewritten on a create: one create only, no further suffix, no folder, 
     assert.equal(r.unmade, NAME);
     assert.equal(await f.get("7c41e2aa"), null);
     assert.deepEqual(host.disk, new Set());
-    assert.deepEqual(notes.map((n) => n.text), [`This session's folder could not be made in ${WS}/window-ml-files: this disk stores the name ${NAME} differently from how it was written. /files is the browser copy here.`]);
+    assert.deepEqual(notes.map((n) => n.text), [`This session's folder could not be made in proj/window-ml-files: this disk stores the name ${NAME} differently from how it was written. /files is the browser copy here.`]);
     assert.deepEqual(logs.map((l) => [l.kind, l.path]), [["folder-refused", KEY]]);
 });
 
@@ -434,7 +449,7 @@ test("FolderTaken and then NameRewritten for the new name: exactly one line, the
     const host = fakeHost({ dirs: [KEY], markers: new Map([[KEY, "7c41e2ff"]]), rewrites: new Set([`window-ml-files/${NAME}-2`]) });
     const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
     const { f, notes, logs } = world({ storage });
-    const combined = `This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session, and a new one could not be made: this disk stores the name ${NAME}-2 differently from how it was written. /files is the browser copy here.`;
+    const combined = `This session's folder ${NAME} in proj/window-ml-files belongs to another session, and a new one could not be made: this disk stores the name ${NAME}-2 differently from how it was written. /files is the browser copy here.`;
     const r = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
     assert.equal(r.folder, null);
     assert.deepEqual([r.taken, r.unmade], [{ root: WS, name: NAME }, `${NAME}-2`]);
@@ -454,13 +469,13 @@ test("FolderTaken and then NameRewritten for the new name: exactly one line, the
         assert.deepEqual(host.calls[0], { session: "7c41e2aa", path: WS, mode, uploads: `window-ml-files/${NAME}` }, mode);
         assert.equal(host.calls.at(-1).uploads, undefined, mode);
     }
-    assert.deepEqual(notes.map((n) => n.text), [combined, `This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session; a new one is made at the next read-write mount.`]);
+    assert.deepEqual(notes.map((n) => n.text), [combined, `This session's folder ${NAME} in proj/window-ml-files belongs to another session; a new one is made at the next read-write mount.`]);
     // Once the volume no longer rewrites the name, a read-write mount makes the folder and says the usual line.
     host.rewrites.clear();
     const made = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
     assert.deepEqual(made.folder, { root: WS, name: `${NAME}-2` });
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: `${NAME}-2` });
-    assert.equal(notes.at(-1).text, `This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session, so a new one was made: ${NAME}-2. The other folder was not changed.`);
+    assert.equal(notes.at(-1).text, `This session's folder ${NAME} in proj/window-ml-files belongs to another session, so a new one was made: ${NAME}-2. The other folder was not changed.`);
 });
 
 test("the combined line is said once per session per worker life: another session, and a new life, are each told", async () => {
@@ -491,8 +506,8 @@ test("NameRewritten on a remount (the folder renamed in Finder, shown under othe
     assert.deepEqual(rw.folder, { root: WS, name: `${NAME}-2` });
     assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: `${NAME}-2` });
     assert.deepEqual(notes.map((n) => n.text), [
-        `This session's folder ${NAME} in ${WS}/window-ml-files now has another name on disk; a new one is made at the next read-write mount.`,
-        `This session's folder ${NAME} in ${WS}/window-ml-files now has another name on disk; a new one was made.`,
+        `This session's folder ${NAME} in proj/window-ml-files now has another name on disk; a new one is made at the next read-write mount.`,
+        `This session's folder ${NAME} in proj/window-ml-files now has another name on disk; a new one was made.`,
     ]);
     assert.deepEqual(logs.map((l) => l.kind), ["folder-gone", "folder-gone", "folder-made"]);
 });
