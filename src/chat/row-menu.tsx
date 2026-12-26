@@ -19,6 +19,7 @@ import { addPin, dropPin, pinned } from "./view-mode";
 import { forgetDraft } from "../sidebar/drafts";
 import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
 import { services } from "../sidebar/services";
+import { copyText } from "../sidebar/clipboard";
 import { useDismissAt } from "../sidebar/use-dismiss";
 
 /** Which row's menu is open, and where: ONE for the whole list, so opening a second closes the first. Local state per
@@ -106,7 +107,7 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
             <MenuItem icon={<IconCamera />} label="Look at the page" off={!!peek.why} note={peek.why}
                 onPick={act(peek.peek)} />
             {onExport ? <MenuItem icon={<IconExport />} label="Export chat…" onPick={act(onExport)} /> : null}
-            <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void navigator.clipboard?.writeText(s.id.hash).catch(() => {}))} />
+            <MenuItem icon={<IconCopy />} label="Copy session id" onPick={act(() => void copyText(s.id.hash).catch(() => {}))} />
             {mayDelete(rt) ? <MenuItem icon={<IconTrash />} label="Delete…" onPick={act(() => { confirming.value = { s, rt, title }; })} /> : null}
         </>
     );

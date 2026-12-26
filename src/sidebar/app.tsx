@@ -341,7 +341,8 @@ function App() {
                 {/* Same fact in both shapes: the bench is one thing, and which sandbox it is over does not
                     depend on whether it is docked. */}
                 {inBench ? <BenchVer /> : null}
-                <span class="sp" />
+                {/* One group, so a panel too narrow for the row moves ALL the controls to the second line. */}
+                <span class="head-controls">
                 {v.name === "detail" ? <Hash hash={v.hash} /> : null}
                 {v.name === "detail" ? <ExportMenu hash={v.hash} /> : null}
                 {/* Focus mode: read the transcript as a conversation. Only offered on a DETAIL view, because
@@ -391,6 +392,7 @@ function App() {
                 {/* The one ⋮, and the LAST control on every view that draws it, so it holds its place. On a detail view
                     it also mounts the session's dialogs (a detail view is never `replaced`). */}
                 {v.name === "detail" ? <DetailSessionMenu key={v.hash} hash={v.hash} /> : !replaced ? <HeaderMenu /> : null}
+                </span>
             </div>
             <BackendOfflineBanner />
             {vramOpen.value && !replaced ? <VramPanel /> : null}

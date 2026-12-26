@@ -26,12 +26,29 @@ test("the sidebar's detail header offers the session's actions, and Summary open
 
         const more = frame.getByRole("button", { name: "Session options" });
         await expect(more).toBeVisible({ timeout: 15000 });
-        // At the narrowest the panel can be dragged to, the header's ⋮ is still inside it. Measured before any click,
-        // which would scroll an off-edge button into view and hide the fault.
+        // From the narrowest the panel can be dragged to, the header's ⋮ keeps the header's own 12px to the edge, with a
+        // short model name and a long one, and the Export menu opens inside the panel. The ⋮ is measured before any click,
+        // which would scroll an off-edge button into view and hide the fault. The frame is the panel less its 34px tab.
         const width = (px) => inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = w; }, px);
         const wide = await inShell(page, (roots) => roots.sidebar.getElementById("ml-sb-host").style.width);
-        await width("280px");
-        await expect.poll(() => more.evaluate((b) => b.getBoundingClientRect().right - b.ownerDocument.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+        const named = (text) => frame.locator(".head-model").evaluate((n, t) => { n.firstChild.data = t; }, text);
+        const exporter = frame.locator(".head").getByRole("button", { name: /^Export/ });
+        for (const name of ["qwen3.5-coder-next:80b-a3b-instruct-q4_K_M", "fake-model"]) {
+            await named(name);
+            for (const px of [280, 320, 360, 426, 460, 480, 640]) {
+                await width(`${px}px`);
+                await expect.poll(() => more.evaluate((b) => {
+                    const edge = b.ownerDocument.documentElement.clientWidth;
+                    return [edge, Math.round(edge - b.getBoundingClientRect().right)];
+                }), `the ⋮ in a ${px}px panel, ${name}`).toEqual([px - 34, 12]);
+                if (px > 320) continue;
+                await exporter.click();
+                const left = () => frame.locator('.head [role="menu"]').evaluate((m) => Math.round(m.getBoundingClientRect().left));
+                expect(await left(), `the Export menu in a ${px}px panel, ${name}`).toBeGreaterThanOrEqual(0);
+                await frame.locator("body").press("Escape");
+                await expect(frame.locator('.head [role="menu"]')).toHaveCount(0);
+            }
+        }
         await width(wide);
 
         await more.click();

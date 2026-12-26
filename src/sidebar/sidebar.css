@@ -70,11 +70,18 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     border-bottom: 1px solid var(--border); flex: 0 0 auto;
 }
 .head b { font-size: 1.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.head .sp { flex: 1; }
-/* In a narrow panel the header's controls take a second line instead of running off the edge: the ⋮ is the last of
-   them and holds the session's options, so it stays at the right. Not at every width, where wrapping would break the
-   line before the model's name had shrunk. */
-@media (max-width: 425px) { .head { flex-wrap: wrap; gap: 6px 3px; } .head .head-menu { margin-left: auto; } }
+/* The controls keep to the right edge. A panel too narrow for the whole row puts them on a second line, as one group;
+   `.head-model` below lets the model's name give way first. */
+.head { flex-wrap: wrap; row-gap: 6px; }
+.head-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 8px; margin-left: auto; }
+@media (max-width: 460px) { .head, .head-controls { column-gap: 5px; } }
+/* At the narrowest a menu is wider than the room left of its button, so it hangs from the header's right edge instead. */
+@media (max-width: 320px) {
+    .head { position: relative; }
+    .head-controls { column-gap: 3px; }
+    .head-controls .menuwrap { position: static; }
+    .head-controls .menuwrap > [role="menu"] { right: 12px; }
+}
 .nav {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 5px;
     padding: 1px 9px 3px; font-size: 1.25em; line-height: 1; cursor: pointer;
@@ -1979,7 +1986,9 @@ details.io[open] > summary .io-preview { display: none; }
 /* Header model reads as "responds next" — hover for the definition. A <span>
    (not <b>) so the `.head b { overflow:hidden }` ellipsis rule can't clip the
    tooltip pop; matches the title's weight/size manually. */
-.head-model { cursor: help; font-weight: 700; font-size: 1.08em; }
+/* The basis is what the row wraps by: a short name keeps its one line, a long one breaks at its hyphens down to 8em before
+   the controls leave the line. */
+.head-model { cursor: help; font-weight: 700; font-size: 1.08em; flex: 1 1 8em; min-width: min-content; max-width: max-content; }
 .time { color: var(--fg-faint); font-size: 0.83em; }
 .hash {
     color: var(--fg-dim); font: 0.83em var(--mono);
