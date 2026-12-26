@@ -234,10 +234,13 @@ test("a move the person makes starts no hold: after next, the buttons are live a
     assert.deepEqual(sent().map((m) => m.ask), [aid(2)]);
 });
 
-test("the first card of a new deck is not held", async () => {
+test("the first card of a new deck is held like any other: a press inside the hold posts nothing, one after it posts once", async () => {
     const w = await detached("tdk8", [ask(1)]);
-    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), null);
     const sent = posts(w);
+    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), "true");
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 0);
+    await untilUnheld(w);
     await press(w, btn(w, "yes"));
     assert.equal(sent().length, 1);
 });

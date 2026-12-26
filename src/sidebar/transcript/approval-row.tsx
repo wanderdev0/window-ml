@@ -9,6 +9,7 @@ import { IconInfo, IconChevron } from "../icons";
 import { cursorTipOn } from "../ui-kit";
 import type { RenderDescriptor } from "../../contract";
 import { deckRules, unseenRules } from "../card/rule-seen";
+import { useAnswerHold } from "./answer-hold";
 
 /**
  * The words a tool's approval is asked in, where "Approve running <tool>?" would misname the answer: the question, the
@@ -79,7 +80,7 @@ export function approvalMechanics({ grants, arrival, always, filesRule, tool, re
  * to something you read once. A dialog costs nothing until it is asked for and nothing after it is dismissed. The
  * control is deliberately not a warning colour: nothing is wrong, there is simply more to know.
  */
-export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held, wait, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
+export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips, held: heldBy, own = false, wait, guard, tool, render }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
     /** The program a third answer, "Always allow", lists in `shellRevealsAllow` before approving; absent draws no such answer. */
     always?: { program: string; allow: () => void };
     /** A hiding rule's card (`filesRuleAnswers`): Approve reads "This session", and "Always" (approve with `persist`) is
@@ -96,6 +97,8 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     tips?: { approve: string; deny: string; rest?: string };
     /** The answers ignore input and say so (`aria-disabled`, `.held`): the deck's card just changed under the pointer. */
     held?: boolean;
+    /** The person moved to this card themselves (the deck's arrows): its answers are open at once. */
+    own?: boolean;
     /** Accept alone ignores input and says so: a rule of the proposal's deck was not shown yet. Deny keeps working. */
     wait?: boolean;
     /** Gates every answer press: `down` on pointerdown, and a click answers only when `ok` says so. */
@@ -105,17 +108,23 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
     const note = useRef<HTMLTextAreaElement>(null);
     const lines = approvalMechanics({ grants, arrival, ...(always ? { always: always.program } : {}), ...(filesRule ? { filesRule } : {}), ...(tool ? { tool } : {}), ...(render ? { render } : {}) });
     const list = <ul class="appr-why-list">{lines.map((l) => <li key={l}>{l}</li>)}</ul>;
-    // An answer button's gate: held or refused by the guard, a press does nothing.
+    const hold = useAnswerHold(own);
+    const held = heldBy || hold.held;
+    // An answer button's gate, for EVERY answer of the row: held, or refused by the hold or the guard, a press does nothing.
     const gated = (extra: string, tip: string | undefined, act: () => void, off = held) => ({
         class: `appr-btn ${extra}${off ? " held" : ""}`,
         ...(off ? { "aria-disabled": "true" as const } : {}),
         ...(tip ? cursorTipOn(tip) : {}),
-        ...(guard ? { onPointerDown: guard.down } : {}),
-        onClick: (e: MouseEvent) => { if (off || (guard && !guard.ok(e))) return; act(); },
+        onPointerDown: (e: PointerEvent) => { hold.down(e); guard?.down(e); },
+        onClick: (e: MouseEvent) => {
+            const begun = !guard || guard.ok(e), open = hold.ok(e);   // both forget the press, whichever refuses it
+            if (off || !begun || !open) return;
+            act();
+        },
     });
     return (
         <>
-            <div class="appr-row">
+            <div class="appr-row" ref={hold.row}>
                 <button class="appr-info" aria-label="What these choices do" aria-haspopup="dialog" aria-expanded={why}
                     {...cursorTipOn(list)} onClick={() => setWhy(true)}><IconInfo /></button>
                 <span class="sp" />
@@ -124,10 +133,10 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                     guesses — often by trying the same thing a slightly different way. A sentence is what turns a
                     denial into a redirection, and the contract has carried `feedback` the whole time. */}
                 {/* A card that can only be refused (a python_install the verdict refused) offers no approving control. */}
-                {dismissOnly ? <button class="appr-btn no pkg-dismiss" aria-label="Dismiss" onClick={() => decide(false)}>Dismiss</button>
+                {dismissOnly ? <button {...gated("no pkg-dismiss", undefined, () => decide(false))} aria-label="Dismiss">Dismiss</button>
                 : arrival === "deny" ? <>
-                    <button class="appr-btn no" onClick={() => decide(false)}>End run</button>
-                    <button class="appr-btn yes" onClick={() => decide(true)}>Go back</button>
+                    <button {...gated("no", undefined, () => decide(false))}>End run</button>
+                    <button {...gated("yes", undefined, () => decide(true))}>Go back</button>
                 </> : <>
                 {rest ? <button {...gated("task-ask-rest", tips?.rest, rest.answer)}>{rest.label}</button> : null}
                 <span class="appr-deny-wrap">
@@ -135,9 +144,9 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                     <button {...gated("no appr-deny-more", undefined, () => setSaying(true))} aria-label="Deny with a message" aria-haspopup="dialog"><IconChevron /></button>
                 </span>
                 <button {...gated("yes", tips?.approve, () => decide(true), held || wait)}>{filesRule ? "This session" : approvalWords(tool, render)?.yes ?? "Approve"}</button>
-                {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
-                {grants ? <button class="appr-btn yes remember" onClick={() => decide(true, true)}>Keep</button> : null}
-                {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow <VisibleText text={always.program} line /></button> : null}
+                {filesRule?.always ? <button {...gated("yes remember appr-always", undefined, () => decide(true, true), held || wait)}>Always</button> : null}
+                {grants ? <button {...gated("yes remember", undefined, () => decide(true, true), held || wait)}>Keep</button> : null}
+                {always ? <button {...gated("yes remember appr-always", undefined, always.allow, held || wait)}>Always allow <VisibleText text={always.program} line /></button> : null}
                 </>}
             </div>
             {saying ? (
