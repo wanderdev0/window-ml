@@ -44,7 +44,7 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 // commit in a log is trustworthy only when it's absent) — the same provenance the agent reads via agent_api_docs.
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
-import { askOutcomeLines, unaskedCalls, unaskedLines } from "../../shell/sh-call";
+import { askOutcomeLines, refusalOfAsk, refusedOutright, refusedSaid, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { type StepEdits } from "../../session/step-edits";
@@ -519,7 +519,7 @@ function writeAgent(s: Session, d: Sink): void {
         if (st.approval) d.note(approvalNote(st.approval));
         // Each nested ask: what was asked while the step ran, how it was answered, and the facts it was judged on.
         for (const a of exportedAsks(st.asks ?? [])) {
-            d.note(askNote(a));
+            d.note(askNote(a, refusalOfAsk(st.shRefused, a.id)));
             // Once an allowed call ran, what it reported: the same lines as the card under the step.
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
@@ -530,6 +530,9 @@ function writeAgent(s: Session, d: Sink): void {
             d.note(["ran without asking (sh): ", { code: JSON.stringify(u.argv) }]);
             for (const l of unaskedLines(u)) d.note(`${l.label}: ${l.value}`);
         }
+        // Each ml.sh call a policy refused: it never ran, and the script may have caught the error and said nothing.
+        for (const r of refusedOutright(st.shRefused)) d.note([`${refusedSaid(r)} (${r.call === "ml.sh.put" ? "put" : "sh"}): `, { code: JSON.stringify(r.argv) }]);
+        if (st.shRefusedMore) d.note(`and ${Number(st.shRefusedMore)} more ml.sh calls refused by a policy`);
         // What the cell did, as the worker recorded it; a step without the object prints nothing (absent is unknown).
         if (st.cell) d.note(`cell: ${cellFactsLine(st.cell)}`);
         if (st.reasoning) d.details("Thinking", () => d.prose(reasoningWords(st.reasoning!), false, `Thinking · ${RAW_MODEL}`));
@@ -831,10 +834,12 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
 /**
  * The export's line for one nested ask: what kind of call, what it would run when the facts say, and how it ended.
  * @param a the ask
+ * @param refused the policy's refusal, when the call was allowed here and then refused
  */
-export function askNote(a: import("../../contract").StepAsk): string {
+export function askNote(a: import("../../contract").StepAsk, refused?: import("../../contract").ShPolicyRefusal): string {
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    if (refused && a.state === "allowed") return `asked ${askSubject(a)}: ${refusedSaid(refused)}${askNoteTail(a)}`;
     const outcome = policy !== undefined ? `allowed by the policy "${policy}"` : (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
 }

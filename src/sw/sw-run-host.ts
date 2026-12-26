@@ -109,7 +109,7 @@ import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "..
 import { defineTool } from "../ml/ml-tool-factories";
 import { fetchFieldHint } from "../ml/fetch-field-hint";
 import { fsCallFor, withDeletedSaid, withNoSpace } from "./sw-fs-call";
-import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
+import { shPut, shRead, shRun, takeInnerCuts, takeShRefusals, takeShSpans } from "./sw-shell-call";
 import { focusLineFor, namesFocus, withFocus } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { reachabilityNote } from "./page-reachable";
@@ -168,8 +168,8 @@ async function againIfHandedOver<T>(call: () => Promise<T>): Promise<T> {
 
 /**
  * Run one tool call and attach the `ml.sh` calls it made to its result, for the event lane, with how many registered
- * values the scrub took out of what crossed into its script (`strippedInside`). A call that throws drops both, so they
- * are not left for a later step with the same seq (a resumed turn).
+ * values the scrub took out of what crossed into its script (`strippedInside`), and the calls a policy refused
+ * (`shRefused`). A call that throws drops all of them, so they are not left for a later step with the same seq (a resumed turn).
  * @param runId the run
  * @param seq the step's offset seq, or undefined for a call with no step
  * @param tool the dispatch
@@ -177,10 +177,11 @@ async function againIfHandedOver<T>(call: () => Promise<T>): Promise<T> {
  */
 async function withShCalls(runId: string, seq: number | undefined, tool: () => Promise<ToolRunResult>): Promise<ToolRunResult> {
     let r: ToolRunResult;
-    try { r = await tool(); } catch (e) { if (seq !== undefined) { takeShSpans(runId, seq); takeInnerCuts(runId, seq); } throw e; }
+    try { r = await tool(); } catch (e) { if (seq !== undefined) { takeShSpans(runId, seq); takeInnerCuts(runId, seq); takeShRefusals(runId, seq); } throw e; }
     const spans = seq === undefined ? undefined : takeShSpans(runId, seq);
     const inside = seq === undefined ? undefined : takeInnerCuts(runId, seq);
-    return spans || inside ? { ...r, ...(spans ? { shCalls: spans } : {}), ...(inside ? { strippedInside: inside } : {}) } : r;
+    const refused = seq === undefined ? undefined : takeShRefusals(runId, seq);
+    return spans || inside || refused ? { ...r, ...(spans ? { shCalls: spans } : {}), ...(inside ? { strippedInside: inside } : {}), ...(refused ? { shRefused: refused.calls, ...(refused.more ? { shRefusedMore: refused.more } : {}) } : {}) } : r;
 }
 
 const STREAM_EMIT_MS = 90;   // min gap between live `agent-stream` deltas — smooth enough to read, not a flood
