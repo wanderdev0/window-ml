@@ -59,11 +59,11 @@ const { mountBook, bookChunk } = await import("../src/sw/sw-mount-book.ts");
 beforeEach(() => { sent = []; });
 
 let inoSeq = 100;
-const ent = (data, extra = {}) => ({ data: data instanceof Uint8Array ? data : Buffer.from(data), ino: extra.ino ?? inoSeq++, mtimeNs: extra.mtimeNs ?? 1e18, ...extra });
+const ent = (data, extra = {}) => ({ data: data instanceof Uint8Array ? data : Buffer.from(data), ino: extra.ino ?? String(inoSeq++), mtimeNs: extra.mtimeNs ?? "1000000000000000000", ...extra });
 
 /**
  * PanelMounts over a settling fake host. `tree` maps a mount-relative path to an entry: `data` is the file's current
- * bytes, `ino`/`mtimeNs`/`dev` its identity, `kind` (default "file"), `secret`, `protected`, `fetchError` what the
+ * bytes, `ino`/`mtimeNs`/`dev` its identity (decimal strings, as the host sends them), `kind` (default "file"), `secret`, `protected`, `fetchError` what the
  * host answers. Every fetch checks the basis it was handed, as the real host does (ChangedSinceJudged), and `onFetch`
  * may change the tree, stall or throw before that check. `opts.forms`, `opts.parse`, `opts.hidden`, `opts.hideEntries`
  * override the offscreen document's forms, parser and the session's hide rules for one world.
@@ -73,7 +73,7 @@ function makeWorld(initial, opts = {}) {
     const calls = [], asked = [], bytesRead = new Map();
     const basisOf = (p) => {
         const e = tree.get(p);
-        return e ? { dev: e.dev ?? 1, ino: e.ino, size: e.data.length, mtimeNs: e.mtimeNs ?? 1e18 } : undefined;
+        return e ? { dev: e.dev ?? "1", ino: e.ino, size: e.data.length, mtimeNs: e.mtimeNs ?? "1000000000000000000" } : undefined;
     };
     const linked = (p) => {
         const segs = p.split("/").filter(Boolean);
@@ -139,7 +139,7 @@ function makeWorld(initial, opts = {}) {
         del: (path) => { tree.delete(path); },
         swap: (path, data, extra = {}) => {
             const old = tree.get(path);
-            tree.set(path, ent(data, { ino: (old?.ino ?? 0) + 1_000_000, mtimeNs: (old?.mtimeNs ?? 1e18) + 1_000_000, ...extra }));
+            tree.set(path, ent(data, { ino: String(BigInt(old?.ino ?? 0) + 1000000n), mtimeNs: String(BigInt(old?.mtimeNs ?? 1000000000000000000n) + 1000000n), ...extra }));
         },
         tokenFor: async (hash = HASH) => {
             const roots = await pm.roots(hash);
@@ -467,7 +467,7 @@ test("RED TEAM (xlsx mounts 5): a workbook swapped or grown between chunks is re
     // (e) swapped for a file of the same size and the same mtime, different ino only: the host still answers ChangedSinceJudged and the new whole version is read.
     {
         let done = false;
-        const w = makeWorld({ "a.xlsx": ent(sameSize("old-A", "old-B"), { mtimeNs: 7e17 }) }, { onFetch: (a, x) => { if (a.offset === READ_CHUNK && !done) { done = true; x.swap("a.xlsx", sameSize("new-A", "new-B"), { mtimeNs: 7e17 }); } } });
+        const w = makeWorld({ "a.xlsx": ent(sameSize("old-A", "old-B"), { mtimeNs: "700000000000000000" }) }, { onFetch: (a, x) => { if (a.offset === READ_CHUNK && !done) { done = true; x.swap("a.xlsx", sameSize("new-A", "new-B"), { mtimeNs: "700000000000000000" }); } } });
         assert.equal(sameSize("old-A", "old-B").length, sameSize("new-A", "new-B").length, "control: the two versions have the same size");
         const r = await (await w.open())("a.xlsx");
         assert.deepEqual(cellsOf(r), ["new-A", "new-B"]);
