@@ -446,7 +446,7 @@ html, body, #root { height: 100%; }
 
 /* THE REPLY'S HEADER ROW — a dot, a collapse chevron, a copy button, a timestamp — is provenance, and provenance is
    what you go looking for rather than what you read. Where there is a pointer it fades in under it (see the
-   `hover` block below); where there is not, it simply sits quiet, because a touch screen cannot hover and an
+   `hover` block below); where there is not, it stays drawn, because a touch screen cannot hover and an
    affordance that only a mouse can summon is one a phone does not have at all. */
 .chat.calm .msg.asst > .mrow { opacity: .55; margin-bottom: 1px; }
 .chat.calm .msg.asst { padding: 0; margin-bottom: 18px; }
@@ -648,7 +648,7 @@ html, body, #root { height: 100%; }
 /* WHERE THERE IS A POINTER, the quiet things above go further: all the way out until it comes looking. This is the
    whole of the hover behaviour, in one place and behind `hover: hover`, because the same rules on a touch screen
    would hide the timestamps, the copy button, the token counters and the hash with no gesture that brings any of
-   them back. A phone gets them dimmed; a mouse gets them on demand. */
+   them back. A phone keeps a message's row drawn in full (below) and the rest dimmed; a mouse gets them on demand. */
 @media (hover: hover) and (pointer: fine) {
     .chat.calm .composer-foot { opacity: 0; transition: opacity .15s ease; }
     /* A MESSAGE'S ROW (its time, copy, edit) is drawn only under the pointer: on the message, on the row, or between
@@ -1329,6 +1329,12 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
    width, with no gutter, the chevron joins the time at the right end of the row beneath. */
 .chat.calm .aturn-prose, .chat.calm .aturn-prose.no-toggle { position: relative; flex-direction: column; align-items: stretch; gap: 0; padding-left: 0; }
 .chat.calm .aturn-prose .prose-meta { margin: 6px 0 0; opacity: .55; }
+/* A FINGER HAS NO POINTER TO BRING A ROW UP, so what a touch screen keeps drawn is drawn as strongly as a mouse draws it:
+   the full strength of `.time`'s grey, the collapse arrow included. */
+@media not all and (hover: hover) and (pointer: fine) {
+    .chat.calm .msg.user .mrow, .chat.calm .msg.asst > .mrow, .chat.calm .aturn-prose .prose-meta { opacity: 1; }
+    .chat.calm .msg.asst > .mrow > .who-toggle .tri { color: var(--fg-faint); }
+}
 .chat.calm:not(.narrow) .aturn-prose > .prose-tri { position: absolute; top: 4px; left: -20px; margin: 0; }
 .chat.calm.narrow .aturn-prose > .prose-tri { order: 3; align-self: flex-end; margin: 0; }
 @media (hover: hover) and (pointer: fine) {

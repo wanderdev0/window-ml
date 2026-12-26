@@ -372,3 +372,50 @@ test("without hover the rows stay drawn, and nothing is drawn over anything", as
     expect(errors).toEqual([]);
     await close();
 });
+
+/** How `locator` is painted: its glyph colour, how strongly it is drawn, and that pair's contrast on the page behind it. */
+const painted = (locator) => locator.evaluate((el) => {
+    const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+    let strength = 1, back = null;
+    for (let n = el; n; n = n.parentElement) {
+        const s = getComputedStyle(n), b = rgb(s.backgroundColor);
+        strength *= parseFloat(s.opacity);
+        // A bubble's row is its child and is drawn outside it, so the bubble's own fill is not what is behind the row.
+        if (!back && !n.matches(".msg.user") && b.length && (b[3] ?? 1) === 1) back = b;
+    }
+    const color = getComputedStyle(el).color;
+    const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const seen = rgb(color).slice(0, 3).map((v, i) => v * strength + back[i] * (1 - strength));
+    const [hi, lo] = [light(seen), light(back)].sort((a, b) => b - a);
+    return { color, strength: Math.round(strength * 100) / 100, contrast: Math.round((hi + 0.05) / (lo + 0.05) * 100) / 100 };
+});
+
+test("on touch, a row is drawn as a reply's time is under a pointer", async () => {
+    const d = await open(), p = await open({ viewport: PHONE, touch: true });
+    for (const theme of ["light", "dark"]) {
+        for (const { page } of [d, p]) {
+            await page.emulateMedia({ colorScheme: theme });
+            await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        }
+        const reply = d.page.locator(".msg.asst").nth(1);
+        await reply.locator(".asst-body").hover();
+        await expect.poll(() => drawn(reply.locator(".mrow .time"))).toBe(1);
+        const want = await painted(reply.locator(".mrow .time"));
+        const there = p.page.locator(".msg.asst").nth(1).locator(".mrow");
+        const parts = {
+            "a reply's time": there.locator(".time"),
+            "its copy icon": there.locator('button[aria-label="Copy this message"], .icon-btn').first().locator("svg").first(),
+            "its arrow": there.locator(".who-toggle .tri"),
+            "a bubble's time": p.page.locator(".msg.user .mrow .time").first(),
+        };
+        const got = {};
+        for (const [name, locator] of Object.entries(parts)) {
+            await expect(locator, name).toBeVisible();
+            got[name] = await painted(locator);
+        }
+        console.log(`CONTRAST ${theme} desktop hovered ${JSON.stringify(want)} touch ${JSON.stringify(got)}`);
+        for (const [name, g] of Object.entries(got)) expect.soft({ color: g.color, strength: g.strength }, `${theme}: ${name}`).toEqual({ color: want.color, strength: want.strength });
+    }
+    await d.close();
+    await p.close();
+});
