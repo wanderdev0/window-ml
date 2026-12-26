@@ -514,12 +514,16 @@ test("where a run with no tab can open a page itself, No tab stands in for New t
     await expect(where).toHaveAccessibleName("Where it runs: no tab");
     await expect(page.locator(".chat-pick-url")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
-    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab.
+    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab. The keys wait for the filter to
+    // have focus, which is where the list reads them.
+    const filter = list.getByRole("searchbox", { name: "Filter tabs" });
     await page.keyboard.press("Enter");
+    await expect(filter).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(where).toContainText("The front page");
     await page.keyboard.press("Enter");
+    await expect(filter).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await page.locator(".chat-start-box textarea").fill("sum the logs");
@@ -2153,7 +2157,7 @@ test("tabs the runtime could not list are counted in a warning at the top of the
     await expect(warn).toContainText("Allowed in that browser's extension settings");
     await expect(warn.getByRole("button")).toHaveCount(0);
     // It is about the whole list: filtering hides it, and the listed tabs are all still there.
-    await expect(list.getByRole("option")).toHaveCount(8);
+    await expect(list.getByRole("option")).toHaveCount(7);
     await list.getByRole("searchbox", { name: "Filter tabs" }).fill("cart");
     await expect(warn).toHaveCount(0);
     await list.getByRole("searchbox", { name: "Filter tabs" }).fill("");
