@@ -4,10 +4,13 @@
 // reader, before its turn starts, or while the page takes the run's tools back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import {
     T, CHAT, TEXT, PDF, PIXEL, UNREADABLE, STEP, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge,
-    holdModel, queuedUnderSend, queuedTab, reader, answered, exported, pageBuilt,
+    holdModel, queuedUnderSend, queuedTab, reader, answered, exported, pageBuilt, pagePayload, rebuild, RESULT, HISTORY,
 } from "./send-during-move-world.mjs";
+
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const ALL = "Your message was not sent: you stopped all runs.";
 const ONE = "Your message was not sent: you stopped this session.";
@@ -359,4 +362,332 @@ test("a page's cancel of the run it built takes back no message of the person's 
     assert.equal(answer.sent, true, answer.said);
     assert.deepEqual(w.turns().slice(before).map((b) => userCount(b, TEXT)), [1]);
     assert.ok(!JSON.stringify([w.events(hash), w.turns(), w.port.messages, answer]).includes("you stopped"), "no word of a Stop anywhere");
+});
+
+// --- wherever a message waits before it is handed on ---
+
+/** Holds the worker's next `obj[method]` call made under a function `under` names, of the calls `when` accepts. */
+function holdAt(w, obj, method, under, when = () => true) {
+    const gate = held();
+    const real = obj[method].bind(obj);
+    let at = false;
+    Error.stackTraceLimit = 40;
+    obj[method] = (...args) => {
+        if (at || !under.test(new Error().stack) || !when(args[0])) return real(...args);
+        at = true;
+        return gate.promise.then(() => real(...args));
+    };
+    return { reached: () => at, release: gate.release };
+}
+/** Holds the next message while the secrets it is scrubbed against are read. */
+const holdScrub = (w) => holdAt(w, w.bg.context.chrome.storage.sync, "get", /forTurn/);
+/** Holds the next read of the run's tab made to name its session for the page that is handed the message. */
+const holdPageName = (w) => holdAt(w, w.bg.context.chrome.tabs, "get", /tabOriginOf/);
+const sendCommand = (hash, more = {}) => ({ type: "session.send", session: sessionOf(hash), text: TEXT, ...more });
+const code = (r) => ({ code: r.error?.code, said: r.error?.message });
+const continued = (sentence) => sentence.replace("Your message was not sent", "The run was not continued");
+/** Records what the run's page is handed; `say(msg)` is its answer. */
+function pageRecords(w, say = () => ({ outcome: "turn" })) {
+    const handed = [];
+    w.hooks.onToPage = (msg) => { handed.push(msg.action); return say(msg); };
+    return handed;
+}
+
+/** A run page 7 built that stopped at its step limit. */
+async function pageBuiltCapped() {
+    const w = world();
+    w.script.push(STEP);
+    const hash = "pagecapped1";
+    const r = await w.bg.send({ type: "START_RUN", payload: pagePayload(hash, { task: "first", rebuild, maxSteps: 1 }) }, pageOn(7));
+    assert.ok(!r.error, JSON.stringify(r));
+    assert.ok(await until(() => w.idle(hash)() && w.row(hash)?.status === "capped"), "the run stops at its step limit");
+    return { w, hash };
+}
+
+/** A chat the page on tab 7 runs itself, its turn live: the worker holds no controller for it. */
+async function pageHosted() {
+    const w = world();
+    await ticks(100);
+    const own = "hosted01";
+    void w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "chat", id: own, ts: Date.now(), save: false, session: { hash: own, turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} } }, pageOn(7));
+    // The worker lists it under its own name for the page's session.
+    const listed = () => w.port.messages.map((m) => m.type === "index" && m.update.session).find((x) => x && x.status === "running");
+    assert.ok(await until(listed), "the session is listed as running");
+    await ticks(50);
+    return { w, hash: listed().id.hash };
+}
+
+/** A run held with no tab, then its worker evicted: the next message makes the new worker hold it again first. */
+async function heldNowhere({ capped = false } = {}) {
+    const idb = new IDBFactory();
+    const first = world({ idb });
+    if (capped) first.script.push(STEP);
+    const { hash } = await first.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: capped ? 1 : 5 }, { keep: true });
+    assert.ok(await until(() => first.idle(hash)() && first.row(hash)?.status === (capped ? "capped" : "done")), "the first turn settles");
+    first.bg.context.__mlDetachTaskForTest(hash, "python_exec").finish({ text: RESULT });
+    assert.ok(await until(() => first.row(hash)?.background?.waiting === 1), "the result waits");
+    first.tabs.splice(first.tabs.findIndex((t) => t.id === 7), 1);
+    first.bg.closeTab(7);
+    assert.ok(await until(() => first.row(hash)?.page?.tabId == null), "held with no tab");
+    await ticks(100);
+    const w = world({ idb, openTabs: first.tabs, local: first.bg.localStore, session: structuredClone(first.bg.sessionStore) });
+    assert.ok(await until(() => w.row(hash)), "the new worker lists the row");
+    await ticks(300);
+    assert.ok(!w.state().bgRuns.includes(hash), "the run is not held");
+    return { w, hash };
+}
+/** Sends `command` and presses the Stop at once, while the worker is still holding the run again. */
+async function pressedWhileHeldAgain(w, hash, command, press) {
+    const sending = w.command(command);
+    const pressing = press(w, hash);
+    assert.ok(!w.state().bgRuns.includes(hash), "the run is not held again yet when the Stop is pressed");
+    await pressing;
+    return sending;
+}
+
+for (const [stop, press, sentence] of STOPS) {
+    test(`${stop} takes back a plain-text message to a run whose turn is live, while it is scrubbed: no turn, no steer, no bubble`, T, async () => {
+        const { w, hash } = await settled();
+        const model = holdModel(w);
+        assert.ok((await chatSend(w, hash, "go on")).sent);
+        assert.ok(await until(model.asked), "a turn is live");
+        const scrub = holdScrub(w);
+        const before = w.turns().length;
+        const sending = w.command(sendCommand(hash));
+        assert.ok(await until(scrub.reached), "the message is being scrubbed");
+        await press(w, hash);
+        scrub.release();
+        const answer = await sending;
+        model.release();
+        await until(w.idle(hash));
+        await ticks(200);
+        assert.deepEqual({ ...code(answer), turns: w.turns().length - before, bubbles: shownAs(w, hash, TEXT).says.length }, { code: "conflict", said: sentence, turns: 0, bubbles: 0 });
+        assert.deepEqual(await judge(w, hash, { send: { sent: false, said: sentence }, before }), [], "the next turn's history has no steer of it");
+    });
+
+    test(`${stop} takes back a message to a run its page built while the worker reads the tab to name it: the page is sent nothing`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        const handed = pageRecords(w);
+        const read = holdPageName(w);
+        const sending = w.command(sendCommand(hash));
+        assert.ok(await until(read.reached), "the worker is reading the tab before the hand-over");
+        await press(w, hash);
+        read.release();
+        assert.deepEqual({ ...code(await sending), handed }, { code: "conflict", said: sentence, handed: [] });
+    });
+
+    test(`${stop} takes back a Continue to a run its page built while the worker reads the tab to name it: the page is sent nothing`, T, async () => {
+        const { w, hash } = await pageBuiltCapped();
+        const handed = pageRecords(w, () => ({ outcome: "continued" }));
+        const read = holdPageName(w);
+        const going = w.command({ type: "session.continue", session: sessionOf(hash) });
+        assert.ok(await until(read.reached), "the worker is reading the tab before the hand-over");
+        await press(w, hash);
+        read.release();
+        assert.deepEqual({ ...code(await going), handed }, { code: "conflict", said: continued(sentence), handed: [] });
+    });
+
+    test(`${stop} takes back a message from the DevTools panel to a run its page built: the page is sent nothing, and the panel and the step list say why once`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        const handed = pageRecords(w);
+        const read = holdPageName(w);
+        const sending = w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash, text: TEXT }, CHAT);
+        assert.ok(await until(read.reached), "the worker is reading the tab before the hand-over");
+        await press(w, hash);
+        read.release();
+        const answer = await answered(w, hash, sending);
+        await ticks(50);
+        assert.deepEqual({ refused: answer.refused, lines: lines(w, hash), handed }, { refused: sentence, lines: [sentence], handed: [] });
+    });
+
+    for (const [when, method] of [["read", "get"], ["written", "set"]]) {
+        test(`${stop} takes back a keyed message while the dedupe table is ${when}, and the same command sent again is delivered`, T, async () => {
+            const { w, hash } = await settled();
+            const table = holdAt(w, w.bg.context.chrome.storage.session, method, /./, (a) => JSON.stringify(a).includes("ml_send_dedupe"));
+            const before = w.turns().length;
+            const command = sendCommand(hash, { idempotencyKey: "same-key" });
+            const first = w.command(command);
+            assert.ok(await until(table.reached), `the table is being ${when}`);
+            await press(w, hash);
+            table.release();
+            assert.deepEqual({ ...code(await first), hosted: w.turns().length - before }, { code: "conflict", said: sentence, hosted: 0 });
+            assert.equal((await w.command(command)).ok, true);
+            await until(() => w.turns().length > before && w.idle(hash)());
+            await ticks(100);
+            assert.deepEqual(w.turns().slice(before).map((b) => userCount(b, TEXT)), [1]);
+        });
+    }
+
+    test(`${stop} takes back a message to a run the worker must first hold again, pressed during that wait`, T, async () => {
+        const { w, hash } = await heldNowhere();
+        const before = w.turns().length;
+        const answer = await pressedWhileHeldAgain(w, hash, sendCommand(hash), press);
+        await ticks(300);
+        assert.deepEqual({ ...code(answer), hosted: w.turns().length - before }, { code: "conflict", said: sentence, hosted: 0 });
+    });
+
+    test(`${stop} takes back a Continue of a run the worker must first hold again, pressed during that wait`, T, async () => {
+        const { w, hash } = await heldNowhere({ capped: true });
+        const before = w.turns().length;
+        const answer = await pressedWhileHeldAgain(w, hash, { type: "session.continue", session: sessionOf(hash) }, press);
+        await ticks(300);
+        assert.deepEqual({ ...code(answer), hosted: w.turns().length - before }, { code: "conflict", said: continued(sentence), hosted: 0 });
+    });
+}
+
+for (const [what, outcome] of [["holds the run", "cancelled"], ["holds no such run", "none"]]) {
+    test(`a Stop on a session whose page runs the loop takes back a message on its way and tells the page to cancel, and succeeds when the page ${what}`, T, async () => {
+        const { w, hash } = await pageHosted();
+        const handed = pageRecords(w, () => ({ outcome }));
+        const scrub = holdScrub(w);
+        const sending = w.command(sendCommand(hash));
+        assert.ok(await until(scrub.reached), "the message is on its way");
+        const stopped = await stopChat(w, hash);
+        scrub.release();
+        assert.deepEqual({ stopped: stopped.ok, ...code(await sending), handed }, { stopped: true, code: "conflict", said: ONE, handed: ["cancel"] });
+    });
+}
+
+for (const [what, outcome, stopped] of [["holds the run", "cancelled", true], ["holds no such run", "none", false]]) {
+    test(`a Stop on a session after its page was handed the message takes nothing back: the cancel reaches the page, which ${what}`, T, async () => {
+        const { w, hash } = await pageHosted();
+        const answer = held();
+        const handed = pageRecords(w, async (msg) => {
+            if (msg.action === "cancel") return { outcome };
+            await answer.promise;
+            return { outcome: "steer" };
+        });
+        const sending = w.command(sendCommand(hash));
+        assert.ok(await until(() => handed.length === 1), "the page has the message and has not answered");
+        const cancel = await stopChat(w, hash);
+        answer.release();
+        assert.deepEqual({ stopped: cancel.ok, sent: (await sending).data, handed }, { stopped, sent: { mode: "steer" }, handed: ["send", "cancel"] });
+    });
+}
+
+test("Stop all does not reach a chat with no page: its message waiting to be sent is delivered", T, async () => {
+    const w = world();
+    const started = await w.command({ type: "chat.start", runtime: "local", text: "hello" });
+    assert.ok(started.ok, JSON.stringify(started));
+    const hash = started.data.session.hash;
+    const requests = (text) => w.bg.calls.filter((c) => c.url.includes("/chat/completions") && userCount(c.body, text)).length;
+    assert.ok(await until(() => requests("hello") && w.row(hash) && w.row(hash).status !== "running"), "the chat's first turn settles");
+    const scrub = holdScrub(w);
+    const sending = w.command(sendCommand(hash));
+    assert.ok(await until(scrub.reached), "the message is on its way");
+    await stopAll(w);
+    scrub.release();
+    const answer = await sending;
+    assert.equal(answer.ok, true, answer.error?.message);
+    assert.ok(await until(() => requests(TEXT)), "the model is asked with it");
+});
+
+// --- a message handed on holds its session no longer ---
+
+const NOTHING = { ok: false, code: "conflict" };
+const stopAnswer = async (w, hash) => { const r = await stopChat(w, hash); return { ok: r.ok, code: r.error?.code }; };
+
+test("a command answered from the record of its key leaves nothing for a Stop to take back", T, async () => {
+    const { w, hash } = await settled();
+    const command = sendCommand(hash, { idempotencyKey: "once" });
+    assert.equal((await w.command(command)).ok, true);
+    await until(() => w.turns().length === 2 && w.idle(hash)() && w.row(hash)?.status === "done");
+    assert.equal((await w.command(command)).ok, true);
+    assert.equal(w.turns().length, 2, "control: the repeat started no turn");
+    assert.deepEqual(await stopAnswer(w, hash), NOTHING);
+});
+
+test("a delivered message leaves nothing for a Stop to take back while the answer for its key is still being written", T, async () => {
+    const { w, hash } = await settled();
+    let writes = 0;
+    const table = holdAt(w, w.bg.context.chrome.storage.session, "set", /./, (a) => "ml_send_dedupe" in a && ++writes === 2);
+    const sending = w.command(sendCommand(hash, { idempotencyKey: "once" }));
+    assert.ok(await until(table.reached), "the answer is being written");
+    assert.ok(await until(() => w.turns().length === 2 && w.idle(hash)() && w.row(hash)?.status === "done"), "the turn ran");
+    const stopped = await stopAnswer(w, hash);
+    table.release();
+    assert.equal((await sending).ok, true);
+    assert.deepEqual(stopped, NOTHING);
+});
+
+test("a delivered message from the DevTools panel leaves nothing for a Stop to take back", T, async () => {
+    const { w, hash } = await settled();
+    const answer = await answered(w, hash, w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash, text: TEXT }, CHAT));
+    assert.equal(answer.data, "turn", JSON.stringify(answer));
+    assert.ok(await until(() => w.turns().length === 2 && w.idle(hash)() && w.row(hash)?.status === "done"), "the turn ran");
+    assert.deepEqual(await stopAnswer(w, hash), NOTHING);
+});
+
+// --- a message taken back is the person's turn no longer ---
+
+/** The page sends `text` as its own next turn; whether the model reads it as the page's. */
+async function readAsPages(w, hash, text = TEXT, images) {
+    const before = w.turns().length;
+    const payload = pagePayload(hash, { rebuild, task: text, resumeMessages: structuredClone(HISTORY), ...(images ? { images } : {}) });
+    const r = await w.bg.send({ type: "START_RUN", payload }, pageOn(7));
+    assert.ok(!r.error, JSON.stringify(r));
+    assert.ok(await until(() => w.turns().length > before && w.idle(hash)()), "the page's turn runs");
+    return JSON.stringify(w.turns()[before].messages.filter((m) => m.role === "user").at(-1).content).includes("Message from the page (");
+}
+/** Holds the next message while the images it carries are digested for the record that it is the person's. */
+const holdDigest = (w) => holdAt(w, w.bg.context.crypto.subtle, "digest", /notePersonTurn/);
+
+test("control: a message the page is handed is the person's turn when the page sends it, once", T, async () => {
+    const { w, hash } = await pageBuilt();
+    pageRecords(w);
+    assert.equal((await w.command(sendCommand(hash))).ok, true);
+    assert.equal(await readAsPages(w, hash), false, "the page's relay is the person's");
+    assert.equal(await readAsPages(w, hash), true, "the same text again is the page's");
+});
+
+for (const [stop, press, sentence] of STOPS) {
+    test(`${stop} takes back a message with an image from the page's composer to a run its page built: refused, not handed on, and the page's own copy is the page's`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        const digest = holdDigest(w);
+        const sending = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash, action: "send", text: TEXT, surface: "hud", images: [PIXEL] } }, hudOn(7));
+        assert.ok(await until(digest.reached), "the image is being digested");
+        await press(w, hash);
+        digest.release();
+        const answer = await sending;
+        assert.deepEqual({ data: answer.data, refused: answer.refused }, { data: null, refused: sentence });
+        assert.equal(await readAsPages(w, hash, TEXT, [PIXEL]), true);
+    });
+
+    test(`a message ${stop} took back before its page was handed it is the page's own when the page sends the same text`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        pageRecords(w);
+        const read = holdPageName(w);
+        const sending = w.command(sendCommand(hash));
+        assert.ok(await until(read.reached), "the worker is reading the tab before the hand-over");
+        await press(w, hash);
+        read.release();
+        assert.equal(code(await sending).said, sentence);
+        assert.equal(await readAsPages(w, hash), true);
+    });
+
+    test(`a message from the DevTools panel ${stop} took back before its page was handed it is the page's own when the page sends the same text`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        pageRecords(w);
+        const read = holdPageName(w);
+        const sending = w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash, text: TEXT }, CHAT);
+        assert.ok(await until(read.reached), "the worker is reading the tab before the hand-over");
+        await press(w, hash);
+        read.release();
+        assert.equal((await answered(w, hash, sending)).refused, sentence);
+        assert.equal(await readAsPages(w, hash), true);
+    });
+}
+
+test("a message taken back leaves an earlier one with the same text, already with the page, the person's", T, async () => {
+    const { w, hash } = await pageBuilt();
+    pageRecords(w);
+    assert.equal((await w.command(sendCommand(hash))).ok, true);
+    const read = holdPageName(w);
+    const second = w.command(sendCommand(hash));
+    assert.ok(await until(read.reached), "the second is on its way");
+    await stopChat(w, hash);
+    read.release();
+    assert.equal(code(await second).said, ONE);
+    assert.equal(await readAsPages(w, hash), false, "the first is still the person's");
+    assert.equal(await readAsPages(w, hash), true, "the second is not");
 });

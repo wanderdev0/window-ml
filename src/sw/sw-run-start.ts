@@ -404,19 +404,21 @@ function turnVision(hash: string): { driverSees: boolean; runModel: string | nul
  *   transcript shows for it, said just before the turn is hosted, and `ready`, asked after the page has been adopted and
  *   before anything is announced: false when the result the turn is for has been read elsewhere, and the turn is not started. Such a turn is not the person's, so it does not break the chain
  *   of turns tasks started in a row
+ * @param noted told, when the page is to relay the message, how to take back the record that it is the person's turn: for
+ *   a caller that then does not hand it over
  * @returns what happened, or null when this is not the worker's run to drive
  * @throws {FilesRefused} the files break the rule, a PDF will not read, or one would go to a page
  * @throws {ImagesRefused} the images may not be sent
  * @throws {PageGone} no page may frame the message here and the worker may not drive it from this tab
  */
-export async function userRunAction(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
+export async function userRunAction(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }, noted?: (takeBack: () => void) => void): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
     // From before the first await, so that no move, detach or release takes the run off the tab read below.
     const hold = holdForSend(hash);
-    try { return await actOnRun(hold, hash, action, body, fromTabId, sentFrom, startedBy); } finally { hold.release(); }
+    try { return await actOnRun(hold, hash, action, body, fromTabId, sentFrom, startedBy, noted); } finally { hold.release(); }
 }
 
 /** The body of {@link userRunAction}, with the run held where it is. */
-async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
+async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }, noted?: (takeBack: () => void) => void): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
     const stored = bgRuns.get(hash);
     const live = runInboxes.get(hash);
     const tabId = stored?.tabId ?? live?.tabId;
@@ -453,7 +455,10 @@ async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue
             if (pageFiles.reason) throw new FilesRefused(pageFiles.reason);
             // The page relays it, as the run's handle lives there: its copy of exactly this text is the person's turn,
             // not one of the site's (docs/spec/SITE_ACCESS_SLICE3.md, Q2). Framed as the page frames it (injected.ts).
-            await notePersonTurn(hash, action === "send" ? framePrompt(String(body.text || ""), body.elementContext, pageFiles.files as AttachedFile[] | undefined).text : "", action === "send" ? body.images : [], stepBudget(body.maxSteps));
+            const takeBack = await notePersonTurn(hash, action === "send" ? framePrompt(String(body.text || ""), body.elementContext, pageFiles.files as AttachedFile[] | undefined).text : "", action === "send" ? body.images : [], stepBudget(body.maxSteps));
+            if (hold.stopped) takeBack();
+            unstopped();
+            noted?.(takeBack);
             return null;
         }
         // Nothing here holds it, or it is another tab's run: no page may frame it and the worker cannot drive it.

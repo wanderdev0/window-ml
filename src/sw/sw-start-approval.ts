@@ -357,13 +357,19 @@ const PERSON_TURN_TTL_MS = 120_000;
  * @param text the text the page will relay, as the page frames it
  * @param images the images the person attached, which the page relays with it
  * @param budget the steps a turn the person chose, when they chose one
+ * @returns takes exactly this record back, for a message that is not handed to the page after all; nothing once it is spent
  */
-export async function notePersonTurn(runId: string, text: string, images: readonly unknown[] = [], budget?: number): Promise<void> {
+export async function notePersonTurn(runId: string, text: string, images: readonly unknown[] = [], budget?: number): Promise<() => void> {
     const digest = await imagesDigest(images);
     const now = Date.now();
     const list = (personTurns.get(runId) ?? []).filter((t) => now - t.ts < PERSON_TURN_TTL_MS).slice(-4);
-    list.push({ text, images: digest, ...(budget ? { budget } : {}), ts: now });
+    const noted = { text, images: digest, ...(budget ? { budget } : {}), ts: now };
+    list.push(noted);
     personTurns.set(runId, list);
+    return () => {
+        const left = (personTurns.get(runId) ?? []).filter((t) => t !== noted);
+        if (left.length) personTurns.set(runId, left); else personTurns.delete(runId);
+    };
 }
 
 /**
