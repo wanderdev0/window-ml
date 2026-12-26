@@ -275,6 +275,7 @@ const GENRES = {
             "task-calls-after-end.test.mjs",
             "task-feed.test.mjs",
             "task-from-code.test.mjs",
+            "task-person-read.test.mjs",
             "task-readback-stop.test.mjs",
             "task-readback-unread.test.mjs",
             "task-row.test.mjs",

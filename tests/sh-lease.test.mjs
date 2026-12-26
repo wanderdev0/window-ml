@@ -379,9 +379,9 @@ test("task tail on a host that answers peek returns the latest lines of each str
     await endTasks("run-peek");
 });
 
-// --- the person's TASK_TAIL read is the tail nobody asked for ---
+// --- the person's TASK_TAIL read is its own ---
 
-test("the person's task output (taskOutputOf) reads a running call as the tail nobody asked for: the host's default byte ask, and no stored whole however long the output", T, async () => {
+test("the person's task output (taskOutputOf) reads a running call with its own larger ask, and no stored whole however long the output", T, async () => {
     const { IDBFactory } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
     globalThis.indexedDB = new IDBFactory();
     try {
@@ -397,11 +397,36 @@ test("the person's task output (taskOutputOf) reads a running call as the tail n
         assert.equal(r.status, "running");
         assert.ok(typeof r.text === "string" && r.text.length > 0, "the output is read");
         assert.equal(seen.length, 1);
-        assert.equal(seen[0].bytes, 4096, "the host's default read, not the asked tail's size");
+        assert.equal(seen[0].bytes, (24_576 + 6_144) * 4, "what is shown and what is never shown, at four bytes a character");
         assert.equal("textValue" in r, false, "no stored whole is named");
         host.finish();
         await endTasks("run-peek-person");
     } finally { delete globalThis.indexedDB; }
+});
+
+test("the person's revision of a running call changes with stderr's size and with either stream passing the host's cap, and with nothing else", T, async () => {
+    const base = peekOf("out\n", "err\n");
+    let now = base;
+    const { host, task } = await detachedPeeking("run-peek-rev", () => now);
+    const read = (rev) => taskOutputOf("run-peek-rev", task, rev);
+    try {
+        const changes = {
+            "stderr's size": { ...base, stderr: { ...base.stderr, size: base.stderr.size + 1 } },
+            "stdout truncated": { ...base, stdout: { ...base.stdout, truncated: true } },
+            "stderr truncated": { ...base, stderr: { ...base.stderr, truncated: true } },
+        };
+        for (const [what, changed] of Object.entries(changes)) {
+            now = base;
+            const held = await read();
+            assert.deepEqual(await read(held.rev), { status: "running", same: true }, what);
+            now = changed;
+            const next = await read(held.rev);
+            assert.ok(!next.same, `${what}: answered same`);
+            assert.notEqual(next.rev, held.rev, what);
+            if (what.endsWith("truncated")) assert.match(next.text, /passed the host's output cap/, what);
+            assert.deepEqual(await read(next.rev), { status: "running", same: true }, what);
+        }
+    } finally { host.finish(); await endTasks("run-peek-rev"); }
 });
 
 test("task tail on a host without hello.peek says SH_TAIL_ABSENT and never calls peek", T, async () => {

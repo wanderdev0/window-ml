@@ -153,6 +153,28 @@ test("placeWaiting: judged on every look, both ways, and only the laptop is offe
     assert.deepEqual(on(runs, null, held), { chosen: "laptop", est: { laptop: 1_680_000 } });
 });
 
+test("a full suite that finds a free slot here but no room goes to the box; one that has room stays", () => {
+    // guards: scripts/test-slot.mjs placeWaiting, startNext
+    const dir = tmpDir(), box = { free: true, running: 0, queued: 0, slots: 2 };
+    fs.writeFileSync(path.join(dir, "box-runs.jsonl"), `${JSON.stringify({ durationMs: 23 * MIN })}\n`);
+    const judged = (jobs, avail) => {
+        const { state } = pass(jobs, avail), job = state.jobs.find((j) => j.ticket === "full");
+        return { fits: job.fits, ...placeWaiting({ job, state, box, dir, now: NOW }) };
+    };
+    const at = (min, over = {}) => queued("full", { submittedAt: iso(NOW - min * MIN), ...over });
+    const low = judged([running("r"), at(10)], 4.5);
+    assert.equal(low.fits, false);
+    assert.equal(low.est.laptop, 10 * MIN + 1_500_000, "as long again as it has waited");
+    assert.equal(low.chosen, "box");
+    assert.equal(judged([running("r"), at(0)], 4.5).est.laptop, 180_000 + 1_500_000, "just submitted: until the first running job ends");
+    assert.equal(judged([at(10)], 1).chosen, "box", "nothing of ours runs and the memory is taken all the same");
+    const hold = { until: iso(NOW + MIN) };
+    assert.equal(judged([running("r"), at(10, { hold })], 4.5).chosen, "box", "a held one is judged for room too");
+    const roomy = judged([at(10, { hold })], 8);
+    assert.deepEqual([roomy.fits, roomy.est.laptop], [true, 1_500_000], "with room it waits for nothing");
+    assert.equal(judged([running("r"), queued("first", { submittedAt: iso(NOW - FULL_AGE_MS) }), at(10)], 4.5).chosen, "box", "one the pass never reached does not start either");
+});
+
 test("a box run that was stopped, or was over too soon to be a suite, is no measurement of one", async () => {
     const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
     for (const flag of ["memoryStopped", "timedOut"]) {

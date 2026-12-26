@@ -47,8 +47,8 @@ display rather than an obvious bug:
   of its colour, a loading runner drawn whole as its load (which `pendingAllocation` then reads directly),
   ollama's helpers as one band, and any other listed process as a named tenant. **Read `processes_scope`
   before trusting an empty list**: under `"pid_namespace"` (any container) another container's process is
-  not listed at all while its memory is still out of `free`, so the unlisted remainder is "outside ollama's
-  view" and never "overhead". Every residual key must be in `bandOrder`, or its band silently drops out of
+  not listed at all while its memory is still out of `free`, so the unlisted remainder is "other"
+  (`OUTSIDE_VIEW_LABEL`, the band marked `outside`) and never "overhead". Every residual key must be in `bandOrder`, or its band silently drops out of
   the stack. **Only a list WITH a scope is trusted**: an earlier server build listed bare `{pid, used_memory}`
   entries with neither the scope nor the runner marks (the recorded `events-load-lifecycle.json` is one), and
   read as authoritative that list named ollama's own 88 GiB runner as a stranger's process.

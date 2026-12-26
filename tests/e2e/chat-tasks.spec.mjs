@@ -671,6 +671,124 @@ test("task detail: a click opens one row, its lines arrive while it runs, a seco
     await page.close();
 });
 
+// --- layout, measured: the summary dialog's two margins, and the note that opens an approval card ---
+
+/** Wait out the finite animations in `sel`'s subtree, so a box is measured where it rests. */
+const settled = (page, sel) => page.locator(sel).first().evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
+    .filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+
+/** The summary dialog's content, as distances from the dialog's left and right edges: the title and the panel's start, the tab strip's rule and the panel's end. */
+const margins = (page) => page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const d = box(".chat-dialog"), scroller = document.querySelector(".sum-page");
+    return {
+        left: [box(".sum-title").left, box(".sum-tabs").left, box("#sum-panel").left].map((x) => x - d.left),
+        right: [box(".sum-tabs").right, box("#sum-panel").right].map((x) => d.right - x),
+        scrolls: scroller.scrollHeight > scroller.clientHeight,
+    };
+});
+
+test("summary dialog: the content is as far from the right edge as from the left, on every tab, with and without a scrollbar", async () => {
+    const scrolled = new Set();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 460, height: 900 }, DESKTOP, { width: 1280, height: 300 }]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}/summary/tasks`, viewport);
+        const dlg = page.locator(".chat-dialog");
+        await dlg.locator("button.task-disc").first().click();
+        for (const tab of ["Tasks", "Summary", "Usage", "Resources", "Files", "Access"]) {
+            await dlg.getByRole("tab", { name: tab }).click();
+            await settled(page, ".chat-dialog");
+            const m = await margins(page);
+            scrolled.add(m.scrolls);
+            const all = [...m.left, ...m.right];
+            expect(Math.max(...all) - Math.min(...all), `${tab} at ${viewport.width}x${viewport.height}: ${JSON.stringify(m)}`).toBeLessThanOrEqual(1);
+            const strip = await page.locator(".sum-tabs").evaluate((el) => ({ shown: el.clientHeight, holds: el.scrollHeight }));
+            expect(strip.holds, `the tab strip is not squashed: ${JSON.stringify(strip)}`).toBeLessThanOrEqual(strip.shown + 1);
+            if (tab === "Tasks") {
+                const over = await page.evaluate(() => {
+                    const edge = document.querySelector("#sum-panel").getBoundingClientRect().right;
+                    const d = document.querySelector(".chat-dialog").getBoundingClientRect().right;
+                    const b = document.querySelector("button.task-disc");
+                    return { glyph: b.querySelector("svg").getBoundingClientRect().right - edge, ground: b.getBoundingClientRect().right - d };
+                });
+                expect(over.glyph, `the chevron's glyph stays inside the content: ${JSON.stringify(over)}`).toBeLessThanOrEqual(1);
+                expect(over.ground, "its hover ground stays inside the dialog").toBeLessThanOrEqual(0);
+            }
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+    expect([...scrolled].sort(), "both a tab that scrolls and one that does not were measured").toEqual([false, true]);
+});
+
+test("summary dialog: the tab strip fades at each edge it can still scroll toward, and nowhere else", async () => {
+    for (const viewport of [{ width: 390, height: 844 }, DESKTOP]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}/summary`, viewport);
+        const strip = page.locator(".chat-dialog .sum-tabs");
+        await strip.waitFor();
+        const read = () => strip.evaluate((el) => ({
+            left: el.classList.contains("more-left"), right: el.classList.contains("more-right"),
+            masked: getComputedStyle(el).maskImage !== "none", spare: el.scrollWidth - el.clientWidth, height: el.offsetHeight,
+        }));
+        const wide = viewport === DESKTOP;
+        await expect.poll(read).toMatchObject({ left: false, right: !wide, masked: !wide });
+        const start = await read();
+        if (wide) expect(start.spare, "everything fits").toBeLessThanOrEqual(0);
+        else {
+            expect(start.spare, "there is something to scroll to, and a middle").toBeGreaterThan(20);
+            for (const [at, want] of [[0.5, { left: true, right: true }], [1, { left: true, right: false }], [0, { left: false, right: true }]]) {
+                await strip.evaluate((el, f) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) * f; }, at);
+                await expect.poll(read, `scrolled to ${at}`).toMatchObject({ ...want, masked: true, height: start.height });
+            }
+            // The fade takes no click: the tab under it opens.
+            await page.getByRole("tab", { name: "Files" }).click();
+            await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("approval card: a note that opens it has equal room above and below its text, its icon on the first line", async () => {
+    const WHY = "Outside the read-only Python dialect: import 'time' (line 1)";
+    const LONG = `${WHY}, and a second clause long enough that the sentence wraps onto another line at any width this page is drawn at, narrow or wide`;
+    for (const width of [390, 1280]) for (const why of [WHY, LONG]) {
+        const { page, errors } = await open(`#/s/${encodeURIComponent(WAITING)}`, { width, height: 900 });
+        await page.locator(".astep-approve").first().waitFor();
+        await page.evaluate(([key, line]) => globalThis.__chatFake.emit(key, {
+            kind: "agent-step", id: `${key}-note`, ts: Date.now(), save: true, session: { hash: key.split(":")[1], turn: 0 },
+            step: 3, seq: 90, tool: "python_exec", arguments: { code: "import time" }, pending: true, awaitingApproval: true,
+            askWhy: { line, detail: line, cause: "outside-dialect" },
+        }), [WAITING, why]);
+        const card = ".astep-approve:has(> .appr-askwhy:first-child)";
+        await page.locator(card).waitFor();
+        // Both views, on the one card: the calm chat's, and the dev panel's rules (the same sheet, without `data-calm`).
+        for (const calm of [true, false]) {
+            await page.evaluate((on) => document.documentElement.toggleAttribute("data-calm", on), calm);
+            await settled(page, card);
+            const m = await page.locator(card).evaluate((el) => {
+                const note = el.querySelector(".appr-note"), range = document.createRange();
+                range.selectNodeContents(note.querySelector("span"));
+                const lines = [...range.getClientRects()], icon = note.querySelector("svg").getBoundingClientRect();
+                const n = note.getBoundingClientRect(), rule = parseFloat(getComputedStyle(note).borderBottomWidth);
+                // The text's box is its lines' (the span), not the glyphs': the engine rounds where a glyph sits in a line by font.
+                const text = note.querySelector("span").getBoundingClientRect();
+                return {
+                    above: text.top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).borderTopWidth),
+                    below: n.bottom - rule - text.bottom,
+                    icon: (icon.top + icon.height / 2) - (lines[0].top + lines[0].height / 2),
+                    wrapped: lines.at(-1).top > lines[0].bottom - 1,
+                };
+            });
+            const label = `${calm ? "calm" : "dev"} ${width}px ${why === WHY ? "short" : "long"}: ${JSON.stringify(m)}`;
+            if (why === LONG) expect(m.wrapped, label).toBe(true);
+            expect(Math.abs(m.above - m.below), label).toBeLessThanOrEqual(1);
+            expect(Math.abs(m.icon), label).toBeLessThanOrEqual(1);
+        }
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 // --- selecting rows (docs/spec/CHAT_PAGE.md, "Selecting rows"): what only a real browser shows ---
 
 const selectedRows = (page) => page.locator(".task-row.task-selected").evaluateAll((rs) => rs.map((r) => r.dataset.task));
