@@ -8395,3 +8395,86 @@ test("the start page's No tab tip: a second Enter closes it, a click keeps the t
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- the phone layout: equal margins beside a reserved scrollbar, 44px tap areas, the code sample ---
+
+// A headless browser hides scrollbars, so one with a bar that takes room is launched for the margins.
+test("the settings and Tasks pages keep equal margins beside the scrollbar's room, scrolling or not @mobile", async () => {
+    const barred = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"] });
+    try {
+        for (const [vp, bar] of [[PHONE, true], [DESKTOP, true], [PHONE, false]]) {
+            const page = await barred.newPage({ viewport: vp });
+            await page.goto(server.url);
+            await page.locator(".chat").waitFor();
+            // A bar that takes no room, as an overlay scrollbar and the native app's (chat.css) are.
+            if (!bar) await page.addStyleTag({ content: ".view::-webkit-scrollbar { width: 0 !important; }" });
+            for (const hash of ["#/settings/page", "#/tasks"]) {
+                await page.evaluate((h) => { location.hash = h; }, hash);
+                await page.setViewportSize(vp);
+                const col = page.locator(".chat-sheet-scroll > .chat-sheet-col");
+                await col.waitFor();
+                const measure = () => col.evaluate((c) => {
+                    const v = c.parentElement, a = v.getBoundingClientRect(), b = c.getBoundingClientRect();
+                    return { left: b.left - a.left, right: a.right - b.right, bar: v.offsetWidth - v.clientWidth, scrolls: v.scrollHeight > v.clientHeight };
+                });
+                const seen = [];
+                // Very tall, nothing to scroll; very short, something to scroll.
+                for (const height of [4000, 320]) {
+                    await page.setViewportSize({ width: vp.width, height });
+                    await expect.poll(async () => (await measure()).scrolls).toBe(height === 320);
+                    const m = await measure();
+                    const at = `${hash} at ${vp.width}x${height}, ${bar ? "a bar with a width" : "no room for a bar"}: ${JSON.stringify(m)}`;
+                    expect(m.bar > 0, at).toBe(bar);
+                    expect(Math.abs(m.left - m.right), at).toBeLessThan(0.6);
+                    seen.push(m.left);
+                }
+                expect(Math.abs(seen[0] - seen[1]), `${hash}: nothing shifts when it starts to scroll: ${seen}`).toBeLessThan(0.6);
+            }
+            await page.close();
+        }
+    } finally { await barred.close(); }
+});
+
+test("the session info dialog's X, copy and tabs take a 44px tap on touch, drawn as they are @mobile", async () => {
+    const drawn = {};
+    for (const touch of [false, true]) {
+        const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(WAITING)}/summary/summary`, null, touch);
+        await page.locator(".sum-page").waitFor();
+        const targets = page.locator(".sum-close, .sum-hash .icon-btn, .sum-tab");
+        const count = await targets.count();
+        expect(count).toBeGreaterThan(3);
+        drawn[touch] = await targets.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }));
+        for (let i = 0; i < count; i++) {
+            const probe = await targets.nth(i).evaluate((e) => {
+                e.scrollIntoView({ block: "nearest", inline: "center" });
+                const r = e.getBoundingClientRect(), cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+                // The control's 44px tall area, 44px wide too: every point of it must answer with the control itself.
+                const at = (dx, dy) => e.contains(document.elementFromPoint(cx + dx, cy + dy));
+                const w = 21.5;
+                const span = e.classList.contains("sum-tab")
+                    // A tab grows upward only (the strip clips below its line), so its 44px end at its own bottom edge.
+                    ? [[-w, r.bottom - cy - 43.5], [w, r.bottom - cy - 43.5], [-w, r.bottom - cy - 0.5], [w, r.bottom - cy - 0.5]]
+                    // The copy button grows mostly upward, clear of the tabs under it.
+                    : e.closest(".sum-hash")
+                        ? [[-21.5, -25.5], [21.5, -25.5], [-21.5, 17], [21.5, 17]]
+                        : [[-21.5, -21.5], [21.5, -21.5], [-21.5, 21.5], [21.5, 21.5]];
+                return { name: e.getAttribute("aria-label") || e.textContent, own: span.map(([x, y]) => at(x, y)) };
+            });
+            const at = `${probe.name}, ${touch ? "touch" : "mouse"}: ${probe.own}`;
+            if (touch) expect(probe.own, at).toEqual([true, true, true, true]);
+            else expect(probe.own.every(Boolean), at).toBe(false);
+        }
+        expect(errors).toEqual([]);
+        await page.context().close();
+    }
+    expect(drawn[true], "the drawn sizes are a mouse's").toEqual(drawn[false]);
+});
+
+test("the Code size sample is padded on every side as the other code blocks are", async () => {
+    const { page } = await open(PHONE, "#/settings/page");
+    const sample = page.locator(".chat-set-sample");
+    await sample.waitFor();
+    const pad = await sample.evaluate((e) => { const s = getComputedStyle(e); return { sides: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(parseFloat), em: parseFloat(s.fontSize) }; });
+    for (const side of pad.sides) expect(side, JSON.stringify(pad)).toBeCloseTo(0.75 * pad.em, 1);
+    await page.close();
+});

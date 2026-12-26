@@ -1973,3 +1973,122 @@ test("the extension's settings on the chat page: a switch row is a 44px tap targ
         }
     } finally { await ext.close(); }
 });
+
+// --- the extension's settings on a phone: nothing sideways, 44px targets, the switch rows of the server tools ---
+
+test("the extension's settings at a phone's width: nothing scrolls sideways, the named targets are 44px on touch, and a mouse keeps them", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        const root = "/Users/someone/projects/a-rather-long-workspace-folder-name/with-a-nested/repository-checkout";
+        await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", utilityModel: "fake-model", shellRoots: [root] });
+        fake.setServerTools([{ id: "web_research", name: "Web research", specs: [{ name: "search_the_web", description: "Search the web for a query and return the top results with their titles and links.", parameters: { type: "object", properties: {} } }] }]);
+        await ext.sw.evaluate((at) => chrome.storage.local.set({ ml_site_requests: { v: 1, entries: [
+            { origin: "https://asker.example", domain: "asker.example", kind: "access", agents: true, at, state: "pending", asks: 1 }] } }), Date.now() - 60000);
+        // A saved session, so Storage lists a largest one: a chat started from the chat page is kept.
+        const { page: chatting } = await openChatPage(ext);
+        fake.setScript([{ content: "one ".repeat(200) }, { content: "a title" }]);
+        await chatting.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name: "Chat" }).click();
+        await chatting.locator(".chat-start-box textarea").fill("A rather long question about the quarterly figures, to give the session a long title");
+        await chatting.locator(".chat-start-box textarea").press("Enter");
+        await expect(chatting.locator(".chat-main")).toContainText("one one");
+        await chatting.close();
+        const height = (loc) => loc.evaluate((e) => e.getBoundingClientRect().height);
+        const open = async (touch) => {
+            const page = await ext.context.newPage();
+            await page.setViewportSize({ width: 390, height: 844 });
+            const cdp = await ext.context.newCDPSession(page);
+            await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/extension`);
+            await page.locator(".settings .set-search").waitFor();
+            if (touch) {
+                await cdp.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
+                await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+            }
+            expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(touch);
+            await page.evaluate(() => document.querySelectorAll("details.set-section").forEach((d) => { d.open = true; }));
+            // A click from the page: with touch emulated, a mouse's click is never answered.
+            await page.locator('.set-section[data-section="servertools"] .disc-head').first().evaluate((e) => e.click());
+            await page.locator(".srv-fn").first().waitFor();
+            await page.locator(".man-add select").waitFor();
+            await page.locator(".req-row").waitFor();
+            return page;
+        };
+        const targets = (page) => ({
+            "server tools refresh": page.locator('.set-section[data-section="servertools"] .raw-btn'),
+            "font size smaller": page.locator(".stepper button").first(),
+            "backup form radio row": page.locator("#set-backup .bk-choices > .set-check").first(),
+            "Let it start agents too": page.locator(".req-check"),
+            "a test button": page.locator(".man-add .test-btn"),
+            "Always allow": page.locator(".req-row .test-btn", { hasText: "Always allow" }),
+        });
+        for (const touch of [false, true]) {
+            const page = await open(touch);
+            for (const [name, loc] of Object.entries(targets(page))) {
+                await loc.waitFor();
+                if (touch) expect.soft(await height(loc), `${name} on touch`).toBeGreaterThanOrEqual(44);
+                else expect.soft(await height(loc), `${name} with a mouse`).toBeLessThan(36);
+            }
+
+            // Nothing sideways in the manifests section: the dropdown ends inside its form, and no box is wider than shown.
+            const man = await page.locator(".man-add").evaluate((form) => {
+                const view = form.closest(".view");
+                return { select: form.querySelector("select").getBoundingClientRect().right, form: form.getBoundingClientRect().right, over: view.scrollWidth - view.clientWidth };
+            });
+            expect.soft(man.select, JSON.stringify(man)).toBeLessThanOrEqual(man.form + 0.5);
+            expect.soft(man.over, JSON.stringify(man)).toBeLessThanOrEqual(0);
+
+            // A server tool's function is a switch row, its description under its name.
+            const fn = await page.locator(".srv-fn").first().evaluate((row) => {
+                const r = (s) => row.querySelector(s).getBoundingClientRect();
+                return { role: row.querySelector("input").className, name: r("code").bottom, desc: r(".hint").top, descLeft: r(".hint").left, nameLeft: r("code").left, sw: r("input").left, text: r(".hint").right };
+            });
+            expect.soft(fn.role).toContain("switch");
+            expect.soft(fn.desc, JSON.stringify(fn)).toBeGreaterThanOrEqual(fn.name - 0.5);
+            expect.soft(fn.descLeft).toBeCloseTo(fn.nameLeft, 0);
+            expect.soft(fn.sw, "the switch is beside the words").toBeGreaterThanOrEqual(fn.text);
+
+            // Every answer to a waiting request is on one line.
+            const answers = await page.locator(".req-row .test-btn").evaluateAll((els) => els.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; }));
+            expect.soft(answers, "lines of each answer").toEqual(answers.map(() => 1));
+
+            // Allow and Deny are drawn as buttons: a border, as a secrets row's have.
+            const borders = await page.locator(".req-row .test-btn").evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).borderTopWidth)));
+            expect.soft(borders.length).toBeGreaterThan(1);
+            for (const b of borders) expect.soft(b).toBeGreaterThan(0);
+
+            // The model status card is one column.
+            const lefts = await page.locator(".set-test .test-grid > .test-row").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+            expect.soft(lefts.length).toBeGreaterThan(1);
+            expect.soft(new Set(lefts).size, `one column: ${lefts}`).toBe(1);
+
+            // A largest session's title reaches past the middle of its list, into the column a bar would have had.
+            const largest = await page.locator(".stor-largest").evaluate((g) => ({ grid: g.getBoundingClientRect().width, title: g.querySelector(".stor-toolrow > span").getBoundingClientRect().width }));
+            expect.soft(largest.title, JSON.stringify(largest)).toBeGreaterThan(largest.grid * 0.6);
+            await page.close();
+        }
+    } finally { await ext.close(); await fake.stop(); }
+});
+
+test("the Settings tab row shows that there are more tabs, at the edge they are past", async () => {
+    const ext = await launchExtension();
+    try {
+        const page = await ext.context.newPage();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`chrome-extension://${ext.extensionId}/chat.html#/settings/page`);
+        const tabs = page.locator(".chat-set-tabs");
+        await tabs.waitFor();
+        const mask = () => tabs.evaluate((e) => getComputedStyle(e).maskImage);
+        const past = () => tabs.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, last: e.lastElementChild.getBoundingClientRect().right - e.getBoundingClientRect().right }));
+        // The extension's tabs join the row once the runtime has described itself.
+        await expect.poll(async () => (await past()).over, { message: "the last tab is past the edge" }).toBeGreaterThan(0);
+        await expect(tabs).toHaveClass(/\bmore-right\b/);
+        await expect(tabs).not.toHaveClass(/\bmore-left\b/);
+        expect(await mask()).toContain("gradient");
+        await tabs.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+        await expect(tabs).toHaveClass(/\bmore-left\b/);
+        await expect(tabs).not.toHaveClass(/\bmore-right\b/);
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await expect(tabs).not.toHaveClass(/\bmore-(left|right)\b/);
+        await expect.poll(mask).toBe("none");
+    } finally { await ext.close(); }
+});
