@@ -288,8 +288,9 @@ for (const [name, draw] of Object.entries(ROWS)) test(`${name} row, every field 
     assert.deepEqual(seen.flatMap(([where, s]) => rawIn(s).map((p) => `${where} ${p}`)), []);
 });
 
-/** The fewest text nodes, spoken labels and tips the add dialog and the page's card have with plain text in them. */
-const SECRET_ADD_FLOOR = { "the open dialog": [6, 1, 1], "the dialog's error": [8, 1, 1], "the page's card": [4, 0, 0] };
+/** The fewest text nodes, spoken labels and tips the add dialog and the page's card have with plain text in them. The card
+ *  is its title and its sentence. */
+const SECRET_ADD_FLOOR = { "the open dialog": [6, 1, 1], "the dialog's error": [8, 1, 1], "the page's card": [2, 0, 0] };
 
 /**
  * The add dialog and the page's card with `t` as an unreadable entry's name and in what the worker refuses with: the dialog

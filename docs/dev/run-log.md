@@ -87,6 +87,7 @@ any new mechanism reports.
 | `python` | `dropped` (`after-result`) | callables a cell handed to JavaScript (a timer, a microtask, a promise) fired after its result; the cancel had revoked them, so they ran nothing. `detail.count` of them, after cell `detail.afterCell` of the run's worker (counting from 1), reported when the run's next cell starts (`cell-gate.ts`) |
 | `python` | `dropped` (`after-last-cell`) | the same, for the turn's last cell: they fired between its result and the run's release, and are reported when its session is released or archived and its namespace is deleted (`deletePythonRun`; a turn's end deletes nothing of the run's own worker). One still armed fires later, and is reported by the run's next cell or `at-reap` |
 | `python` | `dropped` (`at-reap`) | the same, fired since the last report, handed over when the idle reap shut the run's worker (`py-reap.ts`) |
+| `python` | `table-capped` (`rows`, `columns`, `cell`, `cell-type`) | a table a cell returned was cut to its limits (`pythonTable`, `table-fit.ts`), as a page's is by `page` `answer-capped`. `detail.field`, `detail.from`, `detail.to` |
 | `python` | `reap` (`idle`, `idle-between-turns`) | the idle reap shut the run's worker while it held the run's namespace, in a live turn (30 min) or between turns (`pythonIdleMinutes`): the run's Python names are gone, its next cell opens with the reset line, and the transcript gets one note line |
 | `python` | `pkg-index` | a python_install card read PyPI's index before it was raised: one record per request, made before the request, with `detail.url` (always on pypi.org) and `detail.tool`. A lock package makes none |
 | `python` | `pkg-card` (`ok`, or the refusal: `not-on-index`, `malformed`, …) | a python_install card was raised; `detail.files` is how many rows it showed, `detail.tool` the tool |
@@ -212,6 +213,13 @@ own run's records, with no approval of their own. What holds the two hazards thi
    it hands that text to the model.
 2. **Acting on transient infrastructure noise.** It is PULL-only: the model reads it by writing `ml.current.log` in
    a survey, it is never injected into the context, and the worker filters it to this run.
+
+A run-log record's text (`reason`, and every string in `detail`) is masked when it is recorded (`recordRunLog`), and again
+when a run reads its log (`runLogForModel`, which every model-facing view is built from; the compiler refuses the raw log
+there). An emitter that quotes, rewrites or cuts a text of its own masks it first; the one length cut is the record's, 200
+characters. A string at the cap may lose an ending when it is read. A policy's label goes through `saidLabel`
+(sw-policies.ts). A refusal thrown into a script names the policy with a registered value as a bare `[REDACTED]`; an error
+with any other code keeps the marker's name (`forCodeError`, sw-scrub.ts).
 
 The state inspector shows `run.log` as the model reads it (`ml.current.log`); the Execution log panel is the person's
 full view, `key` included. `DUMP_RUN_LOG` stays extension pages only: the ring holds every run's records.

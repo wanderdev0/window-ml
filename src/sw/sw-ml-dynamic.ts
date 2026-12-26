@@ -21,7 +21,7 @@ import { clientTurnStopped, type StopCheck } from "./sw-call-dispatch";
 import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
-import type { RenderDescriptor, ToolRenderInput } from "../contract";
+import type { RenderDescriptor, ToolRenderInput, ToolResult } from "../contract";
 import { PAGE_BUNDLE, PAGE_LISTING_ONLY } from "./page-tool-text";
 import { pageToolCall, pageToolListing } from "./page-tool-route";
 import type { AnswerCuts } from "./page-tool-text";
@@ -123,8 +123,8 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${unapprovedWords(o)}`);
     const t0 = Date.now();
-    let r: Awaited<ReturnType<typeof tool.run>>;
-    try { r = await tool.run({ ...args }); } catch (e) { r = `Error: ${(e as Error)?.message || String(e)}`; }
+    let r: string | ToolResult;   // a server tool is ours (buildServerTools): it answers one of these
+    try { r = await tool.run({ ...args }) as string | ToolResult; } catch (e) { r = `Error: ${(e as Error)?.message || String(e)}`; }
     const text = typeof r === "string" ? r : String(r?.content ?? "");
     const ms = Date.now() - t0;
     const failed = typeof r === "string" && r.startsWith("Error: ") ? r.slice(7) : undefined;

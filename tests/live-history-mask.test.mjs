@@ -561,3 +561,22 @@ test("the mark is in no snapshot a script reads and in no message given to a pag
 test("control: what the sends above asked besides chat requests were questions about the model", () => {
     for (const url of others) assert.match(url, /\/api\/(models|show|ps|info|v1\/models)|\/tokenize$/);
 });
+
+// --- a page is shown a bare marker, whichever mask wrote it ---
+
+test("an error bound for a page shows every marker bare: one an earlier mask wrote, one a cut left short, and one of its own", async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    _setRegistryForTest([{ name: "DB_PASS", value: "hunter2-correct-horse" }]);
+    try {
+        const said = async (error) => (await forPage({ error })).error;
+        assert.equal(await said('the policy "reads [REDACTED:DB_PASS]" refuses it'), 'the policy "reads [REDACTED]" refuses it');
+        assert.equal(await said("[REDACTED:DB_PASS] and hunter2-correct-horse"), "[REDACTED] and [REDACTED]");
+        assert.equal(await said('the policy "nnn [REDACTED:DB_P…" refuses it'), 'the policy "nnn [REDACTED]…" refuses it');
+        assert.deepEqual(await forPage({ data: "[REDACTED:DB_PASS]" }), { data: "[REDACTED:DB_PASS]" }, "an answer that is no error is left as it is");
+        const { forRunError } = await import("../src/sw/sw-scrub.ts");
+        assert.deepEqual(await forRunError({ error: "[REDACTED:DB_PASS] and hunter2-correct-horse" }), { error: "[REDACTED:DB_PASS] and [REDACTED]" }, "control: an error for the run's own cell keeps the name a mask wrote, and holds no value");
+        const { forCodeError } = await import("../src/sw/sw-scrub.ts");
+        const at = async (code) => (await forCodeError({ error: "[REDACTED:DB_PASS]" }, code)).error;
+        assert.deepEqual([await at("Denied"), await at("Failed"), await at(undefined)], ["[REDACTED]", "[REDACTED:DB_PASS]", "[REDACTED:DB_PASS]"], "a refusal thrown into a script is the page's form, any other error the run's");
+    } finally { _setRegistryForTest([]); }
+});

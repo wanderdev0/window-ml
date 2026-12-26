@@ -297,3 +297,45 @@ test("a file opened with no control named moves no focus on close, whatever a ch
     P.closeFilePreview();
     sameNode(document.activeElement, document.body);
 });
+
+// --- a name with characters that do not show ---
+
+/** A name that reads "report" then the reverse of what follows, with a zero-width space at its end. */
+const ODD = "report\u202efdp.exe\u200b", SHOWN = "report⟨U+202E⟩fdp.exe⟨U+200B⟩";
+/** Every string a chip says: its text, and the labels of it and what is in it. */
+const says = (el) => [el.textContent, ...[...el.querySelectorAll("[aria-label]")].map((e) => e.getAttribute("aria-label"))];
+const marksOf = (el) => [...el.querySelectorAll(".el-pill-txt .ctl-mark")].map((m) => m.textContent);
+
+test("a chip marks the hidden characters of its file's name, wherever it says the name", async () => {
+    const C = await import("../src/sidebar/transcript/composer.tsx"), { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
+    await setup([entry("a000001", ODD), entry("b000001", ODD)], { attachments: { held: [], deleted: [{ id: "b000001", name: ODD, size: 10, turn: 1, at: 1, by: "person" }] } });
+    const strip = (docs, reasons) => h(C.FileStrip, { docs, reasons, onRemove() {} });
+    const drawn = {
+        sent: null, deleted: null,
+        waiting: strip([{ name: ODD, type: "text/plain", text: "a\n" }], [null]),
+        refused: strip([{ name: ODD, type: "", why: "x" }], [`${ODD} is not a text file`]),
+        sending: h(C.UploadStrip, { uploads: [{ send: 1, index: 0, name: ODD, fraction: 0.4 }] }),
+    };
+    const box = document.body.appendChild(document.createElement("div"));
+    for (const [where, strip] of Object.entries(drawn)) {
+        render(strip, box);
+        const chip = where === "sent" ? chips()[0] : where === "deleted" ? chips()[1] : box.querySelector(".file-pill");
+        assert.deepEqual(marksOf(chip), ["⟨U+202E⟩", "⟨U+200B⟩"], where);
+        assert.ok(chip.textContent.includes(SHOWN), where);
+        for (const s of says(chip)) assert.doesNotMatch(s, /[\u202e\u200b]/, where);
+        if (where === "sent") assert.equal(button().getAttribute("aria-label"), `Open ${SHOWN}`);
+        if (where === "waiting") assert.equal(chip.querySelector(".el-pill-x").getAttribute("aria-label"), `Remove ${SHOWN}`);
+    }
+    render(null, box);
+    // The deleted chip's tip says the name again, for one too long to draw.
+    cursorTip.value = null;
+    chips()[1].querySelector(".el-pill-txt").dispatchEvent(Object.assign(new dom.window.Event("pointermove", { bubbles: true }), { clientX: 1, clientY: 1 }));
+    assert.equal(cursorTip.value?.text, `${SHOWN} · text, 1 line`);
+    cursorTip.value = null;
+});
+
+test("a chip whose file has an ordinary name says it as it is, with no mark", async () => {
+    await setup([entry("a000001", "naïve 日本 (1).txt")]);
+    assert.equal(chips()[0].querySelector(".el-pill-txt").textContent, "naïve 日本 (1).txt · text, 1 line");
+    assert.deepEqual(marksOf(chips()[0]), []);
+});

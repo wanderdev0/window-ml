@@ -11,6 +11,7 @@ import { formatAddress, type PanelRoute } from "../link-address";
 import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResult } from "./services";
 import { residentNow } from "./resource/panel-facts";
 import { cancelTask, listTasks, taskTail, THIS_BROWSER_RUNTIME } from "./task-feed-client";
+import { onPoliciesChanged, readSessionPolicies } from "./session-policies";
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
@@ -77,6 +78,9 @@ export const extensionServices: SidebarServices = {
     cancelTask,
     taskTail,
     tasksRuntime: THIS_BROWSER_RUNTIME,
+    // The session summary's Access tab: every session these frames show is this browser's own.
+    sessionPolicies: (key) => readSessionPolicies(bareHash(key)),
+    onPoliciesChanged,
     // Every session these frames show is this browser's own.
     detachClock: () => ({ capMin: config.value.detachedTaskMaxMin }),
     // Without a utility model, `extend: "utility"` falls back to the (expensive) main model, and someone who has not
