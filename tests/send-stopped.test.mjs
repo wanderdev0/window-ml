@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    T, TEXT, PDF, STEP, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge,
+    T, CHAT, TEXT, PDF, PIXEL, UNREADABLE, STEP, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, hudSend, userCount, NOT_SENT, shownAs, judge,
     holdModel, queuedUnderSend, queuedTab, reader, answered, exported, pageBuilt,
 } from "./send-during-move-world.mjs";
 
@@ -66,6 +66,94 @@ for (const [stop, press, sentence] of STOPS) for (const [who, send] of SENDERS) 
         gate.release();
         assert.deepEqual({ ...said(await answered(w, hash, sending)), hosted: w.turns().length - before }, { sent: false, said: sentence, hosted: 0 });
         assert.equal((await move(w, hash)).data, true, "and the run is not left starting");
+    });
+}
+
+for (const [stop, press, sentence] of STOPS) {
+    test(`${stop} takes back a message waiting to join the turn of one it takes back, and the step list says why`, T, async () => {
+        const { w, hash } = await settled();
+        const gate = held();
+        let adopting = false;
+        w.hooks.onAdopt = async () => { adopting = true; await gate.promise; };
+        const before = w.turns().length;
+        const first = chatSend(w, hash, TEXT);
+        assert.ok(await until(() => adopting), "the first message waits on the page");
+        const second = await chatSend(w, hash, "the second one");
+        assert.equal(second.said, "steer", "the second waits for the first one's turn");
+        await press(w, hash);
+        gate.release();
+        assert.deepEqual({ first: said(await answered(w, hash, first)), lines: lines(w, hash), hosted: w.turns().length - before },
+            { first: { sent: false, said: sentence }, lines: [sentence], hosted: 0 });
+    });
+
+    test(`${stop} takes back a message whose image is being read: it is answered for the Stop, and its file is not read`, T, async () => {
+        const { w, hash } = await settled({ config: { ocrModel: "reader" } });
+        const gate = held();
+        let reading = false, pdfReads = 0;
+        w.hooks.onRead = async (call) => { if (reading || !JSON.stringify(call.body).includes(PIXEL)) return; reading = true; await gate.promise; };
+        w.hooks.onPdf = () => { pdfReads++; return UNREADABLE; };
+        const sending = chatSend(w, hash, TEXT, { images: [PIXEL], files: [PDF] });
+        assert.ok(await until(() => reading), "the image is being read");
+        await press(w, hash);
+        gate.release();
+        assert.deepEqual({ ...said(await answered(w, hash, sending)), pdfReads }, { sent: false, said: sentence, pdfReads: 0 });
+    });
+
+    test(`${stop} takes back a message on its way whose page then fails to take the run's tools back`, T, async () => {
+        const { w, hash } = await settled();
+        const gate = held();
+        let adopting = false;
+        w.hooks.onAdopt = async () => { adopting = true; await gate.promise; throw new Error("the page is gone"); };
+        const before = w.turns().length;
+        const sending = chatSend(w, hash, TEXT);
+        assert.ok(await until(() => adopting), "the message waits on the page");
+        await press(w, hash);
+        gate.release();
+        assert.deepEqual({ ...said(await answered(w, hash, sending)), hosted: w.turns().length - before }, { sent: false, said: sentence, hosted: 0 });
+    });
+
+    test(`${stop} takes back a message on its way to a run its page built: the page is handed nothing`, T, async () => {
+        const { w, hash } = await pageBuilt();
+        let handed = 0;
+        w.hooks.onToPage = () => { handed++; return { outcome: "turn" }; };
+        const gate = held();
+        let reading = false;
+        w.hooks.onTabsGet = async (id) => { if (id === 7 && !reading) { reading = true; await gate.promise; } };
+        const sending = chatSend(w, hash, TEXT);
+        assert.ok(await until(() => reading), "the message is on its way: the worker is asking what the run's tab shows");
+        await press(w, hash);
+        gate.release();
+        assert.deepEqual({ ...said(await answered(w, hash, sending)), handed }, { sent: false, said: sentence, handed: 0 });
+    });
+
+    test(`${stop} takes back a message on its way from the DevTools panel, and the step list says the sentence alone`, T, async () => {
+        const { w, hash } = await settled();
+        const r = reader(w);
+        const before = w.turns().length;
+        const sending = w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash, text: TEXT, files: [PDF] }, CHAT);
+        assert.ok(await until(() => r.asked() > 0));
+        await press(w, hash);
+        r.answer();
+        const answer = await answered(w, hash, sending);
+        assert.deepEqual({ refused: answer.refused, lines: w.events(hash).filter((e) => e.event.kind === "agent-note" && /not sent/.test(e.event.text)).map((e) => e.event.text), hosted: w.turns().length - before },
+            { refused: sentence, lines: [sentence], hosted: 0 });
+    });
+
+    test(`${stop} takes back a message still on its way after an earlier one to the same session was delivered`, T, async () => {
+        const { w, hash, r, sending } = await onItsWay(chatSend);
+        const model = holdModel(w);
+        const second = chatSend(w, hash, "the second one", { files: [PDF] });
+        assert.ok(await until(() => r.asked() > 1));
+        r.answer();
+        assert.equal((await sending).sent, true);
+        assert.ok(await until(model.asked), "the first one's turn is live");
+        await press(w, hash);
+        r.answer();
+        const answer = said(await second);
+        model.release();
+        await until(w.idle(hash));
+        await ticks(200);
+        assert.deepEqual({ answer, carried: w.turns().filter((b) => userCount(b, "the second one")).length }, { answer: { sent: false, said: sentence }, carried: 0 });
     });
 }
 
@@ -200,6 +288,23 @@ test("a move queued behind a message a Stop takes back meets its checks when it 
     await answered(w, hash, sending);
     const dropped = (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.kind === "move-dropped").map((e) => e.reason);
     assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped }, { tab: 7, dropped: ["other-site"] });
+});
+
+test("a site losing the agent level takes back no message of the person's on its way to a run the site built", T, async () => {
+    const { w, hash } = await pageBuilt();
+    let handed = 0;
+    w.hooks.onToPage = () => { handed++; return { outcome: "turn" }; };
+    const gate = held();
+    let reading = false;
+    w.hooks.onTabsGet = async (id) => { if (id === 7 && !reading) { reading = true; await gate.promise; } };
+    const sending = chatSend(w, hash, TEXT);
+    assert.ok(await until(() => reading), "the message is on its way: the worker is asking what the run's tab shows");
+    const dropped = await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: "https://site.example", level: "off" } } }, CHAT);
+    assert.ok(dropped.data, JSON.stringify(dropped));
+    await ticks(100);
+    gate.release();
+    const answer = await answered(w, hash, sending);
+    assert.deepEqual({ sent: answer.sent, handed }, { sent: true, handed: 1 }, answer.said);
 });
 
 // --- one answer a message ---

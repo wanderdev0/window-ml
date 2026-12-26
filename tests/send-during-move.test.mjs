@@ -663,6 +663,22 @@ test("the 60 s never run against the turn the held send starts: the queued move 
     assert.deepEqual(seen, { sent: true, has: [1, 1], movedToldIn: [1, 1], tab: 8, notMoved: 0 });
 });
 
+test("a queued move stays queued while a message is on its way, even when its target tab has closed", T, async () => {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const r = reader(w);
+    const n = r.asked();
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > n), "the send is in the PDF reader");
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 8), 1);
+    w.bg.closeTab(8);
+    release();
+    assert.ok(await until(() => w.idle(hash)()), "the live turn ends");
+    await ticks(100);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, queued: await queuedTab(w, hash), dropped: await dropped(w, hash) }, { tab: 7, queued: 8, dropped: [] });
+    r.answer();
+    assert.equal((await answered(w, hash, sending)).sent, true);
+});
+
 // --- an older move being made when a newer one is accepted ---
 
 test("a newer move made by the message's turn stands when the older one's tab read ends after it", T, async () => {
@@ -826,6 +842,22 @@ for (const [how, reply] of [["is sent", { ok: true, doc: PDF_DOC }], ["is refuse
         assert.ok(typeof due === "number" && due > time.now(), `a deadline again: ${JSON.stringify(entry())}`);
     });
 }
+
+test("a message that starts a turn on a run with no tab sets no release deadline while that turn is live", T, async () => {
+    const { w, hash } = await settled({ config: { closedRunGraceMin: 1 } });
+    w.tabs.splice(w.tabs.findIndex((t) => t.id === 7), 1);
+    w.bg.closeTab(7);
+    const entry = () => w.bg.sessionStore[`ml_release_due:${hash}`];
+    assert.ok(await until(() => entry()?.due != null), "the deadline is set");
+    const model = holdModel(w);
+    const answer = await chatSend(w, hash);
+    assert.equal(answer.sent, true, answer.said);
+    assert.ok(await until(model.asked), "the turn is asking the model");
+    await ticks(150);
+    assert.deepEqual({ live: !w.idle(hash)(), entry: entry() }, { live: true, entry: undefined });
+    model.release();
+    assert.ok(await until(() => w.idle(hash)() && entry()?.due != null), "the turn's end sets one");
+});
 
 // --- a finished task's turn and a send ---
 

@@ -47,7 +47,7 @@ export const pageOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE
 export const sessionOf = (hash) => ({ runtime: "local", hash });
 /**
  * One worker with tab 7 (the run's) and tab 8 open, its chat page's port, and what a row reads of it. `hooks.onPdf(msg)`
- * answers the PDF reader, `hooks.onPageTool(msg)` a delegated tool call, `hooks.onAdopt(tab)` an adopt before its answer, `hooks.onToPage(msg, tab)` the relay to a
+ * answers the PDF reader, `hooks.onRead(call)` a model request that offers no tools (an image being read) before its answer, `hooks.onPageTool(msg)` a delegated tool call, `hooks.onAdopt(tab)` an adopt before its answer, `hooks.onToPage(msg, tab)` the relay to a
  * page-built run's page; `script` holds the tool calls the model makes, one entry a request (an array makes several in one step), else it answers "done".
  */
 export function world(over = {}) {
@@ -68,6 +68,7 @@ export function world(over = {}) {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = call.body?.tools?.length ? script.shift() : null;
             if (call.body?.tools?.length) await hooks.onModel?.();
+            else await hooks.onRead?.(call);
             const calls = step && [step].flat().map((s) => ({ id: `c${Math.random()}`, type: "function", function: { name: s.name, arguments: JSON.stringify(s.args) } }));
             return jsonResponse({ choices: [{ message: step ? { content: null, tool_calls: calls } : { content: "done" } }] });
         },
