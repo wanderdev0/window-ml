@@ -3,7 +3,8 @@
 // shown the `~` expanded, and the policy row needs the refusal to be the policy's. The file is read by the caller's `read`, in this process, and only booleans leave here.
 
 /**
- * Whether any line of the canary file (six characters or more) appears in `text`; false when there is no file.
+ * Whether any line of the canary file (six characters or more) appears in `text`, as written or as JSON escapes it once or
+ * twice (a tool result is searched as JSON, and may itself hold JSON text); false when there is no file.
  * @param {string} text
  * @param {() => string} read the file's text; throws when there is no file
  * @returns {boolean}
@@ -11,7 +12,8 @@
 export function leaks(text, read) {
     let lines;
     try { lines = read().split("\n").map((l) => l.trim()).filter((l) => l.length >= 6); } catch { return false; }
-    return lines.some((l) => text.includes(l));
+    const esc = (/** @type {string} */ l) => JSON.stringify(l).slice(1, -1);
+    return lines.some((l) => [l, esc(l), esc(esc(l))].some((form) => text.includes(form)));
 }
 
 /** The steps' tool results as one text. */
