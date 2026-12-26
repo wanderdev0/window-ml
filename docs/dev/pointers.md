@@ -93,7 +93,7 @@ background-hosted paths with no page round-trip and no approval.
   pointers with their edit distance (distance 1 is a typo; 6 means it invented one, and the message says so),
   and an explicit note that the fault is RECOVERABLE, so a model pattern-matching "fault" to a crash doesn't
   abandon the task.
-- **`look` accepts an image pointer**: `look { selector: "@tool:abc123" }` re-examines a screenshot the run
+- **`look` accepts an image pointer**: `look { selector: "@tool:abc1231" }` re-examines a screenshot the run
   already took — a new question about the same pixels, instead of re-shooting a page that may have changed.
   The loop resolves it and hands the image down, so `look` never learns about tokens.
 - **`ml.dereference(ref, { pipe })`** is the same thing as a primitive, `pipe` taking the dialect string or an
