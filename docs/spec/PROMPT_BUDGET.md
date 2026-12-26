@@ -942,6 +942,18 @@ in its JSDoc. The texts below are paid once, by the call they answer.
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
 
+## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 99,022 | 101,251 | +2,229 chars, ~+557 tok |
+
+- It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
+- A refused wait or cancel costs one sentence, paid by the call it answers.
+
 ## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
 
 Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost

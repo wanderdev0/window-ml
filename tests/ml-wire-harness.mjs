@@ -43,10 +43,11 @@ export const DATA_URL = "https://data.example/report.csv";
  *   `answer` gives the run the answer tool, which no surface does by itself
  *   `cellsInside`: the sandbox runs every cell inside the read-only dialect, so none reaches the gate; a function `(bg)`
  *   is awaited before the sandbox answers that it can (the probe the first cell waits on).
+ *   `insideAnswer(msg)`: what the sandbox answers a try of a cell inside the dialect with, the probe having passed; the cell is not played
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, cellsInside = false, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun, answer } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, cellsInside = false, insideAnswer, onPyDelete, files, onEvent, beforeModel, respond, stopped, openTabs = [SITE], keep = false, pyAnswer, onDebuggerCommand, holdGates, approveRun, answer } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -85,6 +86,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onPyRun: playCell,
+        ...(insideAnswer ? { pyInside: async (msg) => msg.code === "pass" ? { ok: true, value: null, stdout: "" } : insideAnswer(plain(msg)) } : {}),
         ...(cellsInside ? { pyInside: async (msg) => {
             if (msg.code !== "pass") return playCell(msg);
             if (typeof cellsInside === "function") await cellsInside(bg);
