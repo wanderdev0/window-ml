@@ -46,10 +46,10 @@ before(async () => {
 
 after(() => { if (shim) fs.rmSync(shim, { recursive: true, force: true }); });
 
-/** The worker's answer for one cell. */
-async function cell(code, inside = false, table = null) {
+/** The worker's answer for one cell; `run` names the run whose kept names it sees. */
+async function cell(code, inside = false, table = null, run = "t1") {
     const id = nextId++;
-    handler({ data: { id, code, image: null, hardened: true, tables: null, run: "t1", wire: !!table, ...(inside ? { inside: true, libraries: [] } : {}) } });
+    handler({ data: { id, code, image: null, hardened: true, tables: null, run, wire: !!table, ...(inside ? { inside: true, libraries: [] } : {}) } });
     for (let i = 0; i < 12000; i++) {
         const m = posted.find((p) => p.id === id && !p.partial && !p.started && !p.booted && !p.spending && !p.mlCall);
         if (m) return m;
@@ -122,6 +122,11 @@ const INDEXED = [
     ["the index and the values share a name", "pd.Series([1], index=pd.Index(['a'], name='v'), name='v')", ["index", "v"], [["a", 1]]],
     ["…and that name is index", "pd.Series([1], index=['a'], name='index')", ["index_1", "index"], [["a", 1]]],
     ["a filtered Series keeps its positions", "pd.Series([1, 2, 3])[lambda s: s > 1]", ["index", "value"], [[1, 2], [2, 3]]],
+    ["every second value", "pd.Series([1, 2, 3, 4])[::2]", ["index", "value"], [[0, 1], [2, 3]]],
+    ["a named range", "pd.Series([1, 2], index=pd.RangeIndex(2, name='n'))", ["n", "value"], [[0, 1], [1, 2]]],
+    ["periods", "pd.Series([1, 2], index=pd.period_range('2020-01', periods=2, freq='M'))", ["index", "value"], [["2020-01", 1], ["2020-02", 2]]],
+    ["two levels with one name", "pd.Series([5], index=pd.MultiIndex.from_tuples([('a', 1)], names=['k', 'k']))", ["k", "level_1", "value"], [["a", 1, 5]]],
+    ["values that are intervals, with no index column", "pd.cut(pd.Series([1, 9]), [0, 5, 10])", ["value"], [["(0, 5]"], ["(5, 10]"]]],
     ["equal labels", "pd.Series([1, 2], index=['a', 'a'])", ["index", "value"], [["a", 1], ["a", 2]]],
     ["intervals", "pd.cut(pd.Series([1, 9]), [0, 5, 10]).value_counts()", ["index", "count"], [["(0, 5]", 1], ["(5, 10]", 1]]],
 ];
@@ -145,6 +150,7 @@ const LISTS = [
     ["an array", "np.arange(3)", [0, 1, 2]],
     ["an array of one element", "np.array([5])", [5]],
     ["a numpy scalar", "np.int64(5)", 5],
+    ["a masked array, a subclass", "np.ma.array([1, 2, 3], mask=[0, 1, 0])", [1, null, 3]],
     ["two dimensions", "np.arange(4).reshape(2, 2)", [[0, 1], [2, 3]]],
     ["an array in a list", "[np.arange(2), 1]", [[0, 1], 1]],
     ["dates", "np.array(['2020-01-02'], dtype='datetime64[D]')", ["2020-01-02"]],
@@ -161,6 +167,20 @@ for (const [name, code, value] of LISTS) {
         assert.equal(r.ok, true, r.error);
         assert.deepEqual(r.value, value);
         assert.equal(r.table, undefined);
+    });
+}
+
+// --- a name the cell binds changes nothing of how its result is written ---
+
+const USED = ["any", "zip", "str", "type", "getattr", "hasattr", "range"];
+for (const name of USED) {
+    test(`a cell that binds ${name} keeps its nested values and a returned Series' text`, T, async () => {
+        const nested = await cell(PD + `import datetime\nr = {'d': datetime.date(2020, 1, 2), 's': pd.Series([1], index=['a']), 'a': np.arange(2)}\n${name} = '94110'\nr`, false, null, "r-" + name);
+        assert.deepEqual(nested.value, { d: "2020-01-02", s: [["a", 1]], a: [0, 1] });
+        const s = await cell(PD + `s = pd.Series([1], index=['a'])\n${name} = '94110'\ns`, false, null, "s-" + name);
+        assert.equal(s.value, "a    1\ndtype: int64");
+        // The table's own code, a frame's too, still reads `str` and `hasattr` from the cell's names: no table then.
+        if (name !== "str" && name !== "hasattr") assert.deepEqual(s.table, { columns: ["index", "value"], rows: [["a", 1]] });
     });
 }
 

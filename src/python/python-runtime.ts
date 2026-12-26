@@ -667,28 +667,9 @@ try:
         _json_points = _ml_pts.found(result, _ml_dumps)
 except BaseException:
     _json_points = None
-# Whether a Series' index says nothing the position does not: 0, 1, 2, … with no name. Any other holds data (the values of
-# a value_counts, the keys of a groupby), so it goes with the values.
-def _ml_bare_index(ix):
-    return type(ix).__name__ == 'RangeIndex' and ix.start == 0 and ix.step == 1 and ix.name is None
-# WHAT json CANNOT WRITE ITSELF. An array, an Index or a Series is a list of its values: \`.item()\` is for a scalar and
-# raises on any other length, which made the whole result an empty object. A Series whose index holds data is a list of
-# [label, value] pairs, so equal labels stay apart. numpy hands a date of its own back as a count of nanoseconds, so
-# those are written as text.
-def _ml_default(o, _pts=_ml_pts, _bare=_ml_bare_index):
-    _p = _pts.plain(o)
-    if _p is not None: return _p
-    _mod = (getattr(type(o), '__module__', '') or '').split('.')[0]
-    if _mod == 'pandas' and hasattr(o, 'tolist'):
-        if type(o).__name__ == 'Series' and not _bare(o.index):
-            return [[_k, _v] for _k, _v in zip(o.index.tolist(), o.tolist())]
-        return o.tolist()
-    if any(_c.__name__ == 'ndarray' and _c.__module__ == 'numpy' for _c in type(o).__mro__):
-        return (o.astype(str) if o.dtype.kind in 'mM' else o).tolist()
-    return o.item() if hasattr(o, 'item') else str(o)
 try:
-    # A returned Series reads as its printed text, as a returned frame does; its values travel in the table below.
-    _json_result = _ml_dumps(str(result) if result.__class__.__name__ == 'Series' and hasattr(result, 'to_frame') else result, default=_ml_default)
+    # Both functions are the points module's (py-result.ts), which the cell's own names do not reach.
+    _json_result = _ml_dumps(_ml_pts.shown(result), default=_ml_pts.writable)
 except BaseException:
     _json_result = None
 ${inside ? `# An inside cell returns plain data or nothing: never an image, an expression or a figure, so no library is asked.
@@ -776,26 +757,7 @@ _ipc_result = None
 try:
     _cls = result.__class__.__name__
     if _cls in ('DataFrame', 'Series') and hasattr(result, 'to_json'):
-        if _cls == 'Series':
-            # One column of values, with the index before it when it holds data: a column per level, each under its own
-            # name. Names must differ for Arrow and for ml.table, so an index column that would repeat one is renamed.
-            _ml_val = 'value' if result.name is None else str(result.name)
-            # An interval or a period has no JSON or Arrow form a reader could use: its text is what a person reads.
-            _ml_flat = lambda _x: _x.astype(str) if any(_w in str(getattr(getattr(_x.dtype, 'categories', _x), 'dtype', _x.dtype)) for _w in ('interval', 'period')) else _x
-            _dfr = _ml_flat(result).to_frame(_ml_val).reset_index(drop=True)
-            if not _ml_bare_index(result.index):
-                _ml_seen, _ml_many = {_ml_val}, result.index.nlevels > 1
-                for _ml_i in range(result.index.nlevels):
-                    _ml_alt = f'level_{_ml_i}' if _ml_many else 'index'
-                    _ml_nm = _ml_alt if result.index.names[_ml_i] is None else str(result.index.names[_ml_i])
-                    _ml_j = 0
-                    while _ml_nm in _ml_seen:
-                        _ml_nm = _ml_alt if not _ml_j else f'{_ml_alt}_{_ml_j}'
-                        _ml_j += 1
-                    _ml_seen.add(_ml_nm)
-                    _dfr.insert(_ml_i, _ml_nm, _ml_flat(result.index.get_level_values(_ml_i)))
-        else:
-            _dfr = result
+        _dfr = _ml_pts.series_frame(result) if _cls == 'Series' else result
         _ml_full = _dfr
         _dfr = _dfr.head(200)
         # A CELL PANDAS CANNOT REPRESENT SERIALISES AS AN EMPTY OBJECT. An arbitrary object — a class instance, a
