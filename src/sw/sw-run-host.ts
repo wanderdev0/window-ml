@@ -378,7 +378,11 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         if (workerHeld()) { await refund?.(); answer({ error: WORKER_RUN_REFUSED }); return; }
         if (running()) { await refund?.(); answer({ error: RUNNING }); return; }
         endStarting();
-        hostRun(s.message, tabId, sendResponse, undefined, s.site, undefined, s.note);
+        // The tab may have been covered during the waits since the page's context was written: read again here, with no wait
+        // left before the turn is built (gate 6).
+        const given = s.message.payload;
+        const message = site && given?.pageContext && coveredNow(tabId) ? { ...s.message, payload: { ...given, pageContext: workerPageContext("", undefined) } } : s.message;
+        hostRun(message, tabId, sendResponse, undefined, s.site, undefined, s.note);
     };
     // Bounded, and closed when the bound is hit: judged against maps not yet restored, a run the worker holds would
     // read as nobody's. A restore that never settles answers the page with an error rather than never.

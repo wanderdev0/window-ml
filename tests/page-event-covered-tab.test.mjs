@@ -166,6 +166,32 @@ test("the start of a run taken up again by a new worker on a covered tab names n
     assert.deepEqual(namesPage(sent()), []);
 });
 
+test("a run's first turn, its tab covered at any step before the start, gives the model no page", T, async () => {
+    // guards: src/sw/sw-run-host.ts hostScrubbed
+    // The tab reads and the write of who built the run, each in turn: the tab is covered as that one arrives. The input
+    // scrub's wait comes after them and is not a step here.
+    let covered = 0;
+    for (let at = 1, reached = true; reached; at++) {
+        reached = false;
+        let n = 0, w, on = false;
+        const bodies = [];
+        const step = () => {
+            if (!on || ++n !== at || w.inPanel().some((e) => e.kind === "agent")) return;
+            reached = true;
+            w.bg.setLocal({ privacyMode: coverOf(7) });
+        };
+        w = world({ onTabsGet: step, sessionFails: { set: (obj) => { if ("ml_pagebuilt" in obj) step(); return false; } }, onModel: (call) => { bodies.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "ok" } }] }); } });
+        await w.after();
+        on = true;
+        await w.bg.send(startRun(), page);
+        if (!reached || !bodies.length) continue;
+        covered++;
+        assert.doesNotMatch(bodies.join("\n"), /site\.example\/page|Site title/, `the model reads the page (step ${at})`);
+        startNamesNoPage(w.inPanel());
+    }
+    assert.ok(covered, "no run started under the cover");
+});
+
 test("a page tool of a run its page started, called after the tab was covered, answers the refusal and never reaches the page", T, async () => {
     // guards: src/sw/page-tool-route.ts (the delegate gate)
     const asked = [];
