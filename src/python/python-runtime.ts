@@ -10,6 +10,7 @@ import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
 import { spendSweep } from "./spend-queue";
+import { PY_TABLE_ROWS } from "../table/table-fit";
 
 /** Pyodide's stdout handler for a STREAMED run: hands `onStdout` the exact text written, newlines included. The
  *  `batched` handler it replaces passes each line with its newline stripped, so a live cell read
@@ -667,11 +668,9 @@ try:
         _json_points = _ml_pts.found(result, _ml_dumps)
 except BaseException:
     _json_points = None
-def _ml_default(o, _pts=_ml_pts):
-    _p = _pts.plain(o)
-    return _p if _p is not None else o.item() if hasattr(o, 'item') else str(o)
 try:
-    _json_result = _ml_dumps(result, default=_ml_default)
+    # Both functions are the points module's (py-result.ts), which the cell's own names do not reach.
+    _json_result = _ml_dumps(_ml_pts.shown(result), default=_ml_pts.writable)
 except BaseException:
     _json_result = None
 ${inside ? `# An inside cell returns plain data or nothing: never an image, an expression or a figure, so no library is asked.
@@ -759,9 +758,9 @@ _ipc_result = None
 try:
     _cls = result.__class__.__name__
     if _cls in ('DataFrame', 'Series') and hasattr(result, 'to_json'):
-        _dfr = result.to_frame() if _cls == 'Series' else result
+        _dfr = _ml_pts.series_frame(result) if _cls == 'Series' else result
         _ml_full = _dfr
-        _dfr = _dfr.head(200)
+        _dfr = _dfr.head(${PY_TABLE_ROWS})
         # A CELL PANDAS CANNOT REPRESENT SERIALISES AS AN EMPTY OBJECT. An arbitrary object — a class instance, a
         # function, a nested frame — comes out of to_json as an empty object, and an empty object is a
         # PLAUSIBLE value, so the reader is shown a wrong fact exactly where they are looking for the

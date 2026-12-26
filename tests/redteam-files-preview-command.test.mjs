@@ -235,11 +235,17 @@ test("RED TEAM (preview R6): 0, a negative, a fraction, NaN or a string max is i
 // --- R9: the session is this runtime's and held by the index ---
 
 test("RED TEAM (preview R9): another runtime's session and an unknown session are refused before the reader is asked, and the reader never sees another session's hash", { ...T }, async () => {
+    // guards: session-commands.ts files.preview — session(c) is checked before the mount branch, so a workbook from a
+    // mount with a sheet named for a foreign or unknown session is refused with the session's own not-found sentence.
     const { run, asked } = world(() => okAnswer("x"));
     for (const session of [{ runtime: "elsewhere", hash: HASH }, { runtime: "local", hash: "deadbeef" }, { runtime: "local", hash: OTHER_HASH }]) {
         const r = await run({ type: "files.preview", session, path: "attached/h1/x.txt" });
         assert.deepEqual([r.ok, r.error?.code, r.error?.message], [false, "not-found", "no such session on this browser"], JSON.stringify(session));
         assert.equal("data" in r, false);
+        // An .xlsx from a mount, with a sheet and a token: the session is refused before the mounts layer or the reader.
+        const mounted = await run({ type: "files.preview", session, path: "book.xlsx", mount: `tok-${session.hash}`, sheet: 0 });
+        assert.deepEqual([mounted.ok, mounted.error?.code, mounted.error?.message], [false, "not-found", "no such session on this browser"], `mounted ${JSON.stringify(session)}`);
+        assert.equal("data" in mounted, false);
     }
     assert.deepEqual(asked, [], "no session this device does not hold reaches the reader");
     // Positive control: the session this device holds is asked, with its own hash alone.

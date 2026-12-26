@@ -320,6 +320,12 @@ test("an exec reading ml.current.env gets the run's environment, matching where 
     assert.equal(env.readonlyAutoApprove, false, "isoRun turns the read-only auto-approve off");
 });
 
+test("an isolated exec's empty value is said in words before the world's note, and printed text stands as it is", T, async () => {
+    const { results } = await isoRun(["ml.current.env; return ''", "console.log(ml.current.env.page.approved); return ''"], { us: true });
+    assert.match(results[0], /^The tool ran and returned empty text\.\n\n\(Ran in an isolated world because /);
+    assert.match(results[1], /^console:\ntrue\n\nvalue: \n\n\(Ran in an isolated world because /);
+});
+
 test("a script naming a pointer runs in the run's own user-script world: its value never reaches the page", T, async () => {
     const { toPage, results, log, injected, hash } = await isoRun([FIRST, "window.b = 1; return @tool:exec.toUpperCase()"], { us: true });
     assert.equal(toPage.length, 1, "only the first (plain) script ran in the page's world");
@@ -514,11 +520,20 @@ test("an exec naming ml.view asks the person, runs isolated, and compiles in the
     assert.match(results[0], /Ran in an isolated world because it compiles views through ml\.view/);
 });
 
-test("a view's template written as bare JSX fails with the engine's error and the sentence saying the template is a string", T, async () => {
+test("a view's template written as bare JSX in a form that is not read as a string fails with the engine's error and the sentence saying the template is a string", T, async () => {
     const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
-    const { results } = await isoRun([`return await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d")`], { us: true, auto: true });
+    const { results } = await isoRun([`return await ml.view.compile(({ data }) => { return <Text>{data.a}</Text>; }, "@tool:a1b2c3d")`], { us: true, auto: true });
     assert.match(results[0], /^Error: .*Unexpected token '<'/, results[0]);
     assert.ok(results[0].includes(`\n${VIEW_JSX_HINT}\n`), results[0]);
+});
+
+test("a script whose bare template was read as a string, and which then throws a syntax error of its own, is not told to quote the template", T, async () => {
+    const { VIEW_JSX_HINT } = await import("../src/sw/sw-isolated-exec.ts");
+    const { TEMPLATE_AS_STRING_NOTE } = await import("../src/sw/exec-source.ts");
+    const { results } = await isoRun([`await ml.view.compile(({ data }) => <Text>{data.a}</Text>, "@tool:a1b2c3d"); return JSON.parse("<");`], { us: true, auto: true });
+    assert.match(results[0], /^Error: .*SyntaxError: Unexpected token '<'/, results[0]);
+    assert.ok(!results[0].includes(VIEW_JSX_HINT), results[0]);
+    assert.ok(results[0].includes(TEMPLATE_AS_STRING_NOTE), results[0]);
 });
 
 test("with no isolated world, an exec naming ml.view is refused and nothing runs, in no world", T, async () => {

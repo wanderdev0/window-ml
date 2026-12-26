@@ -2,7 +2,8 @@
 // agent run's final answer), the user/assistant turn pair, and the session-list row. Extracted from
 // app.tsx; a leaf view layer over ui-kit + answer-render (no agent-detail / HUD deps, so agent-detail
 // can import ReplyBubble without a cycle).
-import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentImages, UserActions, UserText } from "./user-text";
+import { ThoughtAway, thinkingQuiet } from "./thinking-quiet";
+import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentGroup, SentImages, UserActions, UserText } from "./user-text";
 import { cssDurationMs } from "../use-close";
 import { services, bareHash } from "../services";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -112,7 +113,7 @@ function useReplyArrival(msg: { current: HTMLDivElement | null }, body: { curren
  *  `@tool:` pointer is clickable and a link target that is neither loses the underline the theme gives it.
  *  @group transcript
  */
-export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, tokenScope, atStep, anchorHash, latest, msg }: {
+export function ReplyBubble({ content, status, model, profile, ts, reasoning = null, sources = null, error, label, capped, initialRaw, resumeCap, retry, streaming, tokenRun, tokenScope, atStep, anchorHash, latest, msg, quiet }: {
     content: string; status: Status; model: string | null; profile: "utility" | "default" | null; ts: number;
     reasoning?: string | null; sources?: unknown[] | null; error?: string; label?: string; capped?: boolean; initialRaw?: boolean;
     resumeCap?: { hash: string; steps: number };   // a step-capped run → a "Continue (+N steps)" button (resume, fresh budget)
@@ -127,6 +128,8 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
     anchorHash?: string;   // narrow a tool-name ALIAS to THIS turn's steps, so a prior answer's `@tool:python_exec` doesn't drift to a later turn's call
     /** Which message this is, for a `msg:-N` link in it (msg-links.ts): the transcript of its own session passes it, and a surface that does not draws the form as written. */
     msg?: MsgLinker;
+    /** The reading view is leaving finished thinking out (thinking-quiet.tsx). */
+    quiet?: boolean;
     latest?: boolean;   // this is the run's LATEST answer → render the bottom-of-answer ResultBlock here (s.answer holds only the latest, so earlier turns must not show it)
 }) {
     const [showRaw, setShowRaw] = useState(!!initialRaw);
@@ -153,6 +156,12 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
         const t = setTimeout(() => setGhost(false), cssDurationMs(bodyRef.current, "--asst-arrive-ms") + 20);
         return () => clearTimeout(t);
     }, [ghost]);
+    // A thinking line that was on screen while the reply was written folds away when it settles, rather than vanishing.
+    // In a reply that settles while collapsed it is not on screen, so there is nothing to fold.
+    const wasStreaming = useRef(!!streaming);
+    const [thoughtLeaving, setThoughtLeaving] = useState(false);
+    if (streaming) wasStreaming.current = true;
+    else if (wasStreaming.current) { wasStreaming.current = false; if (quiet && reasoning && !collapsed) setThoughtLeaving(true); }
     const [closing, setClosing] = useState(false);
     const [opening, setOpening] = useState(false);
     const swapMs = (): number => cssDurationMs(bodyRef.current, "--asst-close-ms");
@@ -210,7 +219,12 @@ export function ReplyBubble({ content, status, model, profile, ts, reasoning = n
                 only its thinking so far, it is OPEN, so the live text is what is on screen; it closes when the
                 answer starts. */}
             {hasReply && !collapsed && reasoning
-                ? <details class="thinking" open={!!streaming && !content}><summary>thinking</summary><div class="md" dangerouslySetInnerHTML={{ __html: markdown(reasoning, { math: true }) }} /></details>
+                ? (() => {
+                    const block = <details class="thinking" open={!!streaming && !content}><summary>thinking</summary><div class="md" dangerouslySetInnerHTML={{ __html: markdown(reasoning, { math: true }) }} /></details>;
+                    // With no reply to read, the thinking is all there is, and it stays.
+                    if (!quiet || streaming || !content.trim()) return block;
+                    return thoughtLeaving ? <ThoughtAway joined onGone={() => setThoughtLeaving(false)}>{block}</ThoughtAway> : null;
+                })()
                 : null}
             {/* The body lives in a wrapper of its own so a surface can ANIMATE the swap between the prose and its
                 collapsed one-liner. Without one there is nothing that survives the change to animate: each side
@@ -301,25 +315,29 @@ export function EmbedRunView({ s }: { s: Session }) {
  *  counterpart to `ToolStep`: an `ml.chat()` session is a list of these.
  *  @group sidebar/transcript
  *  @gallery {"t": {"id": "t1", "ts": 1760000000000, "user": "What does the stamp look like at rest?", "assistant": "The time shows; the buttons wait for the pointer.", "status": "ok"}}
+ *  @gallery thinking and a reply {"t": {"id": "t2", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "The basic fare, without a bag.", "status": "ok"}}
+ *  @gallery thinking and no reply {"t": {"id": "t3", "ts": 1760000000000, "user": "Which fare is cheapest?", "reasoning": "Compare the three cards, baggage included.", "assistant": "", "status": "ok"}}
  *  @gallery-flow user-stamp tests/gallery-flows/MessageTurn.mjs
  */
-/** One chat turn: the person's message, what ran between it and the answer (`between`: its tool calls), the answer. */
 export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; between?: ComponentChildren }) {
     // With files attached, `t.user` is exactly what the model got (the `<file>` blocks included, the raw view) and
     // `t.display` the words and the files apart (the rendered view, files as chips under the message).
     const [raw, setRaw] = useRawView();
+    const quiet = thinkingQuiet();
     const shown = t.display && !raw ? t.display.typed : t.user;
     const msg: MsgLinker | undefined = hash ? { key: hash, self: `t${t.id}` } : undefined;
     return (
         <>
             <ArrivingMsg ts={t.ts}>
-                <div class={`msg user${shown ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
-                    <div class="mrow"><span class="who">user</span>{t.display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} /> : null}<Stamp ts={t.ts} /></div>
-                    {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
-                </div>
-                <SentImages images={t.images} />
-                {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
-                <SentAsIs names={t.display?.asIs} />
+                <SentGroup attached={!!t.images?.length || !!t.display?.context?.length}>
+                    <div class={`msg user${shown ? "" : " no-text"}`} data-prompt={`t${t.id}`}>
+                        <div class="mrow"><span class="who">user</span>{t.display ? <RawToggle raw={raw} onRaw={setRaw} tips={PROMPT_RAW_TIPS} /> : null}<span class="sp" />{shown ? <UserActions text={shown} /> : null}<Stamp ts={t.ts} /></div>
+                        {shown ? <UserText text={shown} marks={!raw} cuts={t.display && !raw ? t.display.cuts : undefined} /> : null}
+                    </div>
+                    <SentImages images={t.images} />
+                    {t.display && !raw ? <SentContext context={t.display.context} session={hash} /> : null}
+                    <SentAsIs names={t.display?.asIs} />
+                </SentGroup>
             </ArrivingMsg>
             {between}
             {/* `anchorHash` is what the event lane scrolls to. A chat session gets a container bar and
@@ -329,9 +347,9 @@ export function MessageTurn({ t, hash, between }: { t: Turn; hash?: string; betw
                 replaces it in place. */}
             {t.status === "pending" && t.live
                 ? <ReplyBubble content={t.live.content || ""} status="ok" model={t.model ?? t.reqModel ?? null}
-                    profile={turnProfile(t)} ts={t.ts} reasoning={t.live.reasoning ?? null} anchorHash={hash} msg={msg} streaming />
+                    profile={turnProfile(t)} ts={t.ts} reasoning={t.live.reasoning ?? null} anchorHash={hash} msg={msg} quiet={quiet} streaming />
                 : <ReplyBubble content={t.assistant || ""} status={t.status} model={t.model ?? null}
-                    profile={turnProfile(t)} ts={t.ts} reasoning={t.reasoning} sources={t.sources} anchorHash={hash} msg={msg}
+                    profile={turnProfile(t)} ts={t.ts} reasoning={t.reasoning} sources={t.sources} anchorHash={hash} msg={msg} quiet={quiet}
                     error={t.status === "err" ? (t.error || "(error)") : undefined} initialRaw={!!t.structured} />}
         </>
     );

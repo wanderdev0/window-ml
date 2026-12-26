@@ -70,6 +70,21 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
   with the run (`valueBudget`, since that document cannot read settings), and returns `valueKey`.
 - `pythonExec` puts `value` and `rowCount` on `resultTable`, so the `python-out` render's `df` carries both. The loop's
   pointer then has the whole `shape` and claims the value, and a later cell's `ml.table("@tool:…")` reads it.
+- What comes back is used only when it has a table's shape (`pythonTable`, `src/table/table-fit.ts`): string columns, rows
+  as wide as the columns, and a `rowCount` no smaller than the rows. Otherwise the cell's text stays and there is no
+  table. Only those three fields are read; the stored value's key is added by whoever stored it.
+- A Python table has no column limit; a page's has 2,000. Both are held to 4,000,000 cells and 100,000 characters a cell,
+  and a cut of rows, columns or cells is a `python`/`table-capped` record in the run's execution log. A column name is
+  cut at 100,000 characters with no record, for a page too. A run a page built has no execution log; there a cut shows
+  only as a `rowCount` above the rows, and its table also passes the page's own limits on the way back.
+
+**A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
+(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
+0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
+would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
+is still dropped, from the preview and the stored whole alike.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else

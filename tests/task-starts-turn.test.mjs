@@ -108,6 +108,20 @@ test("a person's message sent while the started turn is starting is steered into
     assert.equal(r.bg.sessionStore[`ml_task_chain:${r.hash}`], undefined, "the person's message reset the chain");
 });
 
+test("a message held for a turn whose start gives up with no Stop is said not to have been sent, and why", T, async () => {
+    const r = await settled();
+    let fail;
+    r.hold.adopt = new Promise((_, rej) => { fail = rej; });
+    r.hold.adopt.catch(() => {});
+    r.detach().finish({ text: "built" });
+    assert.ok(await until(r.starting));
+    assert.equal(await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "lost?", surface: "hud" }), "steer");
+    fail(new Error("the page did not take the run's tools"));
+    assert.ok(await until(() => !r.starting()));
+    assert.ok(await until(() => r.notes().includes("Your message was not sent: the run's turn did not start.")), r.notes().join(" | "));
+    assert.equal(r.completions().length, 1, "no turn started");
+});
+
 test("a message held for a turn that never hosts is said not to have been sent", T, async () => {
     const r = await settled();
     let release;
@@ -120,7 +134,7 @@ test("a message held for a turn that never hosts is said not to have been sent",
     r.bg.context.__mlCancelAllRunsForTest();
     release();
     assert.ok(await until(() => !r.starting()));
-    assert.ok(await until(() => r.notes().some((x) => /^Your message was not sent: the run's turn did not start/.test(x))), r.notes().join(" | "));
+    assert.ok(await until(() => r.notes().some((x) => x === "Your message was not sent: you stopped all runs.")), r.notes().join(" | "));
 });
 
 test("a message WITH a file held for a turn that never hosts is taken back whole: no payload, no run.files, no shelf after an eviction", T, async () => {
@@ -142,7 +156,7 @@ test("a message WITH a file held for a turn that never hosts is taken back whole
     r.bg.context.__mlCancelAllRunsForTest();
     release();
     assert.ok(await until(() => !r.starting()));
-    assert.ok(await until(() => r.notes().some((x) => /^Your message was not sent: the run's turn did not start/.test(x))), r.notes().join(" | "));
+    assert.ok(await until(() => r.notes().some((x) => x === "Your message was not sent: you stopped all runs.")), r.notes().join(" | "));
     assert.deepEqual(payloads(), before, "no payload lists the file, and sends is what it was");
     assert.equal(await shelf(), null, "run.files does not list it");
     await r.bg.context.__mlEvictForTest();
@@ -164,7 +178,7 @@ test("several messages held for a turn that never hosts are taken back together:
     r.bg.context.__mlCancelAllRunsForTest();
     release();
     assert.ok(await until(() => !r.starting()));
-    assert.ok(await until(() => r.notes().filter((x) => /^Your message was not sent: the run's turn did not start/.test(x)).length === 3), r.notes().join(" | "));
+    assert.ok(await until(() => r.notes().filter((x) => x === "Your message was not sent: you stopped all runs.").length === 3), r.notes().join(" | "));
     assert.deepEqual(sends(), before, "sends is back where it started, not one per message high");
 });
 

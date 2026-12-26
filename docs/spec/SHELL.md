@@ -461,6 +461,10 @@ card, so it is drawn as a line under its step, in the sidebar and both exports: 
 allowed it (the policy by its label, or the built-in default) and what it reported once it ran, in the card's own words
 (the sandbox applied, the protected names). What ran without asking is never only in the run log.
 
+**A call a policy refused is shown to the person too.** It never ran and raised no card, and a script may catch the
+error, so it is a denied line under its step, in the sidebar and both exports, with the call and the policy's label, and
+a record in the run log that names the policy and not what the call held.
+
 So the manifest blocks only the free tier. A first build where every call asks is useful, and correct, without it.
 
 **A survey that has started a program is never run again (ruled 2026-11-17).** The worker's survey runs a script of reads and

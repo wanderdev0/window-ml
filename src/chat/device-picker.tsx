@@ -1,5 +1,5 @@
-// device-picker.tsx — WHICH MACHINE a session starts on, from the start page: the same pill and popover as the kind,
-// the model and the tab (pop-picker.ts), so the start row is one control repeated rather than four different ones.
+// device-picker.tsx — WHICH MACHINE a session starts on, from the start page: the same pill and popover as the model
+// and the tab (pop-picker.ts), so the start page is one control repeated rather than several different ones.
 //
 // It replaced a bare `<select class="chat-pick-rt">`, which was the one raw browser widget in a row of four styled
 // pills — and the phone's equivalent screen had drawn a proper device pill with a glyph since it existed, so the web

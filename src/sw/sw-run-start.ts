@@ -15,7 +15,7 @@ import type { StartRunPayload } from "../contract/contract-messages";
 import { imagesRefusal, shortHash, type AttachedFile, type PromptDisplay, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, cleanFiles, isPdfFile, pdfToPageRun } from "../attached-files";
 import { setOnHeldDropped } from "./move-run";
-import { MovedDuringSend, PageGone, RUN_DETACHED, RUN_MOVED, RunMoved, TurnNotHosted, pageRouteFor } from "./page-route";
+import { MovedDuringSend, PageGone, RUN_DETACHED, RUN_MOVED, RunMoved, SendStopped, TurnNotHosted, pageRouteFor } from "./page-route";
 import { ImagesRefused } from "../image-gate";
 import { framePrompt } from "../agent/prompts";
 import { promptSurfaceOf } from "../agent/prompt-surface";
@@ -27,14 +27,14 @@ import { dropLocalTools, registerLocalTools } from "./sw-local-tools";
 import { buildWorkerTools, workerRunTab } from "./worker-tools";
 import { pyMediaFor } from "./worker-media";
 import { hostRun } from "./sw-run-host";
-import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, holdForSend, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
+import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, holdForSend, sessionTokens, releaseSessionTokens, turnByRun, type SendHold, type StopReach } from "./sw-runs";
 import { attachFiles, attachPaste, readPdfOffscreen } from "./sw-attach";
-import { asIsTokens, cutSnapshot, forPerson, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
+import { asIsTokens, cutSnapshot, forNote, forPerson, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
 import type { FilePointer } from "../pointers/file-pointer";
 import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
-import { ingestSessionEvent, keepSession } from "./sw-sessions";
+import { ingestSessionEvent, keepSession, noteSession } from "./sw-sessions";
 import { forgetAgentFiles, seedAgentFilesForTest } from "./sw-agent-files";
 import { workerMl } from "./worker-ml";
 import { noteWorkerVision } from "./run-vision";
@@ -308,29 +308,34 @@ function noteSend(hash: string, turn: number, added: readonly FilePointer[]): ()
 /**
  * Say in a run's step list that a message was not sent, and why: for a surface whose send has no answer to carry it.
  * @param hash the run
- * @param why the refusal's sentence
+ * @param why the refusal's sentence, or the Stop that took the message back, which has its own
  * @param onTab the tab the message was typed on, when known: the note is said there
  */
-export function noteRefusedTurn(hash: string, why: string, onTab?: number): void {
-    const text = `Your message was not sent: ${why}`;
+export function noteRefusedTurn(hash: string, why: string | SendStopped, onTab?: number): void {
+    const text = why instanceof SendStopped ? why.message : `Your message was not sent: ${why}`;
     const runTab = bgRuns.get(hash)?.tabId ?? runInboxes.get(hash)?.tabId;
     if (onTab == null || onTab === runTab) { noteRunLine(hash, text); return; }
     const tabId = onTab;
-    const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text };
     // Typed on a tab the run is not on (one it was moved off): said there only, never into the run's own history.
-    toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, BY_WORKER, event);
+    // Masked like every other note: the sentence can quote a file's name or a store's error.
+    forNote(text, (masked) => {
+        const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked };
+        toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
+        relayDebugEvent(tabId, BY_WORKER, event);
+    });
 }
 
 /**
  * Say one line in a run's step list, in the worker's own voice (an `agent-note`): for something that happened to the
- * run with no turn running to say it, such as the idle reap of its Python namespace. Nothing when the run has no tab.
+ * run with no turn running to say it, such as the idle reap of its Python namespace. Masked before anything has it. A run
+ * this worker holds on no tab has only the session's other clients to tell (`noteSession`).
  * @param hash the run
  * @param text the line
  */
 export function noteRunLine(hash: string, text: string): void {
     const tabId = bgRuns.get(hash)?.tabId ?? runInboxes.get(hash)?.tabId;
-    if (tabId != null) announce(tabId, { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text });
+    if (tabId == null) { noteSession(hash, text); return; }
+    forNote(text, (masked) => announce(tabId, { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked }));
 }
 
 /** A person's message to a run whose turn is still starting (its page being adopted): held until the turn's inbox opens,
@@ -346,18 +351,19 @@ function flushPendingSteers(hash: string): void {
     takeBackAll(hash, refused);
 }
 
-/** The turn never hosted: each held message is taken back and said not to have been sent. */
-function dropPendingSteers(hash: string): void {
+/** The turn never hosted: each held message is taken back and said not to have been sent, for the Stop that took back the
+ *  message starting the turn when there was one. */
+function dropPendingSteers(hash: string, stopped?: StopReach): void {
     const held = pendingSteers.get(hash);
     pendingSteers.delete(hash);
-    takeBackAll(hash, held ?? []);
+    takeBackAll(hash, held ?? [], stopped && new SendStopped(stopped, "send"));
 }
 
 /** Take back held messages newest first: each one's rollback restores `sends` only while it still holds that message's
  *  own turn, so the oldest taken back first would find a later one's raise and leave the count high. */
-function takeBackAll(hash: string, held: readonly PendingSteer[]): void {
+function takeBackAll(hash: string, held: readonly PendingSteer[], why: string | SendStopped = "the run's turn did not start."): void {
     for (const m of [...held].reverse()) m.takeBack();
-    held.forEach(() => noteRefusedTurn(hash, "the run's turn did not start."));
+    held.forEach(() => noteRefusedTurn(hash, why));
 }
 
 /**
@@ -403,22 +409,26 @@ function turnVision(hash: string): { driverSees: boolean; runModel: string | nul
  *   transcript shows for it, said just before the turn is hosted, and `ready`, asked after the page has been adopted and
  *   before anything is announced: false when the result the turn is for has been read elsewhere, and the turn is not started. Such a turn is not the person's, so it does not break the chain
  *   of turns tasks started in a row
+ * @param noted told, when the page is to relay the message, how to take back the record that it is the person's turn: for
+ *   a caller that then does not hand it over
  * @returns what happened, or null when this is not the worker's run to drive
  * @throws {FilesRefused} the files break the rule, a PDF will not read, or one would go to a page
  * @throws {ImagesRefused} the images may not be sent
  * @throws {PageGone} no page may frame the message here and the worker may not drive it from this tab
  */
-export async function userRunAction(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
+export async function userRunAction(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }, noted?: (takeBack: () => void) => void): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
     // From before the first await, so that no move, detach or release takes the run off the tab read below.
-    const release = holdForSend(hash);
-    try { return await actOnRun(hash, action, body, fromTabId, sentFrom, startedBy); } finally { release(); }
+    const hold = holdForSend(hash);
+    try { return await actOnRun(hold, hash, action, body, fromTabId, sentFrom, startedBy, noted); } finally { hold.release(); }
 }
 
 /** The body of {@link userRunAction}, with the run held where it is. */
-async function actOnRun(hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
+async function actOnRun(hold: SendHold, hash: string, action: "send" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: ElementContext; maxSteps?: number; surface?: string; asIs?: unknown }, fromTabId?: number, sentFrom?: PromptOrigin, startedBy?: { line: string; ready: () => Promise<boolean> }, noted?: (takeBack: () => void) => void): Promise<"steer" | "turn" | "continued" | "busy" | "none" | null> {
     const stored = bgRuns.get(hash);
     const live = runInboxes.get(hash);
     const tabId = stored?.tabId ?? live?.tabId;
+    // Asked after every wait below: a Stop pressed during it takes the message back.
+    const unstopped = (): void => { if (hold.stopped) throw new SendStopped(hold.stopped, action); };
     // A run the worker drives (it built it, or took it over) is driven only from its own tab: from another, or one it no
     // longer holds, no page owns it either, so the message is refused rather than handed to the sending tab's page.
     if (isWorkerRun(hash) && (tabId == null || (fromTabId != null && fromTabId !== tabId))) throw fromTabId != null && stored?.leftTabs?.includes(fromTabId) ? new RunMoved(isNoTab(tabId) ? RUN_DETACHED : RUN_MOVED) : new PageGone();
@@ -429,6 +439,7 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
         const at = fromTabId ?? tabId;
         const url = at == null ? undefined : await chrome.tabs.get(at).then((t) => t.url, () => undefined);
         const route = at == null ? "off" : await pageRouteFor(hash, at, url);
+        unstopped();
         if (route === "page" && tabId == null) {
             // A chat, or a run this worker no longer holds (it was evicted since): the page frames the message, and it
             // never gets a PDF's bytes, so a message carrying one is refused here rather than sent without it. Past the
@@ -449,7 +460,10 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
             if (pageFiles.reason) throw new FilesRefused(pageFiles.reason);
             // The page relays it, as the run's handle lives there: its copy of exactly this text is the person's turn,
             // not one of the site's (docs/spec/SITE_ACCESS_SLICE3.md, Q2). Framed as the page frames it (injected.ts).
-            await notePersonTurn(hash, action === "send" ? framePrompt(String(body.text || ""), body.elementContext, pageFiles.files as AttachedFile[] | undefined).text : "", action === "send" ? body.images : [], stepBudget(body.maxSteps));
+            const takeBack = await notePersonTurn(hash, action === "send" ? framePrompt(String(body.text || ""), body.elementContext, pageFiles.files as AttachedFile[] | undefined).text : "", action === "send" ? body.images : [], stepBudget(body.maxSteps));
+            if (hold.stopped) takeBack();
+            unstopped();
+            noted?.(takeBack);
             return null;
         }
         // Nothing here holds it, or it is another tab's run: no page may frame it and the worker cannot drive it.
@@ -487,6 +501,7 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
     const deliver = async (): Promise<"steer" | "turn" | "continued" | "busy" | "none"> => {
         // A message with nowhere to go holds nothing: a run at the end of its turn (its inbox closed) is busy, and one
         // neither running nor stored is gone. Checked again after the awaits below, which a turn can end during.
+        unstopped();
         if (runControllers.has(hash) ? action === "continue" || !runInboxes.has(hash) : !stored) return runControllers.has(hash) ? "busy" : "none";
         // The message is scrubbed by registered value where it becomes a turn (ruling 39): its words, a right-clicked
         // element, its files at rest and a long paste. The note goes to the model after it; the bubble never shows it.
@@ -518,6 +533,7 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
         const text = routed.notes ? (framed.text ? `${framed.text}\n\n${routed.notes}` : routed.notes) : framed.text;
         const steered = `${text}${note}`;
         const shown = attached.length ? { images: attached } : {};
+        unstopped();
         if (runControllers.has(hash)) {
             if (action === "continue") return "busy";
             // A run with an inbox takes the steer (steerRun): only then is the message, and what it attached, the run's.
@@ -553,9 +569,11 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
                     // back), never a bare "none" that leaves their message unanswered. Asked only once the adopt failed,
                     // so an uncovered resume meets no extra turn.
                     const covered = unadopted ? await placementRefusal(tabId) : null;
+                    unstopped();
                     if (covered) throw new PlacementRefused(covered);
                     endStart(hash, starting); return takeBack("none");
                 }
+                unstopped();
                 if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }
             } catch (e) {
                 endStart(hash, starting);
@@ -563,6 +581,7 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
             }
             // A turn started for a task never runs on an empty inbox: its result may have been read while the page was adopted.
             if (startedBy && !await startedBy.ready()) { endStart(hash, starting); return takeBack("none"); }
+            unstopped();
             if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }
             const on = stillHere(hash, tabId);
             // Delivered from here on, with no await before the turn is hosted: recorded BEFORE `hostRun` copies the stored
@@ -585,7 +604,7 @@ async function actOnRun(hash: string, action: "send" | "continue", body: { text?
         } finally {
             // Ended above on every known way out; a throw between them must not leave the run starting for good.
             endStart(hash, starting);
-            if (!hosted) dropPendingSteers(hash);
+            if (!hosted) dropPendingSteers(hash, hold.stopped);
         }
         return action === "continue" ? "continued" : "turn";
     };

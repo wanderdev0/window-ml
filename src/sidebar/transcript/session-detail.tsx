@@ -6,6 +6,7 @@ import { AgentRunView, ThoughtBlock, ToolStep, TurnProse } from "./agent-detail"
 import { EmbedRunView, OptionsBlock, MessageTurn } from "./reply";
 import { sessionMap, type AgentStep } from "../store";
 import { EarlierInThread, tail } from "./transcript-window";
+import { thinkingQuiet } from "./thinking-quiet";
 
 /** A session's transcript by its key (`Session.hash`): the agent run view, the embed view, or a chat's turns. */
 export function DetailView({ hash }: { hash: string }) {
@@ -30,10 +31,12 @@ export function DetailView({ hash }: { hash: string }) {
 /** A chat turn's tool calls (`read_pages`), drawn between the person's message and the answer with the agent run's own
  *  step rows, so the call and the exact result the model read are both one click away. */
 function ChatToolSteps({ steps, hash }: { steps: AgentStep[]; hash: string }) {
+    // Every step here called a tool, so leaving its thinking out never leaves it empty.
+    const quiet = thinkingQuiet();
     if (!steps.length) return null;
     return <div class="aturn chat-tools">
         {steps.map((st, i) => <Fragment key={st.seq ?? i}>
-            {st.reasoning ? <ThoughtBlock thought={st.reasoning} /> : null}
+            {st.reasoning && !quiet ? <ThoughtBlock thought={st.reasoning} /> : null}
             {st.thought ? <TurnProse text={st.thought} ts={st.ts} /> : null}
             <ToolStep st={st} hash={hash} slot={i} />
         </Fragment>)}

@@ -2,8 +2,8 @@
 
 Status (work `fn-surface`): slice 1 BUILT by its PR: the switch, the seven survey tools leaving the offer, the
 switch-on wording of the system prompt and of the `exec`, `scroll` and `click` descriptions, the guard and the ratchet.
-Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
-(its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
+Slice 1b BUILT by its PR: the result hints worded from the run's offer. `chat_metadata` BUILT by its PR: it leaves the
+offer of a run that can read `ml.current`. `dereference` STAYS a tool (decided 2026-12-24). NOT built: the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
 server tools as `ml.dynamicTools` (server tools from code built in step 1 and a page's offered tools in four PRs, both
 behind `functionSurface`, which is off by default; the rest PLANNED, its section below).
@@ -50,8 +50,8 @@ denied in the dialect (`DENIED_PROPS`, readonly-exec/policy.ts) and send the cel
 
 When `autoApproveReadonly` is off the seven stay offered: code would ask where the tool does not.
 
-`dereference` stays offered, in slice 1 and in 1b (coordinator, 2026-12-16). Taking it out of the offer is its own
-plan, with two losses stated: an attached file is read only in an isolated world, so `ml.dereference` of a file from
+`dereference` stays a top-level tool (decided 2026-12-24): pointers are a top-level mechanism, beside `ml.Point()` and
+`ml.Box()`, and `ml.dereference` stays for code. Two things only the tool does: an attached file is read only in an isolated world, so `ml.dereference` of a file from
 `exec` fails where the tool works; and an `exec` result past 12,000 characters keeps no stored whole.
 
 ### Safety (rule 1), per tool
@@ -148,6 +148,24 @@ offered one `ml` member, `ml.table`, by the harness's own type object (`allow_ki
 `src/python/python-runtime.ts`); every other member is async, an `await` leaves the dialect, and the cell asks. So the
 seven have no Python form, and a Python-leaning model surveys in `exec` or is asked. Reading a JS survey's result from
 Python is covered under "Python and the `ml` surface", point 3.
+
+## `chat_metadata`: the run's own figures
+
+| Tool | Dropped when | Function form | Stated loss |
+| --- | --- | --- | --- |
+| `chat_metadata` | `autoApproveReadonly` and `selfIntrospection` on, `exec` offered | `ml.current` (`usage`, `run`, `client`, `focus`), `ml.capabilities(model)`, `ml.ps()`, `ml.info()` in a read-only `exec` | the ready summary, and the words beside each figure (they are in the JSDoc `agent_api_docs` serves); no Python form |
+
+- The condition is one value, `hasCurrent`, which also decides whether the prompt names `ml.current`: a run without
+  `ml.current` keeps the tool. A run a page hosts has no function surface, so it keeps the tool too.
+- **Asks:** neither form asks. **Reach:** the fields are read in the worker, and an approved `exec` gets them in its
+  isolated world, as the rest of `ml.current`. **Privacy:** `focus` and the tool's line pass one gate and one decision
+  (CURRENT_CONTEXT.md, "Usage and focus").
+
+## Tools that stay tools
+
+`propose_policy`, `propose_manifest`, `propose_files_rule`, `python_install` and `change_setting` (coordinator,
+2026-12-24). Each puts up a card that changes the person's settings, and such a card is not raised from inside running
+code. The only gain would be a shorter offer. `dereference` stays for the reason above.
 
 ## Bench: the switch as an estimate (DECIDED, Shane, 2026-12-16)
 
@@ -388,10 +406,11 @@ there was no set a person-started run could read. The new member `ml.offerTools(
   never stored under an origin other than that of the document that held it, and never from an unapproved or covered
   document. Any failure is an empty set. There is no read on resume, none for a page-started run and none for a
   no-tab, detached or chat run.
-- **A limit: a run's own exec.** A model's exec on an approved page can call `ml.offerTools`. It never changes the
-  current run, whose set was fixed at assembly; a later person-started run on that document lists it only as
-  page-written data under that origin, every call still asks, and the handler is whatever the page holds (each a row
-  in PR D).
+- **A limit: a run's own exec.** A model's exec on an approved page can call `ml.offerTools`. It adds nothing to the
+  current run, whose set was fixed at assembly. It does replace the document's offer, so the run's next `"@page"` call
+  is refused because the offer changed, and the run's page tools are dropped. A later person-started run on that
+  document lists the new set only as page-written data under that origin, each call asks unless a policy of the
+  person's allows it, and the handler is whatever the page holds.
 - **What the run log records.** A set that fails the worker's check writes `page-tools`/`offer-dropped` with reason
   `bad-offer` and the check text in `detail.check`, never cut. A set with at least one tool writes `page-tools`/`offered`
   with `{ count, origin }`, the origin being the worker's. A covered tab writes no record at all.
