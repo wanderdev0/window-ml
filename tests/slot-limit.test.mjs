@@ -1,15 +1,17 @@
 // The queue holds `node --test` to the workers it granted, and prices Python test files by the worker (test-slot.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LIMIT_VERSION, PYTHON_CLASS, PYTHON_FIRST_PRICE, SCRIPT_VERSION, acquire, atGrant, grantLine, priceFor, startNext, submit, waitFor } from "../scripts/test-slot.mjs";
+import { LIMIT_VERSION, PYTHON_CLASS, PYTHON_FIRST_PRICE, SCRIPT_VERSION, acquire, atGrant, finish, grantLine, look, priceFor, startNext, submit, waitFor } from "../scripts/test-slot.mjs";
 import { GENRES } from "../scripts/test-genres.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GB = 1024 ** 3;
+const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 const tmpDir = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "slot-limit-")));
 const [PY, PY2] = GENRES.python.files.map((f) => `tests/${f}`);
 const A = "tests/a.test.mjs", B = "tests/b.test.mjs";
@@ -69,15 +71,19 @@ test("a grant keeps the submitted command and the limit in the record, and print
     assert.doesNotMatch(grantLine(other), /runs as/);
 });
 
+/** Six test files that each sleep and mark their start and end in `log`; `most(log)` is how many were alive at once. */
+const sleepers = (dir, log) => Array.from({ length: 6 }, (_, i) => {
+    const f = path.join(dir, `s${i}.test.mjs`);
+    fs.writeFileSync(f, `import { test } from "node:test"; import fs from "node:fs";
+test("sleep", async () => { fs.appendFileSync(${JSON.stringify(log)}, "+"); await new Promise((r) => setTimeout(r, 700)); fs.appendFileSync(${JSON.stringify(log)}, "-"); });\n`);
+    return f;
+});
+const most = (log) => { let alive = 0, top = 0; for (const c of fs.readFileSync(log, "utf8")) { alive += c === "+" ? 1 : -1; top = Math.max(top, alive); } return top; };
+
 test("six test files on a grant of two: never more than two alive at once and all six run, attached and detached", { timeout: 90_000 }, async () => {
     const queue = { memory: () => ({ available: 99 * GB, coming: 0, total: 0, cores: 10 }), kind: () => ({ perWorker: GB, cap: 2 }), joinBench: () => {} };
     for (const mode of ["attached", "detached"]) {
-        const dir = tmpDir(), log = path.join(dir, "log"), files = [];
-        for (let i = 0; i < 6; i++) {
-            files.push(path.join(dir, `s${i}.test.mjs`));
-            fs.writeFileSync(files[i], `import { test } from "node:test"; import fs from "node:fs";
-test("sleep", async () => { fs.appendFileSync(${JSON.stringify(log)}, "+"); await new Promise((r) => setTimeout(r, 700)); fs.appendFileSync(${JSON.stringify(log)}, "-"); });\n`);
-        }
+        const dir = tmpDir(), log = path.join(dir, "log"), files = sleepers(dir, log);
         const slots = path.join(dir, "queue"), env = { PATH: process.env.PATH, HOME: dir, TEST_SLOT_DIR: slots, TEST_SLOT_POLL_MS: "20" };
         const cmd = [process.execPath, "--test", "--test-reporter=dot", ...files];
         if (mode === "attached") {
@@ -88,11 +94,17 @@ test("sleep", async () => { fs.appendFileSync(${JSON.stringify(log)}, "+"); awai
             const job = await waitFor(ticket, { dir: slots, deps: queue, log: () => {} });
             assert.deepEqual([job.jobs, job.exit, job.limit], [2, 0, 2], mode);
         }
-        let alive = 0, most = 0;
-        const seen = fs.readFileSync(log, "utf8");
-        for (const c of seen) { alive += c === "+" ? 1 : -1; most = Math.max(most, alive); }
-        assert.deepEqual([seen.length, most], [12, 2], mode);
+        assert.deepEqual([fs.readFileSync(log, "utf8").length, most(log)], [12, 2], mode);
     }
+});
+
+test("`run` inside a job, which starts the command itself, holds it to that job's grant", { timeout: 60_000 }, () => {
+    const dir = tmpDir(), log = path.join(dir, "log"), files = sleepers(dir, log);
+    const env = { PATH: process.env.PATH, HOME: dir, TEST_SLOT_DIR: path.join(dir, "queue"), TEST_SLOT_TICKET: "outer", TEST_SLOT_JOBS: "2" };
+    const r = spawnSync(process.execPath, [SLOT, "run", "--", process.execPath, "--test", "--test-reporter=dot", ...files], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([fs.readFileSync(log, "utf8").length, most(log)], [12, 2]);
+    assert.ok(!fs.existsSync(path.join(dir, "queue", "queue.json")), "it did not queue again");
 });
 
 // --- the price of Python test files ---
@@ -124,4 +136,23 @@ test("priceFor: Python files cost the first price until eight runs of version 9 
     assert.deepEqual(price(eight, "batch"), price(eight));
     assert.notEqual(priceFor(eight, { kind: "unit", shape: `node --test ${A} ${PY2}`, cls: "files" }).slope, 3 * GB, "other files are priced as before");
     assert.match(grantLine({ cmd: ["x"], jobs: 2, sizing: { ...first, available: 9 * GB, total: 0 } }), /~3\.0 GB for the run: 1\.5 GB a worker, a first price for Python test files until 8 runs are measured;/);
+});
+
+test("eight finished runs of Python files are recorded with the script's version, and the ninth is priced from them", () => {
+    const dir = tmpDir(), deps = { memory: () => ({ available: 99 * GB, coming: 0, total: 0, cores: 10 }), resident: () => 0, joinBench: () => {}, leaveBench: () => {} };
+    const file = path.join(dir, "queue.json"), froms = [];
+    for (let i = 0; i < 9; i++) {
+        const { ticket } = submit({ cmd: ["node", "--test", PY, PY2], cwd: ROOT, mode: "attached", env: {}, dir, deps, tree: { clone: ROOT, head: `h${i}`, dirty: null } });
+        const { job } = look(ticket, { dir, deps });
+        assert.deepEqual([job.state, job.jobs], ["running", 2]);
+        froms.push([job.sizing.from, job.sizing.slope]);
+        // It ran long enough to be measured: the grant is moved a minute back.
+        const q = JSON.parse(fs.readFileSync(file, "utf8"));
+        q.jobs.find((j) => j.ticket === ticket).grantedAt = new Date(Date.now() - 60_000).toISOString();
+        fs.writeFileSync(file, JSON.stringify(q));
+        finish(ticket, 0, { dir, deps, peak: 5 * GB });
+    }
+    const lines = fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => [l.class, l.sv]), Array(9).fill([PYTHON_CLASS, SCRIPT_VERSION]));
+    assert.deepEqual(froms, [...Array(8).fill(["first", PYTHON_FIRST_PRICE]), ["class", 2.5 * GB]]);
 });
