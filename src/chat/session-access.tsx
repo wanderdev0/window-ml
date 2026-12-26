@@ -27,9 +27,9 @@ function AccessRow({ row, open }: { row: PolicyRow; open?: boolean }) {
                 <span class="pol-tag">{ABOUT[consumer] ?? consumer}</span>,
                 <span class="pol-tag">{WHERE[layer]}</span>,
                 // The built-in rule is beaten by any stored one by design, so it never says so.
-                !row.wins && layer !== "default" ? <span class="pol-tag" {...cursorTipOn("Where another rule also matches, that rule decides.")}>overridden</span> : null,
+                !row.wins && layer !== "default" ? <span class="pol-tag" {...cursorTipOn("Where another policy also matches, that one decides.")}>overridden</span> : null,
             ]} />
-            {entry.broken ? <WarnCard tone="red" title="Problem: this rule is broken">It may not be applied: <VisibleText text={entry.broken} line /></WarnCard> : null}
+            {entry.broken ? <WarnCard tone="red" title="Problem: this policy is broken">It may not be applied: <VisibleText text={entry.broken} line /></WarnCard> : null}
             <Disclosure label={files ? "Path" : "Code"} defaultOpen={open}>
                 <Code text={entry.source} lang={files ? "text" : "javascript"} visible="prose" noLinks />
             </Disclosure>
@@ -46,14 +46,14 @@ function AccessList({ rows }: { rows: PolicyRow[] }) {
     const own = of("session"), builtin = of("default");
     return (
         <>
-            {own.length ? null : <p class="sum-empty">This session has no rules of its own.</p>}
+            {own.length ? null : <p class="sum-empty">This session has no policies of its own.</p>}
             {[...own, ...of("global")].map((r) => <AccessRow key={rowKey(r)} row={r} />)}
             {builtin.length
-                ? <Disclosure label="Built-in rules" note={String(builtin.length)}>
-                    <p class="set-hint">Always on. Your own rules come first.</p>
+                ? <Disclosure label="Built-in policies" note={String(builtin.length)}>
+                    <p class="set-hint">Always on. Your own policies come first.</p>
                     <div class="sum-access-list">{builtin.map((r) => <AccessRow key={rowKey(r)} row={r} />)}</div>
                 </Disclosure>
-                : <p class="sum-empty">Built-in rules still apply.</p>}
+                : <p class="sum-empty">Built-in policies still apply.</p>}
         </>
     );
 }
@@ -76,12 +76,12 @@ export function AccessTab({ rows, focus, onAll }: { rows?: PolicyRow[] | null; f
     const found = focus ? rows?.filter((r) => r.entry.id === focus) : undefined;
     return (
         <div class="sum-access">
-            {focus ? <button type="button" class="test-btn sum-access-all" onClick={onAll}>Show all rules</button> : null}
-            {rows === undefined ? <p class="sum-empty">Reading the rules…</p>
-                : rows === null ? <p class="sum-empty">Not known. This session's rules could not be read.</p>
+            {focus ? <button type="button" class="test-btn sum-access-all" onClick={onAll}>Show all policies</button> : null}
+            {rows === undefined ? <p class="sum-empty">Reading the policies…</p>
+                : rows === null ? <p class="sum-empty">Not known. This session's policies could not be read.</p>
                 : !found ? <AccessList rows={rows} />
                 : found.length ? found.map((r) => <AccessRow key={`one:${rowKey(r)}`} row={r} open />)
-                : <p class="sum-empty">This rule no longer exists.</p>}
+                : <p class="sum-empty">This policy no longer exists.</p>}
         </div>
     );
 }

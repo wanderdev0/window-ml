@@ -38,7 +38,7 @@ const $$ = (sel) => [...host.querySelectorAll(sel)];
 const ids = (rows) => rows.map((r) => r.dataset.policyId);
 const chips = (id) => [...$(`[data-policy-id="${id}"] .row-chips`).children].map((c) => c.textContent);
 const said = () => $$(".sum-empty").map((p) => p.textContent);
-const button = () => $$("button").find((b) => b.textContent === "Show all rules") ?? null;
+const button = () => $$("button").find((b) => b.textContent === "Show all policies") ?? null;
 
 // --- the full list ---
 
@@ -47,7 +47,7 @@ test("this session's rules come first, then those of all sessions, then the buil
     assert.deepEqual(ids($$(".sum-access > .pol-row")), ["s1", "s2", "g1", "g2"]);
     const fold = $(".sum-access > .disc");
     assert.equal(fold.querySelector(".disc-head").getAttribute("aria-expanded"), "false");
-    assert.equal(fold.querySelector(".disc-label").textContent, "Built-in rules");
+    assert.equal(fold.querySelector(".disc-label").textContent, "Built-in policies");
     assert.equal(fold.querySelector(".disc-note").textContent, "1");
     assert.deepEqual(ids([...fold.querySelectorAll(".pol-row")]), ["builtin"]);
     sameNode(button(), null, "nothing is filtered, so there is no way back");
@@ -101,7 +101,7 @@ test("a focused rule that was deleted says so in place, with the same way back",
     let asked = 0;
     draw({ rows: ROWS, focus: "gone", onAll: () => asked++ });
     assert.equal($$(".pol-row").length, 0);
-    assert.deepEqual(said(), ["This rule no longer exists."]);
+    assert.deepEqual(said(), ["This policy no longer exists."]);
     act(() => button().click());
     assert.equal(asked, 1);
 });
@@ -110,13 +110,13 @@ test("a focused rule that was deleted says so in place, with the same way back",
 
 test("a session with no rules of its own says so and still lists the others", () => {
     draw({ rows: ROWS.filter((r) => r.layer !== "session") });
-    assert.deepEqual(said(), ["This session has no rules of its own."]);
+    assert.deepEqual(said(), ["This session has no policies of its own."]);
     assert.deepEqual(ids($$(".sum-access > .pol-row")), ["g1", "g2"]);
 });
 
 test("an empty list still says the built-in rules apply", () => {
     draw({ rows: [] });
-    assert.deepEqual(said(), ["This session has no rules of its own.", "Built-in rules still apply."]);
+    assert.deepEqual(said(), ["This session has no policies of its own.", "Built-in policies still apply."]);
 });
 
 // --- a broken rule ---
@@ -125,7 +125,7 @@ test("a broken rule says why on its row, and only that row", () => {
     draw({ rows: [row("session", "ok"), row("session", "bad", { broken: "the call has no field 'uurl'" })] });
     assert.equal($$(".warn-card").length, 1);
     const card = $(`[data-policy-id="bad"] .warn-card`);
-    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this rule is broken");
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this policy is broken");
     assert.equal(card.querySelector(".warn-body").textContent, "It may not be applied: the call has no field 'uurl'");
 });
 
@@ -134,7 +134,7 @@ test("a broken rule says why on its row, and only that row", () => {
 test("rows that cannot be known say so, never that there are none", () => {
     for (const focus of [undefined, "s1"]) {
         draw({ rows: null, focus });
-        assert.deepEqual(said(), ["Not known. This session's rules could not be read."]);
+        assert.deepEqual(said(), ["Not known. This session's policies could not be read."]);
         assert.equal($$(".pol-row, .disc").length, 0);
         assert.equal(!!button(), !!focus);
     }
@@ -143,7 +143,7 @@ test("rows that cannot be known say so, never that there are none", () => {
 test("rows still being read say so, and a focused rule is not yet called deleted", () => {
     for (const focus of [undefined, "s1"]) {
         draw({ focus });
-        assert.deepEqual(said(), ["Reading the rules…"]);
+        assert.deepEqual(said(), ["Reading the policies…"]);
         assert.equal($$(".pol-row, .disc").length, 0);
         assert.equal(!!button(), !!focus);
     }
