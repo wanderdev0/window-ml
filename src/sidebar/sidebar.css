@@ -123,6 +123,8 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
 /* The figure and the scrub's time stamp are one reading. In a dock's tab bar the group is not there at all. */
 .vram-reading { display: contents; }
+/* The view picker, "Free VRAM" and the cog. In the panel they wrap as one. */
+.vram-controls { display: contents; }
 /* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. A line is broken by what the
    reading needs at its narrowest (basis 0, held at min-content), and it then grows back to its words ahead of the
    spacer. Where the stamp does not fit beside the figure it goes under it, within the row's height (the negative
@@ -133,6 +135,12 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram > .vram-headbox .vram-reading > .vram-total { flex: 1 1 0px; max-width: max-content; }
 .vram > .vram-headbox .vram-reading > .vram-at { margin-left: 0; }
 .vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
+/* The picker's left space is carried by what precedes the group, so a group that wraps starts at the figure's edge.
+   On one line the spacer absorbs the difference. */
+.vram > .vram-headbox .vram-controls { display: flex; align-items: center; gap: 4px; }
+.vram > .vram-headbox .vram-controls > .rc-preset { margin-left: 0; }
+.vram > .vram-headbox .rc-scope:has(+ .vram-controls) { margin-right: 8px; }
+.vram > .vram-headbox .vram-zoom:has(+ .vram-controls) { margin-right: 14px; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
 .vram-head .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;

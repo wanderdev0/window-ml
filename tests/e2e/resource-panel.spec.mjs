@@ -5202,6 +5202,21 @@ async function cutAtEachWidth(chat, dialog, root) {
     return found;
 }
 
+/** Where the view picker, the free-VRAM chip and the cog do not share one line: `{width: their three middles}`. */
+async function controlsSplitAtEachWidth(chat, dialog) {
+    const found = {};
+    for (const width of PANEL_WIDTHS) {
+        await chat.setViewportSize({ width, height: 850 });
+        await chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const middles = await dialog.evaluate((card) => [".rc-preset", ".vram-free", ".rc-cog"].map((selector) => {
+            const r = card.querySelector(`.vram-head ${selector}`).getBoundingClientRect();
+            return Math.round(r.top + r.height / 2);
+        }));
+        if (Math.max(...middles) - Math.min(...middles) > 2) found[width] = middles;
+    }
+    return found;
+}
+
 for (const [figures, held, shown, cardBytes, model] of [
     ["short", 18 * GiB, "18.00 GiB", IDLE + GiB, "gemma4:31b"],
     ["long", 188 * GiB, "188.0 GiB", 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
@@ -5222,6 +5237,7 @@ for (const [figures, held, shown, cardBytes, model] of [
             const { chat, dialog } = await openSessionResources(fake, ext);
             await expect(dialog.locator(".vram-total")).toContainText(shown, { timeout: 25000 });
             expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
             // Scrubbed back, the header also carries the instant it reads. The strip is there once the session
             // outlasts the short window seeded above.
             await chat.setViewportSize({ width: 1100, height: 850 });
@@ -5237,9 +5253,11 @@ for (const [figures, held, shown, cardBytes, model] of [
                 return dialog.locator(".vram-at").count();
             }, { timeout: 40000 }).toBe(1);
             expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
             // A larger text size moves the width the header runs out at.
             await chat.addStyleTag({ content: ".chat-dialog .vram { font-size: 18px !important; }" });
             expect(await cutAtEachWidth(chat, dialog, ".vram-head")).toEqual({});
+            expect(await controlsSplitAtEachWidth(chat, dialog)).toEqual({});
         } finally { await ext.close(); await fake.stop(); }
     });
 

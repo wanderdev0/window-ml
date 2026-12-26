@@ -558,35 +558,37 @@ export function VramPanel() {
                     that answers no /api/info, and hiding the switch there would leave a scoped panel with no
                     way to say so. */}
                 <ScopeSwitch />
-                {capacity.value && latestSample ? (
-                    <>
-                        <select class="rc-preset" aria-label="View" value={presetId.value}
-                            onChange={(e) => choosePreset((e.target as HTMLSelectElement).value, latestSample)}>
-                            {presetsFor(latestSample).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                            {/* Only offered once you HAVE edited — picking "Custom" from a preset would mean nothing. */}
-                            {/* Offered whenever a custom layout EXISTS, not only while it is active — otherwise
-                                there is no way back to it after glancing at a preset. */}
-                            {customTracks.value ? <option value="custom">Custom</option> : null}
-                        </select>
-                    </>
-                ) : null}
-                {/* An icon with its name in the tip, like the bench's controls: the word cost more of the row than
-                    anything else in it. Amber on hover, because it empties the whole box. */}
-                {rows.length ? (
-                    <button class="tt hbtn vram-free" aria-label="Free VRAM" onClick={() => evict()}>
-                        <IconEvictAll /><span class="tt-pop wrap" role="tooltip">Free VRAM: unload every model the runtime holds. The next call loads its model again.</span>
-                    </button>
-                ) : null}
-                {/* Last in the row: the picker is what you reach for, the editor is the rarer follow-up. */}
-                {capacity.value && latestSample ? (
-                    /* The real gear icon, not a ⚙ text glyph: the glyph rendered thin and font-sized, so it
-                       came out smaller than everything around it and unreadable at panel scale. Same icon and
-                       the same .hbtn treatment as the header's own settings button. */
-                    <button class={`tt hbtn rc-cog${editorOpen.value ? " on" : ""}`} aria-label="Edit tracks"
-                        onClick={() => (editorOpen.value = !editorOpen.value)}><IconGear />
-                        <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
-                    </button>
-                ) : null}
+                <span class="vram-controls">
+                    {capacity.value && latestSample ? (
+                        <>
+                            <select class="rc-preset" aria-label="View" value={presetId.value}
+                                onChange={(e) => choosePreset((e.target as HTMLSelectElement).value, latestSample)}>
+                                {presetsFor(latestSample).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                {/* Only offered once you HAVE edited — picking "Custom" from a preset would mean nothing. */}
+                                {/* Offered whenever a custom layout EXISTS, not only while it is active — otherwise
+                                    there is no way back to it after glancing at a preset. */}
+                                {customTracks.value ? <option value="custom">Custom</option> : null}
+                            </select>
+                        </>
+                    ) : null}
+                    {/* An icon with its name in the tip, like the bench's controls: the word cost more of the row than
+                        anything else in it. Amber on hover, because it empties the whole box. */}
+                    {rows.length ? (
+                        <button class="tt hbtn vram-free" aria-label="Free VRAM" onClick={() => evict()}>
+                            <IconEvictAll /><span class="tt-pop wrap" role="tooltip">Free VRAM: unload every model the runtime holds. The next call loads its model again.</span>
+                        </button>
+                    ) : null}
+                    {/* Last in the row: the picker is what you reach for, the editor is the rarer follow-up. */}
+                    {capacity.value && latestSample ? (
+                        /* The real gear icon, not a ⚙ text glyph: the glyph rendered thin and font-sized, so it
+                           came out smaller than everything around it and unreadable at panel scale. Same icon and
+                           the same .hbtn treatment as the header's own settings button. */
+                        <button class={`tt hbtn rc-cog${editorOpen.value ? " on" : ""}`} aria-label="Edit tracks"
+                            onClick={() => (editorOpen.value = !editorOpen.value)}><IconGear />
+                            <span class="tt-pop" role="tooltip">Choose which series each track shows</span>
+                        </button>
+                    ) : null}
+                </span>
             </div></div></PanelHead>
             {/* Kept MOUNTED so it can animate both ways: unmounting on close would snap it out of existence,
                 and a collapse has nothing to animate if the content is already gone. */}
