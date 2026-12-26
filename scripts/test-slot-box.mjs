@@ -673,13 +673,13 @@ export async function attemptBoxJob({
     }
     if (state === "failed") {
         const replyCode = boxReplyExitCode(lastReply);
-        const counts = job === "unit" ? readableUnitCounts(logText) : null;
+        const counts = job === "unit" ? readableUnitCounts(logText) : job === "e2e" ? parseBrowserCounts(logText) : null;
         const stop = replyCode === 80 ? "memory" : replyCode === 124 ? "time" : null;
         if (stop) {
             const flag = stop === "memory" ? { memoryStopped: true } : { timedOut: true };
             if (counts) {
                 const clause = stop === "memory" ? boxMemoryStopClause : boxTimeStopClause;
-                const summary = `${formatBoxSummary({ job, sha: full, state, logText: logText })}; ${clause}`;
+                const summary = `${formatBoxSummary({ job, shard, sha: full, state, logText: logText })}; ${clause}`;
                 return { ok: true, state, exit: 1, summary, rawLogPath, label: boxLabel(name, full), ...flag };
             }
             const summary = stop === "memory" ? boxMemoryStopLine(name, full) : boxTimeStopLine(name, full);
@@ -705,6 +705,11 @@ export async function attemptBoxJob({
     }
     if (job === "unit" && expected) {
         if (!unitContractOk(logText, { state, expectedTitles: expected })) return abandon("bad reply");
+    }
+    if (job === "e2e" && state === "succeeded") {
+        // A shard that ran and passed says so itself; the job's own state is not enough for exit 0.
+        const c = parseBrowserCounts(logText);
+        if (!c || !c.passed || c.failed || c["did not run"]) return { ok: false, fallback: true, reason: "bad reply" };
     }
     const summary = formatBoxSummary({ job, shard, sha: full, state, logText: logText });
     return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(name, full) };

@@ -2276,8 +2276,9 @@ test("a signal during a box attempt that then falls back returns cancelled with 
 // --- one browser shard (`--box e2e --shard k`): what is sent, what is printed, and no laptop fallback ---
 
 const BROWSER_LOG = "  ✓    1 tests/e2e/a.spec.mjs:3:1 › SECRET-TITLE (1.0s)\n\n  1 failed\n  2 flaky\n  3 skipped\n  \x1b[32m225 passed\x1b[39m (6.2m)\n";
+const GREEN_BROWSER_LOG = BROWSER_LOG.replace("  1 failed\n", "");
 /** A box that answers one run with `state` and `log`, and records what it was sent. */
-const oneRunBox = (state, log = BROWSER_LOG, reply = {}) => fakeBox((r, res) => {
+const oneRunBox = (state, log = state === "succeeded" ? GREEN_BROWSER_LOG : BROWSER_LOG, reply = {}) => fakeBox((r, res) => {
     if (r.path.endsWith("/enqueue")) replyRunId(r, res);
     else if (r.path.endsWith("/log/download")) res.end(log);
     else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state, ...reply } }));
@@ -2288,7 +2289,7 @@ test("a browser shard sends the commit and the shard and nothing else, under the
     try {
         const r = await attempt(box, { job: "e2e", shard: "2" });
         assert.equal(r.exit, 0);
-        assert.equal(r.summary, `box e2e 2/4 ${SHA}: succeeded; passed 225, failed 1, flaky 2, skipped 3, did not run 0`);
+        assert.equal(r.summary, `box e2e 2/4 ${SHA}: succeeded; passed 225, failed 0, flaky 2, skipped 3, did not run 0`);
         const [enq] = box.requests;
         assert.equal(enq.path, "/dags/e2e/enqueue");
         const body = JSON.parse(enq.body);
@@ -2328,6 +2329,9 @@ test("a failed browser shard keeps its counts, a stopped one is named a stop, an
     const cases = [
         [BROWSER_LOG, step(1), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0"],
         ["npm error\n", step(1), "failed; test counts not found in log"],
+        [`${BROWSER_LOG}  ✘  9 tests/e2e/a.spec.mjs:9:1 › a run is stopped: out of memory\n`, {}, "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0"],
+        [BROWSER_LOG, step(124), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0; stopped: out of time on the box after the counts"],
+        [BROWSER_LOG, step(80), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0; stopped: out of memory on the box after the counts"],
         ["", step(124), "failed; stopped: out of time on the box, not a test result"],
         ["", step(80), "failed; stopped: out of memory on the box, not a test result"],
     ];
@@ -2337,6 +2341,16 @@ test("a failed browser shard keeps its counts, a stopped one is named a stop, an
             const r = await attempt(box, { job: "e2e", shard: "4" });
             assert.equal(r.exit, 1, want);
             assert.equal(r.summary, `box e2e 4/4 ${SHA}: ${want}`);
+        } finally { await box.close(); }
+    }
+});
+
+test("a succeeded browser shard whose log does not show a pass is a bad reply, not a result", async () => {
+    for (const log of ["", "npm error\n", BROWSER_LOG, "  3 skipped\n", "  2 did not run\n  9 passed (1.0m)\n"]) {
+        const box = await oneRunBox("succeeded", log);
+        try {
+            const r = await attempt(box, { job: "e2e", shard: "1" });
+            assert.deepEqual([r.ok, r.reason, r.summary], [false, "bad reply", undefined], JSON.stringify(log));
         } finally { await box.close(); }
     }
 });
@@ -2373,11 +2387,13 @@ test("the CLI refuses a browser shard it cannot validate, or one with a command,
 test("the CLI prints a browser shard's line, and without a result exits 4 and queues nothing on the laptop", async () => {
     const repo = makeGitRepo();
     try {
-        for (const [box, code, out, err] of [
-            [await oneRunBox("succeeded"), 0, new RegExp(`^box e2e 3/4 ${repo.head}: succeeded; passed 225, `), /raw log: /],
-            [await fakeBox((r, res) => { res.statusCode = 401; res.end("no"); }), 4, /^$/, /box job unavailable \(unauthorized\); no result, and nothing runs on the laptop instead/],
+        // Each box starts in its own turn: one left open by a failed assertion keeps the file from ending.
+        for (const [start, code, out, err] of [
+            [() => oneRunBox("succeeded"), 0, new RegExp(`^box e2e 3/4 ${repo.head}: succeeded; passed 225, `), /raw log: /],
+            [() => oneRunBox("succeeded", BROWSER_LOG), 4, /^$/, /box job unavailable \(bad reply\); no result, and nothing runs/],
+            [() => fakeBox((r, res) => { res.statusCode = 401; res.end("no"); }), 4, /^$/, /box job unavailable \(unauthorized\); no result, and nothing runs on the laptop instead/],
         ]) {
-            const slot = TMP();
+            const slot = TMP(), box = await start();
             try {
                 const r = await runCli(["run", "--box", "e2e", "--shard", "3", "--commit", repo.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, repo.repo);
                 assert.equal(r.code, code, r.stderr);

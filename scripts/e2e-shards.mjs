@@ -227,7 +227,8 @@ export function buildWeights(texts, { minMs = WEIGHT_MIN_MS, defaultMs = DEFAULT
 
 /**
  * Each test's outcome in a Playwright list-reporter log (a CI job log with its timestamps, or a raw one): `passed`,
- * `flaky` (passed after a failed attempt), `failed` or `skipped`, keyed `file:line:column title`.
+ * `flaky` (passed after a failed attempt), `failed` or `skipped`, keyed `file:line:column title`. A `test.fail()` test
+ * that failed as expected reads `failed` too: the log marks it like any other failure.
  *
  * @param {string} text the log
  * @returns {Map<string, string>}
@@ -251,8 +252,9 @@ export function outcomes(text) {
  *
  * @param {Map<string, string>} ci {@link outcomes} of CI's log
  * @param {Map<string, string>} box {@link outcomes} of the box's log
- * @returns {{onlyCi: string[], onlyBox: string[], skipped: string[], failed: string[], retried: string[]}} tests one
- *   side did not report, skipped on one side alone, failed on the box, and passed on retry on the box but at once in CI
+ * @returns {{onlyCi: string[], onlyBox: string[], skipped: string[], failed: string[], passed: string[], retried: string[]}} tests one
+ *   side did not report, skipped on one side alone, failed on the box but not in CI, failed in CI but not on the box
+ *   (a `test.fail()` that passed there), and passed on retry on the box but at once in CI
  */
 export function compareOutcomes(ci, box) {
     const both = [...ci.keys()].filter((k) => box.has(k)).sort();
@@ -260,7 +262,8 @@ export function compareOutcomes(ci, box) {
         onlyCi: [...ci.keys()].filter((k) => !box.has(k)).sort(),
         onlyBox: [...box.keys()].filter((k) => !ci.has(k)).sort(),
         skipped: both.filter((k) => (ci.get(k) === "skipped") !== (box.get(k) === "skipped")),
-        failed: [...box.keys()].filter((k) => box.get(k) === "failed").sort(),
+        failed: [...box.keys()].filter((k) => box.get(k) === "failed" && ci.get(k) !== "failed").sort(),
+        passed: both.filter((k) => ci.get(k) === "failed" && ["passed", "flaky"].includes(box.get(k))),
         retried: both.filter((k) => box.get(k) === "flaky" && ci.get(k) === "passed"),
     };
 }
@@ -298,7 +301,7 @@ if (invokedDirectly) {
         if (!ci.size || !box.size) { console.error(`no test lines in ${!ci.size ? "the first" : "the second"} log: nothing was compared`); process.exit(2); }
         const diff = compareOutcomes(ci, box);
         console.log(`${ci.size} test(s) in CI, ${box.size} on the box`);
-        const says = { onlyCi: "only in CI", onlyBox: "only on the box", skipped: "skipped on one side alone", failed: "failed on the box", retried: "needed a retry on the box, not in CI" };
+        const says = { onlyCi: "only in CI", onlyBox: "only on the box", skipped: "skipped on one side alone", failed: "failed on the box, not in CI", passed: "failed in CI, not on the box", retried: "needed a retry on the box, not in CI" };
         for (const [k, words] of Object.entries(says)) {
             console.log(`${words}: ${diff[k].length}`);
             for (const t of diff[k]) console.log(`  ${t}`);

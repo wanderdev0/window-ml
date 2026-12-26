@@ -297,12 +297,20 @@ test("outcomes reads CI's timestamped log and a coloured raw one alike", () => {
 });
 
 test("compareOutcomes names each kind of difference, and nothing when the runs agree", () => {
-    const none = { onlyCi: [], onlyBox: [], skipped: [], failed: [], retried: [] };
+    const none = { onlyCi: [], onlyBox: [], skipped: [], failed: [], passed: [], retried: [] };
     const m = (o) => new Map(Object.entries(o));
     const ci = { a: "passed", b: "flaky", c: "skipped", d: "passed" };
     assert.deepEqual(compareOutcomes(m(ci), m(ci)), none);
     assert.deepEqual(compareOutcomes(m(ci), m({ ...ci, b: "passed" })), none, "a retry in CI alone is no finding");
-    assert.deepEqual(compareOutcomes(m(ci), m({ a: "flaky", b: "failed", c: "passed", e: "failed" })), { onlyCi: ["d"], onlyBox: ["e"], skipped: ["c"], failed: ["b", "e"], retried: ["a"] });
+    assert.deepEqual(compareOutcomes(m(ci), m({ a: "flaky", b: "failed", c: "passed", e: "failed" })), { onlyCi: ["d"], onlyBox: ["e"], skipped: ["c"], failed: ["b", "e"], passed: [], retried: ["a"] });
+});
+
+test("a test.fail() row, marked as a failure in both logs, is no difference; one that passes on the box is", () => {
+    const log = CI_LOG.replace("✓    1", "✘    1"), key = "tests/e2e/a.spec.mjs:50:1 opens › and closes";
+    assert.equal(outcomes(log).get(key), "failed");
+    assert.ok(Object.values(compareOutcomes(outcomes(log), outcomes(log))).every((l) => !l.length));
+    const diff = compareOutcomes(outcomes(log), outcomes(CI_LOG));
+    assert.deepEqual([diff.failed, diff.passed], [[], [key]]);
 });
 
 // --- the CLI ---
@@ -319,7 +327,7 @@ test("`e2e-shards.mjs compare` exits 0 on agreement, 1 on a difference and 2 whe
         assert.equal(run(ci, ci).code, 0);
         const red = run(ci, late);
         assert.equal(red.code, 1);
-        assert.match(red.out, /failed on the box: 1\n {2}tests\/e2e\/a\.spec\.mjs:50:1 opens › and closes\n/);
+        assert.match(red.out, /failed on the box, not in CI: 1\n {2}tests\/e2e\/a\.spec\.mjs:50:1 opens › and closes\n/);
         for (const args of [[ci, empty], [empty, ci], [ci]]) assert.equal(run(...args).code, 2);
         assert.match(run(ci, empty).out, /nothing was compared/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
