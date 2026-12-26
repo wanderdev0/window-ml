@@ -8,20 +8,6 @@ export const NO_VALUE = "The tool ran and returned no value.";
 /** What a call reads as when the tool's `run` returned something neither text nor JSON can carry. */
 export const NOT_WRITABLE = "The tool ran. It returned no value that can be written as text or JSON.";
 
-/**
- * The text `content` of a returned `{ content, … }`, which is the whole answer whatever else the object holds.
- * `content` is read once.
- * @param raw what the tool's `run` returned
- * @returns the text, or undefined when the value has none (a `content` that throws when read included)
- */
-export function textContent(raw: unknown): string | undefined {
-    if (!raw || typeof raw !== "object") return undefined;
-    try {
-        const content = (raw as Partial<ToolResult>).content as unknown;
-        return typeof content === "string" ? content : undefined;
-    } catch { return undefined; }
-}
-
 /** Whether an object is a plain one (`{}`, or one with no prototype), of this realm or another. */
 function isPlain(o: object): boolean {
     const proto = Object.getPrototypeOf(o) as object | null;
@@ -29,23 +15,36 @@ function isPlain(o: object): boolean {
 }
 
 /**
- * A returned value with no text `content`, as the text the caller reads: text as it is, a number, boolean, null, BigInt
- * or Error as `String` writes it, any other object as compact JSON. It never throws, and serialises a value once.
+ * What JSON writes of an object whose `content` was already read: the same object, answering `content` with that value,
+ * so a getter there runs once.
+ */
+function withContent(raw: object, content: unknown): object {
+    return new Proxy(raw, { get: (target, key) => key === "content" ? content : Reflect.get(target, key) as unknown });
+}
+
+/**
+ * A tool's return value as the text its caller reads: text as it is, the text `content` of a returned `{ content, … }`
+ * whatever else the object holds, a number, boolean, null, BigInt or Error as `String` writes it, any other object as
+ * compact JSON. It never throws, serialises a value once and reads each of its properties once.
  *
  * In a page's own world `JSON.stringify` is the page's, so its result counts only when it is a string.
  * @param raw what the tool's `run` returned
- * @returns the text, {@link NO_VALUE} or {@link NOT_WRITABLE}
+ * @returns the text ({@link NO_VALUE} or {@link NOT_WRITABLE} when the value has none), and whether it was the value's `content`
  */
-export function valueText(raw: unknown): string {
-    if (raw === undefined) return NO_VALUE;
-    if (typeof raw === "string") return raw;
-    if (raw === null || typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint") return String(raw);
-    if (typeof raw !== "object") return NOT_WRITABLE;
+export function answerText(raw: unknown): { text: string; fromContent: boolean } {
+    const plain = (text: string) => ({ text, fromContent: false });
+    if (raw === undefined) return plain(NO_VALUE);
+    if (typeof raw === "string") return plain(raw);
+    if (raw === null || typeof raw === "number" || typeof raw === "boolean" || typeof raw === "bigint") return plain(String(raw));
+    if (typeof raw !== "object") return plain(NOT_WRITABLE);
     try {
+        const has = "content" in raw;
+        const content: unknown = has ? (raw as Partial<ToolResult>).content : undefined;
+        if (typeof content === "string") return { text: content, fromContent: true };
         // An Error's JSON is `{}`; its text already says what went wrong.
-        const text: unknown = raw instanceof Error || Object.prototype.toString.call(raw) === "[object Error]" ? String(raw) : JSON.stringify(raw);
-        if (typeof text !== "string") return NOT_WRITABLE;
+        const text: unknown = raw instanceof Error || Object.prototype.toString.call(raw) === "[object Error]" ? String(raw) : JSON.stringify(has ? withContent(raw, content) : raw);
+        if (typeof text !== "string") return plain(NOT_WRITABLE);
         // `{}` for a Map, a Set or a page element says "empty" of a value that JSON cannot see into.
-        return text === "{}" && !isPlain(raw) ? NOT_WRITABLE : text;
-    } catch { return NOT_WRITABLE; }
+        return plain(text === "{}" && !isPlain(raw) ? NOT_WRITABLE : text);
+    } catch { return plain(NOT_WRITABLE); }
 }

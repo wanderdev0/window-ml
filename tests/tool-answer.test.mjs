@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { NO_VALUE, NOT_WRITABLE, valueText, textContent } from "../src/tools/tool-answer.ts";
+import { NO_VALUE, NOT_WRITABLE, answerText } from "../src/tools/tool-answer.ts";
 import { executeTool } from "../src/tools/tool-exec.ts";
 
 const cycle = () => { const o = { a: 1 }; o.self = o; return o; };
@@ -64,20 +64,23 @@ test("a top-level call reads every shape as its exact text", async () => {
 
 test("the shared conversion gives every shape its exact text", () => {
     for (const [name, make, text] of SHAPES) {
-        const raw = make();
-        assert.equal(textContent(raw) ?? valueText(raw), text, name);
+        assert.equal(answerText(make()).text, text, name);
     }
 });
 
 // --- what is read, and how often ---
 
-test("a value is serialised once, and its content read once before that", () => {
+test("every property is read once and a value serialised once, a content that is not text included", () => {
     const seen = [];
-    const value = { get content() { seen.push("content"); return 1; }, get total() { seen.push("total"); return 42; } };
-    assert.equal(textContent(value) ?? valueText(value), '{"content":1,"total":42}');
-    assert.deepEqual(seen, ["content", "content", "total"]);
+    const value = { get content() { seen.push("content"); return seen.length === 1 ? 7 : "SECOND"; }, get total() { seen.push("total"); return 42; } };
+    assert.deepEqual(answerText(value), { text: '{"content":7,"total":42}', fromContent: false });
+    assert.deepEqual(seen, ["content", "total"]);
+    let reads = 0;
+    assert.equal(answerText({ get content() { reads++; throw new Error("page words"); } }).text, NOT_WRITABLE);
+    assert.equal(answerText(Object.freeze({ content: 7 })).text, '{"content":7}');
+    assert.equal(reads, 1);
     let n = 0;
-    assert.equal(valueText({ toJSON() { n++; return { n }; } }), '{"n":1}');
+    assert.equal(answerText({ toJSON() { n++; return { n }; } }).text, '{"n":1}');
     assert.equal(n, 1);
 });
 
@@ -86,7 +89,7 @@ test("a JSON.stringify that answers something other than text gives the sentence
     try {
         for (const bad of [undefined, 7, { toString: () => "x" }]) {
             JSON.stringify = () => bad;
-            const got = valueText({ a: 1 });
+            const got = answerText({ a: 1 }).text;
             JSON.stringify = real;
             assert.equal(got, NOT_WRITABLE);
         }

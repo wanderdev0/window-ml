@@ -10,7 +10,7 @@ import { AnswerSet } from "../pointers/answer-set";
 import { validateArgs } from "./validate";
 import { CALL_TITLE, CITABLE_TOOLS, takeCallTitle } from "./tool-params";
 import { errText } from "../dom/dom";
-import { textContent, valueText } from "./tool-answer";
+import { answerText } from "./tool-answer";
 import { hiddenMlMembers } from "../ml/ml-member-tools";
 
 // `agent_api_docs`'s within-burst dedup memory is per RUN, but `toolContext` is rebuilt on every
@@ -218,12 +218,12 @@ export async function executeTool(tool: MlTool, args: Record<string, unknown>, c
         const raw = await tool.run(takeCallTitle(args).args, runCtx);
         // A tool may return a plain string, or { content, elements, image?, render?, renderIn? } to
         // also hand back real DOM nodes / a screenshot (routed to onStep/the transcript, never the model).
-        const content = textContent(raw);
-        if (content !== undefined) {
+        const answer = answerText(raw);
+        if (answer.fromContent) {
             const r = raw as ToolResult;
-            return { result: content + note, elements: r.elements, answerMedia: r.answerMedia, answerManaged: r.answerManaged, image: r.image, imageLabel: r.imageLabel, images: r.images, render: r.render, renderIn: r.renderIn, cdpClick: r.cdpClick, cdpExec: r.cdpExec, cdpShadowClick: r.cdpShadowClick, ...(r.cdpShadowResolve ? { cdpShadowResolve: r.cdpShadowResolve } : {}), cdpType: r.cdpType, feedback: r.feedback, remoteMs: r.remoteMs, ...(r.verifyRequest ? { verifyRequest: r.verifyRequest } : {}), ...(r.textValue ? { textValue: r.textValue, ...(typeof r.textChars === "number" ? { textChars: r.textChars } : {}), ...(r.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof r.viewCopy === "string" ? { viewCopy: r.viewCopy } : {}), ...(typeof r.viewCopyChars === "number" ? { viewCopyChars: r.viewCopyChars } : {}) } : {}), ...(r.redactions?.length ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}), ...(typeof r.cite === "string" && r.cite ? { cite: r.cite } : {}), ...(r.edits ? { edits: r.edits } : {}) };
+            return { result: answer.text + note, elements: r.elements, answerMedia: r.answerMedia, answerManaged: r.answerManaged, image: r.image, imageLabel: r.imageLabel, images: r.images, render: r.render, renderIn: r.renderIn, cdpClick: r.cdpClick, cdpExec: r.cdpExec, cdpShadowClick: r.cdpShadowClick, ...(r.cdpShadowResolve ? { cdpShadowResolve: r.cdpShadowResolve } : {}), cdpType: r.cdpType, feedback: r.feedback, remoteMs: r.remoteMs, ...(r.verifyRequest ? { verifyRequest: r.verifyRequest } : {}), ...(r.textValue ? { textValue: r.textValue, ...(typeof r.textChars === "number" ? { textChars: r.textChars } : {}), ...(r.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof r.viewCopy === "string" ? { viewCopy: r.viewCopy } : {}), ...(typeof r.viewCopyChars === "number" ? { viewCopyChars: r.viewCopyChars } : {}) } : {}), ...(r.redactions?.length ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}), ...(typeof r.cite === "string" && r.cite ? { cite: r.cite } : {}), ...(r.edits ? { edits: r.edits } : {}) };
         }
-        return { result: valueText(raw) + note };
+        return { result: answer.text + note };
     } catch (e) { return { result: `Error: ${errText(e)}` + note }; }
     finally { activeAnswer = prevAnswer; activeDeref = prevDeref; activeServerAllow = prevAllow; activeSession = prevSession; activeHasTool = prevHasTool; }
 }
