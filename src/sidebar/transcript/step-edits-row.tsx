@@ -11,6 +11,7 @@ import { DiffLines } from "../code-diff";
 import { languageOrText } from "../format";
 import { useRawView } from "../raw-view";
 import { CardDeck, cursorTipPlain } from "../ui-kit";
+import { WarnCard } from "../settings/settings-row";
 import { extOf, renderFile } from "./file-renderers";
 import { services } from "../services";
 import { RawToggle } from "./user-text";
@@ -65,7 +66,7 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
                 <span class="stedits-note">{stepEditNote(f)}</span>
                 {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}
                 {/* Always mounted: a live region that appears already filled may not be read out. */}
-                <span class="stedits-refused" role="status">{notOpened?.path === f.path ? notOpened.why : ""}</span></div>
+                <div class="stedits-refused" role="status">{notOpened?.path === f.path ? <WarnCard tone="amber" title="Warning">{notOpened.why}</WarnCard> : null}</div></div>
             {view ? (raw ? lines : <div class="stedits-view">{view}</div>) : lines}
         </div>
     );

@@ -307,7 +307,7 @@ for (const [what, answer, sentence] of [
     ["an open that failed any other way says to try again, in that file's row", FAILED, "This file can't be opened right now. Try again."],
 ]) test(what, async () => {
     const { file, done } = await clickedWithAnswer(answer);
-    try { assert.equal(statusText(file), sentence, "what stands beside the clicked name"); }
+    try { assert.equal(file.querySelector('[role="status"] .warn-card .warn-body')?.textContent, sentence, "the warning card beside the clicked name"); }
     finally { done(); }
 });
 
