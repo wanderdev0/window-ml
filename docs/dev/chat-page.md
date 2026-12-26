@@ -1243,7 +1243,8 @@ A detached task's ask deck (`task-ask-deck.tsx`, `CardDeck` in `ui-kit.tsx`) mov
   sidebar's `pinBottom` does the same), because a glide moves the card out of its place and back on every streamed line,
   and each move holds its answers again (`answer-hold.ts`; ASYNC_CALLS.md, "The hold"). The place is read after each frame
   is drawn, since a frame callback runs before the follow, and the hold starts again once a button is off its place in two
-  frames running. The dimming is one animation of the hold's own length.
+  frames running. A drift that spans the end of a hold can go 2 px in all before the next one starts, since the place is
+  taken again there. The dimming is one animation of the hold's own length.
 - **A foot line** (a card that stopped waiting without an answer here) opens the way a card does.
 - **Reduced motion** draws none of it; the exit then ends in the frame after the last card goes, the one unavoidable jump.
 

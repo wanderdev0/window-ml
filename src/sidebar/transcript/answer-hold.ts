@@ -41,7 +41,8 @@ function away(anchor: AnswerPlace["at"], at: AnswerPlace["at"]): boolean {
 
 /**
  * The hold of one card's answers. It starts when the card appears and starts again whenever a button stands more than
- * {@link HOLD_TOLERANCE_PX} from where it stood at the last start, however slowly it got there. The person's own scroll
+ * {@link HOLD_TOLERANCE_PX} from where it stood at the last start, however slowly it got there. When the hold ends the
+ * place is taken once more: a card's entrance may end a little off where the last start found it. The person's own scroll
  * carries the anchor along, unless the content changed height meanwhile: then the scroll may be the view following it.
  * @param now when the card appeared
  * @param own whether the person moved to this card themselves (the deck's arrows): no hold, and what its arrival still
@@ -52,6 +53,7 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
     let since = own ? -Infinity : now, starts = 0;
     let anchor: Map<unknown, { x: number; y: number }> | undefined, last: AnswerPlace | undefined;
     let personUntil = -Infinity, grewAt = -Infinity, off = false;
+    let rested = false;   // whether the place was taken once more since the hold ended
     let settling = own;   // the person's own move, until the card first stands still
     const born = now;
     let press: { button: unknown; starts: number } | undefined;
@@ -71,11 +73,15 @@ export function answerHold(now: number, own: boolean, onStart: () => void): Answ
                 if (moved && t - born < DECK_INPUT_HOLD_MS) { take(place.at); return; }
                 settling = false;
             }
-            if (!moved) { off = false; return; }
+            if (!moved) {
+                off = false;
+                if (!rested && t - since >= DECK_INPUT_HOLD_MS) { take(place.at); rested = true; }
+                return;
+            }
             // Seen off its place twice running: once may be a change made after the frame was drawn, which the view has yet to follow.
             if (!off) { off = true; return; }
             take(place.at);
-            since = t; starts++;
+            since = t; starts++; rested = false;
             onStart();
         },
         gesture(t) { personUntil = t + GESTURE_MS; },

@@ -1961,7 +1961,8 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
     every button of the shared answer row (`ApprovalRow`). The submit of the "Deny, and say why" dialog is outside it: it
     only denies, and the dialog opens from a held button.
   - A move is any of the card's buttons standing more than HOLD_TOLERANCE_PX (1 px) from where it stood when the hold last
-    started, however slowly it got there. The hold then starts again. A pointer press is also refused when its button no
+    started or, once that hold is over, from where it stood at its end, however slowly it got there. The hold then starts
+    again. A pointer press is also refused when its button no
     longer stands where the hold last found it. The person's own scroll (a wheel, a finger and the momentum it leaves, a
     scroll key) is no move, unless the content changed height in the DECK_INPUT_HOLD_MS before it: that scroll may be the
     view following.

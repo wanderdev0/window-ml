@@ -105,6 +105,32 @@ test("a wobble within the tolerance is no move", () => {
     assert.equal(press(OPEN + 400, at(500)), true);
 });
 
+test("a card is measured from where it came to rest: a wobble there is no move, though its entrance ended a little off", () => {
+    const { see, press, starts } = card({ y: 600 });
+    see(T0 + 16, at(540)); see(T0 + 32, at(500.6));
+    const rest = T0 + 48 + DECK_INPUT_HOLD_MS;
+    for (let t = T0 + 48; t <= rest; t += FRAME) see(t, at(500));
+    const had = starts.length;
+    for (let i = 1; i <= 10; i++) see(rest + i * FRAME, at(499.5));
+    assert.equal(starts.length, had);
+    assert.equal(press(rest + 200, at(499.5)), true);
+});
+
+test("a press is measured from the same place: past the tolerance from where the card came to rest, it answers nothing", () => {
+    const { see, press } = card({ y: 600 });
+    see(T0 + 16, at(540)); see(T0 + 32, at(500.6));
+    const rest = T0 + 48 + DECK_INPUT_HOLD_MS;
+    for (let t = T0 + 48; t <= rest; t += FRAME) see(t, at(500));
+    assert.equal(press(rest + 10, at(501.4)), false);   // 0.8 px from where the hold started, 1.4 px from where it ended
+    assert.equal(press(rest + 20, at(500)), true);
+});
+
+test("a slow drift that began inside the hold still starts it again", () => {
+    const { see, starts } = card();
+    for (let i = 1; i <= 80; i++) see(T0 + i * FRAME, at(500 - i * 0.05));
+    assert.ok(starts.length >= 1);
+});
+
 test("a move sideways and a button that is new to the card start the hold", () => {
     const side = card({ until: OPEN });
     side.see(OPEN + 16, at(500, { x: 110 })); side.see(OPEN + 32, at(500, { x: 110 }));
