@@ -32,6 +32,8 @@ import { findViewRecord, viewNotInSession } from "../../view/view-embed";
 import { runStats, fmtTokPerSec } from "../../contract/contract-chat";
 import { fmtDur, timedText } from "../timestamps";
 import { BUILD_INFO } from "../../build-info.gen";
+import { deletedLine, slotDeleted } from "../../session/deleted-slot";
+import type { SessionAttachments } from "../../session/session-host";
 
 // A rough token estimate for a string — the ubiquitous ~4-chars/token heuristic (good enough to gauge how much
 // of the context window the system prompt / tool schemas eat; it's labelled ~approx, not exact). Paired with the
@@ -307,11 +309,16 @@ function htmlSink() {
 
 /** The meta rows naming what a person ATTACHED to a message as context: a right-clicked element's role, selector and
  *  first line, which is how they would recognise it; a text file's name and size. */
-function attachedRows(display?: PromptDisplay): [string, Text][] {
-    const rows = (display?.context || []).map((c): [string, Text] => {
-        if (c.kind === "file") return ["File", `${fileSummary(c.file)}, ${c.file.bytes} bytes`];
+function attachedRows(display?: PromptDisplay, attachments?: SessionAttachments, turn?: number): [string, Text][] {
+    const rows = (display?.context || []).flatMap((c): [string, Text][] => {
+        if (c.kind === "file") {
+            const file: [string, Text] = ["File", `${fileSummary(c.file)}, ${c.file.bytes} bytes`];
+            // As the transcript's chip matches it (`SentChips`): no known turn, no match for an entry with no id.
+            const gone = attachments && slotDeleted(c.file, turn, attachments.held, attachments.deleted, attachments.partial);
+            return gone ? [file, ["Status", deletedLine(gone)]] : [file];
+        }
         const first = (c.element.text || "").split("\n").find((l) => l.trim())?.trim() || "";
-        return ["Element", [`${c.element.role || "element"} `, { code: c.element.selector }, first ? ` · "${truncate(first, 80)}"` : ""]];
+        return [["Element", [`${c.element.role || "element"} `, { code: c.element.selector }, first ? ` · "${truncate(first, 80)}"` : ""]]];
     });
     // The registered values the person sent as they were (SECRET_HANDLES.md): names only, never a token.
     const asIs = sentAsIsNames(display?.asIs);
@@ -356,10 +363,11 @@ function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
 
 // --- the walk (one per session kind), written through a Sink ---------------
 function writeAgent(s: Session, d: Sink): void {
+    const attachments = services().sessionAttachments?.(s.hash);
     d.title(`Agent run · ${s.model || "default"} · ${s.hash}`);
     const meta: [string, Text][] = [
         ["Task", s.taskDisplay ? promptLine(s.task || "", s.taskDisplay) : s.task || ""],
-        ...attachedRows(s.taskDisplay),
+        ...attachedRows(s.taskDisplay, attachments, 1),
         ["Started", fullStamp(s.createdTs)],
         ["Finished", fullStamp(s.lastTs)],
         ["Steps", `${turnsRun(s.steps)}${s.maxSteps ? ` / ${s.maxSteps}` : ""}`],
@@ -451,7 +459,7 @@ function writeAgent(s: Session, d: Sink): void {
             if (!x.sayDisplay) { d.prose(personWords(x.say || ""), false, RAW_TYPED); return; }
             // Context folded in: what was typed, what was attached, and the text the model got, whole.
             if (x.sayDisplay.typed) d.prose(personWords(x.sayDisplay.typed), false, RAW_TYPED);
-            for (const [k, v] of attachedRows(x.sayDisplay)) d.note([`${k}: `, ...spansOf(v)]);
+            for (const [k, v] of attachedRows(x.sayDisplay, attachments)) d.note([`${k}: `, ...spansOf(v)]);
             d.details("raw (as the model got it)", () => d.code(x.say || ""));
             return;
         }
@@ -726,6 +734,7 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
 }
 
 function writeChat(s: Session, d: Sink): void {
+    const attachments = services().sessionAttachments?.(s.hash);
     d.title(`Chat · ${shownModel(s)} · ${s.hash}`);
     const meta: [string, Text][] = [];
     if (s.title) meta.push(["Title", s.title]);
@@ -743,7 +752,7 @@ function writeChat(s: Session, d: Sink): void {
             d.speech("User", null, personWords(t.display.typed || ""), false, RAW_TYPED);
             // Nothing typed: the line naming what was attached, which is not the person's words.
             if (!t.display.typed) d.note(promptLine(t.user || "", t.display));
-            for (const [k, v] of attachedRows(t.display)) d.note([`${k}: `, ...spansOf(v)]);
+            for (const [k, v] of attachedRows(t.display, attachments)) d.note([`${k}: `, ...spansOf(v)]);
             d.details("User · raw (as the model got it)", () => d.code(t.user || ""));
         }
         (t.images || []).forEach((img, j) => d.image(img, `turn-${i + 1}-img-${j + 1}`, `turn ${i + 1} image ${j + 1}`));
@@ -983,7 +992,7 @@ export function exportSessionJson(hash: string): void {
     // version only moves on releases, and a page served from a build has no such number at all. The uncommitted
     // diff is left out of a file the user is about to download and share — see ExportProvenance.includeDirtyDiff.
     const version = services().appVersion ?? undefined;
-    services().saveFile(`${baseName(s)}.json`, new Blob([serializeSessionJson(s, { version, build: BUILD_INFO })], { type: "application/json" }));
+    services().saveFile(`${baseName(s)}.json`, new Blob([serializeSessionJson(s, { version, build: BUILD_INFO }, services().sessionAttachments?.(hash)?.deleted)], { type: "application/json" }));
 }
 
 /** Whether a PDF can be produced HERE. It is really "print this document and choose Save as PDF", so it needs a

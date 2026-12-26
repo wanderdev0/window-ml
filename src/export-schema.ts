@@ -196,6 +196,24 @@ export interface ExportSession {
      *  step. A waiting one (`state` "pending") has its facts withheld; whether it can still be answered is the reader's
      *  to decide, from `expiresAt` and whether the run is live, and an export is read with no live run. */
     taskAsks?: ExportedAsk[];
+    /** The attached files the person deleted from the session, at most 200, the newest. A message's file entry with the
+     *  same `id` names one of them. A record that lacks a field below, or holds a value the field cannot have, is left out
+     *  whole. Absent when none was deleted, when none is left, and when the exporting page did not know. */
+    deletedFiles?: ExportDeletedFile[];
+}
+
+/** An attached file the person deleted: what is kept of it, never its bytes, a hash or a path. */
+export interface ExportDeletedFile {
+    /** The id its `@file:` pointer had, which a message's file entry carries as `id`. */
+    id: string;
+    name: string;
+    /** In bytes. */
+    size: number;
+    /** The message it first came with, 1-based. */
+    turn: number;
+    /** When it was deleted, in ms since the epoch. */
+    at: number;
+    by: "person";
 }
 
 /** One resume: where the session went, where it had been, how long it sat, and what did not come with it. */
