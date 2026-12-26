@@ -291,6 +291,7 @@ test("a look and a locate of a run the switch does not cover return as before", 
 });
 
 // --- (item 6) a page read (fetch_url's session render) of a covered run ---
+// pin: a run whose tab the switch lists reads as no page (gate 6), so fetch_url's session render is not taken; PRIVACY_MODE.md, "What it does not do": "It covers a TAB, not a site, in \"this tab\" ... a rendered or credentialed fetch of that site's URL is decided by the fetch gate as today" (gate 8: "all tabs" only). The tab-covered page read is asserted in tests/redteam-privacy-mode.test.mjs ("a page read that names a URL is refused on a covered tab before the tab's URL is compared").
 
 /**
  * A worker-built run on `site` whose driver makes `calls` in order, each one tool call, then answers. `page(p, bg)`
