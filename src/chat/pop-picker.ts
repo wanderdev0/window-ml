@@ -7,8 +7,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 /** Where the list sits, in fixed coordinates, and how tall it may be. */
 export interface PopPlace { left: number; top?: number; bottom?: number; width: number; maxHeight: number }
 
+/** Room below a picker's button, in px, that is enough for its list: the filter and a few rows. */
+const COMFORTABLE = 240;
+
 /**
- * WHERE A PICKER'S LIST GOES: below its button when there is room, otherwise above, and never past the window's edge,
+ * WHERE A PICKER'S LIST GOES: below its button when there is comfortable room, otherwise on the side with more of it
+ * (above, it covers what stands over the button: on the start page, the message being written), and never past the window's edge,
  * in either direction. The list's height is capped by the room on the side it opens, with no floor: a window too short
  * for a comfortable list gets a short one that scrolls, since what is past the edge of an extension's popup window is
  * cut off, not scrolled to. The width is kept between `minW` and `maxW` and inside the window, 8 px from each side.
@@ -26,7 +30,7 @@ export function placePop(r: { left: number; right: number; top: number; bottom: 
     // room on the side it opens, so a short window gets a shorter list that scrolls rather than one whose bottom rows
     // are off the page. A fixed cap alone did that whenever the room was between the two numbers, and so did a floor.
     const below = Math.max(0, view.height - r.bottom - GAP - MARGIN), above = Math.max(0, r.top - GAP - MARGIN);
-    const down = below >= 320 || below >= above;
+    const down = below >= COMFORTABLE || below >= above;
     const maxHeight = Math.min(520, down ? below : above);
     return down ? { left, top: r.bottom + GAP, width, maxHeight } : { left, bottom: view.height - r.top + GAP, width, maxHeight };
 }

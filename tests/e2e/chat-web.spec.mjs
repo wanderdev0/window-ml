@@ -69,10 +69,9 @@ const row = (page, key) => page.locator(`.chat-row[data-session="${key}"]`).last
 // Without `files.list`: opening a session asks its runtime for the file count, and the assertions here are about what the
 // person did. The files panel's own tests read every command.
 const commands = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type !== "files.list"));
-/** Choose Agent or Chat on the start page. One pill at every width now — the segmented control is gone. */
+/** Choose Agent or Chat on the start page: the switch at the top of it, at every width. */
 async function pickKind(page, name) {
-    await page.getByRole("button", { name: /^Kind:/ }).click();
-    await page.getByRole("listbox", { name: "Kind" }).getByRole("option", { name: new RegExp(`^${name}`) }).click();
+    await page.getByRole("radiogroup", { name: "Kind" }).getByRole("radio", { name }).click();
 }
 
 test("it runs with no extension: no chrome global, and the bundle loaded nothing that needs one", async () => {
@@ -331,15 +330,15 @@ test("phone: starting a chat from the list, and the start page asks only what it
     await page.locator(".chat-start").click();
     const box = page.locator(".chat-start-box textarea");
     await expect(box).toBeFocused();
-    // On a phone the kind is a pill like the tab and the model, not two segments: the start row fits on one line.
-    await expect(page.getByRole("radio", { name: "Agent" })).toHaveCount(0);
-    const kind = page.getByRole("button", { name: "Kind: Agent" });
-    await kind.click();
-    const kinds = page.getByRole("listbox", { name: "Kind" });
-    await expect(kinds.getByRole("option")).toHaveCount(2);
-    await expect(kinds.getByRole("option", { name: /^Chat/ })).toHaveText(/^\s*Chat\s*$/);   // the label alone, no hint line under it
-    await kinds.getByRole("option", { name: /^Chat/ }).click();
-    await expect(page.getByRole("button", { name: "Kind: Chat" })).toBeVisible();
+    // The kind is a two-way switch above the box, at a phone's width as on a wide page.
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
+    const kinds = page.getByRole("radiogroup", { name: "Kind" });
+    await expect(kinds.getByRole("radio")).toHaveCount(2);
+    await expect(kinds.getByRole("radio", { name: "Chat" })).toHaveText(/^\s*Chat\s*$/);   // the label alone, no hint line under it
+    await pickKind(page, "Chat");
+    await expect(page.getByRole("radio", { name: "Chat" })).toBeChecked();
+    // A chat on one runtime has nothing to say about where it runs: no tray.
+    await expect(page.locator(".chat-start-tray")).toHaveCount(0);
 
     // One runtime can hold a chat here — the lab box and the desk PC have `agent` and no `chat`, the old Mac is
     // offline — so there is nothing to choose between and the page does not ask; a chat has no "where" either.
@@ -360,6 +359,7 @@ test("phone: starting a chat from the list, and the start page asks only what it
 
 test("desktop: with nothing open the page is a start box; an agent run picks a tab, or a new one", async () => {
     const { page, errors } = await open(DESKTOP);
+    await beforeDetachedResume(page);
     // No "Pick a session.": the empty page is somewhere to start the next one.
     await expect(page.locator(".chat-pick")).toHaveCount(0);
     const box = page.locator(".chat-start-box textarea");
@@ -458,9 +458,9 @@ test("the start page picks a device before a model, and starts the run on the on
     // Two machines can run an agent here (the laptop and the desk PC), so there is something to ask.
     const devicePill = page.getByRole("button", { name: /^Device:/ });
     await expect(devicePill).toHaveAccessibleName("Device: Work laptop");
-    // It sits BEFORE the model pill in the row, not after it.
-    const order = await page.locator(".chat-start-row .tp-pill").evaluateAll((els) => els.map((e) => e.className));
-    expect(order.findIndex((c) => c.includes("tp-pill-device"))).toBeLessThan(order.findIndex((c) => c.includes("tp-pill-model")));
+    // The device is in the tray under the box, the model inside the box beside send.
+    await expect(page.locator(".chat-start-tray").getByRole("button", { name: /^Device:/ })).toHaveCount(1);
+    await expect(page.locator(".chat-start-box").getByRole("button", { name: /^Model:/ })).toHaveCount(1);
 
     await devicePill.click();
     const devices = page.getByRole("listbox", { name: "Device" });
@@ -483,15 +483,87 @@ test("No tab is offered where the runtime starts runs with no page, says what su
     await expect(page.locator(".chat-start-box")).toBeVisible();
     const where = page.getByRole("button", { name: /^Where it runs:/ });
     await where.click();
+    // What it cannot do, and that ml.sh asks on every call, is said in the row's tip; nothing is written under the pick.
+    await page.getByRole("option", { name: /^No tab/ }).hover();
+    const tip = page.locator(".cursor-tip");
+    await expect(tip).toContainText("cannot read or act on a page");
+    await expect(tip).toContainText("follow the same rules as on a tab");
     await page.getByRole("option", { name: /^No tab/ }).click();
     await expect(where).toHaveAccessibleName("Where it runs: no tab");
-    // Said in the form, not only in a tip: what it cannot do, and that ml.sh asks on every call.
-    const note = page.locator('[data-field="no-tab"]');
-    await expect(note).toContainText("cannot read or act on a page");
-    await expect(note).toContainText("asks you on every call");
+    await expect(page.locator('[data-field="no-tab"]')).toHaveCount(0);
     await page.locator(".chat-start-box textarea").fill("sum the logs");
     await page.locator(".chat-start-box textarea").press("Enter");
     await expect.poll(async () => (await commands(page)).at(-1)).toMatchObject({ type: "agent.start", runtime: "laptop", task: "sum the logs", target: { kind: "detached" } });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("where a run with no tab can open a page itself, No tab stands in for New tab: first in the list and by keyboard, no URL, and the start names neither", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // A browser that would refuse a new page: nothing here opens one, so there is nothing to ask a permission for.
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true, persistence: true, switchModel: true, blankStart: { url: "https://pages.example/agent-start.html", granted: false, browser: "Brave", extensionId: "zz9" } } }));
+    const where = page.getByRole("button", { name: /^Where it runs:/ });
+    await expect(where).toContainText("The front page");
+    await where.click();
+    const list = page.getByRole("listbox", { name: "Where it runs" });
+    await expect(list.getByRole("option")).toHaveText([/^No tab/, /The front page/, /Tables — API reference/, /Pointers — the pipe dialect/, /Your cart/, /Inbox \(3\)/, /Flights AMS → LIS/]);
+    await expect(list.getByRole("option", { name: /New tab/ })).toHaveCount(0);
+    // One step above the chosen front tab is "No tab": the arrows walk no row that is not drawn.
+    // The keys wait for the filter to have focus, which is where the list reads them: an Enter on the button closes it.
+    const filter = list.getByRole("searchbox", { name: "Filter tabs" });
+    await expect(filter).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await expect(list).toHaveCount(0);
+    await expect(where).toHaveAccessibleName("Where it runs: no tab");
+    await expect(page.locator(".chat-pick-url")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
+    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab.
+    await page.keyboard.press("Enter");
+    await expect(filter).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(where).toContainText("The front page");
+    await page.keyboard.press("Enter");
+    await expect(filter).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.locator(".chat-start-box textarea").fill("sum the logs");
+    await page.locator(".chat-start-box textarea").press("Enter");
+    await expect.poll(async () => (await commands(page)).at(-1)).toMatchObject({ type: "agent.start", task: "sum the logs" });
+    expect((await commands(page)).at(-1).target).toEqual({ kind: "detached" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("UPGRADE: a new tab remembered as the page before stored it shows as No tab, with no URL field", async () => {
+    // Byte for byte what the earlier form left in this browser: its pick by runtime id, with when it was made.
+    const { page, errors } = await open(DESKTOP, "", { "view.target": { laptop: { blank: true, pickedAt: 1790000000000 } } });
+    const where = page.getByRole("button", { name: /^Where it runs:/ });
+    await expect(where).toHaveAccessibleName("Where it runs: no tab");
+    await expect(where).toHaveText("No tab");
+    await expect(page.locator(".chat-pick-url")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
+    await where.click();
+    await expect(page.getByRole("option", { name: /^No tab/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("option", { name: /New tab/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a start page whose machines all drop says it is reconnecting, and stops saying it when they are back", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const wait = page.locator(".chat-start-foot .chat-start-wait");
+    await page.locator(".chat-start-box textarea").fill("check the build");
+    await expect(page.locator(".chat-start-send")).toBeEnabled();
+    await expect(wait).toHaveCount(0);
+    const online = (on) => page.evaluate((v) => { for (const id of ["laptop", "desk-pc"]) globalThis.__chatFake.setRuntime(id, { online: v }); }, on);
+    await online(false);
+    await expect(wait).toHaveText("Reconnecting…");
+    await expect(wait).toBeVisible();
+    await expect(page.locator(".chat-start-send")).toBeDisabled();
+    await online(true);
+    await expect(wait).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -535,11 +607,9 @@ test("the device pill is drawn only where there is more than one device to choos
 // a glance. The pair is drawn wherever the kinds appear, and the phone app draws the same two — one design language.
 test("the kind is marked by a glyph, and the pills that come and go arrive the same way", async () => {
     const { page, errors } = await open(DESKTOP);
-    // ONE control at every width now: the segmented pair spent the room of two pills permanently showing the option
-    // you did not pick, which the tab, the device and the model then paid for in truncated names.
-    await expect(page.getByRole("radio", { name: "Agent" })).toHaveCount(0);
-    const kind = page.getByRole("button", { name: /^Kind:/ });
-    await expect(kind.locator("svg")).toHaveCount(2, "the glyph and the caret");
+    // The switch at the top: two radios, each with its glyph.
+    const switcher = page.getByRole("radiogroup", { name: "Kind" });
+    for (const name of ["Agent", "Chat"]) await expect(switcher.getByRole("radio", { name }).locator(".chat-start-kind-icon svg")).toHaveCount(1);
 
     // The device pill ARRIVES rather than appearing: it is drawn only where there is a choice, so switching kind
     // mounts and unmounts it, and popping in beside a tab pill that fades read as the row jolting.
@@ -553,16 +623,9 @@ test("the kind is marked by a glyph, and the pills that come and go arrive the s
     for (const name of [/^Device:/, /^Where it runs/, /^Model:/]) {
         expect(await page.getByRole("button", { name }).evaluate((e) => getComputedStyle(e).animationName), `${name} should arrive`).toBe("chat-pill-in");
     }
-    // …and the KIND pill does not: it is the control you just pressed, and a button that flies away from under the
+    // …and the KIND switch does not: it is the control you just pressed, and a button that flies away from under the
     // pointer that chose it reads as a mis-click.
-    expect(await kind.evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
-
-    // The pair is in the list too, one glyph each.
-    await kind.click();
-    for (const name of [/^Agent/, /^Chat/]) {
-        // The GLYPH's own slot: the chosen row also carries a check, so counting every svg in the row counts that too.
-        await expect(page.getByRole("listbox", { name: "Kind" }).getByRole("option", { name }).locator(".tp-kind-icon svg")).toHaveCount(1);
-    }
+    expect(await switcher.getByRole("radio", { name: "Agent" }).evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -573,6 +636,7 @@ test("the kind is marked by a glyph, and the pills that come and go arrive the s
 test("a new tab that cannot be opened blocks the start and offers the routes that exist @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
+    await beforeDetachedResume(page);
     await page.getByRole("button", { name: /^Where it runs/ }).click();
     await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
 
@@ -604,6 +668,7 @@ test("a new tab that cannot be opened blocks the start and offers the routes tha
 test("a runtime that holds no other site is explained in ITS browser, not the reader's @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
+    await beforeDetachedResume(page);
     await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
         capabilities: { chat: true, agent: true, tabs: true, screenshots: true, highlight: true, sideCalls: true, persistence: true, switchModel: true,
             blankStart: { url: "https://pages.example/agent-start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
@@ -638,7 +703,7 @@ test("a runtime's + starts a session on that runtime, and only the ones that can
     await head("desk-pc").locator(".chat-rt-add").click();
     await expect(page.getByRole("button", { name: /^Device:/ })).toHaveAccessibleName("Device: Desk PC");
     // And on a kind THAT machine can start: the desk PC runs agents and not chats, so it must not open on Chat.
-    await expect(page.getByRole("button", { name: /^Kind:/ })).toHaveAccessibleName("Kind: Agent");
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
 
     await page.locator(".chat-start-box textarea").fill("check the build");
     await page.locator(".chat-start-box textarea").press("Enter");
@@ -671,19 +736,17 @@ test("changing device goes back to a new tab, rather than keeping a tab the new 
     await page.close();
 });
 
-// The start page's top bar IS a session's top bar: same markup, same rule under it, the model as the heading. It had
-// been a lone solid pill on an otherwise empty page, which read as a control someone had left behind rather than as
-// the bar's title (AGENTS.md: the phone app and the calm view are one design language).
-test("the phone start page's bar is the same bar a session has, with the model as its heading @mobile", async () => {
+// The start page's top bar IS a session's top bar: same markup, same rule under it. It holds the way back alone; a
+// session's bar leads with its model (AGENTS.md: the phone app and the calm view are one design language).
+test("the phone start page's bar is the same bar a session has, with the way back and no model @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
     const bar = page.locator(".chat-start-top");
     await expect(bar).toHaveClass(/(^|\s)head(\s|$)/);
     await expect(bar).toHaveClass(/chat-head/);
-    // The model is the heading, drawn the way a session's header draws it: no pill surface under it.
-    const model = bar.getByRole("button", { name: /^Model:/ });
-    await expect(model).toHaveClass(/chat-head-model/);
-    expect(await model.evaluate((el) => getComputedStyle(el).backgroundImage === "none" && getComputedStyle(el).backgroundColor)).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    // It holds the way back alone: the model is inside the box, on a phone as on a wide page.
+    await expect(bar.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
+    await expect(page.locator(".chat-start-box").getByRole("button", { name: /^Model:/ })).toHaveCount(1);
 
     // And it is the same bar a real session draws: same classes, same back button beside it.
     await expect(bar.locator(".chat-sheet-back")).toHaveCount(1);
@@ -1880,7 +1943,7 @@ test("a chosen tab that closes is never swapped for another: the pill says so an
     await page.close();
 });
 
-test("the start row fits one line at the start box's full width, however long the tab title and the model name", async () => {
+test("the box's bottom row and the tray each fit one line at the start box's full width, however long the tab title and the model name", async () => {
     const { page } = await open({ width: 1280, height: 800 });
     await page.evaluate(() => {
         const f = globalThis.__chatFake;
@@ -1893,8 +1956,10 @@ test("the start row fits one line at the start box's full width, however long th
     await page.getByRole("button", { name: /^Where it runs/ }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Verify TLS");
-    const tops = await page.locator(".chat-start-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
-    expect(Math.max(...tops) - Math.min(...tops), `row items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    for (const row of [".chat-start-foot", ".chat-start-tray-row"]) {
+        const tops = await page.locator(`${row} > *`).evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+        expect(Math.max(...tops) - Math.min(...tops), `${row} items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    }
     await page.close();
 });
 
@@ -2006,9 +2071,9 @@ test("the tab picker's rows stay put when filtering takes its scrollbar away, an
     await page.close();
 });
 
-test("the kind and device pickers' short lists keep the popup's full width", async () => {
+test("the device picker's short list keeps the popup's full width", async () => {
     const { page, errors } = await openWithScrollbars(DESKTOP);
-    for (const [pill, name] of [[/^Kind:/, "Kind"], [/^Device:/, "Device"]]) {
+    for (const [pill, name] of [[/^Device:/, "Device"]]) {
         await page.getByRole("button", { name: pill }).click();
         const pop = page.getByRole("listbox", { name });
         await expect(pop).toBeVisible();
@@ -2029,7 +2094,7 @@ test("the model pill waits as a placeholder of its own size, then arrives like t
     await page.goto(server.url);
     const wait = page.getByRole("status", { name: "Loading models" });
     await expect(wait).toBeVisible();
-    const rowBox = () => page.locator(".chat-start-row").boundingBox();
+    const rowBox = () => page.locator(".chat-start-foot").boundingBox();
     const before = await rowBox();
     const pill = page.getByRole("button", { name: /^Model:/ });
     await expect(pill).toBeVisible();
@@ -2062,7 +2127,7 @@ test("the tab pill waits as the same placeholder as the model pill, rather than 
     // runner) outlasts that: the last of them found the model pill already arrived and failed on "element not
     // found" (run 40643231355, both tries).
     const waiting = () => page.evaluate(() => {
-        const status = (label) => document.querySelector(`.chat-start-row [role="status"][aria-label="${label}"]`);
+        const status = (label) => document.querySelector(`.chat-start-col [role="status"][aria-label="${label}"]`);
         const shimmers = (el) => !!el && el.getClientRects().length > 0 && el.classList.contains("tp-pill-wait");
         return {
             // The shimmer, not the word: nothing to read and nothing to press while there is no list behind it.
@@ -2095,7 +2160,7 @@ test("tabs the runtime could not list are counted in a warning at the top of the
     await expect(warn).toContainText("Allowed in that browser's extension settings");
     await expect(warn.getByRole("button")).toHaveCount(0);
     // It is about the whole list: filtering hides it, and the listed tabs are all still there.
-    await expect(list.getByRole("option")).toHaveCount(8);
+    await expect(list.getByRole("option")).toHaveCount(7);
     await list.getByRole("searchbox", { name: "Filter tabs" }).fill("cart");
     await expect(warn).toHaveCount(0);
     await list.getByRole("searchbox", { name: "Filter tabs" }).fill("");
@@ -2801,8 +2866,8 @@ test("a session's model is at the top of its page and switches it; a runtime or 
     }
 });
 
-test("the start page's model: in the box's row when the page is wide, at the top of the screen on a phone @mobile", async () => {
-    for (const [vp, where] of [[DESKTOP, ".chat-start-row"], [PHONE, ".chat-start-top"]]) {
+test("the start page's model: inside the box, on a wide page and on a phone @mobile", async () => {
+    for (const [vp, where] of [[DESKTOP, ".chat-start-box"], [PHONE, ".chat-start-box"]]) {
         const { page, errors } = await open(vp);
         if (vp === PHONE) await page.locator(".chat-start").click();
         const pill = page.getByRole("button", { name: /^Model: / });
@@ -3233,22 +3298,22 @@ test("opening a session that is already at its start never shows the fade at all
 
 // The back button used to be positioned absolutely over the corner while this bar carried 60px of padding to dodge
 // it — two mechanisms placing two things that belong together, and it read as exactly that: a chevron adrift above a
-// pill that had drifted the other way. A session's own header already reads `‹ <model>`; a new one should too.
-test("starting a session on a phone leads with one row: the way back, then the model @mobile", async () => {
+// pill that had drifted the other way. The bar now holds the way back alone, and the model is inside the box.
+test("starting a session on a phone leads with the way back; the model is in the box @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.getByRole("button", { name: "New session" }).click();
     const bar = page.locator(".chat-start-top");
     await expect(bar).toBeVisible();
     const back = bar.locator(".chat-sheet-back");
-    const model = bar.locator(".tp-pill-model");
+    const model = page.locator(".chat-start-box .tp-pill-model");
     await expect(back).toBeVisible();
     await expect(model).toBeVisible();
+    await expect(bar.locator(".tp-pill-model")).toHaveCount(0);
 
-    // ONE ROW: same line, back first, and the model does not begin a third of the way across the screen.
-    const [b, m] = [await back.boundingBox(), await model.boundingBox()];
-    expect(Math.abs((b.y + b.height / 2) - (m.y + m.height / 2))).toBeLessThan(4);
-    expect(b.x).toBeLessThan(m.x);
-    expect(m.x - (b.x + b.width)).toBeLessThan(24);
+    // The bar is above the page, the back button at its start.
+    const [b, m, whole] = [await back.boundingBox(), await model.boundingBox(), await bar.boundingBox()];
+    expect(b.x - whole.x).toBeLessThan(24);
+    expect(b.y + b.height).toBeLessThan(m.y);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -3490,8 +3555,7 @@ test("a run streams its thinking, with nothing to ask about it", async () => {
     // A CHAT is not an agent run and never asked: it streams its reply through its own path, so the flag that
     // belongs to a run's thinking must not appear on one.
     await page.locator(".chat-list .chat-start").click();
-    await page.getByRole("button", { name: /^Kind:/ }).click();
-    await page.getByRole("listbox", { name: "Kind" }).getByRole("option").filter({ hasText: "Chat" }).click();
+    await pickKind(page, "Chat");
     await page.locator(".chat-start-box textarea").fill("just a question");
     await page.locator(".chat-start-box textarea").press("Enter");
     const chat = (await commands(page)).at(-1);
@@ -3893,7 +3957,7 @@ test("a returned value drawn as a tree is the size its text is, at the page's co
 
 test("the start page offers 'This model sees images' for a model whose vision is not reported, assumes it does, and remembers what the person says per model", async () => {
     const { page, errors } = await open(DESKTOP);
-    const eye = page.locator(".chat-start-row .cmp-vis");
+    const eye = page.locator(".chat-start-box .cmp-vis");
     const modelPill = page.getByRole("button", { name: /^Model:/ });
     const pickModel = async (name) => {
         await modelPill.click();
@@ -7989,3 +8053,347 @@ for (const [kind, viewport, touch, min] of [["a mouse", DESKTOP, false, 24], ["t
         await page.close();
     });
 }
+
+// --- the start page's layout with long names: nothing wraps and send stays inside the box ---
+
+for (const [width, vp] of [[390, PHONE], [1100, { width: 1100, height: 800 }]]) {
+    test(`the start page at ${width}px with long device, page and model names: one line each, send inside the box @mobile`, async () => {
+        const { page, errors } = await open(vp);
+        await page.evaluate(() => {
+            const f = globalThis.__chatFake;
+            f.tabs[0].title = "Quarterly invoice reconciliation dashboard - Acme Finance Portal and then some";
+            f.models[0].id = "litellm.example/very-long-model-name-instruct-70b-q4_K_M";
+            f.setRuntime("laptop", { name: "The very long named workstation in the back office" });
+        });
+        // The page asked before the names changed: switch kinds to ask again.
+        if (width === 390) await page.locator(".chat-start").click();
+        await pickKind(page, "Chat");
+        await pickKind(page, "Agent");
+        await page.getByRole("button", { name: /^Where it runs/ }).click();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Quarterly");
+        await expect(page.getByRole("button", { name: /^Model:/ })).toContainText("very-long-model");
+        await expect(page.getByRole("button", { name: /^Device:/ })).toContainText("very long named");
+        const m = await page.evaluate(() => {
+            const r = (s) => document.querySelector(s).getBoundingClientRect();
+            const oneLine = (s) => [...document.querySelectorAll(s)].map((e) => Math.round(e.getBoundingClientRect().height / (1.6 * parseFloat(getComputedStyle(e).fontSize))));
+            const centres = (s) => [...document.querySelectorAll(`${s} > *`)].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => { const b = e.getBoundingClientRect(); return Math.round(b.top + b.height / 2); });
+            const box = r(".chat-start-box"), send = r(".chat-start-send"), tray = r(".chat-start-tray");
+            return {
+                lines: oneLine(".chat-start-col .tp-pill-text"), foot: centres(".chat-start-foot"), trayRow: centres(".chat-start-tray-row"),
+                sendIn: send.left >= box.left && send.right <= box.right && send.top >= box.top && send.bottom <= box.bottom,
+                pillsIn: [...document.querySelectorAll(".chat-start-tray .tp-pill")].every((e) => { const b = e.getBoundingClientRect(); return b.left >= tray.left && b.right <= tray.right; }),
+                narrower: tray.left > box.left && tray.right < box.right, overflow: document.documentElement.scrollWidth - innerWidth,
+            };
+        });
+        expect(m.lines.length).toBe(3);
+        expect(Math.max(...m.lines), `lines of each name: ${m.lines}`).toBeLessThanOrEqual(1);
+        for (const row of [m.foot, m.trayRow]) expect(Math.max(...row) - Math.min(...row), `centres: ${row}`).toBeLessThanOrEqual(4);
+        expect(m).toMatchObject({ sendIn: true, pillsIn: true, narrower: true, overflow: 0 });
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+// --- the switch and the box stand still while the tray comes, goes and grows ---
+
+for (const [name, vp] of [["390px", PHONE], ["1100px", { width: 1100, height: 800 }], ["390px with the keyboard up", { width: 390, height: 480 }]]) {
+    test(`the start page at ${name}: the switch and the box stay put between Agent and Chat, and as the tray grows @mobile`, async () => {
+        const phone = vp.width < 600;
+        const { page, errors } = await open(vp, "", null, phone);
+        if (phone) await page.locator(".chat-start").first().click();
+        await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+        await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+        const tops = () => page.evaluate(() => [".chat-start-kind", ".chat-start-box"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+        const same = async (was, what) => {
+            const now = await tops();
+            now.forEach((t, i) => expect(Math.abs(t - was[i]), `${what}: switch and box were at ${was}, now ${now}`).toBeLessThanOrEqual(1));
+        };
+        // Nothing is out of reach: the last thing under the box can be brought wholly into the window.
+        const onScreen = async (sel) => {
+            await page.locator(sel).scrollIntoViewIfNeeded();
+            const b = await page.locator(sel).boundingBox();
+            expect(b.y, `${sel} top`).toBeGreaterThanOrEqual(0);
+            expect(b.y + b.height, `${sel} bottom`).toBeLessThanOrEqual(vp.height);
+        };
+        const agent = await tops();
+        await pickKind(page, "Chat");
+        await expect(page.locator(".chat-start-tray")).toHaveCount(0);
+        await same(agent, "Chat");
+        await pickKind(page, "Agent");
+        await expect(page.locator(".chat-start-tray")).toBeVisible();
+        await same(agent, "Agent again");
+        await beforeDetachedResume(page);
+        await page.getByRole("button", { name: /^Where it runs/ }).click();
+        await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+        await expect(page.locator(".chat-pick-url")).toBeVisible();
+        await same(agent, "the URL field");
+        await onScreen(".chat-pick-url");
+        await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
+            capabilities: { chat: true, agent: true, tabs: true, detached: true, blankStart: { url: "https://pages.example/start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
+        }));
+        await expect(page.getByRole("button", { name: /New tab needs permission/ })).toBeVisible();
+        await same(agent, "the permission notice");
+        await onScreen(".chat-start-blocked");
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+// --- "No tab": what such a run can do, behind the info button beside the picker ---
+
+/** Pick "No tab" on the start page. */
+async function pickNoTab(page) {
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("option", { name: /^No tab/ }).click();
+}
+const NO_TAB_INFO = "What a run with no tab can do";
+
+test("the No tab info button opens by keyboard alone, closes on Escape, and is drawn for no other pick", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    await expect(info).toHaveCount(0);
+    await pickNoTab(page);
+    // The pick closed the list and left focus on the picker: the info button is the next stop.
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeFocused();
+    await page.mouse.move(1, 1);
+    await page.keyboard.press("Tab");
+    await expect(info).toBeFocused();
+    await expect(tip).toHaveCount(0);
+    for (const key of ["Enter", "Space"]) {
+        await page.keyboard.press(key);
+        await expect(tip).toContainText("until you bring the session to a tab or approve a page it asks to open.");
+        await page.keyboard.press("Escape");
+        await expect(tip).toHaveCount(0);
+        await expect(info).toBeFocused();
+    }
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: /Your cart/ }).click();
+    await expect(info).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the No tab info button opens by a tap at 390px, a second tap or a tap elsewhere closes it, and it moves nothing @mobile", async () => {
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.locator(".chat-start").first().tap();
+    await page.getByRole("button", { name: /^Where it runs/ }).tap();
+    const tops = () => page.evaluate(() => [".chat-start-kind", ".chat-start-box"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    await expect(page.getByRole("option", { name: /^No tab/ })).toBeVisible();
+    const before = await tops();
+    await page.getByRole("option", { name: /^No tab/ }).tap();
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(info).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    await info.tap();
+    await expect(tip).toContainText("The run starts with no page.");
+    const t = await tip.boundingBox();
+    expect(t.x).toBeGreaterThanOrEqual(0);
+    expect(t.x + t.width).toBeLessThanOrEqual(PHONE.width);
+    expect(t.y + t.height).toBeLessThanOrEqual(PHONE.height);
+    await info.tap();
+    await expect(tip).toHaveCount(0);
+    await info.tap();
+    await expect(tip).toBeVisible();
+    await page.touchscreen.tap(20, PHONE.height - 40);
+    await expect(tip).toHaveCount(0);
+    // The button takes no room that moves what is above it, and the tray's row stays one line.
+    expect(await tops()).toEqual(before);
+    const centres = await page.locator(".chat-start-tray-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; }));
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThanOrEqual(4);
+    const [b, tray] = [await info.boundingBox(), await page.locator(".chat-start-tray").boundingBox()];
+    expect(b.width).toBeGreaterThanOrEqual(40);
+    expect(b.x + b.width).toBeLessThanOrEqual(tray.x + tray.width);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the start page: what the switch, the model button and the tray draw ---
+
+test("the start page's switch draws the chosen kind apart from the other, and moves that with the choice", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const paint = () => Promise.all(["Agent", "Chat"].map((name) => page.getByRole("radio", { name }).evaluate((e) => getComputedStyle(e).backgroundColor)));
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
+    const [chosen, other] = await paint();
+    expect(chosen).not.toBe(other);
+    await pickKind(page, "Chat");
+    await page.mouse.move(1, 1);
+    await expect.poll(paint).toEqual([other, chosen]);
+    // Centred over the box.
+    const [kind, box] = [await page.locator(".chat-start-kind").boundingBox(), await page.locator(".chat-start-box").boundingBox()];
+    expect(Math.abs((kind.x + kind.width / 2) - (box.x + box.width / 2))).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's model is a quiet button whose list ends where the button ends", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const model = page.getByRole("button", { name: /^Model:/ });
+    await expect(model).toBeVisible();
+    await page.mouse.move(1, 1);
+    expect(await model.evaluate((e) => { const c = getComputedStyle(e); return [c.backgroundColor, c.borderTopStyle]; })).toEqual(["rgba(0, 0, 0, 0)", "none"]);
+    await model.click();
+    const list = page.getByRole("listbox", { name: "Model" });
+    await expect(list).toBeVisible();
+    await expect.poll(async () => { const [l, b] = [await list.boundingBox(), await model.boundingBox()]; return Math.round(Math.abs((l.x + l.width) - (b.x + b.width))); }).toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const [name, view] of [["wide", DESKTOP], ["phone", PHONE]]) test(`the start page's lists open below their button and leave the written message in sight, ${name}${name === "phone" ? " @mobile" : ""}`, async () => {
+    const { page, errors } = await open(view, "", null, view === PHONE);
+    if (view === PHONE) await page.locator(".chat-start").first().tap();   // a phone opens on the chat list
+    await page.locator(".chat-start-box textarea").fill("What is on this page?");
+    for (const pill of [page.locator(".chat-start-tray .tp-pill-tab"), page.getByRole("button", { name: /^Model:/ })]) {
+        await pill.click();
+        await expect(page.locator(".tp-pop")).toBeVisible();
+        const [text, button, list] = [await page.locator(".chat-start-box textarea").boundingBox(), await pill.boundingBox(), await page.locator(".tp-pop").boundingBox()];
+        expect(list.y).toBeGreaterThanOrEqual(button.y + button.height);
+        expect(list.y).toBeGreaterThanOrEqual(text.y + text.height);
+        expect(list.height, "room for a few rows").toBeGreaterThan(150);
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".tp-pop")).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's box is drawn over the tray tucked under it, and the tray adds little around its one row", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const box = document.querySelector(".chat-start-box"), tray = document.querySelector(".chat-start-tray");
+        const b = box.getBoundingClientRect(), t = tray.getBoundingClientRect(), row = tray.querySelector(".chat-start-tray-row").getBoundingClientRect();
+        return { tucked: t.top < b.bottom, onTop: box.contains(document.elementFromPoint(b.left + b.width / 2, b.bottom - 4)), extra: (t.bottom - b.bottom) - row.height };
+    });
+    expect(m).toMatchObject({ tucked: true, onTop: true });
+    expect(m.extra, "what the tray shows beyond its row").toBeLessThanOrEqual(8);
+    // The empty box already has room for a few lines.
+    const text = await page.locator(".chat-start-box textarea").evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).fontSize));
+    expect(text).toBeGreaterThanOrEqual(2.9);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page stands below the top, its switch centred over the box, the tray narrower than it and the foot keeping its height", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const start = r(".chat-start-page"), kind = r(".chat-start-kind"), box = r(".chat-start-box"), tray = r(".chat-start-tray");
+        return { above: kind.top - start.top, offCentre: Math.abs((kind.left + kind.right) / 2 - (box.left + box.right) / 2), ofBox: kind.width / box.width,
+            inLeft: tray.left - box.left, inRight: box.right - tray.right, foot: r(".chat-start-foot").height };
+    });
+    expect(m.above, "room above the switch").toBeGreaterThan(100);
+    expect(m.offCentre).toBeLessThanOrEqual(1);
+    // Centred by being its own width there, not by being stretched across the column.
+    expect(m.ofBox, "the switch's width as a share of the box's").toBeLessThan(0.5);
+    expect(m.inLeft).toBeGreaterThanOrEqual(8);
+    expect(m.inRight).toBeGreaterThanOrEqual(8);
+    expect(m.foot).toBeGreaterThanOrEqual(32);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page at 390px with long names: attach and send stay round, and the tray's pickers stay inside it @mobile", async () => {
+    const { page, errors } = await open(PHONE, "", null, true);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        f.tabs[0].title = "Quarterly invoice reconciliation dashboard - Acme Finance Portal";
+        f.models[0].id = "qwen3.8-flash-next-extra-long-name-with-a-longer-tail-still:vision";
+        f.setRuntime("laptop", { name: "The very long named workstation in the back office" });
+    });
+    await page.locator(".chat-start").first().tap();
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Quarterly");
+    await expect(page.getByRole("button", { name: /^Model:/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const r = (e) => e.getBoundingClientRect(), tray = r(document.querySelector(".chat-start-tray"));
+        return { squash: [".chat-start-attach", ".chat-start-send"].map((s) => { const b = r(document.querySelector(s)); return b.height - b.width; }),
+            past: [...document.querySelectorAll(".chat-start-tray .tp-pill")].map((e) => r(e).right - tray.right) };
+    });
+    for (const d of m.squash) expect(Math.abs(d), "a round button's height less its width").toBeLessThanOrEqual(1);
+    expect(m.past.length).toBe(2);
+    for (const d of m.past) expect(d, "a picker past the tray's right edge").toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a new tab's URL box takes its whole line in the tray, and a permission notice beside it does not squeeze it", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await beforeDetachedResume(page);
+    await page.getByRole("button", { name: /^Where it runs/ }).click();
+    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+    const url = page.locator(".chat-start-tray .chat-pick-url");
+    await expect(url).toBeVisible();
+    const share = () => url.evaluate((e) => e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width);
+    expect(await share(), "the URL box's share of its line").toBeGreaterThan(0.9);
+    await page.setViewportSize(PHONE);
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
+        capabilities: { chat: true, agent: true, tabs: true, blankStart: { url: "https://pages.example/start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
+    }));
+    await page.locator(".chat-start").first().click();
+    await expect(page.getByRole("button", { name: /New tab needs permission/ })).toBeVisible();
+    expect(await url.evaluate((e) => e.getBoundingClientRect().width), "beside the notice").toBeGreaterThanOrEqual(180);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's tray cuts a long page name only when its row is full", async () => {
+    const { page, errors } = await open({ width: 1100, height: 800 });
+    const title = "Quarterly invoice reconciliation dashboard - Acme Finance";
+    await page.evaluate((t) => { globalThis.__chatFake.tabs[0].title = t; }, title);
+    await pickKind(page, "Chat");
+    await pickKind(page, "Agent");
+    const where = page.getByRole("button", { name: /^Where it runs/ });
+    await where.click();
+    await page.keyboard.press("Escape");
+    await expect(where).toContainText(title);
+    const name = await where.locator(".tp-pill-text").evaluate((e) => ({ cut: e.scrollWidth > e.clientWidth, width: e.clientWidth }));
+    expect(name.width, "wider than the picker's own cap elsewhere").toBeGreaterThan(200);
+    expect(name.cut).toBe(false);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page on a phone with its keyboard up starts at the top, and its model button is a finger's size", async () => {
+    const { page, errors } = await open({ width: 390, height: 480 }, "", null, true);
+    await page.locator(".chat-start").first().tap();
+    const model = page.getByRole("button", { name: /^Model:/ });
+    await expect(model).toBeVisible();
+    const [start, kind] = [await page.locator(".chat-start-page").boundingBox(), await page.locator(".chat-start-kind").boundingBox()];
+    expect(kind.y - start.y).toBeLessThanOrEqual(24);
+    expect((await model.boundingBox()).height).toBeGreaterThanOrEqual(40);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's No tab tip: a second Enter closes it, a click keeps the tip a hover raised, and leaving the button closes it", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await pickNoTab(page);
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(info).toBeVisible();
+    await page.mouse.move(1, 1);
+    await info.focus();
+    await page.keyboard.press("Enter");
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(tip).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(info).not.toBeFocused();
+    await expect(tip).toHaveCount(0);
+    await info.hover();
+    await expect(tip).toBeVisible();
+    await info.click();
+    await expect(tip).toBeVisible();
+    await info.click();
+    await expect(tip).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});

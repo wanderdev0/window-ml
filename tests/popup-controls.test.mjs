@@ -591,6 +591,7 @@ test("popup: the model picker offers the server's models and a typed one, and no
     await p.flush(3);
     const rows = [...p.doc.querySelectorAll('.tp-pop [role="option"] .tp-title')].map((x) => x.textContent);
     assert.ok(rows.length > 0 && rows.every((x) => !/default/i.test(x)), rows.join(", "));
+    assert.equal(p.doc.querySelector("#model .tp-pill").classList.contains("tp-pill-quiet"), false, "a pill in its settings row, not the start page's quiet button");
     const none = await loadPopup({ sync: { chatUrl: "http://host/api/chat/completions" }, answers: { LIST_MODELS: () => ({ data: [] }) } });
     assert.equal(none.doc.querySelector("#model .tp-pill-text").textContent, "Choose a model");
 });
