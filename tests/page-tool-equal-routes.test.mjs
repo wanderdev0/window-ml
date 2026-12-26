@@ -10,6 +10,7 @@ import { gen, plain, until, flush, SITE_ORIGIN } from "./offer-tools-harness.mjs
 import { wireCall } from "./ml-wire-harness.mjs";
 import { pagePromptLine, pageToolLabel } from "../src/sw/page-tool-text.ts";
 import { PAGE_ASK_KIND } from "../src/page-ask.ts";
+import { UI_OUT_CAP } from "../src/contract/contract-chat.ts";
 
 /** The sentences a value with no text reads as, spelled here word for word: these rows are what pins them on each route. */
 const NO_VALUE_TEXT = "The tool ran and returned no value.";
@@ -56,6 +57,9 @@ const SHAPES = {
     "a toJSON that returns nothing": ["({ toJSON() {} })", NOT_WRITABLE_TEXT],
     "a Map": ['new Map([["a", 1]])', NOT_WRITABLE_TEXT],
     "a Set": ["new Set([1])", NOT_WRITABLE_TEXT],
+    "a RegExp": ["/a+b/g", "/a+b/g"],
+    "an instance with its own text": ['new (class { toString() { return "forty-two"; } })()', "forty-two"],
+    "an instance whose own text throws": ['new (class { toString() { throw new Error("page words"); } })()', NOT_WRITABLE_TEXT],
     "an instance with nothing JSON can see": ["new (class Empty {})()", NOT_WRITABLE_TEXT],
 };
 
@@ -243,6 +247,21 @@ test("an isolated exec reads from ml.dynamicTools the text the model reads from 
 test("a python_exec cell's dynamicTools call reads the text the model reads from a page-started top-level call, for every shape", T, async () => {
     const { kinds, baseline, got } = await fromCell(SHAPES);
     for (const [i, k] of kinds.entries()) assert.equal(got[k]?.value, baseline[i], `${k}, from a cell: ${JSON.stringify(got[k])}`);
+});
+
+test("an object's own text past the cap is masked and cut as a plain text answer is", T, async () => {
+    const secret = `hunter2-${gen(16)}`;
+    const text = JSON.stringify(`${secret} ${"x".repeat(UI_OUT_CAP + 500)}`);
+    const shapes = { plain: [text], own: [`new (class { toString() { return ${text}; } })()`] };
+    const name = `fares_${gen(6)}`;
+    const probe = probeScript(Object.fromEntries(Object.keys(shapes).map((k) => [k, `ml.dynamicTools["@page"][${JSON.stringify(name)}](${JSON.stringify({ k })})`])));
+    const w = isoWorld({ local: { ml_secret_registry: [{ name: "DB_PASS", value: secret }] }, script: [execIso(`(async () => { globalThis.__got = await ${probe}; return "probed"; })()`), null] });
+    await offerInPage(w.join(7), [{ name, description: "Reads fares.", parameters: { type: "object", properties: { k: { type: "string" } } }, body: bodyOf(shapes) }]);
+    assert.ok((await runToEnd(w)).ended, "the run ended");
+    const got = JSON.parse([...w.isoContexts.values()].map((c) => c.__got).find(Boolean));
+    assert.ok(got.own.ok?.startsWith("[REDACTED:DB_PASS] xxx"), JSON.stringify(got.own).slice(0, 200));
+    assert.ok(got.own.ok.length < UI_OUT_CAP + 200, `cut: ${got.own.ok.length}`);
+    assert.equal(got.own.ok, got.plain.ok);
 });
 
 // --- a returned Error: its text at top level, a thrown call from code ---

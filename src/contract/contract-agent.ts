@@ -235,7 +235,8 @@ export interface MlTool {
      *  signatures stay assignable to this contract.
      *
      *  Return text, a ToolResult, or any value JSON can carry: the model reads that as JSON. An object with a text
-     *  `content` is a ToolResult: the model reads the `content` as the answer's text, never the object as JSON. */
+     *  `content` is a ToolResult: the model reads the `content` as the answer's text, never the object as JSON.
+     *  An object JSON cannot see into is read as its own text when it has one (a selection, a RegExp, a URLSearchParams). */
     run: (args: any, ctx?: ToolContext) => unknown;
     requiresApproval: boolean;
     /** e.g. "vision" | "answer" | "meta" ("meta" = self-introspection, answered by the agent loop) */

@@ -122,7 +122,8 @@ Under rules of their own:
   policy allows it.
 - A tool's `run`, for `ml.agent` and `ml.offerTools` alike, returns text, a `ToolResult` (an object with a text
   `content`: the model reads the `content` as the answer's text), or any other value JSON can carry (the model reads it
-  as JSON).
+  as JSON). An object JSON cannot see into is read as its own text when it has one (a selection, a RegExp, a
+  URLSearchParams).
 - `pythonExec`, a Google Sheet read, `execServerTool` and a reserved-element click are refused as direct page calls.
   They run through a run's tool that the person approves, or on a site that approves its own actions.
 

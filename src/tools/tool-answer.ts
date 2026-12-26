@@ -25,7 +25,7 @@ function withContent(raw: object, content: unknown): object {
 /**
  * A tool's return value as the text its caller reads: text as it is, the text `content` of a returned `{ content, … }`
  * whatever else the object holds, a number, boolean, null, BigInt or Error as `String` writes it, any other object as
- * compact JSON. It never throws, serialises a value once and reads each of its properties once.
+ * compact JSON, or as its own text when JSON sees nothing in it. It never throws, serialises a value once and reads each of its properties once.
  *
  * In a page's own world `JSON.stringify` is the page's, so its result counts only when it is a string.
  * @param raw what the tool's `run` returned
@@ -44,7 +44,9 @@ export function answerText(raw: unknown): { text: string; fromContent: boolean }
         // An Error's JSON is `{}`; its text already says what went wrong.
         const text: unknown = raw instanceof Error || Object.prototype.toString.call(raw) === "[object Error]" ? String(raw) : JSON.stringify(has ? withContent(raw, content) : raw);
         if (typeof text !== "string") return plain(NOT_WRITABLE);
-        // `{}` for a Map, a Set or a page element says "empty" of a value that JSON cannot see into.
-        return plain(text === "{}" && !isPlain(raw) ? NOT_WRITABLE : text);
+        if (text !== "{}" || isPlain(raw)) return plain(text);
+        // JSON cannot see into it: `{}` would say "empty". Its own text answers when it has one (a Selection, a RegExp).
+        const own: unknown = (raw as { toString(): unknown }).toString();
+        return plain(typeof own !== "string" || !own || own.startsWith("[object ") ? NOT_WRITABLE : own);
     } catch { return plain(NOT_WRITABLE); }
 }

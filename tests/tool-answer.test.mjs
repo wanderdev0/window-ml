@@ -3,12 +3,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
 import { NO_VALUE, NOT_WRITABLE, answerText } from "../src/tools/tool-answer.ts";
 import { executeTool } from "../src/tools/tool-exec.ts";
 
 const cycle = () => { const o = { a: 1 }; o.self = o; return o; };
 class Fare { constructor() { this.total = 42; } }
 class Empty {}
+
+/** A page whose words are selected, for the values only a document makes. */
+const { window: page } = new JSDOM('<p id="p">forty-two fares</p><a href="https://fares.example/mon">mon</a>');
+/** A range over the paragraph's text. */
+const range = () => { const r = page.document.createRange(); r.selectNodeContents(page.document.getElementById("p")); return r; };
+/** An instance JSON sees nothing in, whose `toString` is `f`. */
+const withText = (f) => new (class { toString() { return f(); } })();
 
 /** Every shape a tool may return: its name, a maker (a fresh value per route) and the exact text it reads as. */
 const SHAPES = [
@@ -45,6 +53,20 @@ const SHAPES = [
     ["a toJSON that returns nothing", () => ({ toJSON() {} }), NOT_WRITABLE],
     ["a Map", () => new Map([["a", 1]]), NOT_WRITABLE],
     ["a Set", () => new Set([1]), NOT_WRITABLE],
+    ["a DOMException", () => new DOMException("no fares", "NotFoundError"), "NotFoundError: no fares"],
+    ["a DOMException with a field of its own", () => Object.assign(new DOMException("no fares", "NotFoundError"), { day: "mon" }), "NotFoundError: no fares"],
+    ["a RegExp", () => /a+b/g, "/a+b/g"],
+    ["a URLSearchParams", () => new URLSearchParams({ day: "mon", n: 3 }), "day=mon&n=3"],
+    ["a selection", () => { const s = page.getSelection(); s.removeAllRanges(); s.addRange(range()); return s; }, "forty-two fares"],
+    ["an empty selection", () => { const s = page.getSelection(); s.removeAllRanges(); return s; }, NOT_WRITABLE],
+    ["a Range", range, "forty-two fares"],
+    ["an <a> element", () => page.document.querySelector("a"), "https://fares.example/mon"],
+    ["another element", () => page.document.getElementById("p"), NOT_WRITABLE],
+    ["an instance with its own text and nothing JSON can see", () => withText(() => "forty-two"), "forty-two"],
+    ["an own text that is not a string", () => withText(() => 7), NOT_WRITABLE],
+    ["an own text that reads [object X]", () => withText(() => "[object X]"), NOT_WRITABLE],
+    ["an instance with its own text and a field", () => new (class { total = 42; toString() { return "forty-two"; } })(), '{"total":42}'],
+    ["an instance whose own text throws", () => withText(() => { throw new Error("page words"); }), NOT_WRITABLE],
     ["an instance with nothing JSON can see", () => new Empty(), NOT_WRITABLE],
 ];
 
@@ -82,6 +104,21 @@ test("every property is read once and a value serialised once, a content that is
     let n = 0;
     assert.equal(answerText({ toJSON() { n++; return { n }; } }).text, '{"n":1}');
     assert.equal(n, 1);
+});
+
+test("an own text is taken once, and that string is the answer", () => {
+    let n = 0;
+    assert.equal(answerText(withText(() => ++n === 1 ? "forty-two" : "SECOND")).text, "forty-two");
+    assert.equal(n, 1);
+});
+
+test("a top-level call reads the content once, text or not", async () => {
+    for (const [first, text] of [["forty-two", "forty-two"], [7, '{"content":7}']]) {
+        let reads = 0;
+        const run = () => ({ get content() { return ++reads === 1 ? first : "SECOND"; } });
+        assert.equal((await executeTool({ name: "fares", description: "", parameters: { type: "object", properties: {} }, run }, {})).result, text);
+        assert.equal(reads, 1);
+    }
 });
 
 test("a JSON.stringify that answers something other than text gives the sentence", () => {
