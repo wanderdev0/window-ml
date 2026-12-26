@@ -16,6 +16,7 @@ before(async () => {
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
     globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;
     // What the Settings modules read while they load; jsdom has no matchMedia.
     window.matchMedia = globalThis.matchMedia = () => ({ matches: false, media: "", addEventListener() {}, removeEventListener() {} });
     globalThis.localStorage = dom.window.localStorage;
@@ -48,6 +49,9 @@ const mount = (el) => { const root = doc.getElementById("root"); render(null, ro
 const tick = () => new Promise((r) => setTimeout(r, 40));
 const press = async (b) => { b.dispatchEvent(new win.MouseEvent("click", { bubbles: true })); await tick(); };
 const type = (el, value) => { el.value = value; el.dispatchEvent(new win.Event("input", { bubbles: true })); };
+/** The open edit dialog's box under this label, and its button with this word. The dialog is drawn outside the row. */
+const box = (label) => [...doc.querySelectorAll(".chat-dialog .pol-field")].find((l) => l.querySelector("span").textContent === label).querySelector("input, textarea");
+const dialogButton = (text) => [...doc.querySelectorAll(".chat-dialog button")].find((b) => b.textContent === text);
 
 /** Everything a row shows or speaks: each text node, each spoken or tip attribute, and the tip its buttons raise. */
 function drawn(root) {
@@ -287,8 +291,8 @@ test("the walk finds a raw character where one is: the edit inputs keep the exac
     const label = "a\u202eb\u200bc";
     const root = mount(h(PolicyRow, { policy: policy({ label, source: label }), onEdit: noop, onRemove: noop }));
     await press([...root.querySelectorAll("button")].find((b) => b.textContent === "Edit"));
-    assert.deepEqual(rawIn(root.querySelector("[aria-label=Label]").value), ["200B", "202E"]);
-    assert.deepEqual(rawIn(root.querySelector("[aria-label=Source]").value), ["200B", "202E"]);
+    assert.deepEqual(rawIn(box("Label").value), ["200B", "202E"]);
+    assert.deepEqual(rawIn(box("Rule").value), ["200B", "202E"]);
     const probe = mount(h("div", null, h("span", { "aria-label": label }, label)));
     assert.deepEqual(drawn(probe).map(([where, s]) => [where, rawIn(s)]), [["text", ["200B", "202E"]], ["aria-label", ["200B", "202E"]]]);
 });
@@ -317,14 +321,14 @@ test("a policy whose label holds such characters: Edit saves only what changed, 
     const root = mount(h("div", null, [one, two].map((p) => h(PolicyRow, { key: p.id, policy: p, onEdit: (e) => edits.push([p.id, e]), onRemove: () => removed.push(p.id) }))));
     const first = root.querySelector('[data-policy-id="p1"]');
     await press([...first.querySelectorAll("button")].find((b) => b.textContent === "Edit"));
-    type(first.querySelector("[aria-label=Source]"), "(c) => false");
+    type(box("Rule"), "(c) => false");
     await tick();
-    await press([...first.querySelectorAll("button")].find((b) => b.textContent === "Save"));
+    await press(dialogButton("Save"));
     assert.deepEqual(edits, [["p1", { source: "(c) => false" }]], "the label is not sent back changed");
     await press([...first.querySelectorAll("button")].find((b) => b.textContent === "Edit"));
-    type(first.querySelector("[aria-label=Label]"), "other\u202e");
+    type(box("Label"), "other\u202e");
     await tick();
-    await press([...first.querySelectorAll("button")].find((b) => b.textContent === "Save"));
+    await press(dialogButton("Save"));
     assert.deepEqual(edits[1], ["p1", { label: "other\u202e" }]);
     await press(first.querySelector(".perm-x"));
     assert.deepEqual(removed, ["p1"]);
