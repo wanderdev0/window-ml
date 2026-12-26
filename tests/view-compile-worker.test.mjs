@@ -477,6 +477,16 @@ test("only the failures the result leaves out are counted, and an error past the
     assert.match(unreadErrorsNote([long], "ok"), /^\(An ml\.view\.compile call in this exec did not compile and made no view\. Use return/);
 });
 
+test("the errors quoted are at most 600 characters over all calls: one that fits exactly is there, the next is not, and a shorter one after it still is", () => {
+    const at = (text) => ({ errors: [{ line: 0, col: 0, text }], more: 0 });
+    const quoted = (...sizes) => unreadErrorsNote(sizes.map((n, i) => at("abcd"[i].repeat(n))), "ok").match(/made no view(?:: ([^.]*))?\. Use return/)[1]?.split("; ").map((t) => t[0] + t.length);
+    assert.deepEqual(quoted(600), ["a600"]);
+    assert.equal(quoted(601), undefined);
+    assert.deepEqual(quoted(400, 200), ["a400", "b200"]);
+    assert.deepEqual(quoted(400, 201, 200), ["a400", "c200"]);
+    assert.match(unreadErrorsNote([at("a".repeat(400)), at("b".repeat(400)), at("c".repeat(400))], "ok"), /^\(3 ml\.view\.compile calls /, "one left out is still counted");
+});
+
 test("a refused call is told like a failed one, its own full stop not doubled, and not when the result shows the refusal", () => {
     const refused = { error: "ml.view.compile takes a handle." };
     assert.equal(unreadErrorsNote([refused], "ok"), "(An ml.view.compile call in this exec did not compile and made no view: ml.view.compile takes a handle. Use return await ml.view.compile(...) to see its answer.)");

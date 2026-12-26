@@ -262,6 +262,30 @@ test("HOST: a script that drops a failed compile's answer is told in its result;
     for (const k of [1, 2]) assert.doesNotMatch(r.results[k], /made no view/, r.results[k]);
 });
 
+test("HOST: several dropped failures are counted in one line, and an exec that compiled nothing has none", HT, async () => {
+    const r = await overView({ a: "x" }, [
+        (at) => `for (const k of ["one", "two"]) await ml.view.compile("({ data }) => <Text>{data." + k + "}</Text>", "@tool:${at.id}"); return "made both";`,
+        () => 'return "nothing compiled";',
+    ]);
+    const lines = r.results[0].split("\n").filter((l) => /made no view/.test(l));
+    assert.equal(lines.length, 1, r.results[0]);
+    assert.match(lines[0], /^\(2 ml\.view\.compile calls in this exec did not compile and made no view: [^\n]*"one"[^\n]*; [^\n]*"two"[^\n]*\. Use return await ml\.view\.compile\(\.\.\.\) to see its answer\.\)$/);
+    assert.doesNotMatch(r.results[1], /ml\.view\.compile/);
+});
+
+test("HOST: a registered value in a field's name reads in the line as it does in the answer the script returns", HT, async () => {
+    // Registered after the fetch, so the stored body keeps the name as written.
+    const SECRET = "orchid-lantern-meridian-4471", T = "({ data }) => <Text>{data.missing}</Text>";
+    const r = await overView({ plain: 1, [SECRET]: 2 }, [
+        (at) => `await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}"); return "compiled";`,
+        (at) => `return await ml.view.compile(${JSON.stringify(T)}, "@tool:${at.id}");`,
+    ], { between: (i, { bg }) => { if (i === 0) bg.setLocal({ ml_secret_registry: [{ name: "GH", value: SECRET }] }); } });
+    const line = r.results[0].split("\n").find((l) => /made no view/.test(l)), [error] = answerOf(r.results[1]).errors;
+    assert.match(error.text, /keys: .*plain/, "control: the answer names the fields");
+    assert.ok(line.includes(error.text), `${line} / ${error.text}`);
+    for (const text of r.results) assert.ok(!text.includes(SECRET), text);
+});
+
 test("HOST: a call that is not awaited is told in the result when it was refused or did not compile, and a view it made is kept", HT, async () => {
     const T = "({ data }) => <Text>{data.a}</Text>";
     const calls = [
