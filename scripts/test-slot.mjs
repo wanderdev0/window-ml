@@ -116,7 +116,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha } from "./test-slot-box.mjs";
+import { autoRouteConfigDir, autoRouteEnabled, attemptBoxJob, boxFailureLine, boxJobFor, boxLogDir, defaultHeadSha, readBoxQueue } from "./test-slot-box.mjs";
+import { HANDLERS, choose, durationOn, finishOn, remaining, slotWait } from "./test-slot-place.mjs";
 import { alive, availableMemory, fmtBytes, footprintTable, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treeFootprint, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -170,6 +171,19 @@ export const BATCH_OVERRUN_MS = 15 * 60_000;
 export const BATCH_TIME_CAP_MS = 20 * 60_000;
 /** How long a batch job waits before it is judged in submit order with the tests instead of after every test job. */
 export const BATCH_AGE_MS = 30 * 60_000;
+/** The fewest workers a full unit suite starts with on this machine (fewer only when its command or the cores allow
+ *  fewer). With two, a run reached the runner's own 45 minute limit with about 20 files not run. */
+export const FULL_MIN_WORKERS = 3;
+/** A full suite that has waited this long is not held for the box any more, and no later test or batch job passes it. */
+export const FULL_AGE_MS = 30 * 60_000;
+/** How long a hold for the box lasts unless the waiting process renews it. */
+export const HOLD_MS = 3 * 60_000;
+/** How often a waiting full suite reads the box's queue again. */
+export const BOX_READ_MS = 60_000;
+/** The shortest box run that counts as a measured full suite; a shorter one failed before it got to the tests. */
+export const BOX_SUITE_MIN_MS = 2 * 60_000;
+/** The exit of `wait` on a ticket whose run moved to the box: neither a pass nor a failure. */
+export const MOVED_EXIT = 3;
 /** The shortest cap any job gets: a run past its cap is stopped (the rule of 2026-11-12). Five minutes past
  *  test.mjs's own watchdog (`watch-runner.mjs`), so a stuck suite fails there first, with that diagnostic. */
 export const TIME_CAP_MIN_MS = RUNNER_CAP_MS + 5 * 60_000;
@@ -237,7 +251,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 7;
+export const SCRIPT_VERSION = 8;
 /** The script version that introduced BATCH_TIME_CAP_MS: a batch ticket submitted under it or later is capped,
  *  while one queued before it keeps the cap it was queued under. */
 export const BATCH_CAP_VERSION = 3;
@@ -613,7 +627,10 @@ const readMemory = () => ({ available: availableMemory(), coming: benchComing(),
 const workerCapOf = (job, cap) => Math.max(1, Math.min(cap, job.workerCap ?? Infinity));
 /** The fewest workers a job of `kind` with this effective `cap` needs to start beside another run: its kind's minimum,
  *  clamped to the cap and never below 1, so a one-file run with a floor of 1 starts beside another run. */
-const floorOf = (kind, cap) => Math.max(1, Math.min(minWorkersFor(kind), cap));
+const floorOf = (kind, cap, full = false) => Math.max(1, Math.min(full ? FULL_MIN_WORKERS : minWorkersFor(kind), cap));
+/** Whether the laptop leaves a queued full suite waiting for the box: its hold is in force and it is not yet
+ *  FULL_AGE_MS old. A hold nobody renewed is over, so a dead waiter cannot keep one. */
+const isHeld = (job, now) => job.hold != null && Date.parse(job.hold.until) > now && now - Date.parse(job.submittedAt) < FULL_AGE_MS;
 /** A unit price is floored so its one-worker booking is never below what a node:test tree measures (`UNIT_ONE_WORKER_MIN`); base carries whatever the slope leaves. */
 const floorUnit = (price) => ({ ...price, base: Math.max(price.base, Math.max(0, UNIT_ONE_WORKER_MIN - price.slope)) });
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
@@ -637,9 +654,9 @@ const sizingFor = (job, m, dir, deps) => {
  * kind's minimum). A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
  * exactly that many, and waits while `batches` batch jobs run (at most one). A `short` job gets exactly one worker
  * when its single-worker price fits the room, with no alone-starts exemption, and waits while `shorts` short jobs
- * run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
+ * run (at most one). A `full` unit suite never starts under its floor, alone or not. `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
  */
-export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0, shorts = 0 }) {
+export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0, shorts = 0, full = false }) {
     const left = Math.max(0, maxWorkers - workers), fit = fitIn(price, room);
     if (kind === "short") {
         if (shorts) return { jobs: 0, why: "a short build or type check runs already (at most one)" };
@@ -648,12 +665,13 @@ export function admit({ kind, running, workers, room, price, cap, floor = 0, max
         if (priceAt(price, 1) > room) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, a short build or type check takes ~${fmtBytes(priceAt(price, 1))}` };
         return { jobs: 1 };
     }
-    if (!running && !want) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
+    if (!running && !want && !(full && fit < floor)) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
     if (kind === "batch" && batches) return { jobs: 0, why: "a batch job runs already (at most one)" };
     if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
     const min = want || floor || minWorkersFor(kind);
-    if (left < min) return { jobs: 0, why: `the running runs have ${workers} of ${maxWorkers} workers` };
-    if (fit < min) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, ${min} workers take ~${fmtBytes(priceAt(price, min))}` };
+    const needs = full && min === FULL_MIN_WORKERS ? "a full suite needs three workers; " : "";
+    if (left < min) return { jobs: 0, why: `${needs}the running runs have ${workers} of ${maxWorkers} workers` };
+    if (fit < min) return { jobs: 0, why: `${needs}memory: ${fmtBytes(Math.max(0, room))} above the reserve, ${min} workers take ~${fmtBytes(priceAt(price, min))}` };
     return { jobs: want || Math.min(cap, left, fit) };
 }
 
@@ -1201,11 +1219,14 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
 /** Start every queued job that is admissible (`admit`): queued short jobs first, then queued jobs in submit order,
  *  with any batch job that has waited BATCH_AGE_MS, then the remaining batch jobs in queue order. An attached one is
  *  GRANTED (its runner sees it and goes), a detached one is spawned. Each start is counted against the same reading
- *  before the next is judged. Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or
+ *  before the next is judged. A full suite held for the box is passed over; one that has waited FULL_AGE_MS and does
+ *  not fit stops the later jobs while anything runs (with nothing running, waiting frees nothing). Records why the first job left waiting waits (`state.waiting`). `deps.now` (function or
  *  ms) is the clock used to judge a batch job's age. Returns the started records. */
 export function startNext(state, dir, deps = {}) {
     const queued = state.jobs.filter((j) => j.state === "queued");
     state.waiting = null;
+    // A pass may end before it judges a job: what an earlier pass said of it is no longer known to hold.
+    for (const j of queued) delete j.why;
     if (!queued.length) return [];
     const running = state.jobs.filter((j) => j.state === "running");
     const m = (deps.memory ?? readMemory)();
@@ -1225,13 +1246,19 @@ export function startNext(state, dir, deps = {}) {
         // A run killed by a signal is not room: one run at a time until the wave has passed, so a wave of kills cannot
         // become a wave of starts (on 2026-11-28 a pkill killed four runs and the queue started four in nine seconds).
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
+        if (job.full && isHeld(job, now)) { job.why = "held for the box, where it should finish first"; state.waiting ??= { ticket: job.ticket, why: job.why }; continue; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
-        const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
-        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts });
+        const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap, job.full);
+        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches, shorts, full: !!job.full });
         // An aged batch that does not fit is passed over too, not a barrier: later jobs are still judged and it stays
         // queued for the next pass.
-        if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
+        if (!a.jobs) {
+            state.waiting ??= { ticket: job.ticket, why: a.why };
+            if (job.full) job.why = a.why;
+            if (running.length >= maxRuns || (job.full && running.length && now - Date.parse(job.submittedAt) >= FULL_AGE_MS)) break;
+            continue;
+        }
         const grantedCap = typeof deps.memoryCap === "function" ? deps.memoryCap(k, a.jobs) : deps.memoryCap;
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: capForGrant(job, dir, deps),
             memoryCap: Number.isFinite(grantedCap) && grantedCap > 0 ? grantedCap : memoryCapFor(k, a.jobs),
@@ -1299,10 +1326,10 @@ const capForGrant = (job, dir, deps) => {
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
  * `batchTimeRefusal` or `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
  * folder's `script-version` floor is refused the same way before the queue is read or written. `maxTimeMs` replaces the
- * job's default cap (`timeCapFor`).
+ * job's default cap (`timeCapFor`). `since` is an earlier ticket's `submittedAt`: the job takes that place again.
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
  */
-export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd), runner = null }) {
+export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd), runner = null, since = null }) {
     // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
     const floor = readFloor(dir, deps.warn);
     if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
@@ -1341,11 +1368,13 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         if (same) { if (maxTimeMs) same.maxTimeMs = Math.max(same.maxTimeMs ?? 0, maxTimeMs); return { job: same, shared: true }; }
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
-        const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString(),
+        const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: since ?? new Date().toISOString(),
+            ...(boxJobFor({ cmd, cwd, kind }) === "unit" ? { full: true } : {}),
             ...(run.files != null ? { files: run.files } : {}), ...(workerCap != null ? { workerCap } : {}),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
-        state.jobs.push(job);
+        const later = since ? state.jobs.findIndex((j) => j.state === "queued" && j.submittedAt > since) : -1;
+        if (later >= 0) state.jobs.splice(later, 0, job); else state.jobs.push(job);
         return { job, shared: false };
     }, deps);
     if (out.refused) return { refused: out.refused, reaped };
@@ -1398,10 +1427,11 @@ const age = (iso, now = Date.now()) => { const s = Math.max(0, Math.round((now -
 const cmdText = (cmd) => cmd.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ").replace(process.execPath, "node").slice(0, 120);
 
 /** The line a waiting runner prints: what runs, since when, why the queue waits, and how many are ahead. */
-export function waitingLine({ running = [], ahead, why = null }, now = Date.now()) {
+export function waitingLine({ job = null, running = [], ahead, why = null }, now = Date.now()) {
     const one = (r) => `pid ${r.pid} (${home(r.clone)}, ${cmdText(r.cmd)}, ${r.jobs} worker${r.jobs === 1 ? "" : "s"}, held ${age(r.grantedAt, now)})`;
     const who = running.length ? running.map(one).join(" and ") : "a slot to free";
-    return `test-slot: waiting for ${who}${why ? ` (${why})` : ""}; ${ahead} ahead of you`;
+    const own = job?.full && job.why && job.why !== why ? `; this run: ${job.why}` : "";
+    return `test-slot: waiting for ${who}${why ? ` (${why})` : ""}; ${ahead} ahead of you${own}`;
 }
 
 /** What a grant's price was measured from, in words. */
@@ -1598,11 +1628,93 @@ export async function routeToBox({ cmd, cwd = process.cwd(), kind = "unit", log 
     if (boxed.ok) {
         out(boxed.summary);
         if (boxed.rawLogPath) log(`raw log: ${boxed.rawLogPath}`);
-        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath };
+        return { jobs: null, ticket: boxed.label, supervised: true, code: boxed.exit, box: true, summary: boxed.summary, rawLogPath: boxed.rawLogPath, ...(boxed.memoryStopped ? { memoryStopped: true } : {}), ...(boxed.timedOut ? { timedOut: true } : {}) };
     }
     if (boxed.busy) return null;
     if (!boxed.refused) log(boxFailureLine(boxed.reason));
     return null;
+}
+
+/** {@link routeToBox} with this process's signals: one that arrives while the box run is awaited stops that run and
+ *  resolves supervised with the signal's exit code. Null when the box did not take the run. */
+async function tryBox({ cmd, cwd, kind, log, out, env, signal, deps }) {
+    const dir = slotDir(env), at = Date.now();
+    const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }, handlers = {};
+    let boxSignal = signal, ownAbort = null, caught = null;
+    if (!boxSignal) {
+        ownAbort = new AbortController();
+        boxSignal = ownAbort.signal;
+        for (const sig of Object.keys(signalCode)) {
+            handlers[sig] = () => { if (!caught) { caught = sig; ownAbort.abort(); } };
+            process.on(sig, handlers[sig]);
+        }
+    }
+    const stopped = () => { log("test-slot: box job cancelled"); return { jobs: null, ticket: null, supervised: true, code: signalCode[caught], box: true, cancelled: true }; };
+    try {
+        const boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
+        if (boxed && !caught) recordBoxRun(dir, boxed, Date.now() - at);
+        return boxed ?? (caught ? stopped() : null);
+    } catch (e) {
+        if (caught) return stopped();
+        throw e;
+    } finally {
+        for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
+    }
+}
+
+/** Append one record to a file of the queue folder; a record that cannot be written is dropped. */
+function appendLine(dir, name, record) {
+    try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, name), `${JSON.stringify(record)}\n`); } catch { /* measurement only */ }
+}
+/** Whether a box run measures how long a full suite takes there: not stopped or cancelled, and not over too soon. */
+const boxMeasured = (boxed, tookMs, min = BOX_SUITE_MIN_MS) => !boxed.cancelled && !boxed.memoryStopped && !boxed.timedOut && tookMs >= min;
+/** Keep a box run's duration for the next estimates, when it is one ({@link boxMeasured}). */
+export function recordBoxRun(dir, boxed, tookMs) {
+    if (boxMeasured(boxed, tookMs)) appendLine(dir, "box-runs.jsonl", { at: new Date().toISOString(), durationMs: tookMs - HANDLERS.box.setup - HANDLERS.box.poll });
+}
+/** The durations of the full suites the box finished, oldest first, less the set-up and poll the estimate adds. */
+function boxDurations(dir) {
+    try { return fs.readFileSync(path.join(dir, "box-runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).durationMs); } catch { return []; }
+}
+/** How long a job of another shape than a full suite counts for while its shape has no record, by kind. */
+const USUAL_MS = { unit: 180_000, e2e: 120_000, batch: 120_000, short: 5_000 };
+
+/**
+ * Where a waiting full suite should run by the estimates of test-slot-place.mjs: `{ chosen, est }`, with `est` the
+ * finish per handler in ms from now. `box` is readBoxQueue's last answer (null: silent or switched off, so only the
+ * laptop is offered). A box run counts its whole usual duration, because the box does not say when it started.
+ */
+export function placeWaiting({ job, state, box, dir = slotDir(), now = Date.now(), maxRuns = MAX_RUNS }) {
+    const footprints = readFootprints(dir);
+    const took = (j) => footprints.filter((f) => f.kind === j.kind && f.shape && f.shape === j.shape).map((f) => f.durationMs);
+    const usual = (j) => { const d = took(j); return d.length || j.full ? durationOn("laptop", d) : USUAL_MS[j.kind] ?? USUAL_MS.unit; };
+    const running = state.jobs.filter((j) => j.state === "running").map((j) => remaining(usual(j), now - Date.parse(j.grantedAt)));
+    const queued = state.jobs.filter((j) => j.state === "queued");
+    const ahead = queued.slice(0, Math.max(0, queued.findIndex((j) => j.ticket === job.ticket))).filter((j) => !(j.full && isHeld(j, now))).map(usual);
+    const est = { laptop: finishOn("laptop", { wait: slotWait(maxRuns, running, ahead), durations: took(job) }) };
+    if (box) {
+        const durations = boxDurations(dir), one = durationOn("box", durations);
+        est.box = finishOn("box", { wait: box.free ? 0 : slotWait(box.slots, Array(box.running).fill(one), Array(box.queued).fill(one)), durations });
+    }
+    return { chosen: choose(est, job.hold ? "box" : "laptop"), est };
+}
+
+/** Hold a queued full suite for the box until `until` (ms), or drop its hold with null. */
+function holdTicket(ticket, until, dir) {
+    withQueue(dir, (state) => {
+        const j = state.jobs.find((x) => x.ticket === ticket && x.state === "queued");
+        if (!j) return;
+        if (until == null) delete j.hold; else j.hold = { until: new Date(until).toISOString() };
+    });
+}
+/** Take a ticket out of the queue because its run goes to the box, only while it is still queued: whether it was. The
+ *  ticket ends BEFORE the box is asked, so no copy of this script can start the same run here meanwhile. */
+function withdraw(ticket, dir) {
+    return withQueue(dir, (state) => {
+        const j = state.jobs.find((x) => x.ticket === ticket && x.state === "queued");
+        if (j) { const at = new Date().toISOString(); Object.assign(j, { state: "boxed", endedAt: at, exit: null, groupGoneAt: at }); }
+        return !!j;
+    }).out;
 }
 
 /**
@@ -1627,39 +1739,13 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         if (skipped === "off") log("test-slot: TEST_SLOT=off, not queueing: other runs on this machine are not waited for");
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
     }
-    if (autoRouteCandidate({ cmd, cwd, kind, env, deps })) {
-        let boxSignal = signal;
-        let ownAbort = null;
-        let caughtSignal = null;
-        const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
-        const handlers = {};
-        if (!boxSignal) {
-            ownAbort = new AbortController();
-            boxSignal = ownAbort.signal;
-            for (const sig of Object.keys(signalCode)) {
-                handlers[sig] = () => { if (!caughtSignal) { caughtSignal = sig; ownAbort.abort(); } };
-                process.on(sig, handlers[sig]);
-            }
-        }
-        let boxed;
-        try {
-            boxed = await routeToBox({ cmd, cwd, kind, log, out, env, signal: boxSignal, deps });
-        } catch (e) {
-            if (caughtSignal) {
-                log("test-slot: box job cancelled");
-                return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
-            }
-            throw e;
-        } finally {
-            if (ownAbort) for (const [sig, fn] of Object.entries(handlers)) process.removeListener(sig, fn);
-        }
-        if (boxed) return boxed;
-        if (caughtSignal) {
-            log("test-slot: box job cancelled");
-            return { jobs: null, ticket: null, supervised: true, code: signalCode[caughtSignal], box: true, cancelled: true };
-        }
-    }
     const dir = slotDir(env);
+    const routed = () => autoRouteCandidate({ cmd, cwd, kind, env, deps });
+    const send = () => tryBox({ cmd, cwd, kind, log, out, env, signal, deps });
+    if (routed()) {
+        const boxed = await send();
+        if (boxed) return boxed;
+    }
     const sup = spawnSupervisor({ cwd, env, dir });
     const sayReaped = (list) => { for (const r of list) log(`test-slot: reclaimed the slot from pid ${r.pid ?? r.by.pid} (${r.state}: its process is gone)`); };
     let handlersOn = false, forwardedSig = null;
@@ -1670,10 +1756,17 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
     };
     const handlers = { SIGINT: () => forward("SIGINT"), SIGTERM: () => forward("SIGTERM"), SIGHUP: () => forward("SIGHUP") };
     try {
-        const { ticket, reaped, refused } = submit({ cmd, cwd, kind, workers, maxTimeMs, mode: "attached", env, dir, runner: sup.identity });
-        if (refused) throw Object.assign(new Error(`test-slot: refused: ${refused}`), { code: "TEST_SLOT_REFUSED" });
-        sayReaped(reaped);
-        let lastSaid = 0;
+        const enter = (since = null) => {
+            const r = submit({ cmd, cwd, kind, workers, maxTimeMs, mode: "attached", env, dir, runner: sup.identity, since });
+            if (r.refused) throw Object.assign(new Error(`test-slot: refused: ${r.refused}`), { code: "TEST_SLOT_REFUSED" });
+            sayReaped(r.reaped);
+            return r.ticket;
+        };
+        let ticket = enter(), lastSaid = 0, place = null;
+        // The box as last read, for a run that may go there: read in the background, so a slot granted here never waits for it.
+        const readBox = deps.readBox ?? (() => readBoxQueue({ configDir: deps.autoRouteConfigDir ?? autoRouteConfigDir(), ...(deps.boxReadOptions ?? {}) }));
+        let box = null, reading = false, readAt = Date.now();
+        const boxReadMs = deps.boxReadMs ?? BOX_READ_MS;
         for (;;) {
             const q = look(ticket, { dir });
             sayReaped(q.reaped);
@@ -1683,11 +1776,40 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
                 try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt, memoryCap: memoryCapOf(q.job) }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 const end = await sup.exited;
+                if (q.job.full && place && !forwardedSig) appendLine(dir, "placements.jsonl", { ticket, at: q.job.grantedAt, chosen: "laptop", est: place.est, tookMs: Date.now() - Date.parse(q.job.grantedAt) });
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
                 return { jobs: q.job.jobs, ticket, supervised: true, code };
             }
             if (!q.job || q.job.state !== "queued") throw new Error(`test-slot: ticket ${ticket} was ${q.job?.state ?? "removed"} before it ran`);
             if (signal?.aborted) { cancel(ticket, { dir }); throw signal.reason; }
+            if (q.job.full) {
+                const now = Date.now(), on = routed();
+                if (!on) box = null;
+                else if (!reading && now - readAt >= boxReadMs) {
+                    reading = true;
+                    readAt = now;
+                    Promise.resolve().then(readBox).then((b) => { box = b; }, () => { box = null; }).finally(() => { reading = false; });
+                }
+                place = placeWaiting({ job: q.job, state: q.state, box, dir, now });
+                if (place.chosen === "box" && box.free) {
+                    const since = q.job.submittedAt;
+                    if (withdraw(ticket, dir)) {
+                        const boxed = await send();
+                        if (boxed) {
+                            if (boxMeasured(boxed, Date.now() - now, deps.boxSuiteMinMs)) appendLine(dir, "placements.jsonl", { ticket, at: new Date(now).toISOString(), chosen: "box", est: place.est, tookMs: Date.now() - now });
+                            return boxed;
+                        }
+                        // The box did not take it: back to the place it had, and no new try before the next read.
+                        box = null;
+                        readAt = Date.now();
+                        ticket = enter(since);
+                    }
+                    continue;
+                }
+                const until = q.job.hold ? Date.parse(q.job.hold.until) : null;
+                if (place.chosen === "box") { if (until == null || until - now < HOLD_MS - boxReadMs / 2) holdTicket(ticket, now + HOLD_MS, dir); }
+                else if (until != null) { holdTicket(ticket, null, dir); continue; }
+            }
             if (Date.now() - lastSaid >= 30_000) { log(waitingLine(q)); lastSaid = Date.now(); }
             await sleep(pollMs(env));
         }
@@ -1975,6 +2097,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     } else if (op === "wait" && rest[0]) {
         const job = await waitFor(rest[0]);
         console.error(`test-slot: ${job.ticket} ${job.state}${job.exit != null ? `, exit ${job.exit}` : ""}`);
+        if (job.state === "boxed") { console.error("test-slot: this run left the laptop queue for the box; the process that started it reports the result, or waits here again under a new ticket"); process.exit(MOVED_EXIT); }
         if (job.state === "timedout" && job.kind === "short") console.error(`test-slot: stopped over its cap: this short build or type check ran past its ${mins(job.capMs ?? SHORT_CAP_MS)} cap and is not requeued`);
         process.exit(job.state === "done" ? (job.exit ?? 1) : job.state === "timedout" ? 124 : 1);
     } else if (op === "cancel" && rest[0]) {

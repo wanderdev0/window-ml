@@ -30,7 +30,7 @@ const DRAWS = /^src\/(?:sidebar|chat|gallery)\/|^src\/[\w-]+\.tsx$|^src\/popup\.
 
 /** How often each file reads each field. A changed count means: look at the new reader, mark what it draws, then list it. */
 const READ_BY = {
-    "DebugAgentConfig(tools).name": { "src/sidebar/transcript/agent-detail.tsx": 3, "src/sidebar/export/export.ts": 2 },
+    "DebugAgentConfig(tools).name": { "src/sidebar/transcript/agent-detail.tsx": 3, "src/sidebar/export/export.ts": 2, "src/sidebar/step-limit.ts": 1 },   // step-limit: compared with the step's tool, never drawn
     "DebugAgentConfig(tools).description": { "src/sidebar/transcript/agent-detail.tsx": 4, "src/sidebar/export/export.ts": 2 },
     "DebugAgentConfig(tools).summary": { "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 2 },
     "DebugAgentConfig.system": { "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 2 },
