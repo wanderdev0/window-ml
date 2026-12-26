@@ -72,8 +72,9 @@ export function weightOf(file, weights) {
 }
 
 /**
- * Test files in the order to start them: slowest first by weight, equal weights by name. `node --test` starts files in
- * the order given, and a long one that starts last runs on alone while every other worker is idle.
+ * Test files in the order to start them: slowest first by weight, equal weights by name. A long file
+ * that starts last runs on alone while every other worker is idle. scripts/run-test-files.mjs keeps this order; `node --test`
+ * does not, it sorts by name.
  *
  * @param {string[]} files bare test file names or repo-relative paths
  * @param {{default: number, files: Record<string, number>}} [weights]

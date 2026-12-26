@@ -1,0 +1,75 @@
+// run-test-files.test.mjs — the runner scripts/test.mjs starts (scripts/run-test-files.mjs): the files start in the order
+// given, and everything else is as `node --test` does it: the lines printed, the exit code, and nothing left after a signal.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const RUNNER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "run-test-files.mjs");
+const FILES = {
+    c: 'test("c ok", () => {}); test("c skip", { skip: "why" }, () => {});',
+    a: 'test("a", () => {});',
+    d: 'test("d todo", { todo: true }, () => assert.fail("t")); test("suite", async (t) => { await t.test("inner", () => {}); });',
+    b: 'test("b", () => {});',
+    fails: 'test("fails", () => assert.equal(1, 2));',
+    late: 'test("ok", () => {}); process.nextTick(() => { throw new Error("late"); });',
+    exits: "process.exit(3);",
+    hangs: 'fs.appendFileSync(process.env.ORDER_LOG, `pid ${process.pid}\\n`); test("hangs", () => new Promise(() => setInterval(() => {}, 1000)));',
+};
+/** A folder with the small test files above, each of which logs its start. */
+function sample(t) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wml-run-files-"))), log = path.join(dir, "order.log");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const [name, body] of Object.entries(FILES)) fs.writeFileSync(path.join(dir, `${name}.test.mjs`), `import test from "node:test"; import assert from "node:assert"; import fs from "node:fs";\nfs.appendFileSync(process.env.ORDER_LOG, "${name}\\n");\n${body}\n`);
+    const env = { ...process.env, ORDER_LOG: log };
+    delete env.NODE_TEST_CONTEXT; delete env.NODE_OPTIONS;
+    const paths = (names) => names.map((n) => path.join(dir, `${n}.test.mjs`)), started = () => { try { return fs.readFileSync(log, "utf8").trim().split("\n"); } catch { return []; } };
+    return { dir, env, paths, started, go: (argv, names) => { fs.rmSync(log, { force: true }); const r = spawnSync(process.execPath, [...argv, ...paths(names)], { env, encoding: "utf8", timeout: 60_000 }); return { code: r.status, out: r.stdout, err: r.stderr, order: started() }; } };
+}
+/** The printed lines without their times, in any order: with one worker the files' blocks only move. */
+const lines = (out) => out.replace(/\(?\d+(\.\d+)?ms\)?/g, "").replace(/duration_ms .*/g, "").split("\n").sort();
+
+test("the files start in the order given, not by name", (t) => {
+    const s = sample(t), order = ["c", "a", "d", "b"];
+    assert.deepEqual(s.go([RUNNER, "--jobs=1"], order).order, order);
+});
+
+test("the printed lines and the exit code are those of node --test: passed, failed, crashed late, exited early", (t) => {
+    const s = sample(t);
+    for (const [names, code] of [[["c", "a", "d", "b"], 0], [["fails", "a"], 1], [["late"], 1], [["exits", "a"], 1]]) {
+        const ours = s.go([RUNNER, "--jobs=1"], names), node = s.go(["--test", "--test-concurrency=1"], names);
+        assert.deepEqual([ours.code, node.code], [code, code], names.join());
+        assert.deepEqual(lines(ours.out), lines(node.out), names.join());
+        assert.match(ours.out, /^ℹ tests \d+$/m);
+    }
+});
+
+test("--times writes the timing lines beside the printed ones", (t) => {
+    const s = sample(t), times = path.join(s.dir, "times.jsonl");
+    const r = s.go([RUNNER, "--jobs=2", `--times=${times}`], ["c", "a"]);
+    assert.match(r.out, /✔ c ok/);
+    const rows = fs.readFileSync(times, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(rows.filter((x) => x.k === "file").map((x) => path.basename(x.file)).sort(), ["a.test.mjs", "c.test.mjs"]);
+    assert.ok(rows.some((x) => x.k === "test" && x.name === "c ok"));
+});
+
+test("SIGTERM and SIGINT end the test files still running, and the run fails", { timeout: 60_000 }, async (t) => {
+    for (const signal of ["SIGTERM", "SIGINT"]) {
+        const s = sample(t), child = spawn(process.execPath, [RUNNER, "--jobs=1", ...s.paths(["hangs"])], { env: s.env, stdio: "ignore" });
+        const ended = new Promise((r) => child.on("exit", (code, sig) => r([code, sig])));
+        let pid;
+        while (!pid) { pid = Number(/^pid (\d+)$/m.exec(s.started().join("\n"))?.[1]); await new Promise((r) => setTimeout(r, 20)); }
+        child.kill(signal);
+        assert.deepEqual(await ended, [1, null], signal);
+        while (true) { try { process.kill(pid, 0); } catch { break; } await new Promise((r) => setTimeout(r, 20)); }
+    }
+});
+
+test("no file or no worker count is refused", (t) => {
+    const s = sample(t);
+    for (const [argv, names] of [[[RUNNER, "--jobs=1"], []], [[RUNNER], ["a"]], [[RUNNER, "--jobs=0"], ["a"]]]) assert.deepEqual([s.go(argv, names).code, s.started()], [2, []]);
+});

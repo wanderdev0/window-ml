@@ -208,8 +208,8 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
     const probe = path.join(dir, "probe.cjs");
     writeFileSync(probe, [
         'const fs = require("node:fs");',
-        'if (process.env.SHARD_PROBE_OUT && process.execArgv.includes("--test")) {',
-        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(1)));',
+        'if (process.env.SHARD_PROBE_OUT && /run-test-files\\.mjs$/.test(process.argv[1] ?? "")) {',
+        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(2).filter((a) => !a.startsWith("--"))));',
         '    process.exit(0);',
         '}',
     ].join("\n"));
@@ -225,7 +225,7 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
             assert.match(r.stdout, new RegExp(`shard ${k}/${SHARD_COUNT}`), `the run labels itself as shard ${k}`);
             const ran = JSON.parse(readFileSync(out, "utf8")).map((f) => f.replace(/^tests\//, ""));
             assert.deepEqual([...ran].sort(), [...bins[k - 1]].sort(), `shard ${k} runs exactly its own files`);
-            assert.deepEqual(ran, slowestFirst(bins[k - 1], loadWeights()), `shard ${k} starts its slowest files first`);
+            assert.deepEqual(ran, slowestFirst(bins[k - 1], loadWeights()), `shard ${k} gives its slowest files first`);
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
