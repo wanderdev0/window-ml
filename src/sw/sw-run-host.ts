@@ -137,6 +137,10 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { coveredNow, PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { runCovered } from "./run-covered";
+import { changeJsNames, jsNames } from "./sw-js-names";
+import { scriptNames, type ScriptNames } from "./js-names";
+import { NAMES_MAX, afterExec, afterPageExec, emptyRecord, keptNameIn, namesRefusal, notKeptLine, pageNameHint, settle as settleNames, tellLost, type NamesRecord } from "./js-names-plan";
+import type { NamesReport } from "./js-scope";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
@@ -917,7 +921,29 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
         const url = (await tabNow(tabId))?.url || tabPageUrl.get(tabId) || "";
         const cfg = await getConfig();
-        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld) });
+        return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld), keptName: (await namesFor(js)).keptName });
+    };
+    /** The names earlier execs of this run left, as one script meets them now (docs/spec/ONE_EXECUTOR.md section 9): what
+     *  it does with names, and the record without those of a page or mechanism that is gone. From the worker's own record
+     *  only; a covered run's is not read, and a page-built run has none. */
+    const namesFor = async (js: string): Promise<{ script: ScriptNames | null; record: NamesRecord; keptName?: string }> => {
+        if (!byWorker() || await runCovered(runId, tabId)) return { script: null, record: emptyRecord() };
+        const script = scriptNames(execSource(js, true).code);
+        let record = await jsNames(runId);
+        if (record.world) {
+            const documentId = await documentOn(tabId), iso = await isolationAvailable(!!(await getConfig()).cdp);
+            // With no mechanism now, the names are where they were and the route says why they cannot be read.
+            const how = iso.userScripts ? "userScripts" as const : iso.cdp ? "cdp" as const : record.world.how;
+            if (documentId) record = await changeJsNames(runId, (r) => settleNames(r, { documentId, how }));
+        }
+        const keptName = keptNameIn(script, record);
+        return { script, record, ...(keptName !== undefined ? { keptName } : {}) };
+    };
+    /** The lines an exec about to run is told of names that went; each is told once. */
+    const lostLines = async (script: ScriptNames | null): Promise<string[]> => {
+        let lines: string[] = [];
+        await changeJsNames(runId, (r) => { const t = tellLost(r, script); lines = t.lines; return t.record; });
+        return lines;
     };
     // The envelopes the worker made itself, by running the tool here (runLocalTool). Only these may name a stored text
     // body (`textValue`): a page's answer is deserialized, so it can never be one of them, and a copy made on the way
@@ -1714,6 +1740,12 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
             // Nor one policy isolates for what the SCRIPT names (`ml.sh`, `ml.current`, a pointer), on any setting.
             // A page-built run keeps its page leg for any script: its approved exec is never routed and runs in the
             // page's world too (`js` above, in the tool call), so the survey answers where the exec would.
+            // Nor one that uses a name an earlier exec left, or one that went: the page would find an element of that id
+            // under it, or be shown a script that lives by the run's own names.
+            if (byWorker() && typeof args.js === "string") {
+                const n = await namesFor(args.js);
+                if (n.keptName !== undefined || namesRefusal(n.script, n.record)) return routed();
+            }
             const scriptLegOk = !byWorker() || typeof args.js !== "string" || surveyMayEnterPage(args.js);
             let pageLegOk = !worldAsked || world === "page";
             if (pageLegOk && !worldAsked && byWorker() && typeof args.js === "string" && defaultExecWorld((await getConfig()).execDefaultWorld) === "isolated") {
@@ -2013,7 +2045,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     // Where an approved exec of a run the worker built runs (exec-routing.ts): the page's world, an isolated
                     // world on the same tab (sw-isolated-exec.ts), or nowhere. Decided before any grant is minted on the tab.
                     const js = name === "exec" && byWorker() && typeof (args as { js?: unknown }).js === "string" ? (args as { js: string }).js : undefined;
-                    let execNote: string | undefined, execDoc: string | undefined;
+                    let execNote: string | undefined, execDoc: string | undefined, pageNamed: NamesRecord | undefined;
                     // The route is decided here, so the page is not told which world was asked for: it sees the call only when
                     // the call runs in its world, where that is no news.
                     const pageArgs = name === "exec" ? withoutWorld(args as Record<string, unknown>) : args;
@@ -2025,6 +2057,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // read makes the send fail instead of landing on the next page, whatever the URL then says. The URL
                         // is the browser's, not the run's start page (a worker that restarted has no navigation record).
                         execDoc = await documentOn(tabId);
+                        // Again after the approval, which may have waited long enough for the page to change.
+                        const named = await namesFor(js), namesNo = namesRefusal(named.script, named.record);
+                        if (namesNo) return { result: namesNo, renderIn: execIn(js, byWorker()) };
                         const route = await execRoute(js, (args as { world?: unknown }).world);
                         recordRunLog(runId, { subsystem: "routing", kind: `exec-${route.where}`, reason: route.reason, detail: { tool: name, ...(route.where === "isolated" ? { how: route.how } : {}) } });
                         if (route.where === "refused") return { result: route.result, renderIn: execIn(js, byWorker()) };
@@ -2041,6 +2076,7 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const expectMs = execExpectMs((args as { expect_ms?: unknown }).expect_ms);
                             const canDebug = route.how === "cdp" || (!!(await getConfig()).cdp && await hasDebuggerPermission());
                             const docNow = execDoc;
+                            const lost = await lostLines(named.script);
                             // The task this exec became at its detach, set by the lease alone: a served call after it asks as that
                             // task's (sw-asks.ts `AskRequest.task`), stamped when it reached the worker.
                             let isoTask: string | undefined;
@@ -2113,7 +2149,11 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             } : undefined;
                             // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
                             const cut = await cutSnapshot();
+                            const script = named.script;
+                            let left: NamesReport | undefined;
                             const out = await runIsolatedExec({
+                                ...(script ? { names: { names: script, scoped: route.reason === "kept-name" || named.keptName !== undefined, max: NAMES_MAX } } : {}),
+                                onNames: (end) => { left = end; return changeJsNames(runId, (r) => afterExec(r, script!, end, { world: { documentId: docNow, how: route.how }, step: call ? seqBase + call.seq : null })); },
                                 maxChars: (args as { maxChars?: unknown }).maxChars,
                                 ...(cut ? { cut } : {}), ...(cuts ? { cuts } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, stopped: ctl.stopped, documentId: docNow, sh: !!sh, tasks: !!tasks, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
@@ -2130,6 +2170,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
                             // A compile that failed and whose answer the script dropped: said here, or the run embeds a view that was never made.
                             const unread = unreadErrorsNote(viewAnswers, out.result);
+                            const nameLines = [...lost, notKeptLine(left?.full ?? []), out.result.startsWith("Error:") ? pageNameHint(out.result, named.record) : ""].filter(Boolean);
+                            if (nameLines.length) out.result = `${out.result}\n\n${nameLines.join("\n")}`;
                             const spaced = { ...out, result: withDeletedSaid(withNoSpace(out.result, fsCall?.noSpace()), fsCall?.deletedSaid() ?? []) + (unread ? `\n${unread}` : ""), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
@@ -2140,6 +2182,10 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                             return collected ? { ...leased, result: `${leased.result}\n\n${collected}` } : leased;
                         }
                         execNote = route.note;
+                        const lost = await lostLines(named.script);
+                        if (lost.length) execNote = [execNote, ...lost].filter(Boolean).join("\n");
+                        pageNamed = named.record;
+                        if (route.where === "main") await changeJsNames(runId, (r) => afterPageExec(r, named.script));
                         // A page's-world exec never detaches: an estimate it was given is said to be ignored.
                         if (execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null) execNote = execNote ? `${execNote}\n${EXEC_EXPECT_IGNORED_NOTE}` : EXEC_EXPECT_IGNORED_NOTE;
                     }
@@ -2505,6 +2551,8 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
+                        const nameHint = pageNamed && typeof env?.result === "string" ? pageNameHint(env.result, pageNamed) : "";
+                        if (nameHint) execNote = execNote ? `${execNote}\n${nameHint}` : nameHint;
                         return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}), ...(typeof env.viewCopy === "string" ? { viewCopy: env.viewCopy } : {}), ...(typeof env.viewCopyChars === "number" ? { viewCopyChars: env.viewCopyChars } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}), ...(env && workerEnvelopes.has(env) && env.edits ? { edits: env.edits } : {}) };
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
@@ -2619,7 +2667,9 @@ function hostTurn(message: any, tabId: number, sendResponse: TurnAnswer, turnOri
                     if (name === "exec" && byWorker()) {
                         // Not routed, so not run: a call whose source is no string would otherwise go to the page as it came.
                         if (typeof args.js !== "string") return `Error: invalid arguments for "exec": "js" must be a string.`;
-                        if (args.world != null) { const r = await execRoute(args.js, args.world); if (r.where === "refused") return r.result; }
+                        const n = await namesFor(args.js), namesNo = namesRefusal(n.script, n.record);
+                        if (namesNo) return namesNo;
+                        if (args.world != null || n.keptName !== undefined) { const r = await execRoute(args.js, args.world); if (r.where === "refused") return r.result; }
                         return outputCapPrecheck("exec", args);
                     }
                     if (name === "exec") { const refused = pageWorldRefusal(args.world); if (refused) return refused; }

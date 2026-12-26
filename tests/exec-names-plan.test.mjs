@@ -117,6 +117,8 @@ test("a name declared in the page's world is hinted at after a ReferenceError, u
     const r = afterPageExec(emptyRecord(), scriptNames("const rows = 1"));
     const err = "The exec threw: ReferenceError: rows is not defined";
     assert.equal(pageNameHint(err, r), "`rows` was declared in the page's world, which keeps no names. Declare it again.");
+    for (const as of ["Error: rows is not defined (line 1)", "Error: The exec threw (via CDP): ReferenceError: rows is not defined"])
+        assert.match(pageNameHint(as, r), /^`rows` was declared/, as);
     assert.equal(pageNameHint("ReferenceError: other is not defined", r), "");
     assert.equal(pageNameHint(err, after(r, "const rows = 1")), "");
     assert.equal(afterPageExec(r, scriptNames("1 + 1")), r);

@@ -146,6 +146,7 @@ export const notKeptLine = (full: readonly string[]): string =>
 
 /** The hint a ReferenceError gets when the name was declared by an exec in the page's world, or "". */
 export function pageNameHint(error: string, r: NamesRecord): string {
-    const m = /ReferenceError: (\S+) is not defined/.exec(error);
+    // The isolated routes print the error's class, the page's exec its message alone (tools.ts `errText`).
+    const m = /(?:^|: )([\p{ID_Start}$_][\p{ID_Continue}$]*) is not defined/u.exec(error);
     return m && mayKeep(m[1]) && r.page.includes(m[1]) ? `\`${m[1]}\` was declared in the page's world, which keeps no names. Declare it again.` : "";
 }

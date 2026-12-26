@@ -5,6 +5,7 @@
 // here. A caller judges privacy first (`runCovered`): a covered run's record is not read for it.
 
 import { defineState } from "../state-registry";
+import { onSessionRelease } from "./sw-runs";
 import { emptyRecord, readRecord, type NamesRecord } from "./js-names-plan";
 
 const records = new Map<string, NamesRecord>();   // state: cache — read back from `ml_js_names:<runId>` when absent
@@ -58,3 +59,5 @@ export function dropJsNames(runId: string): Promise<void> {
     chains.set(runId, settled);
     return next;
 }
+
+onSessionRelease((runId) => { void dropJsNames(runId); });
