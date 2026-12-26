@@ -227,6 +227,12 @@ saying so; an offline one says when it was last seen; one speaking another contr
 its sessions are not shown. Grants are presentation only: the runtime checks every command itself, so a wrong answer
 here costs a missing button or a `forbidden` notice, never access.
 
+A session's approval cards follow the `approve` scope, never `drive`: the chat host answers
+`services().answersApprovals(session)` and, without the grant, sends no `approval.answer`. The step's gate, a nested
+ask and the detached tasks' deck then keep what was asked and draw one line in place of the answers
+(`sidebar/transcript/answer-scope.tsx`). A new answer control goes inside `AnswerScope`. An offline runtime where the
+grant is held draws as before, and the extension's own surfaces do not define the member.
+
 ## The web build
 
 `scripts/build-web.mjs` bundles `src/chat/web.tsx` into `dist-web/` (`chat.js`, `index.html`, `sidebar.css`,
