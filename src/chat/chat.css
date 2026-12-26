@@ -2015,7 +2015,7 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
     .chat-settings-body .perm-ctl { min-height: 36px; }
     .chat-settings-body .perm-ctl + .perm-ctl { margin-top: 0; }
     .chat-settings-body .perm-row .perm-ctl select { width: 140px; min-height: 36px; }
-    .chat-settings-body .perm-locked-agents { padding: 2px 0 8px; margin: 0; }
+    .chat-settings-body .perm-locked-agents { padding: 11px 0 8px; margin: 0; }
 }
 @media (pointer: coarse) {
     .chat-settings-body .site-add .perm-input, .chat-settings-body .site-add .test-btn, .chat-settings-body .pol-open { min-height: 44px; }

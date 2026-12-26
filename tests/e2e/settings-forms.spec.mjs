@@ -153,6 +153,27 @@ test("the site filter's hint is drawn whole in its own face: short under 560px o
     } finally { await ext.close(); }
 });
 
+// --- the room around a locked row's sentence, and the other forms of Settings ---
+
+/** From the foot of the "Access" select to the top of the sentence under it, as drawn. */
+const lockedGap = (page) => page.evaluate(() => {
+    const row = document.querySelector('.perm-row[data-origin="https://self-two.example"]');
+    const sentence = row.querySelector(".perm-locked"), text = document.createRange();
+    text.selectNodeContents(sentence);
+    return text.getClientRects()[0].top - row.querySelector("select.perm-scope").getBoundingClientRect().bottom;
+});
+
+test("a site that keeps its Access dropdown has about 12px between it and the sentence under it", async () => {
+    for (const [args, size] of [[TOUCH, { width: 390, height: 844 }], [[], { width: 1100, height: 860 }]]) {
+        const { ext, page } = await open(args, size);
+        try {
+            const gap = await lockedGap(page);
+            expect(gap, `at ${size.width}`).toBeGreaterThanOrEqual(11);
+            expect(gap, `at ${size.width}`).toBeLessThanOrEqual(13);
+        } finally { await ext.close(); }
+    }
+});
+
 // --- the dialogs ---
 
 test("a short phone screen: the whole rule is drawn or scrolls, and Cancel and Add can be scrolled to", async () => {

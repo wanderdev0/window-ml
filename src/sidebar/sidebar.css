@@ -3469,6 +3469,8 @@ html[data-focus] .action-verb { font-weight: 500; }
 .perm-row select { width: 140px; flex: none; font-size: 0.95em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* The grey sentence standing where a locked dropdown would be. */
 .perm-locked { color: var(--fg-dim); font-size: .92em; line-height: 1.4; margin: 2px 0; text-wrap: pretty; }
+/* Under a dropdown, the sentence stands off from it. */
+.perm-ctl + .perm-locked-agents { margin-top: 11px; }
 /* Wide: one line a site, its columns shared between the rows; a locked sentence runs across both dropdowns' columns. */
 @container (min-width: 560px) {
     .perm-rows { display: grid; grid-template-columns: minmax(0, 1fr) 180px 180px 24px; column-gap: 14px; }
