@@ -79,6 +79,12 @@ test("a cut is reported once per kind, with its size before and after", () => {
     ]);
 });
 
+test("a column name past the cell cap is cut, and reported as a cut cell is", () => {
+    const C = PAGE_TABLE_CAPS.cell, { out, cuts } = capTable(["x".repeat(C + 1), "ok"], [[1, 2]]);
+    assert.deepEqual(out.renderOut.columns.map((c) => c.length), [C, 2]);
+    assert.deepEqual(cuts, [{ slot: "renderOut", field: "columns", what: "cell", from: 1, to: C }]);
+});
+
 test("an object or list cell survives capping with its content: a python frame's dict and list cells are values, never null", () => {
     // What a pandas frame with dict and list cells sends (python-runtime.ts), and the producer's own marker for a cell it
     // could not represent, which the table view draws as "unrenderable Probe" (render-panel.tsx `dfCell`).
