@@ -162,13 +162,13 @@ function wkWorker({ host = fakeNativeHost(), local = {}, fixedRun = false, files
 
 const { proposePolicyTool } = await import("../src/tools/propose-policy-tool.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
-/** What the model reads of the tool: its summary, description and parameters. */
+/** What the tool says of itself: the summary (the step's tooltip), and the description and parameters the model reads. */
 const facing = (t) => JSON.stringify({ summary: t.summary, description: t.description, parameters: t.parameters });
 
 test("without the shell, propose_policy's description and parameters are byte-identical to main's and name no sh", () => {
     for (const t of [proposePolicyTool((d) => d), proposePolicyTool((d) => d, undefined, { shell: false })]) {
-        // main at 1071269d3, hashed before this slice.
-        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "a8421d87d651b3a71cc26ff78e9e62cb31aa2190163746d54e13ad7690f44cbc");
+        // The description and parameters of main at 1071269d3, with the summary of 2026-12-26.
+        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "3afeab134fdb8b937f4193f4098294c4a1053ae8f3d3c2e803d9933ed498c984");
         assert.ok(!/"sh"|ml\.sh|argv/.test(facing(t)));
     }
 });
