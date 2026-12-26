@@ -18,6 +18,7 @@ import { visibleControls } from "../../agent/security";
 import { services } from "../services";
 import { afterOwnAnimations } from "../after-animations";
 import { FactList, askLines } from "./ask-card";
+import { AnswerScope } from "./answer-scope";
 import { IconWarn } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
 import {
@@ -268,6 +269,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
             <CellExcerpt key={a.id} a={a} hash={hash} />
             {open && left ? <span class="task-ask-left">{left}</span> : null}
             {expiry ? <span class="task-ask-expiry">{expiry}</span> : null}
+            <AnswerScope session={hash}>
             {open
                 ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} own={own} guard={guard}
                     decide={(ok, _persist, feedback) => answer(ok, feedback)}
@@ -275,6 +277,7 @@ function DeckCard({ a, hash, now, held, own, swap, cardRef, i, count, move }: { 
                         ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
                         : undefined} />
                 : null}
+            </AnswerScope>
             {notTaken.get(`${hash}:${seq}`)?.ask ? <div class="card-cmp-err" role="status">{notTaken.get(`${hash}:${seq}`)!.text}</div> : null}
         </div>
     );
