@@ -274,6 +274,7 @@ export function targetsFrom(v: unknown): Record<string, RememberedTarget> {
         const o = t as { tabId?: unknown; url?: unknown; blank?: unknown; pickedAt?: unknown } | null;
         const at = o && typeof o.pickedAt === "number" && o.pickedAt > 0 ? { pickedAt: o.pickedAt } : {};
         if (o && o.blank === true) out[rt] = { blank: true, ...at };
+        else if (o && (o as { none?: unknown }).none === true) out[rt] = { none: true, ...at };
         else if (o && typeof o.tabId === "number" && typeof o.url === "string") out[rt] = { tabId: o.tabId, url: o.url, ...at };
     }
     return out;
