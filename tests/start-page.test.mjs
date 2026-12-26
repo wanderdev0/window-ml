@@ -480,6 +480,7 @@ for (const [detachedResume, end] of [[true, "to a tab or approve a page it asks 
         const { noTabTip } = await import("../src/chat/tab-picker.tsx");
         const { lastTargets } = await import("../src/chat/view-mode.tsx");
         lastTargets.value = {};   // the other row remembered "No tab"
+        for (const said of ["It cannot read or act on a page", "Shell commands (ml.sh) follow the same rules as on a tab."]) assert.ok(noTabTip(detachedResume).includes(said), said);
         assert.ok(noTabTip(detachedResume).endsWith(`until you bring the session ${end}`), noTabTip(detachedResume));
         const host = await mount("agent", { detached: true, detachedResume });
         const info = () => tray(host).querySelector('button[aria-label="What a run with no tab can do"]');

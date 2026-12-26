@@ -508,15 +508,16 @@ test("where a run with no tab can open a page itself, No tab stands in for New t
     await expect(list.getByRole("option")).toHaveText([/^No tab/, /The front page/, /Tables — API reference/, /Pointers — the pipe dialect/, /Your cart/, /Inbox \(3\)/, /Flights AMS → LIS/]);
     await expect(list.getByRole("option", { name: /New tab/ })).toHaveCount(0);
     // One step above the chosen front tab is "No tab": the arrows walk no row that is not drawn.
+    // The keys wait for the filter to have focus, which is where the list reads them: an Enter on the button closes it.
+    const filter = list.getByRole("searchbox", { name: "Filter tabs" });
+    await expect(filter).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
     await expect(where).toHaveAccessibleName("Where it runs: no tab");
     await expect(page.locator(".chat-pick-url")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
-    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab. The keys wait for the filter to
-    // have focus, which is where the list reads them.
-    const filter = list.getByRole("searchbox", { name: "Filter tabs" });
+    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab.
     await page.keyboard.press("Enter");
     await expect(filter).toBeFocused();
     await page.keyboard.press("ArrowDown");
@@ -8242,6 +8243,7 @@ test("the start page's model is a quiet button whose list ends where the button 
 
 for (const [name, view] of [["wide", DESKTOP], ["phone", PHONE]]) test(`the start page's lists open below their button and leave the written message in sight, ${name}${name === "phone" ? " @mobile" : ""}`, async () => {
     const { page, errors } = await open(view, "", null, view === PHONE);
+    if (view === PHONE) await page.locator(".chat-start").first().tap();   // a phone opens on the chat list
     await page.locator(".chat-start-box textarea").fill("What is on this page?");
     for (const pill of [page.locator(".chat-start-tray .tp-pill-tab"), page.getByRole("button", { name: /^Model:/ })]) {
         await pill.click();
