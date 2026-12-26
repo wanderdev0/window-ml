@@ -1,7 +1,7 @@
-// session-resources.tsx — the summary page's RESOURCES tab: the session's slice of the machine, and its usage over time.
+// session-resources.tsx — the summary page's RESOURCES and USAGE tabs: the session's slice of the machine; its usage over time.
 //
-// docs/spec/SESSION_SUMMARY.md, "Resources tab". The panel is the device's own (`ChatExtras.resourcePanel`), scoped to this
-// session; below it, a chart with one mark per model call and a totals block, both read from the session's usage samples.
+// docs/spec/SESSION_SUMMARY.md, "Usage tab" and "Resources tab". The panel is the device's own (`ChatExtras.resourcePanel`), scoped to this
+// session. The Usage tab is a chart with one mark per model call and a totals block, both read from the session's usage samples.
 // A figure no call reported draws no line, never a zero. Energy is the bench lane's later work and draws nothing here.
 
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -369,21 +369,18 @@ export function noPanelLine(rt: RuntimeInfo, hasExtras: boolean, sidebar: boolea
 }
 
 /**
- * The Resources tab: the device's resource panel scoped to this session, or the one line that says why there is none, then the
- * session's usage over time and its totals.
+ * The Resources tab: the device's resource panel scoped to this session, or the one line that says why there is none.
  * @param extras the device's own views; absent on the web build
  * @param sidebar the sidebar's dialog, where the panel is the sidebar's own and not mounted a second time
- * @param bareKeys the reducer keys sessions by bare hash (the sidebar) rather than `runtime:hash` (the chat page)
  * @gallery {"s":{"id":{"runtime":"local","hash":"a1b2c3d4"},"kind":"agent","status":"done","title":"Plot the fare prices","createdTs":1795100000000,"lastTs":1795103000000,"pendingApprovals":0,"saved":true},"rt":{"id":"local","name":"This browser","kind":"browser","online":true,"contractVersion":1,"capabilities":{},"grants":[]}}
  * @group chat
  */
-export function ResourcesTab({ s, rt, extras, sidebar, bareKeys }: { s: SessionSummary; rt: RuntimeInfo; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean }) {
+export function ResourcesTab({ s, rt, extras, sidebar }: { s: SessionSummary; rt: RuntimeInfo; extras?: ChatExtras; sidebar?: boolean }) {
     const key = sessionKey(s.id);
     const panel = !sidebar && rt.capabilities.resourcePanel ? extras?.resourcePanel?.(rt.id, key) ?? null : null;
     return (
         <div class="sum-resources">
             {panel ? <div class="sum-box">{panel}</div> : <p class="sum-empty">{noPanelLine(rt, !!extras, !!sidebar)}</p>}
-            <SessionUsage mapKey={bareKeys ? s.id.hash : key} />
         </div>
     );
 }

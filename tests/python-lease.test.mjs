@@ -18,7 +18,7 @@ const T = { timeout: 20000 };
 const EXT = "ext-id";
 
 const sent = [];
-let cancelHow = "interrupted";
+let cancelHow = "interrupted", cancelKept;
 let cancelWhy = null;   // what the offscreen document says about a kill (CellCancelWhy), or null for none
 let tailAnswer = { running: true, text: "" };
 let resultAnswer = { result: null };   // what the offscreen document answers PY_RESULT with
@@ -30,7 +30,7 @@ globalThis.chrome = {
         id: EXT, lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://${EXT}/${p}`,
         sendMessage: async (m) => {
             sent.push(JSON.parse(JSON.stringify(m)));
-            if (m.type === "PY_CANCEL") return { how: cancelHow, ...(cancelWhy ? { why: cancelWhy } : {}) };
+            if (m.type === "PY_CANCEL") return { how: cancelHow, ...(cancelWhy ? { why: cancelWhy } : {}), ...(cancelKept ? { kept: cancelKept } : {}) };
             if (m.type === "PY_TAIL") return tailAnswer;
             if (m.type === "PY_RESULT") return resultAnswer;
             if (m.type === "PY_RUN" && pyRunHold) return pyRunHold;
@@ -51,7 +51,7 @@ globalThis.chrome = {
 };
 const { leaseCell, pyKernelBusy, pyDetachedText, pyTailText, pyCancelText } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonDone, runPython } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks, taskOutputOf } = await import("../src/sw/sw-tasks.ts");
 const { capMinutes } = await import("../src/python/py-lease.ts");
 const { dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
 const { resetStateRegistry } = await import("../src/state-registry.ts");
@@ -392,18 +392,18 @@ test("a call that rejects inside its lease rejects the tool call", T, async () =
 
 // --- cancel ---
 
-test("task cancel sends PY_CANCEL for the cell; 'interrupted' says the names are kept, and the late result is recorded as cancelled", T, async () => {
+test("task cancel sends PY_CANCEL for the cell; 'interrupted' with no word on the names claims the earlier ones only, and the late result is recorded as cancelled", T, async () => {
     const c = await detached();
     cancelHow = "interrupted";
     const before = sentOf("PY_CANCEL").length;
     const text = await taskAction(c.runId, { op: "cancel", id: c.id === c.r.id ? "" : c.r.id });
     assert.equal(text, `task ${c.r.id}: ${pyCancelText("interrupted")}`);
-    assert.match(text, /names are kept/);
+    assert.match(text, /this run's earlier names are kept; those this cell set may not be\.$/);
     const cancels = sentOf("PY_CANCEL").slice(before);
     assert.deepEqual(cancels, [{ type: "PY_CANCEL", cell: c.id }]);
     c.resolve({ out: "KeyboardInterrupt" });
     await until(() => c.inbox().length > 0);
-    assert.match(c.inbox()[0].text, new RegExp(`^\\[task ${c.r.id} cancelled after \\d+ s: interrupted \\(KeyboardInterrupt\\); its names are kept\\. out: KeyboardInterrupt\\]$`));
+    assert.match(c.inbox()[0].text, new RegExp(`^\\[task ${c.r.id} cancelled after \\d+ s: interrupted \\(KeyboardInterrupt\\); this run's earlier names are kept; those this cell set may not be\\. out: KeyboardInterrupt\\]$`));
     await done(c);
 });
 
@@ -582,6 +582,44 @@ test("task tail on a cell the offscreen document no longer runs answers 'It has 
     assert.match(await taskAction(c.runId, { op: "tail", id: c.r.id }), /^It has just ended; its result arrives on its own\.$/);
     tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+/** Forty printed lines as the offscreen document keeps them for the person, a mark per line, and the answer they make. */
+function keptForty() {
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`), text = `${lines.join("\n")}\n`;
+    const marks = lines.map((_, i) => [lines.slice(0, i).join("\n").length + (i ? 1 : 0), 1000 + i]);
+    const head = "stdout (40 lines so far):\n";
+    return { kept: { running: true, text, marks, dropped: false, total: text.length }, shown: head + lines.join("\n"), marks: marks.map(([o, t]) => [o + head.length, t]) };
+}
+/** The person reads `c`'s forty lines in full, then `same` for the revision held. */
+async function readsForty(c) {
+    const forty = keptForty();
+    tailAnswer = forty.kept;
+    const b = sent.length;
+    const a = await taskOutputOf(c.runId, c.r.id);
+    assert.deepEqual(sent.slice(b).filter((m) => m.type === "PY_TAIL"), [{ type: "PY_TAIL", cell: c.id, kept: true }]);
+    assert.deepEqual(Object.keys(a).sort(), ["marks", "rev", "status", "text"]);
+    assert.equal(a.status, "running");
+    assert.equal(a.text, forty.shown);
+    assert.deepEqual(a.marks, forty.marks);
+    assert.deepEqual(await taskOutputOf(c.runId, c.r.id, a.rev), { status: "running", same: true });
+}
+
+test("the person's read of a detached cell answers all of the kept lines with their times and a revision, and `same` for the revision sent back", T, async () => {
+    const c = await detached();
+    try {
+        await readsForty(c);
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+});
+
+test("the person's read of a detached cell the offscreen document no longer runs says it has just ended", T, async () => {
+    const c = await detached();
+    try {
+        tailAnswer = { running: false };
+        const a = await taskOutputOf(c.runId, c.r.id);
+        assert.equal(a.status, "running");
+        assert.equal(a.text, "It has just ended; its result arrives on its own.");
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
 });
 
 /** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
@@ -1102,6 +1140,16 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     await done(c);
 });
 
+test("hydrate: the person's read of a cell attached again after a restart answers all of the kept lines, their times and `same`", T, async () => {
+    const c = await detached();
+    try {
+        runControllers.delete(c.runId); runInboxes.delete(c.runId);
+        evict();
+        await nextTurn(c.runId);
+        await readsForty(c);
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+});
+
 // A registered value the plain formatter's output cap would split (sw-python-late.ts `plainPyOutcome`), through both
 // workers that format a held result: PY_DONE's (sw-python.ts `pythonDone`) and the attach's (sw-python-task.ts
 // `probePyCell`, from `hydrateTasks`). The row's text, masked, carries no character of it.
@@ -1365,6 +1413,58 @@ test("a really detached python_exec call of a worker run lists with its first co
         assert.equal(row.kind, "python");
         assert.ok(!JSON.stringify(session[keyOf(runId)]).includes(VALUE), "the stored row holds the registered value");
     } finally { release?.({ ok: true, stdout: "" }); pyRunHold = null; _setRegistryForTest([]); await done({ runId }); }
+});
+
+// --- which names a stopped cell left, at each site that reports the stop ---
+
+const LEFT = { all: "this run's names are kept, including those this cell had set.", earlier: "this run's earlier names are kept, not those this cell set." };
+
+test("every stop whose interrupt landed says which names are left: task cancel, the person's Stop, a lost agent level", T, async () => {
+    const { stopTaskByPerson, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
+    try {
+        for (const kept of ["all", "earlier"]) {
+            cancelHow = "interrupted"; cancelKept = kept;
+            const a = await detached();
+            assert.strictEqual(await taskAction(a.runId, { op: "cancel", id: a.r.id }), `task ${a.r.id}: interrupted (KeyboardInterrupt); ${LEFT[kept]}`);
+            a.resolve({ out: "x" }); await done(a);
+            const b = await detached();
+            await stopTaskByPerson(b.runId, b.r.id);
+            assert.match(b.inbox()[0].text, /cancelled after \d+ s: |cancelled: /);
+            assert.ok(b.inbox()[0].text.endsWith(`the person stopped it from the task list; ${LEFT[kept]}]`), b.inbox()[0].text);
+            b.resolve({ out: "x" }); await done(b);
+            const c = await detached();
+            await cancelLevelLostTasks(c.runId);
+            assert.ok(c.inbox()[0].text.endsWith(`this site may no longer start agents; ${LEFT[kept]}]`), c.inbox()[0].text);
+            c.resolve({ out: "x" }); await done(c);
+        }
+    } finally { cancelKept = undefined; }
+});
+
+test("a person's Stop that ended the sandbox, or found the cell ended, says nothing of kept names", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    for (const how of ["killed", "ended"]) {
+        cancelHow = how;
+        const c = await detached();
+        await stopTaskByPerson(c.runId, c.r.id);
+        assert.doesNotMatch(c.inbox()[0].text, /names are kept/);
+        c.resolve({ out: "x" }); await done(c);
+    }
+});
+
+test("a Stop on an attached cell: its KeyboardInterrupt line ends with the names clause, and a call that fails still fails", T, async () => {
+    try {
+        cancelHow = "interrupted"; cancelKept = "earlier";
+        const c = cell({ expectMs: 5000 });
+        c.start(); c.ctl.abort();
+        c.resolve({ error: "Traceback\nKeyboardInterrupt" });
+        assert.deepStrictEqual(await c.answer, { error: `Traceback\nKeyboardInterrupt; ${LEFT.earlier}` });
+        await done(c);
+        const d = cell({ expectMs: 5000 });
+        d.start(); d.ctl.abort();
+        d.reject(new Error("gone"));
+        await assert.rejects(d.answer, /gone/);
+        await done(d);
+    } finally { cancelKept = undefined; }
 });
 
 // --- the person's Stop racing the task's own end, and the session's end ---
