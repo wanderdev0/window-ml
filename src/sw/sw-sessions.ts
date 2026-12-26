@@ -101,17 +101,28 @@ import { approvalFor } from "./sw-start-approval";
  * into "the page did not answer; it may still be loading, or the extension cannot run there".
  *
  * The re-injection itself is `restoreContentScripts` (sw-page-restore.ts), shared with the worker's run start.
+ * @param tabId the tab
+ * @param message what to ask
+ * @param way a person's message on its way: a Stop takes it back while the scripts are put back
+ * @returns the page's answer, or undefined when there is none
+ * @throws {TurnRefused} a Stop took the message back before anything in the tab took it
  */
-async function askPage(tabId: number, message: object): Promise<unknown> {
+async function askPage(tabId: number, message: object, way?: MessageWay): Promise<unknown> {
     try {
+        way?.hand();
         return await chrome.tabs.sendMessage(tabId, message);
     } catch (err) {
         if (!NO_RECEIVER.test(String((err as Error)?.message || err))) throw err;
     }
+    way?.again();
     try {
-        if (!await restoreContentScripts(tabId)) return undefined;
+        const restored = await restoreContentScripts(tabId);
+        way?.unstopped();
+        if (!restored) return undefined;
+        way?.hand();
         return await chrome.tabs.sendMessage(tabId, message);
-    } catch {
+    } catch (e) {
+        if (e instanceof TurnRefused) throw e;
         // The extension may not script this tab at all (a restricted page, or site access withheld), or the page went
         // while we were asking. Either way there is no answer, and the caller has the sentence for that.
         return undefined;
@@ -304,7 +315,7 @@ function wayOf(command: Command): MessageWay | undefined {
     const hash = (command as { session?: { hash?: unknown } }).session?.hash;
     if ((command.type !== "session.send" && command.type !== "session.continue") || typeof hash !== "string") return undefined;
     const hold = holdForSend(hash), action = command.type === "session.send" ? "send" : "continue";
-    return { unstopped: () => { if (hold.stopped) throw new TurnRefused(new SendStopped(hold.stopped, action).message); }, release: hold.release };
+    return { unstopped: () => { if (hold.stopped) throw new TurnRefused(new SendStopped(hold.stopped, action).message); }, hand: hold.hand, again: hold.again, release: hold.release };
 }
 
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
@@ -500,9 +511,11 @@ export function configureSessionCommands(run: RunDeps): void {
             if (!pageHash) return "none";
             toSend.hash = pageHash;
             // Taken back: the record that the page's relay of it is the person's turn goes with it.
-            try { way?.unstopped(); } catch (e) { takeBack?.(); throw e; }
-            way?.release();
-            const reply = await askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }) as { outcome?: PageOutcome } | undefined;
+            const handOver = async (): Promise<unknown> => {
+                way?.unstopped();
+                return askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }, way);
+            };
+            const reply = await handOver().catch((e) => { if (e instanceof TurnRefused) takeBack?.(); throw e; }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
         highlight: (tabId, ref) => { chrome.tabs.sendMessage(tabId, { type: "ML_HL_REMOTE", ref, anyMode: true }).catch(() => { /* tab gone */ }); },

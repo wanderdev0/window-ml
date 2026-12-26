@@ -74,6 +74,8 @@ export function beginStart(runId: string, tabId: number): AbortController {
  *  a second message must not depend on whether the first is accepted. */
 const sendHolds = new Map<string, Set<SendHold>>();   // state: plumbing: ends with the call that took it; a worker eviction ends both
 const holdEnded: Array<(runId: string) => void> = [];   // state: plumbing
+/** Messages a page was handed and has not answered: a Stop marks them and does not count them, and they hold nothing. */
+const handedOver = new Map<SendHold, string>();   // state: plumbing: ends with the call that took the hold
 
 /** Which Stop took a message back: "Stop all", or a Stop on its one session. */
 export type StopReach = "all" | "session";
@@ -84,6 +86,10 @@ export interface SendHold {
     stopped?: StopReach;
     /** let go of the run; a second call does nothing */
     release: () => void;
+    /** the page is being handed the message: let go of the run, and still marked by a Stop */
+    hand: () => void;
+    /** nothing took the message that was handed over: it is on its way again */
+    again: () => void;
 }
 
 /**
@@ -92,14 +98,22 @@ export interface SendHold {
  * @returns the hold, which a Stop marks ({@link stopSends})
  */
 export function holdForSend(runId: string): SendHold {
-    const holds = sendHolds.get(runId) ?? new Set<SendHold>();
-    sendHolds.set(runId, holds);
-    const hold: SendHold = { release: () => {
-        if (!holds.delete(hold) || holds.size) return;
+    const letGo = (): void => {
+        const holds = sendHolds.get(runId);
+        if (!holds?.delete(hold) || holds.size) return;
         sendHolds.delete(runId);
         for (const f of holdEnded) f(runId);
-    } };
-    holds.add(hold);
+    };
+    const again = (): void => {
+        handedOver.delete(hold);
+        sendHolds.set(runId, (sendHolds.get(runId) ?? new Set<SendHold>()).add(hold));
+    };
+    const hold: SendHold = {
+        release: () => { handedOver.delete(hold); letGo(); },
+        hand: () => { handedOver.set(hold, runId); letGo(); },
+        again,
+    };
+    again();
     return hold;
 }
 
@@ -113,6 +127,8 @@ export function holdForSend(runId: string): SendHold {
 export function stopSends(reach: StopReach, runId?: string): number {
     const holds = runId === undefined ? [...sendHolds.values()].flatMap((s) => [...s]) : [...(sendHolds.get(runId) ?? [])];
     for (const hold of holds) hold.stopped ??= reach;
+    // Handed to a page: marked in case nothing took it there, and not counted, since the page may have it.
+    for (const [hold, run] of handedOver) if (runId === undefined || run === runId) hold.stopped ??= reach;
     return holds.length;
 }
 

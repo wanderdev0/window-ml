@@ -691,3 +691,62 @@ test("a message taken back leaves an earlier one with the same text, already wit
     assert.equal(await readAsPages(w, hash), false, "the first is still the person's");
     assert.equal(await readAsPages(w, hash), true, "the second is not");
 });
+
+// --- a message nothing in the tab took is on its way again ---
+
+/** The page takes no message the first time: `first()` runs before that is known, and `putBack()` while its content scripts are put back. */
+function pageNotListening(w, { first = () => {}, putBack = () => {} } = {}) {
+    const handed = [];
+    let tries = 0;
+    w.hooks.onToPage = async (msg) => {
+        if (msg.action === "cancel") return { outcome: "none" };
+        if (++tries === 1) { await first(); throw new Error("Could not establish connection. Receiving end does not exist."); }
+        handed.push(msg.action);
+        return { outcome: "turn" };
+    };
+    const scripting = w.bg.context.chrome.scripting;
+    let once = false;
+    scripting.executeScript = async (o) => {
+        if (!once) { once = true; await putBack(); }
+        return o.func ? [{ result: true }] : [];
+    };
+    return { handed, tries: () => tries };
+}
+
+test("control: a message the page did not take the first time is handed to it once its content scripts are back, and is the person's", T, async () => {
+    const { w, hash } = await pageBuilt();
+    const page = pageNotListening(w);
+    const answer = await w.command(sendCommand(hash));
+    assert.deepEqual({ ok: answer.ok, tries: page.tries(), handed: page.handed }, { ok: true, tries: 2, handed: ["send"] });
+    assert.equal(await readAsPages(w, hash), false);
+});
+
+for (const [stop, press, sentence] of STOPS) {
+    for (const [when, at] of [["while the page's content scripts are put back", "putBack"], ["before it is known that nothing in the tab took it", "first"]]) {
+        test(`${stop} pressed ${when} takes the message back: the page is not handed it again, and its own copy is the page's`, T, async () => {
+            const { w, hash } = await pageBuilt();
+            const page = pageNotListening(w, { [at]: () => press(w, hash) });
+            const answer = await w.command(sendCommand(hash));
+            assert.deepEqual({ ...code(answer), tries: page.tries(), handed: page.handed }, { code: "conflict", said: sentence, tries: 1, handed: [] });
+            assert.equal(await readAsPages(w, hash), true);
+        });
+    }
+}
+
+test("a Stop on a session whose page was handed a message on the second try, and has not answered, takes nothing back", T, async () => {
+    const { w, hash } = await pageBuilt();
+    const answer = held();
+    let sends = 0;
+    w.hooks.onToPage = async (msg) => {
+        if (msg.action === "cancel") return { outcome: "none" };
+        if (++sends === 1) throw new Error("Could not establish connection. Receiving end does not exist.");
+        await answer.promise;
+        return { outcome: "turn" };
+    };
+    w.bg.context.chrome.scripting.executeScript = async (o) => (o.func ? [{ result: true }] : []);
+    const sending = w.command(sendCommand(hash));
+    assert.ok(await until(() => sends === 2), "the page has the message");
+    const stopped = await stopAnswer(w, hash);
+    answer.release();
+    assert.deepEqual({ stopped, sent: (await sending).ok }, { stopped: NOTHING, sent: true });
+});

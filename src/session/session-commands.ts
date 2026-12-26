@@ -367,7 +367,11 @@ const isSessionId = (v: unknown): v is SessionId => !!v && typeof (v as SessionI
 export interface MessageWay {
     /** Asked after each wait, the last time with none left before the hand-over: throws {@link TurnRefused} with the Stop's sentence once a Stop took the message back. */
     unstopped(): void;
-    /** The message is handed over: a Stop pressed from here on is the turn's own. */
+    /** The page is being handed the message: a Stop pressed from here on is the turn's own, unless nothing takes it. */
+    hand(): void;
+    /** Nothing took the message that was handed over: it is on its way again. */
+    again(): void;
+    /** The way ends: the message was taken, or refused. */
     release(): void;
 }
 
