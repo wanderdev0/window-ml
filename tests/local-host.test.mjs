@@ -541,6 +541,20 @@ for (const [how, broken] of [
     });
 }
 
+test("a command given while the reconnect waits is posted after the re-subscriptions", T, async () => {
+    const { world, host } = setup();
+    host.sessions(() => {});
+    host.events({ runtime: "local", hash: "aaaa0001" }, () => {});
+    await flush();
+    world.current = worker("w2");
+    world.ports[0].kill();
+    const answer = host.send(TABS), posted = [];
+    world.ports[1].server.onMessage.addListener((m) => posted.push(m.type));   // a post arrives a microtask later
+    await answer;
+    assert.deepEqual(posted, ["sessions", "events", "cmd"]);
+    host.dispose();
+});
+
 test("two commands given while the reconnect waits go out in order, over one connection", T, async () => {
     const { world, host } = await dropped();
     const second = { type: "session.cancel", session: { runtime: "local", hash: "aaaa0001" } };
