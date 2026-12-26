@@ -1561,3 +1561,63 @@ test("a script that tries a refused call in a loop lists the first 50 and counts
     assert.deepEqual([next.shRefused.length, next.shRefusedMore], [1, undefined], "a later step holds its own alone");
     assert.equal((await wkDenied(w)).length, 54);
 });
+
+test("a policy's label is recorded masked: a registered value in it is in neither the stored record, the step's line nor ml.current.log", WK_T, async () => {
+    // The second value holds a quote, which the label's one-line form rewrites: it is masked before that.
+    for (const value of ["hunter2-correct-horse", 'hunter2"correct"horse']) {
+        const w = wkWorker({ local: { ml_secret_registry: [{ name: "DB_PASS", value }], ml_policies_global: [{ ...WK_DENY, label: `No ${value} here` }] } });
+        const r = await w.run([wkQuiet(wkSh("mytool", "x")), { name: "exec", args: { js: 'JSON.stringify(ml.current.log.filter((e) => e.kind === "deny")).split("").join("~")' } }]);
+        const [rec, ...more] = await wkDenied(w);
+        assert.equal(more.length, 0);
+        assert.equal(rec.detail.label, "No [REDACTED:DB_PASS] here");
+        assert.equal(r.events.find((e) => e.shRefused).shRefused[0].policy, "No [REDACTED:DB_PASS] here");
+        // Spaced out by the script, so what it held is read here and not what the scrub of its answer made of it.
+        const held = r.results[1].replaceAll("~", "");
+        assert.ok(held.includes("No [REDACTED:DB_PASS] here"), `the script read the record: ${r.results[1].slice(0, 300)}`);
+        assert.ok(!/hunter2|horse/.test(held) && !/hunter2|horse/.test(JSON.stringify(rec)), held);
+    }
+});
+
+test("a call refused before the registered secrets are read records the held-back sentence in the label's place", async () => {
+    const { addGlobalPolicy, removePolicy, policiesReady } = await import("../src/sw/sw-policies.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { runLog } = await import("../src/sw/sw-run-log.ts");
+    const { takeShRefusals } = await import("../src/sw/sw-shell-call.ts");
+    await policiesReady;
+    const p = addGlobalPolicy({ consumer: "sh", effect: "deny", source: "(c) => !!c.put", label: "No hunter2-correct-horse here" });
+    try {
+        const put = callOf([], { program: { path: "", inRoot: false }, put: { exists: false, rel: "a.txt" } });
+        const seen = async (setUp) => {
+            const run = newRun();
+            setUp();
+            const v = await decidePut({ runId: run, seq: 2, signal: new AbortController().signal }, put, "@file:abc");
+            assert.ok(v.refused, "control: the policy refused it");
+            const log = (await runLog.forRun(run)).filter((e) => e.kind === "deny");
+            return [log.map((e) => e.detail.label), takeShRefusals(run, 2).calls.map((c) => c.policy)];
+        };
+        const sentence = "[held back: the registered secrets are not read yet]";
+        assert.deepEqual(await seen(() => _coldRegistryForTest()), [[sentence], [sentence]]);
+        assert.deepEqual(await seen(() => _setRegistryForTest([])), [["No hunter2-correct-horse here"], ["No hunter2-correct-horse here"]], "control: once read, the label stands");
+    } finally { removePolicy(p.id); _setRegistryForTest([]); }
+});
+
+test("a registered value the label's cut would run through leaves no first part in the record or the step's line", async () => {
+    const { addGlobalPolicy, removePolicy, policiesReady, speakable } = await import("../src/sw/sw-policies.ts");
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { runLog } = await import("../src/sw/sw-run-log.ts");
+    const { takeShRefusals } = await import("../src/sw/sw-shell-call.ts");
+    await policiesReady;
+    const value = "hunter2-correct-horse", label = `${"n".repeat(190)} ${value}`;
+    assert.ok(speakable(label).includes("hunter2") && !speakable(label).includes(value), "control: the cut runs through the value");
+    const p = addGlobalPolicy({ consumer: "sh", effect: "deny", source: "(c) => !!c.put", label });
+    try {
+        _setRegistryForTest([{ name: "DB_PASS", value }]);
+        const run = newRun(), put = callOf([], { program: { path: "", inRoot: false }, put: { exists: false, rel: "a.txt" } });
+        assert.ok((await decidePut({ runId: run, seq: 3, signal: new AbortController().signal }, put, "@file:abc")).refused, "control: the policy refused it");
+        const [rec] = (await runLog.forRun(run)).filter((e) => e.kind === "deny");
+        for (const said of [rec.detail.label, takeShRefusals(run, 3).calls[0].policy]) {
+            assert.ok(said.startsWith("nnn") && said.length <= 200, said);
+            assert.ok(!said.includes("hunt"), `no first part: ${said.slice(185)}`);
+        }
+    } finally { removePolicy(p.id); _setRegistryForTest([]); }
+});
