@@ -99,11 +99,21 @@ test("FAIL CLOSED: a sandbox with no membership predicate (the stock core) makes
     assert.equal(r.full.length, 1);
 });
 
-test("Python auto-approval off: nothing is tried inside, and the cell asks saying so", T, async () => {
-    const r = await run("return 1 + 1", { cfg: { autoApprovePython: false }, pyInside: () => ({ ok: true, value: "INSIDE", stdout: "" }) });
-    assert.equal(r.inside.length, 0);
-    assert.equal(r.asked.length, 1);
-    assert.match(r.asked[0].askWhy?.line ?? "", /auto-approval of Python is off/);
+const AUTO_OFF = { line: "Auto-approval of Python is off", detail: "This cell asked because auto-approval of Python is off: every cell asks.", cause: "auto-approval-off" };
+
+test("Python auto-approval off, read-only exec on or off: nothing is tried inside, every cell asks, and card and model read that reason and nothing about the dialect", T, async () => {
+    for (const autoApproveReadonly of [true, false]) {
+        const r = await run(["return 1 + 1", "import os\nreturn 2"], { cfg: { autoApprovePython: false, autoApproveReadonly }, pyInside: () => ({ ok: true, value: "INSIDE", stdout: "" }) });
+        assert.equal(r.inside.length, 0);
+        assert.deepEqual(r.asked.map((e) => e.askWhy), [AUTO_OFF, AUTO_OFF], `autoApproveReadonly ${autoApproveReadonly}`);
+        assert.equal(r.result.split(AUTO_OFF.detail).length - 1, 2, "each result carries the sentence once");
+        assert.doesNotMatch(r.result, /dialect/);
+    }
+});
+
+test("Python auto-approval off: a cell after a lifted one says on its card what that cell kept", T, async () => {
+    const r = await run(["from js import setTimeout as T\nreturn 1", "_x = T\nreturn 2"], { ...NO_DIALECT, cfg: { autoApprovePython: false } });
+    assert.deepEqual(r.asked.map((e) => e.askWhy), [AUTO_OFF, { ...AUTO_OFF, bridged: true }]);
 });
 
 // --- the stored tier 3 libraries reach every inside run ---

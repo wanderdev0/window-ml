@@ -14,6 +14,7 @@ import { SIZE, ThemeChoiceContext, usePalette, type ThemeChoice } from "../theme
 import { Dot, IconButton, Toggle } from "../ui";
 import { CODE_SIZES } from "../../../src/native/text-size";
 import { setCodeSize, useCodeSize } from "../code-size";
+import { setShowThinking, useShowThinking } from "../show-thinking";
 import { NOTIFY_WHAT, askNotify, notifyState, type NotifyPermission } from "../notify";
 import { setUpdateCheck, useAppUpdate } from "../app-update";
 import { BUILD } from "../generated/build";
@@ -39,6 +40,7 @@ export function SettingsScreen() {
     const e = useEmbed();
     const { choice, setChoice } = useContext(ThemeChoiceContext);
     const code = useCodeSize();
+    const thinking = useShowThinking();
     const update = useAppUpdate();
     // Read once: the answer only changes by a press here or a trip to the phone's own settings, and coming back
     // from those remounts the screen.
@@ -80,6 +82,20 @@ export function SettingsScreen() {
                             {code === o.px ? <Check size={20} color={p.accent} /> : null}
                         </Pressable>
                     ))}
+                </View>
+
+                {/* THINKING, the page's "Show thinking in finished replies". Without the page's "Calm view is off" wording:
+                    this app's transcript is always calm. */}
+                <Text style={[s.group, { color: p.fgDim }]}>Replies</Text>
+                <View style={[s.card, { backgroundColor: p.scheme === "dark" ? p.panel : p.bg }]}>
+                    <View style={s.row}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[s.rowText, { color: p.fg }]}>Show thinking in finished replies</Text>
+                            <Text style={{ color: p.fgDim, fontSize: SIZE.small, marginTop: 2 }}>While a reply is being written, its thinking always shows.</Text>
+                        </View>
+                        <Switch testID="thinking-switch" accessibilityLabel="Show thinking in finished replies" value={thinking}
+                            onValueChange={setShowThinking} trackColor={{ true: p.accent, false: p.panel2 }} />
+                    </View>
                 </View>
 
                 {/* NOTIFICATIONS, the one thing here that reaches someone with the app closed. Asked only on a press:
