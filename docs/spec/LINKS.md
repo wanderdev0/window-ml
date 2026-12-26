@@ -26,7 +26,7 @@ changes to them proposed here are the chat-page lane's to make (`src/chat/route.
   `#/s/<runtime:hash>/summary[/<tab>]` (the session's summary page on a tab), `#/search`, `#/attention`,
   `#/tasks[/<status>]` (the background-task page, one status preset), `#/settings`, `#/settings/<tab>` for the tabs `page | runtimes | devices | extension |
   housekeeping`, and one anchor, `#/settings/extension/backup` (`src/chat/settings-page.tsx`). Anything the parser does
-  not know opens the list, never an error. The popup's `openChat(hash)` (`src/popup.ts`) opens or focuses the page at
+  not know opens the list, never an error. The popup's `openChat(hash)` (`src/popup/settings.tsx`) opens or focuses the page at
   a hash.
 - **The DevTools Settings panel has no address.** Its view is an in-memory signal (`view` in `src/sidebar/store.ts`),
   its tabs (`connection | models | appearance | advanced | permissions`, `SETTINGS_TABS` in

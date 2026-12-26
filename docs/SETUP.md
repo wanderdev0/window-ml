@@ -50,7 +50,7 @@ values:
 | --- | --- | --- |
 | Chat completions URL | `http://<host>:3000/api/chat/completions` | `http://<host>:11434/api/chat` |
 | API key | OpenWebUI → **Settings → Account → API keys** → create one | *(leave empty)* |
-| Model | click **Load**, pick from the list | click **Load**, pick from the list |
+| Model | pick from the **Default model** list | pick from the **Default model** list |
 | API format | **OpenAI** | **Ollama native** |
 
 Hit **Save & Test** — it sends a real prompt and shows the reply. If you see
@@ -97,8 +97,8 @@ to commercial models (Claude, GPT, OpenRouter) through the same setup, see
 
 | Symptom | Cause / fix |
 | --- | --- |
-| **Load** says "no models installed" | Your server runs fine but serves nothing — pull a model (see top of this page), then hit **Load** again. |
-| `Test failed: HTTP 400 … "Model not found"` | The model id doesn't exist on the server — use the **Load** button instead of typing one. |
+| The **Default model** list is empty | Your server runs fine but serves nothing — pull a model (see top of this page), then reopen the popup. |
+| **Save & Test** reports `HTTP 400 … "Model not found"` | The model id doesn't exist on the server — pick one from the model list instead of typing one. |
 | `Unexpected token '<' … not valid JSON` or `HTTP 405` | Wrong URL path for your server — copy it from the table above. OpenWebUI has **no** root-level `/v1/chat/completions`. |
 | `HTTP 400 … 'NoneType' object has no attribute 'startswith'` | OpenWebUI 0.9.5 bug ([#24550](https://github.com/open-webui/open-webui/issues/24550)); upgrade OpenWebUI, or use the `/ollama/api/chat` passthrough URL with the **Ollama native** format. |
 | `HTTP 403` from a bare Ollama server | Ollama rejects cross-origin callers by default — start it with `OLLAMA_ORIGINS="*"` (or `chrome-extension://*`). Not needed when going through OpenWebUI. |
