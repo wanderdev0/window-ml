@@ -24,7 +24,7 @@ const FILES = Object.fromEntries(["whitelist.json", "manifest-stdlib.json", "man
 const NODES = JSON.parse(FILES["whitelist.json"]).nodes;
 const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
 /** The sentence 6dbbaa30 adds beside a value JSON cannot carry, copied because the export is absent at the parent. */
-const NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
+const NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN, for example). Return the points alone, or beside plain values only.";
 
 let py = null;
 let skip = hasPyodide ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
