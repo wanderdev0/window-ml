@@ -21,6 +21,7 @@ import type { StartAsk } from "../contract/contract-agent";
 import { defineState } from "../state-registry";
 import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { editSiteAccess, siteLevels } from "./sw-site-access";
+import { coveredNow } from "./sw-privacy";
 import { runInboxes } from "./sw-runs";
 import { toPageUi } from "./sw-side-panel";
 import { topFrame } from "./top-frame";
@@ -317,7 +318,8 @@ export function openedByRun(tabId: number, documentId: string | undefined, runId
 
 /**
  * Record a start a page reached by a running agent asked for, and show it in that run's step list as one quiet line.
- * Nothing reaches the driver model: the line is a session notice, never a message.
+ * Nothing reaches the driver model: the line is a session notice, never a message. A note about a covered tab names no
+ * site.
  * @param tabId the tab
  * @param runId the run whose navigation reached the page ("" when it has ended)
  * @param origin the asking page's origin
@@ -329,7 +331,7 @@ export function recordNotStarted(tabId: number, runId: string, origin: string): 
     notStarted.push({ tabId, origin, runId, ts: now });
     if (notStarted.length > 50) notStarted.shift();
     if (!runId || again) return;
-    fan(tabId, { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: OPENED_BY_AGENT_NOTE, site: origin });
+    fan(tabId, { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: OPENED_BY_AGENT_NOTE, ...(coveredNow(tabId) ? {} : { site: origin }) });
 }
 
 /**
