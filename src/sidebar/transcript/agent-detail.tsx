@@ -516,7 +516,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     useEffect(() => { if (!open && handed) setHanded(false); }, [open, handed]);
     // What the body holds, as far as its height is concerned: the running output, the result, the commands it ran. A change in any of
     // them eases the body to its new height in the calm view, where it used to jump.
-    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
+    useHeightEase(bodyRef, `${st.pending ? 1 : 0}${awaiting ? 1 : 0}${decided ? 1 : 0}${st.approval ?? "-"}${st.result == null ? 0 : 1}${st.asks?.length ?? 0}.${st.shCalls?.length ?? 0}.${st.shRefused?.length ?? 0}${st.renderOut ? 1 : 0}`, focusMode.value && !closing);
     // Once a command has asked, the code stays open after it is answered too (the rest of the script is still running). The
     // reading view folds it when the step settles, as it does after its own approval; the panel never folds a step by itself.
     useEffect(() => { if (holdsForAsk) { if (focusMode.value) closeOnSettle.current = true; setExpanded(true); } }, [holdsForAsk]);

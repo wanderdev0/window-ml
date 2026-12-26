@@ -177,10 +177,10 @@ function fullLaptop(t) {
 const mine = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.filter((j) => j.part);
 const until = async (what, ok) => { for (let i = 0; i < 500; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`never: ${what}`); };
 /** A waiting `npm test -- core`; given up when the test ends. */
-function start(t, dir, deps) {
+function start(t, dir, deps, env = {}) {
     const ac = new AbortController(), said = [], printed = [];
     t.after(() => ac.abort(new Error("the test is over")));
-    const got = acquire({ cmd: ["npm", "test", "--", "core"], cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log: (s) => said.push(s), out: (s) => printed.push(s), signal: ac.signal,
+    const got = acquire({ cmd: ["npm", "test", "--", "core"], cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH, ...env }, log: (s) => said.push(s), out: (s) => printed.push(s), signal: ac.signal,
         deps: { autoRouteEnabled: () => true, autoPartsEnabled: () => true, boxReadMs: 20, readParts: async () => ({ free: true }), partPlan: () => ({ sha: SHA, only: "core", change: null }), ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac, said, printed };
@@ -194,6 +194,27 @@ test("a waiting part goes to the box as planned, and a failed test there is the 
     assert.deepEqual([r.box, r.code, printed], [true, 1, ["box part x: failed", "  ✖ one"]]);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "part-runs.jsonl"), "utf8")).durationMs >= 1_000, true);
     assert.ok(!fs.existsSync(path.join(dir, "box-runs.jsonl")), "it measures no whole suite");
+});
+
+test("the plan's change goes to the box with the run, and the tree is looked at again just before it is sent", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs routePart (change, cleanTree)
+    const c = clone(t), change = { patch: Buffer.from("diff"), sha256: "b".repeat(64), files: ["tests/a.test.mjs"] };
+    let sent = null;
+    const { got } = start(t, fullLaptop(t), { partPlan: () => ({ sha: SHA, only: "core", change }), attemptBoxJob: async (o) => { sent = o; return { ok: true, exit: 0, summary: "s", label: "l", rawLogPath: null }; } });
+    await got;
+    assert.equal(sent.change, change);
+    assert.equal(sent.cleanTree(c.main), true);
+    c.edit(c.main);
+    assert.equal(sent.cleanTree(c.main), false, "an edit since the plan is seen");
+});
+
+test("a part the box stopped is the run's result, and its time is not kept", { timeout: 30_000 }, async (t) => {
+    // guards: scripts/test-slot.mjs tryBox (part-runs.jsonl)
+    for (const stop of ["memoryStopped", "timedOut"]) {
+        const dir = fullLaptop(t), { got } = start(t, dir, { attemptBoxJob: async () => ({ ok: true, exit: 1, summary: "box part x: failed; stopped", label: "l", rawLogPath: null, [stop]: true }) });
+        assert.equal((await got).code, 1);
+        assert.equal(fs.existsSync(path.join(dir, "part-runs.jsonl")), false, stop);
+    }
 });
 
 test("no result from the box: the run is back in its old place, with one line, and is not offered again", { timeout: 30_000 }, async (t) => {
@@ -213,15 +234,16 @@ test("no result from the box: the run is back in its old place, with one line, a
 });
 
 test("a part stays without a word to the box when the switch is off, the plan says no, or no slot is free", { timeout: 30_000 }, async (t) => {
-    for (const [what, deps, line] of [
+    for (const [what, deps, line, env] of [
         ["the default: the parts switch is not set", { autoPartsEnabled: undefined, autoRouteConfigDir: tmp(t) }, null],
         ["the plan keeps it", { partPlan: () => ({ stays: "a named test file is not in the commit" }) }, /stays on the laptop: a named test file is not in the commit/],
         ["a full box", { readParts: async () => ({ free: false }) }, null],
         ["a silent box", { readParts: async () => null }, null],
+        ["a variable the box would not have", {}, null, { LIVE: "1" }],
     ]) {
         const dir = fullLaptop(t);
         let asks = 0;
-        const { got, ac, said } = start(t, dir, { attemptBoxJob: async () => { asks++; return { ok: false, reason: "busy" }; }, ...deps });
+        const { got, ac, said } = start(t, dir, { attemptBoxJob: async () => { asks++; return { ok: false, reason: "busy" }; }, ...deps }, env);
         await until("queued", () => mine(dir).length === 1);
         await new Promise((r) => setTimeout(r, 300));
         assert.deepEqual([asks, mine(dir).map((j) => j.state)], [0, ["queued"]], what);

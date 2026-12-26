@@ -54,6 +54,9 @@ export interface ToolMeta { name: string; requiresApproval?: boolean; capabiliti
 export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; image?: string; imageLabel?: string; images?: { image: string; label?: string }[]; feedback?: ToolFeedback; reused?: import("../contract").ReusedGrant[]; remoteMs?: import("../contract").RemoteTiming;
     /** The `ml.sh` calls the step made (the worker sets it; ShCallSpan). */
     shCalls?: import("../contract").ShCallSpan[];
+    /** The `ml.sh` calls of the step a policy refused, and how many more there were (the worker sets both). */
+    shRefused?: import("../contract").ShPolicyRefusal[];
+    shRefusedMore?: number;
     /** The value-store key of the whole text `result` was clipped from; the host sets it only for a tool the worker ran
      *  itself (ToolResult.textValue). */
     textValue?: string;
@@ -155,7 +158,7 @@ export interface AgentLoopDeps {
      *  the request goes out, so a surface can draw the call while it happens rather than back-dating a
      *  finished block over memory it already drew. Optional: a host that has no live surface omits it. */
     emitTurn?(ev: { step: number; phases?: import("../contract").GenPhase[] }): void;
-    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
+    emit?(ev: { step: number; seq?: number; pending?: boolean; thought?: string; reasoning?: unknown; tool?: string; arguments?: Record<string, unknown>; result?: string; modelResult?: string; token?: string; approval?: Approval; renderIn?: RenderDescriptor; renderOut?: RenderDescriptor; feedback?: ToolFeedback; usage?: unknown; elements?: unknown[]; reused?: import("../contract").ReusedGrant[]; streamOutput?: string; streamMarks?: [number, number][]; remoteMs?: import("../contract").RemoteTiming; shCalls?: import("../contract").ShCallSpan[]; shRefused?: import("../contract").ShPolicyRefusal[]; shRefusedMore?: number; redactions?: RedactionCut[]; strippedInside?: Record<string, number>; edits?: import("../session/step-edits").StepEdits; cell?: import("./cell-facts").CellFacts; views?: import("../contract").ViewRecord[]; viewCopy?: string; viewCopyChars?: number }): void;
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
@@ -951,7 +954,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     continue;
                 }
             }
-            if (!v.table) { resolved[ref] = { error: `@tool:${v.id} is ${describeToken(v)}, not a table, so ml.table cannot read it as a DataFrame. Pass a pointer to a table (a fetch_url of a CSV/TSV/Parquet/Arrow file, a python_exec that returned a DataFrame), a URL fetch_url read, or a CSS selector.` }; continue; }
+            if (!v.table) { resolved[ref] = { error: `@tool:${v.id} is ${describeToken(v)}, not a table, so ml.table cannot read it as a DataFrame. Pass a pointer to a table (a fetch_url of a CSV/TSV/Parquet/Arrow file, a python_exec that returned a DataFrame or Series), a URL fetch_url read, or a CSS selector.` }; continue; }
             // `value` names the WHOLE table in the value store when `table` is its preview: the read takes that instead.
             // Both hosts qualify: the worker gates the read itself, on the run it hosts or on the tab it gave the key to.
             resolved[ref] = { ...v.table, pointer: `@tool:${v.id}${v.label ? ` (${JSON.stringify(v.label)})` : ""}`, ...(v.value ? { value: v.value } : {}) };
@@ -1346,6 +1349,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 try { tr = { ...tr, shCalls: await deps.scrubStored(tr.shCalls) }; }
                 catch { tr = { ...tr, shCalls: undefined }; }
             }
+            // So are the calls a policy refused (argv, the policy's label).
+            if (tr?.shRefused && deps.scrubStored) {
+                try { tr = { ...tr, shRefused: await deps.scrubStored(tr.shRefused) }; }
+                catch { tr = { ...tr, shRefused: undefined }; }
+            }
             // The copy a `| view:` embed over this step draws against: off the loop's own dereference, or beside a JSON
             // whole the host passed for a tool the worker ran itself, never off anything else a tool returned. It crosses
             // the same scrub as the Out render; one the scrub cannot take is dropped, and the embed falls back.
@@ -1513,7 +1521,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (deps.cellFacts && (call.name === "exec" || call.name === "python_exec")) {
                 try { cell = await deps.cellFacts(call.name, s, approval); } catch { cell = undefined; }
             }
-            deps.emit?.({ step, seq: s, tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
+            deps.emit?.({ step, seq: s, tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(tr?.shRefused?.length ? { shRefused: tr.shRefused, ...(tr.shRefusedMore ? { shRefusedMore: tr.shRefusedMore } : {}) } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(tr?.edits ? { edits: tr.edits } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}), ...(viewCopy !== undefined ? { viewCopy } : {}), ...(viewCopyChars !== undefined ? { viewCopyChars } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
             if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });

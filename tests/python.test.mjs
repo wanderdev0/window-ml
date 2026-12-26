@@ -251,10 +251,7 @@ test("a returned DataFrame is ALSO serialized structurally ({columns, rows}) for
     assert.deepEqual(r.table.rows, [[1, 4], [2, 5], [3, 6]]);
     // A non-df return has no table.
     assert.equal((await pyRun("return 42")).table, undefined);
-    // A Series becomes a 1-column frame.
-    const s = await pyRun("import pandas as pd\npd.Series([10, 20], name='v')");
-    assert.deepEqual(s.table.columns, ["v"]);
-    assert.deepEqual(s.table.rows, [[10], [20]]);
+    // A returned Series is read from the worker's own answer: tests/python-returned-table.test.mjs.
 });
 
 test("a trailing statement that ISN'T an expression is untouched (no bogus return)", { skip }, async () => {

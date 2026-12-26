@@ -4,6 +4,8 @@
 // lists the ones a finished cell returned. The TYPESCRIPT half (`readPoints`, `mintPoints`) checks that list again, every
 // number and every place, because an approved cell can change anything on the Python side.
 
+import { RESULT_SHAPES } from "./py-result";
+
 /** The most tokens one call mints from the types. Each is one message to the page. */
 export const POINTS_MAX_TOKENS = 16;
 /** How many containers deep a point is looked for: `{"rows": [{"button": p}]}` is 3. */
@@ -23,7 +25,7 @@ export const POINTS_CUT = "The result is too large to search fully, so some poin
 export const POINTS_WITH_IMAGE = "ml.Point and ml.Box are viewport pixels, and this cell worked on an image, so no token was minted. Return the image's pixels and set cast instead.";
 /** The result's line when the cell returned points or boxes and the value reached us as something other than plain JSON, so
  *  none has a place a token could take. */
-export const POINTS_NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN or a numpy array, for example). Return the points alone, or beside plain values only.";
+export const POINTS_NOT_JSON = "The result holds ml.Point or ml.Box values, but no token was minted: something else in it is not plain JSON (a NaN, for example). Return the points alone, or beside plain values only.";
 /** `ml.Point`'s TypeError. */
 export const POINT_TYPE_ERROR = "ml.Point takes two finite numbers, x and y, in viewport pixels";
 /** `ml.Box`'s TypeError. */
@@ -177,6 +179,7 @@ def admit(rx):
  * - `found(value, dumps)`: `{"points": [[path, numbers], …], "total": n, "cut": bool}` as JSON text, or None. It compares
  *   types by identity, enters only an exact `list`, `tuple` or `dict`, and calls nothing the cell could have defined.
  * - `plain(o)`: a point or box as the dict its place in the result holds, else None.
+ * - `writable`, `shown`, `series_frame`: how a pandas or numpy result is written (py-result.ts).
  * - `admit(rx)`: lets a cell inside the read-only dialect call the two and read their fields, and nothing else. Reading them
  *   off `ml` is the facade's one entry (python-runtime.ts, `_ml_table_inside`).
  */
@@ -188,7 +191,7 @@ def _ml_point_types():
     _m = sys.modules.get("_ml_point_types")
     if type(_m) is not _module:
         _m = _module("_ml_point_types")
-        exec(${JSON.stringify(POINTS_MODULE)}, _m.__dict__)
+        exec(${JSON.stringify(POINTS_MODULE + RESULT_SHAPES)}, _m.__dict__)
         sys.modules["_ml_point_types"] = _m
     return _m
 `;
