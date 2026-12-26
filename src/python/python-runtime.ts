@@ -10,6 +10,7 @@ import { OUTPUT_CEILING } from "../agent/output-clip";
 import { insideDefs, INSIDE_CELL, CTX_HEAL } from "./python-dialect-run";
 import { cellBoundary } from "./cell-gate";
 import { spendSweep } from "./spend-queue";
+import { PY_TABLE_ROWS } from "../table/table-fit";
 
 /** Pyodide's stdout handler for a STREAMED run: hands `onStdout` the exact text written, newlines included. The
  *  `batched` handler it replaces passes each line with its newline stripped, so a live cell read
@@ -759,7 +760,7 @@ try:
     if _cls in ('DataFrame', 'Series') and hasattr(result, 'to_json'):
         _dfr = _ml_pts.series_frame(result) if _cls == 'Series' else result
         _ml_full = _dfr
-        _dfr = _dfr.head(200)
+        _dfr = _dfr.head(${PY_TABLE_ROWS})
         # A CELL PANDAS CANNOT REPRESENT SERIALISES AS AN EMPTY OBJECT. An arbitrary object — a class instance, a
         # function, a nested frame — comes out of to_json as an empty object, and an empty object is a
         # PLAUSIBLE value, so the reader is shown a wrong fact exactly where they are looking for the
