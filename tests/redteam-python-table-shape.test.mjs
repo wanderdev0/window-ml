@@ -120,7 +120,8 @@ const BOOT_SCRIPT = [
     '    }',
     '    throw new Error("no answer for cell " + id);',
     '}',
-    'const jobs = JSON.parse(process.env.WML_TABLE_CELLS);',
+    // The cells come on stdin: the long-name cell alone is ~200 KB, past Linux's 128 KiB limit on one env string.
+    'const jobs = JSON.parse(fs.readFileSync(0, "utf8"));',
     'const out = [];',
     'for (const job of jobs) {',
     '    try {',
@@ -143,9 +144,10 @@ let indexedDBforStore = null;
 before(async () => {
     // 1. the real Python worker's answers.
     const r = spawnSync(process.execPath, ["--import", "tsx", "--import", NO_CDN_URL, "--input-type=module", "-e", BOOT_SCRIPT], {
-        cwd: ROOT, encoding: "utf8", timeout: 240000, maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, WML_ROOT: ROOT, WML_TABLE_CELLS: JSON.stringify(CELLS) },
+        cwd: ROOT, encoding: "utf8", input: JSON.stringify(CELLS), timeout: 240000, maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, WML_ROOT: ROOT },
     });
+    assert.equal(r.error, undefined, `python-worker spawn failed: ${r.error?.message}`);
     assert.equal(r.status, 0, `python-worker boot failed: ${r.stderr?.slice(0, 2000)}`);
     const marker = r.stdout.lastIndexOf("\n@@JSON@@\n");
     assert.ok(marker >= 0, `no JSON in the worker's stdout: ${r.stdout?.slice(-500)} ${r.stderr?.slice(-500)}`);
