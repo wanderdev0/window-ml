@@ -101,6 +101,7 @@ test("code block find: the match scrolls into view, the bar stays on screen, the
 
 // A first line with no space in it fills its whole row at any width, so a button over the block's corner covers it.
 const LONG = "x".repeat(300);
+const TITLE = "Totalling the units of every order so the busiest city can be named in the reply below";
 const PY = `#${LONG}\ntotal = 1\ntotal`;
 const JS = `//${LONG}\nreturn document.title;`;
 const JS2 = `//${LONG}\nreturn document.title.length;`;
@@ -151,8 +152,8 @@ async function toolbarRun({ touch = false } = {}) {
     const ext = await launchExtension(touch ? { args: ["--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1"] } : {});
     await configureExtension(ext.sw, { chatUrl: fake.url, apiKey: "", apiFormat: "openai", model: "fake-model", debugMode: "overlay", autoApprovePython: true });
     fake.setScript([
-        { tool: "python_exec", args: { code: PY, mode: "readonly" } },
-        { tool: "exec", args: { js: JS } },
+        { tool: "python_exec", args: { code: PY, mode: "readonly", title: TITLE } },
+        { tool: "exec", args: { js: JS, title: TITLE } },
         { tool: "exec", args: { js: JS2, revises: "@tool:exec", changed: "the length" } },
         { content: "The code:\n\n![the total](@tool:python_exec:in)" },
     ]);
@@ -211,14 +212,21 @@ for (const [name, width, touch] of [["at desktop width", 1280, false], ["on a ph
             await expect(chat.locator(".astep-tools > .code-tools")).toHaveCount(2);
             await expect(chat.locator(".io-bar > .code-tools")).toHaveCount(0);
             expect(await covered(chat), "no button over a character").toBe(0);
-            // No strip of the toolbar's own between a step's head and its code.
-            const gap = await chat.locator(".astep.tool.tooled").first().evaluate((step) =>
-                step.querySelector(".code-block").getBoundingClientRect().top - step.querySelector(".astep-head").getBoundingClientRect().bottom);
-            expect(gap, "nothing but the step's own spacing above the block").toBeLessThan(16);
+            // Wide: the buttons are on the head's line and take no row. Narrow: a row of their own, between head and code.
+            const place = await chat.locator(".astep.tool.tooled").first().evaluate((step) => {
+                const box = (sel) => step.querySelector(sel).getBoundingClientRect();
+                const head = box(".astep-head"), code = box(".code-block"), tools = box(".astep-tools > .code-tools");
+                return { onHeadLine: tools.top < head.bottom - 1, between: tools.top >= head.bottom - 0.5 && tools.bottom <= code.top, gap: code.top - head.bottom };
+            });
+            if (touch) expect(place.between, "a row between the head and the code").toBe(true);
+            else {
+                expect(place.onHeadLine, "on the head's line").toBe(true);
+                expect(place.gap, "nothing but the step's own spacing above the block").toBeLessThan(16);
+            }
             const tools = chat.locator(".astep-tools > .code-tools").first();
             const opacity = () => tools.evaluate((el) => Number(getComputedStyle(el).opacity));
             if (touch) {
-                expect(await opacity(), "shown with no hover").toBeGreaterThan(0);
+                expect(await opacity(), "shown at full strength with no hover").toBe(1);
                 await expect(chat.locator(".tok-body .code-tools button").first()).toBeVisible();
                 expect(await chat.locator(".tok-body .code-tools").evaluate((el) => getComputedStyle(el).position)).toBe("static");
             } else {
@@ -230,6 +238,51 @@ for (const [name, width, touch] of [["at desktop width", 1280, false], ["on a ph
                 await stillUnderPointer(chat, chat, "reading view");
                 expect(await covered(chat), "nor with the pointer in the last block").toBe(0);
             }
+        } finally { await run.close(); }
+    });
+}
+
+/** Where each character of each step's title is, from its head's corner, and on how many lines; with what a button of a
+ *  toolbar lies over. */
+const titles = (at) => at.evaluate(() => {
+    const boxes = [...document.querySelectorAll(".astep .code-tools")].filter((t) => getComputedStyle(t).visibility !== "hidden")
+        .flatMap((t) => [...t.querySelectorAll("button")].map((b) => b.getBoundingClientRect()));
+    let under = 0;
+    const laid = [...document.querySelectorAll(".astep.tool .astep-said")].map((said) => {
+        const head = said.closest(".astep-head").getBoundingClientRect();
+        const shown = said.getBoundingClientRect();
+        const r = document.createRange();
+        r.selectNodeContents(said);
+        const rects = [...r.getClientRects()];
+        under += boxes.filter((b) => shown.left < b.right - 0.5 && shown.right > b.left + 0.5 && shown.top < b.bottom - 0.5 && shown.bottom > b.top + 0.5).length;
+        return {
+            lines: new Set(rects.map((c) => Math.round(c.top - head.top))).size,
+            rects: rects.map((c) => [c.left - head.left, c.top - head.top, c.width, c.height].map(Math.round)),
+            width: Math.round(shown.width),
+        };
+    });
+    return { laid, under };
+});
+
+for (const [name, width, touch] of [["at desktop width", 1280, false], ["on a phone with touch", 390, true]]) {
+    test(`a long title beside the tool name is laid out the same closed and open, ${name}`, async () => {
+        const run = await toolbarRun({ touch });
+        try {
+            const chat = await run.ext.context.newPage();
+            await chat.setViewportSize({ width, height: 900 });
+            await chat.goto(`chrome-extension://${run.ext.extensionId}/chat.html`);
+            await chat.locator(".chat-row").first().click();
+            await expect(chat.locator(".astep.tool, .astreak-head").first()).toBeVisible();
+            for (const head of await chat.locator(".astreak:not(.expanded) > .astreak-head").all()) await head.click();
+            await expect(chat.locator(".astep.tool .astep-said")).toHaveCount(2);
+            await sleep(600);
+            const closed = await titles(chat);
+            await openSteps(chat);
+            const open = await titles(chat);
+            expect(open.laid.map((t) => t.lines)).toEqual([1, 1]);
+            expect(open.laid, "the title does not move or lose width when the step opens").toEqual(closed.laid);
+            expect(open.under, "no button over a title").toBe(0);
+            expect(await covered(chat), "nor over a character of code").toBe(0);
         } finally { await run.close(); }
     });
 }

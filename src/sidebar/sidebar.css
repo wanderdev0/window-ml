@@ -4362,11 +4362,17 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 .io-bar > .code-tools, .astep-tools > .code-tools, .r-diff-tools > .code-tools { position: static; }
 .io-bar > .code-tools { margin-left: auto; margin-bottom: 4px; }
 .io-body:hover .io-bar > .code-tools, .r-diff:hover .r-diff-tools > .code-tools { opacity: 1; }
-/* The head and its toolbar share one line: the head gives up the width the buttons take. */
-.astep.tool.tooled { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.astep.tool.tooled > * { grid-column: 1 / -1; }
-.astep.tool.tooled > .astep-head { grid-column: 1; grid-row: 1; }
-.astep.tool.tooled > .astep-tools { grid-column: 2; grid-row: 1; align-self: center; }
+/* THE HEAD AND ITS TOOLBAR SHARE A LINE ONLY WHERE THE TITLE DOES NOT PAY FOR IT. The head never shrinks below its own
+   width (name and title) for the buttons: where they do not fit beside it, they wrap to a row of their own under it. So
+   the title is laid out the same with the step closed and open. */
+/* `clear`: a flex box stands beside a float instead of running under it, and the turn's hidden step pill is one, so
+   without it the step would be a few px narrower open than closed. */
+.astep.tool.tooled { display: flex; flex-wrap: wrap; align-items: center; position: relative; container-type: inline-size; clear: both; }
+.astep.tool.tooled > * { flex: 0 0 100%; min-width: 0; }
+.astep.tool.tooled > .astep-head { flex: 1 0 auto; width: auto; max-width: 100%; order: -2; }
+.astep.tool.tooled > .astep-tools { flex: 0 0 auto; margin-left: auto; order: -1; }
+/* The Tasks dot is pulled up from the line after the head, which here may be the toolbar's: placed from the top instead. */
+.astep.tool.tooled > .dot-btn { position: absolute; top: 0; left: 0; width: .67em; margin-top: 0; }
 /* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
    in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
 @media (hover: hover) {
@@ -4374,6 +4380,8 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
     .tok-body .code-block:hover > .code-tools, .tok-body .code-block:focus-within > .code-tools { opacity: 1; pointer-events: auto; }
 }
 @media (hover: none) {
+    /* Nothing hovers, so nothing would ever bring them up from their faded strength. */
+    .code-tools { opacity: 1; }
     .tok-body .code-block > .code-tools { position: static; justify-content: flex-end; margin-bottom: 4px; }
     .tok-body .code-block.finding > .code-tools { display: flex; visibility: hidden; }
 }
