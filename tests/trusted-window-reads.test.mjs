@@ -121,9 +121,37 @@ test("the keys said not to act alone write nothing in the worker, and one that a
 
 // --- the two reads of POLICIES: no op, and `session` ---
 
-test("POLICIES: only no op and the exact word `session` are reads; every other op its handler knows, or does not, is a decision", () => {
+/** The ops a handler compares `p.op` with. It throws at any other use of the op, or of `p` as a whole: an op read there could not be listed. */
+function opsOf(node) {
     const ops = new Set();
-    walk(branchOf("POLICIES"), (n) => { const m = ts.isBinaryExpression(n) && /^p\.op [!=]== "(\w+)"$/.exec(n.getText()); if (m) ops.add(m[1]); });
+    const cannot = (n) => { throw new Error(`an op read in a way this row cannot list: ${n.getText()}`); };
+    const look = (n) => {
+        if (ts.isTypeNode(n)) return;
+        const at = n.parent;
+        if (ts.isIdentifier(n) && n.text === "p" && !(ts.isVariableDeclaration(at) && at.name === n) && !(ts.isPropertyAccessExpression(at) && at.expression === n)) cannot(at);
+        if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === "op") {
+            const c = at.parent, compared = at.getText() === "p.op" && ts.isBinaryExpression(c) && c.left === at && /^[!=]==$/.test(c.operatorToken.getText());
+            if (!compared || !(ts.isStringLiteral(c.right) || c.right.getText() === "undefined")) cannot(c);
+            if (ts.isStringLiteral(c.right)) ops.add(c.right.text);
+        }
+        ts.forEachChild(n, look);
+    };
+    look(node);
+    return ops;
+}
+
+test("the ops of a handler: every one it compares is listed, a hyphen included, and an op read any other way is an error", () => {
+    const of = (code) => [...opsOf(ts.createSourceFile("x.ts", `const p = (message.payload || {}) as { op?: unknown }; ${code}`, ts.ScriptTarget.Latest, true))];
+    assert.deepEqual(of('if (p.op === "remove") go();'), ["remove"], "a plain ===");
+    assert.deepEqual(of('if (p.op === "remove-all") go();'), ["remove-all"], "a hyphen");
+    assert.deepEqual(of('if (p.op !== undefined && p.op !== "list") go();'), ["list"], "!== and undefined");
+    for (const code of ['if (["remove", "x"].includes(p.op as string)) go();', 'switch (p.op) { case "remove": go(); }', 'if ("remove" === p.op) go();', 'if (p.op == "remove") go();', "if (p.op === OP) go();",
+        "const op = p.op;", "const { op } = p;", 'if (p["op"] === "remove") go();', 'if (p?.op === "remove") go();', 'if ((p as X).op === "remove") go();', "const q = p;", "go(p);", "go({ ...p });"])
+        assert.throws(() => of(code), /an op read in a way this row cannot list/, code);
+});
+
+test("POLICIES: only no op and the exact word `session` are reads; every other op its handler knows, or does not, is a decision", () => {
+    const ops = opsOf(branchOf("POLICIES"));
     assert.deepEqual([...ops].sort(), ["add", "addFiles", "edit", "list", "remove", "removeChecked", "removeFiles", "session"], "an op that is new here: say whether it writes, and class it in READS");
     const beside = Object.fromEntries(KEYS.POLICIES.rest.map((k) => [k, "x"]));
     const read = (payload) => isRead({ type: "POLICIES", payload });
