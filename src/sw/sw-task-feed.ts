@@ -12,7 +12,7 @@ let localRuntimeId: () => string = () => "local";   // state: plumbing — this 
 let isLocal: (id: unknown) => boolean = (id) => id === "local";   // state: plumbing — whether a runtime id names this browser, bound with the server
 
 /** The task list's kind for a task's tool; a tool the list has no kind for passes through as it is (the UI draws "unknown tool"). */
-const KIND: Record<string, TaskRow["kind"]> = { "ml.sh": "sh", python_exec: "python", exec: "exec", fetch: "fetch" };
+const KIND: Record<string, TaskRow["kind"]> = { "ml.sh": "sh", python_exec: "python", exec: "exec", fetch_url: "fetch", fetch: "fetch" };
 
 /**
  * A session's title as the task list sends it: the session row's egress scrub (`forRowText`, ruling 61), then the task
@@ -119,12 +119,13 @@ export async function personCancel(payload: unknown): Promise<TaskStopAnswer & {
  * One task's output for the person's detail (TASK_TAIL), READ-ONLY (`taskOutputOf`). The triple must belong together,
  * split as Stop splits it: a session of another runtime, a run that is not the session's or an id the run does not hold
  * answers as UnknownTask, so another session's task is not readable by naming its id. A run privacy mode covers has no
- * output sent: its status stands, its text is withheld, as its summary is.
- * @param payload `{ session, run, id }` as the list sent it
+ * output sent: its status stands, its text is withheld, as its summary is. Asked before the read and again after it, since
+ * the switch can cover the run while the output is on its way.
+ * @param payload `{ session, run, id, rev? }` as the list sent it
  * @returns the answer, or why there is none
  */
 export async function personTail(payload: unknown): Promise<TaskTailAnswer | { error: string }> {
-    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown };
+    const p = (payload ?? {}) as { session?: unknown; run?: unknown; id?: unknown; rev?: unknown };
     if (typeof p.session !== "string" || typeof p.run !== "string" || typeof p.id !== "string") return { error: "session, run and id must be strings" };
     const at = p.session.lastIndexOf(":");
     const runtime = p.session.slice(0, at), hash = p.session.slice(at + 1);
@@ -132,8 +133,11 @@ export async function personTail(payload: unknown): Promise<TaskTailAnswer | { e
     await hydrateTasks(hash);
     const row = taskRowsOf(hash).find((r) => r.id === p.id);
     if (!row) return { error: UNKNOWN_TASK };
-    if (await covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page)) return { status: row.status, text: null };
-    return (await taskOutputOf(hash, p.id)) ?? { error: UNKNOWN_TASK };
+    const hidden = () => covered(hash, server?.index.list().find((r) => r.id.hash === hash)?.page);
+    if (await hidden()) return { status: row.status, text: null };
+    const answer = await taskOutputOf(hash, p.id, p.rev);
+    if (!answer) return { error: UNKNOWN_TASK };
+    return await hidden() ? { status: answer.status, text: null } : answer;
 }
 
 /**

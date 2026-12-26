@@ -50,14 +50,15 @@ export function cancelTask(session: string, run: string, id: string, o?: { ifQue
  * @param session the row's session key
  * @param run the row's run
  * @param id the task
- * @returns the status and output
+ * @param rev the revision of the output the asker holds, if any
+ * @returns the status and output, or `same` when `rev` is still what there is
  */
-export function taskTail(session: string, run: string, id: string): Promise<TaskTailAnswer> {
+export function taskTail(session: string, run: string, id: string, rev?: string): Promise<TaskTailAnswer> {
     return new Promise((resolve, reject) => {
         try {
-            chrome.runtime.sendMessage({ type: "TASK_TAIL", payload: { session, run, id } }, (resp: { data?: TaskTailAnswer; error?: string } | undefined) => {
+            chrome.runtime.sendMessage({ type: "TASK_TAIL", payload: { session, run, id, ...(rev !== undefined ? { rev } : {}) } }, (resp: { data?: TaskTailAnswer; error?: string } | undefined) => {
                 const d = resp?.data;
-                if (chrome.runtime.lastError || !d || typeof d.status !== "string" || !(typeof d.text === "string" || d.text === null)) { reject(new Error(resp?.error || chrome.runtime.lastError?.message || "no answer")); return; }
+                if (chrome.runtime.lastError || !d || typeof d.status !== "string" || !(d.same === true || typeof d.text === "string" || d.text === null)) { reject(new Error(resp?.error || chrome.runtime.lastError?.message || "no answer")); return; }
                 resolve(d);
             });
         } catch (e) { reject(e); }

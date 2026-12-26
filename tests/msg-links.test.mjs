@@ -275,14 +275,16 @@ test("click: a target older than what is loaded is found after paging, through t
 test("click: a count that outruns the whole history raises the gone notice, once paging has nothing more", async () => {
     scrolled.length = 0; gone.length = 0;
     chatSession("cg", 60, (i) => i === 60 ? "Far [back](msg:-70)." : `reply ${i}`, 41);
-    pagedHost("cg", 41, 20, (i) => `reply ${i}`);
+    const host = pagedHost("cg", 41, 20, (i) => `reply ${i}`);
     const m = mount("cg");
     try {
         assert.ok(await until(() => m.root.querySelector("span.md-msg")), "drawn while history can still be paged");
         m.root.querySelector("span.md-msg").click();
-        assert.ok(await until(() => gone.length === 1), "STEP_GONE_EVENT");
+        await host.waitPages(2);
+        await waitFor(() => gone.length > 0, () => "no STEP_GONE_EVENT after the last page");
+        assert.equal(gone.length, 1, "STEP_GONE_EVENT");
         assert.deepEqual(scrolled, [], "nothing scrolled");
-        assert.ok(await until(() => !m.root.querySelector("span.md-msg")), "and the link is text once nothing more can be paged");
+        await waitFor(() => !m.root.querySelector("span.md-msg"), () => "the link is still a button once nothing more can be paged");
         assert.match(m.root.textContent, /Far back\./);
     } finally { m.stop(); }
 });

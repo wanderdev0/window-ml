@@ -219,6 +219,37 @@ test("a page's steer into its running run is scrubbed bare as well", T, async ()
     assert.ok(!w.everything().includes(VALUE));
 });
 
+test("a page's task, its page's context and its steer each hold a registered value, sent with every opt-out a page can name: the stored run and a resume's request hold none", T, async () => {
+    const w = world({ hold: true, replies: ["chat_metadata"], extra: { openTabs: [{ ...SITE, title: `Account ${VALUE}` }] } });
+    // A real token for the value, as the person's own surface is given it: a page that had one could name it.
+    const asIs = [plain(await w.bg.send({ type: "SCAN_TURN", payload: { texts: [VALUE] } }, { id: "test", url: "chrome-extension://test/sidebar.html", origin: "chrome-extension://test" })).data.spans[0][0].token];
+    assert.ok(asIs[0], "control: a token exists");
+    const first = w.bg.send(pageStart({ scrubInput: false, asIs, env: true }), TAB);
+    await w.waitChats(1);
+    const r = await w.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerun1", text: `now ${VALUE}`, sayId: "sy1", scrubInput: false, asIs } }, TAB);
+    assert.equal(r.data, true, JSON.stringify(r));
+    w.gates[0]();
+    await w.waitChats(2);
+    const snap = JSON.stringify(w.bg.localStore["ml_bgrun_pagerun1"] ?? null);
+    assert.ok(snap.includes("to sign in"), `control: the live run's snapshot: ${snap.slice(0, 600)}`);
+    assert.ok(!snap.includes(VALUE), "the live run's snapshot");
+    w.gates[1]();
+    await first;
+    // The dump cuts a long message short; the snapshot above and the resumed request below hold the whole of it.
+    const stored = async () => JSON.stringify(await w.state("pagerun1", "run.messages"));
+    assert.ok((await stored()).includes("Account [REDACTED]") && (await stored()).includes("now [REDACTED]"), `control: the task and the steer are stored: ${(await stored()).slice(0, 600)}`);
+    assert.ok(!(await stored()).includes(VALUE), "the stored run");
+    const again = w.bg.send({ type: "RESUME_RUN", payload: { runId: "pagerun1", task: "go on" } }, TAB);
+    await w.waitChats(3);
+    w.gates[2]();
+    await again;
+    const users = usersOf(w.chats()[2]);
+    assert.ok(users.some((u) => u.includes("Account [REDACTED]") && u.includes("use [REDACTED] to sign in")), JSON.stringify(users));
+    assert.ok(users.some((u) => u.endsWith("now [REDACTED]")), JSON.stringify(users));
+    assert.ok(!w.chats().some((c) => JSON.stringify(c.body).includes(VALUE)), "no request");
+    assert.ok(!(await stored()).includes(VALUE), "the stored run after the resume");
+});
+
 // --- the upgrade: a run stored by the code before the scrub ---
 
 /** A run as the code before ruling 39 stored it: a person's (worker-built) run whose user turn holds the value, no `inputScrubbed`. */

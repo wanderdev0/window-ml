@@ -6,7 +6,7 @@
 
 import { useLayoutEffect } from "preact/hooks";
 import { sampleAtFraction } from "../../resource/resource-axis";
-import { type Band, OUTSIDE_VIEW_LABEL, hostReservationLines } from "../../resource/resource-bands";
+import { type Band, hostReservationLines } from "../../resource/resource-bands";
 import { type ResourceSample, type MemoryBreakdown, memoryParts, formatBytes, percentOf, type LayerPlacement, layersOnCard } from "../../resource/resource-model";
 import { utilOf, type DeviceCapacity } from "../../resource/resource-capacity";
 import { cursorOn, live, poolHover, gapHover, cursorAt, eventHover } from "./chart-interaction";
@@ -381,7 +381,7 @@ export function PlotTip({ at, bands, ceiling, label, hidden, scope }: { at: Reso
                 the key steps through. */}
             {/* THE REST OF "IN USE", named — a runner's overhead, a tenant, what ollama cannot see. Only once the
                 server names processes: before that the residual is one guess, already in the legend. */}
-            {bands.some((b) => b.kind === "other" && (b.key !== "other" || b.label === OUTSIDE_VIEW_LABEL))
+            {bands.some((b) => b.kind === "other" && (b.key !== "other" || b.outside))
                 ? <div class="rc-tip-line rc-tip-dim rc-tip-holders">{bands.filter((b) => b.kind === "other" && b.bytes >= 1024 ** 2).map((b) => (
                     <span class="rc-tip-consumer" key={b.key}>
                         <i class="rc-tip-dot" style={{ background: bandFill(b.key, undefined, b.of) }} />{b.label} {formatBytes(b.bytes)}</span>))}</div>

@@ -118,9 +118,21 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* ONE ROW, always. The header gains and loses controls as you use the panel — the zoom chip appears when you
    scrub, the view picker only once capacity is known — and a row that reflows when one arrives shifts every
    surface below it, including the strip you are mid-drag on. So it never wraps, and the total (the longest
-   item, and the one you can still read at half length) is what gives up width. */
+   item) is what gives up width: its "in use" goes first, whole, and its figure is never cut.
+   The one exception is a panel too narrow to hold the figure and both scope labels (a 360px phone): there it wraps. */
 .vram-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; min-height: 2.4em; }
-.vram-head > .vram-total { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Only where the header sits in the panel itself: a dock's tab bar sizes its slot from the content, which a size
+   container would report as nothing. */
+.vram > .vram-headbox { container: vramhead / inline-size; }
+@container vramhead (max-width: 289px) {
+    .vram-head { flex-wrap: wrap; }
+    .vram-head > .rc-scope { flex-shrink: 0; }
+}
+/* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
+   drawn there. It stays in the text a screen reader reads. */
+.vram-head > .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
+    overflow: hidden; white-space: nowrap; }
+.vram-unit { white-space: pre; }
 .vram-total { color: var(--fg); font-weight: 600; font-size: 0.92em; font-variant-numeric: tabular-nums; }
 /* "Free VRAM", as an icon button: amber under the pointer, because it unloads everything the box holds. */
 .vram-free:hover { color: var(--warn); }
@@ -280,7 +292,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .rc-resv-fill { fill: var(--model); fill-opacity: .55; stroke: none; }
 /* The facts under a model's reservation in the track's legend: what its mapped pages claim, and the runner's swap. */
 .rc-key-resv { flex: 1 0 100%; color: var(--fg-faint); }
-.rc-key-resv-head { color: inherit; }
+.rc-key-resv-head { flex: 0 1 auto; color: inherit; }
 .rc-key-resv-sub { padding-left: 14px; }
 .rc-key-resv.warn { color: var(--warn, #d97706); }
 /* Follows the cursor (positioned inline), so it reads as "this band, here" rather than as a caption for the
@@ -680,6 +692,7 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
              font-variant-numeric: tabular-nums; }
 .rc-key { display: inline-flex; align-items: center; gap: 3px; }
 .rc-key.tt { cursor: help; }
+.rc-key.tt:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 /* Cross-highlighting, both directions. Hovering a model row dims the pools it is NOT resident on; hovering a
    pool's line dims the model rows that are not on it. The rows and the keys describe the same set from two
    ends, so each answers the other. */
@@ -941,28 +954,9 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .set-sub { margin: 8px 4px 10px 12px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border); }
 .set-sub-title { color: var(--fg-dim); font-size: .9em; font-weight: 600; margin: 0 4px 2px; }
 .set-check input { width: auto; }
-/* THE ON/OFF SWITCH (switch.tsx): a native checkbox drawn as a 32x18 track with a 14px knob. Nothing but CSS on
-   `input.switch`, so a page without Preact can wear it too. */
-input[type="checkbox"].switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box; width: 32px; height: 18px; margin: 0; padding: 0; border: none; border-radius: 999px; background: var(--fg-faint); cursor: pointer; transition: background .2s; }
-input[type="checkbox"].switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
-input[type="checkbox"].switch:checked { background: var(--accent); }
-input[type="checkbox"].switch:checked::before { transform: translateX(14px); }
-input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--fg-dim); outline-offset: 2px; }
-input[type="checkbox"].switch:disabled { opacity: .45; cursor: default; }
+/* The on/off switch itself is switch.css, which the toolbar popup loads too; a build puts it ahead of this file. */
 /* A row that is dimmed as a whole (`.set-check.off`) already dims its switch: dimming it twice would lose it. */
 .set-check.off input[type="checkbox"].switch:disabled { opacity: .9; }
-@media (prefers-reduced-motion: reduce) { input[type="checkbox"].switch, input[type="checkbox"].switch::before { transition: none; } }
-/* Forced colours drop backgrounds and shadows: the track is outlined, and on is a filled track with a contrasting knob. */
-@media (forced-colors: active) {
-    input[type="checkbox"].switch { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
-    input[type="checkbox"].switch::before { top: 1px; left: 1px; background: CanvasText; box-shadow: none; }
-    input[type="checkbox"].switch:checked { background: Highlight; border-color: Highlight; }
-    input[type="checkbox"].switch:checked::before { background: HighlightText; }
-    input[type="checkbox"].switch:disabled { opacity: 1; border-color: GrayText; }
-    input[type="checkbox"].switch:disabled::before { background: GrayText; }
-    input[type="checkbox"].switch:checked:disabled { background: GrayText; }
-    input[type="checkbox"].switch:checked:disabled::before { background: Canvas; }
-}
 .stepper { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .stepper button {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 4px;
@@ -1478,7 +1472,7 @@ html[data-calm] .live-call-quiet { display: inline-flex; align-self: center; mar
 .astep.tool.awaiting { border-left-color: var(--notice); }
 /* THE CONSENT SURFACE inside a step: what the agent wants to do, and the two answers. Drawn twice over — the busy
    view's alert card, matching the instrumentation around it, and the reading view's quiet one below. */
-.astep-approve { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; padding: 6px 8px; border-radius: 6px;
+.astep-approve { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 6px; --appr-pad-y: 6px; padding: var(--appr-pad-y) 8px; border-radius: 6px;
     background: color-mix(in srgb, var(--notice) 14%, transparent); border: 1px solid color-mix(in srgb, var(--notice) 45%, transparent); }
 /* IN THE READING VIEW, one container rather than three. The step already carries a rail saying it is unfinished, and
    this had a tinted background AND a hard border of the same colour inside it — one decision wrapped three times,
@@ -1496,7 +1490,7 @@ html[data-calm] .live-call-quiet { display: inline-flex; align-self: center; mar
    with, which is a different decision wearing the same switch.
 
    In `em` all the same, because `data-calm` is also what the phone-shaped embed sets, where the base differs. */
-html[data-calm] .astep-approve { gap: .55em; margin: 6px 0; padding: .82em .95em; border-radius: 10px;
+html[data-calm] .astep-approve { gap: .55em; margin: 6px 0; --appr-pad-y: .82em; padding: var(--appr-pad-y) .95em; border-radius: 10px;
     background: var(--panel); border: none; }
 .astep-approve .appr-row { display: flex; align-items: center; gap: 8px; }
 /* The info control sits at the FAR end from the buttons, which is what keeps it out of the way of the decision:
@@ -1561,9 +1555,13 @@ html[data-calm] .appr-deny-wrap { border-radius: 999px; color: var(--fg-dim); }
 /* A NOTE ON AN APPROVAL: what the person should know before saying yes (why it asks, what approving grants), a warning
    icon then a sentence, over a rule that sets it off from the question below. Not scoped to the card, so the gallery draws it as
    it is drawn there. */
-.appr-note { display: flex; align-items: flex-start; gap: 6px; font-size: 0.82em; color: var(--fg);
+.appr-note { --appr-note-em: .82; display: flex; align-items: flex-start; gap: 6px; font-size: calc(var(--appr-note-em) * 1em); color: var(--fg);
     padding-bottom: 5px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
-.appr-note svg { flex: none; width: 14px; height: 14px; margin-top: .12em; color: var(--notice); }
+.appr-note svg { flex: none; width: 14px; height: 14px; margin-top: calc((1lh - 14px) / 2); color: var(--notice); }
+/* A note that opens its card has as much room under its text, down to the rule, as the card's own padding leaves above it. */
+.astep-approve > .appr-note:first-child { padding-bottom: var(--appr-pad-y); }
+/* The calm card's padding is in `em`, which here resolves against the note's smaller text: scaled back to the card's. */
+html[data-calm] .astep-approve > .appr-note:first-child { padding-bottom: calc(var(--appr-pad-y) / var(--appr-note-em)); }
 /* THE CALM CHAT draws it quieter: the icon in the text's own colour, which is what an inline mark is, and the rule a
    thicker grey rather than a thin amber one, which reads as an alarm over a reading view's whole column. */
 html[data-calm] .appr-note { border-bottom: 2px solid color-mix(in srgb, var(--fg) 14%, transparent); }
@@ -3173,6 +3171,7 @@ html[data-surface="card"] ::-webkit-scrollbar-thumb:hover { background: var(--pa
 /* Step-budget segmented control — a pretty pill selector (macOS-style raised selected), NOT a bare select. */
 .card-cmp-budget { display: flex; align-items: center; gap: 8px; }
 .card-cmp-budget-label { color: var(--fg-faint); font-size: .82em; }
+.seg > .seg-thumb { display: none; }
 .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); }
 .seg .seg-opt {
     border: none; background: transparent; color: var(--fg-dim);
@@ -3439,16 +3438,56 @@ html[data-focus] .action-verb { font-weight: 500; }
     border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; }
 .perm-x:hover { background: var(--panel-2-hover); color: var(--err); }
 .perm-ok { color: var(--ok); font-weight: 600; }
-/* The list of sites that may use window.ml, one row each: stacked, so a long origin never pushes its controls away. */
-.perm-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-/* One allowed site: its origin, how long it is allowed, its agent level and a revoke, wrapping on a narrow panel. */
-.perm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; background: var(--panel-2);
-    border: 1px solid var(--border); border-radius: 8px; }
-.perm-row .perm-host { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
-.perm-row select { font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
-/* A site row's "Agents:" label with its select, which carries the tooltip explaining the level. */
-.perm-agents { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.9em; }
-/* The policy page's rows: one stored policy each (name, chips, then its source as code), and the add form under the global ones. */
+/* The add row of "Sites that may use window.ml", measured by its own width (the list's): wide, the Allow button is as tall as
+   the filter field and level with it; narrow, the field takes the line and Allow sits under it at the right. */
+.perm-add.site-add { container-type: inline-size; flex-wrap: wrap; justify-content: flex-end; align-items: stretch; }
+/* The filter field of that row. */
+.perm-add.site-add .perm-input { min-width: 0; }
+/* The Allow button, stretched to the height of its line. */
+.perm-add.site-add .test-btn { align-self: stretch; flex: none; }
+@container (width < 560px) {
+    .perm-add.site-add .perm-input { flex-basis: 100%; }
+}
+/* The list of sites that may use window.ml (site-rows.tsx), measured by its own width: narrow stacks each site, wide puts it on one line. */
+.perm-sites { container-type: inline-size; }
+/* The sites' rows, one card each. */
+.perm-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+/* One allowed site: its address across the card with the revoke at its end, then "Access" and "Agents". */
+.perm-row { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
+/* A site's address and its revoke. */
+.perm-top { display: flex; align-items: flex-start; gap: 4px; }
+/* A site's address, whole: it wraps where it must. */
+.perm-top .perm-host { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 20px; padding: 6px 0; }
+/* A site's revoke, level with the address's first line. */
+.perm-top .perm-x { flex: none; margin-top: 7px; }
+/* One labelled dropdown of a site row: the word at the left, the dropdown at the right, the same width on every row. */
+.perm-ctl { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; color: var(--fg-dim); font-size: .92em; }
+/* The space between a row's two dropdowns. */
+.perm-ctl + .perm-ctl { margin-top: 4px; }
+/* A site row's dropdown. */
+.perm-row select { width: 140px; flex: none; font-size: 0.95em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
+/* The grey sentence standing where a locked dropdown would be. */
+.perm-locked { color: var(--fg-dim); font-size: .92em; line-height: 1.4; margin: 2px 0; text-wrap: pretty; }
+/* Under a dropdown, the sentence stands off from it. */
+.perm-ctl + .perm-locked-agents { margin-top: 11px; }
+/* Wide: one line a site, its columns shared between the rows; a locked sentence runs across both dropdowns' columns. */
+@container (min-width: 560px) {
+    .perm-rows { display: grid; grid-template-columns: minmax(0, 1fr) 180px 180px 24px; column-gap: 14px; }
+    .perm-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 44px; padding: 4px 8px 4px 14px; box-sizing: border-box; }
+    .perm-top { display: contents; }
+    .perm-top .perm-host { grid-column: 1; grid-row: 1; }
+    .perm-top .perm-x { grid-column: 4; grid-row: 1; margin: 0; justify-self: center; }
+    .perm-ctl { grid-row: 1; justify-content: flex-start; gap: 8px; }
+    .perm-ctl + .perm-ctl { margin-top: 0; }
+    .perm-access { grid-column: 2; }
+    .perm-agents { grid-column: 3; }
+    /* A dropdown gives up width to its label rather than run out of its column, whose width does not depend on the face. */
+    .perm-row select { width: 126px; flex: 0 1 auto; min-width: 0; }
+    .perm-locked { grid-column: 2 / 4; }
+    .perm-locked-both { grid-row: 1; }
+    .perm-locked-agents { grid-row: 2; }
+}
+/* The policy page's rows: one stored policy each (name, chips, then its source as code). */
 .pol-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 /* One stored policy on the policy page: its head line, then its source as code. */
 .pol-row { padding: 4px 6px 6px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
@@ -3524,14 +3563,50 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pol-tree .jt-row { display: block; }
 .pol-tree .jt-row > * { margin-right: 4px; }
 .pol-tree .jt-row .tri { display: inline-block; vertical-align: middle; }
-/* The inline editor of a policy, and the form that adds a global one. */
-.pol-edit, .pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-/* The form on the policy page that adds a global policy. */
-.pol-add { margin-bottom: 10px; }
-.pol-edit select, .pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
-/* The textarea a policy's source is written in. */
-/* Save and cancel under a policy editor. */
+/* A dialog of the policy page (policy-dialog.tsx). It is drawn outside the settings body, so its fields are styled here. */
+.pol-form h2 { margin-bottom: 16px; }
+/* The dialog's fields, one under another. */
+.pol-fields { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+/* "What it does" and "Applies to", side by side. */
+.pol-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+/* One labelled control of the dialog. */
+.pol-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* A control's label. */
+.pol-field > span { font-size: .92em; color: var(--fg-dim); }
+/* The dialog's controls: one box, the dialog field's own shape. */
+.pol-field :is(input, select, textarea) { box-sizing: border-box; width: 100%; margin: 0; min-height: 40px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background-color: var(--bg); color: var(--fg); font: inherit; outline: none; }
+/* The control being typed in. */
+.pol-field :is(input, select, textarea):focus { border-color: var(--fg-dim); }
+/* A dropdown that cannot be changed (an edit's "Applies to"). */
+.pol-field select:disabled { opacity: .5; cursor: default; }
+/* A dialog's dropdown, with the settings' chevron. */
+.pol-field select { appearance: none; -webkit-appearance: none; padding-right: 34px; cursor: pointer; background-repeat: no-repeat; background-position: right 12px center;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%238b8d96' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+/* The rule and the path: whole, wrapped anywhere, growing with their text and scrolling past that. */
+.pol-field textarea { font-family: var(--mono); font-size: 13px; line-height: 1.55; resize: vertical; field-sizing: content; min-height: 84px; max-height: 40dvh; overflow-wrap: anywhere; }
+/* The hiding rule's path or pattern: one line that wraps. */
+.pol-field textarea.pol-path { min-height: 40px; resize: none; }
+/* The faint example in an empty box. */
+.pol-field textarea::placeholder { color: var(--fg-faint); }
+/* The dialog's refusal card. */
+.pol-form .warn-card { margin: 0 0 18px; font-size: .9em; padding: 9px 12px; border-radius: 10px; }
+/* The dialog's two buttons, at least this wide. */
+.pol-form .chat-dialog-actions .btn { min-width: 84px; }
+/* Under a finger, every control of the dialog is 44px. */
+@media (pointer: coarse) {
+    .pol-field :is(input, select, textarea.pol-path), .pol-form .chat-dialog-actions .btn { min-height: 44px; }
+}
+/* The policy page's button that opens a dialog. */
+.pol-open { align-self: flex-start; }
+/* The subheading over the hiding rules. */
+.pol-sub { margin: 12px 2px 0; font-size: 1em; font-weight: 600; color: var(--fg); }
+/* A warning card's buttons. */
 .pol-actions { display: flex; gap: 6px; }
+/* The add forms of the program manifests and the registered secrets: their fields in a column. */
+.pol-add { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+/* The room under such a form. */
+.pol-add { margin-bottom: 10px; }
+.pol-add select { align-self: flex-start; font-size: 0.9em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); }
 /* One session's run policies, under its hash. */
 .pol-run { margin-top: 8px; }
 /* The one-time notice that the self-approval list moved from hosts to origins, with its Dismiss. */
@@ -5054,7 +5129,9 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
 /* The summary card does not scroll itself: its page does, inside the card's padding and rounded edge, so the bar is drawn
    in the frame (a bar on the card sat on its border and corner radius). The thumb is the panel's own scrollbar pattern. */
 .chat-dialog.wide:has(> .sum-page) { padding: 0; overflow: hidden; }
-.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px 20px; box-sizing: border-box; }
+.chat-dialog > .sum-page { max-height: calc(100dvh - 34px); overflow-y: auto; overscroll-behavior: contain; padding: 20px 10px 16px; scrollbar-gutter: stable both-edges; box-sizing: border-box; }
+/* Where the scrollbar takes no room (a touch screen's overlay one), the padding alone is the margin. */
+@media (hover: none) and (pointer: coarse) { .chat-dialog > .sum-page { padding-inline: 16px; } }
 .chat-dialog > .sum-page::-webkit-scrollbar { width: 10px; }
 .chat-dialog > .sum-page::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
 .chat-dialog > .sum-page::-webkit-scrollbar-thumb { background: var(--panel-2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
@@ -5302,10 +5379,19 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-go { all: unset; cursor: pointer; overflow-wrap: anywhere; text-decoration: underline dotted; text-underline-offset: 3px; }
 .sum-go:hover { text-decoration-style: solid; }
 .sum-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-/* `.sum-tabs`: the summary page's tab strip (summary, resources, files, access). */
-.sum-tabs { display: flex; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
+/* `.sum-tabs`: the summary page's tab strip; on a narrow card it scrolls sideways and never wraps. A box that
+   scrolls has no minimum height in a flex column, so `flex-shrink: 0` keeps a long page from squashing it. */
+.sum-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 4px; margin: 8px 0 4px; border-bottom: 1px solid var(--border); }
+/* The strip fades at an edge it can still be scrolled toward (`fade-edges.ts` marks it), or a strip that ends between two
+   tabs says nothing about the ones past it. A MASK, so it needs no colour of the card behind it, takes no click and
+   no height. */
+.sum-tabs.more-left, .sum-tabs.more-right { --fade-l: 0px; --fade-r: 0px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+.sum-tabs.more-left { --fade-l: 40px; }
+.sum-tabs.more-right { --fade-r: 40px; }
 /* `.sum-tab`: one tab in the summary page's strip; `.on` marks the open one. */
-.sum-tab { padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
+.sum-tab { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .sum-tab:hover, .sum-tab:focus-visible { color: var(--fg); outline: none; }
 .sum-tab.on { color: var(--fg); border-bottom-color: var(--fg); }
 /* `.sum-panel`: the open tab's body on the summary page, held at a height so switching tabs does not jump the card. */
@@ -5320,7 +5406,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 .sum-resources { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 /* `.sum-box`: the frame the resources tab holds the device's resource panel in. */
 .sum-box { min-width: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-/* `.sum-usage`: the resources tab's usage part: the chart over its totals. */
+/* `.sum-usage`: the usage tab's body: the chart over its totals. */
 .sum-usage { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 /* `.sum-chart`: the usage chart's figure: the SVG and its legend. */
 .sum-chart { margin: 0; }

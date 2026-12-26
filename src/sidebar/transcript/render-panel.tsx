@@ -54,6 +54,7 @@ import { PkgCardRender } from "../card/pkg-card-view";
 import { SettingCardRender } from "../card/setting-card-view";
 import { FilesRuleCardRender } from "../card/files-rule-card-view";
 import { useRawView } from "../raw-view";
+import { useNarrow } from "../use-narrow";
 
 /** A tool's returned DOM ELEMENTS, as a hoverable list. Each row carries the same stateless
  *  `clickSelector` the model was handed, so hovering outlines the node on the page and "copy reference"
@@ -711,23 +712,6 @@ function notesForBlock(ctx: CodeCtx | undefined, rv: number): Map<number, string
 export type RevisionView = "code" | "diff" | "split";
 /** Narrower than this (px of the block's own width) two code columns do not fit, and `split` draws as `diff`. */
 export const SPLIT_MIN_PX = 520;
-
-/** Is this element narrower than `min` px? Measured on the element itself (a panel can be dragged to any width, and so
- *  can a docked bench), re-read on every resize. Unmeasurable (no layout, no ResizeObserver) reads as wide enough. */
-function useNarrow(el: { current: HTMLElement | null }, min: number): boolean {
-    const [narrow, setNarrow] = useState(false);
-    useLayoutEffect(() => {
-        const node = el.current;
-        if (!node) return;
-        const read = (w: number): void => setNarrow(w > 0 && w < min);
-        read(node.getBoundingClientRect().width);
-        if (typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver((es) => read(es[0]?.contentRect.width ?? node.getBoundingClientRect().width));
-        ro.observe(node);
-        return () => ro.disconnect();
-    }, [min]);
-    return narrow;
-}
 
 /** The code | diff | split switch of a revising call's block, in the block's header and again in its maximised view, so the
  *  two are one control over one state. `narrow` marks `split` as drawing the diff.

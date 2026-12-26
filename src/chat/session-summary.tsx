@@ -6,10 +6,12 @@
 // line what they would hold, until their PRs mount what fills them.
 
 import { signal } from "@preact/signals";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { RuntimeInfo, SessionKey, SessionKind, SessionStatus, SessionSummary } from "../session/session-host";
+import { sessionKey } from "../session/session-host";
 import type { ChatStore } from "./chat-store";
 import { Dialog } from "../sidebar/dialog";
+import { useFadeEdges } from "./fade-edges";
 import { HoverCard } from "../sidebar/hover-card";
 import { fmtAge } from "../sidebar/timestamps";
 import { truncate } from "../sidebar/format";
@@ -17,7 +19,7 @@ import { approvalsPending, STATUS_LABEL } from "./status-words";
 import { CopyBtn, cursorTipOn } from "../sidebar/ui-kit";
 import { IconClose } from "../sidebar/icons";
 import type { ChatExtras } from "./extras";
-import { ResourcesTab } from "./session-resources";
+import { ResourcesTab, SessionUsage } from "./session-resources";
 import { TasksPill, TasksTab } from "./task-list";
 import { tasksPillWords } from "./task-rows";
 import { services } from "../sidebar/services";
@@ -156,10 +158,10 @@ export function SessionHoverCard({ s, rt, title, now = Date.now(), runtimes = 1 
     return <HoverCard card={card}>{truncate(title, 90)}</HoverCard>;
 }
 
-const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
+const TAB_NAME: Record<SummaryTab, string> = { summary: "Summary", usage: "Usage", resources: "Resources", files: "Files", access: "Access", tasks: "Tasks" };
 
 /** What a tab with nothing drawn yet says, in one line: what it would hold, and why it is empty. */
-const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "resources" | "tasks">, string> = {
+const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "usage" | "resources" | "tasks">, string> = {
     files: "This session's files. There is no file store yet.",
     access: "What this session may reach: its policies, the shell host, the page's origin. Not drawn here yet.",
 };
@@ -181,6 +183,16 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
     const [ownTab, setOwnTab] = useState<SummaryTab>("summary");
     const tab = shownTab ?? ownTab;
     const setTab = onTab ?? setOwnTab;
+    // A narrow card scrolls the strip sideways: keep the open tab in sight, without scrolling the page under it.
+    const strip = useRef<HTMLDivElement>(null);
+    useFadeEdges(strip);
+    useEffect(() => {
+        const el = strip.current, on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (!el || !on) return;
+        const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+        if (b.right > a.right) el.scrollLeft += b.right - a.right;
+        else if (b.left < a.left) el.scrollLeft -= a.left - b.left;
+    }, [tab]);
     return (
         <div class="sum-page">
             <div class="sum-head">
@@ -188,7 +200,7 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
                 {onClose ? <button type="button" class="icon-btn sum-close" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={onClose}><IconClose /></button> : null}
             </div>
             <div class="sum-hash"><span class="sum-hash-id">{s.id.hash}</span><CopyBtn text={s.id.hash} tip="Copy the session id" /></div>
-            <div class="sum-tabs" role="tablist" aria-label="Summary sections">
+            <div class="sum-tabs" ref={strip} role="tablist" aria-label="Summary sections">
                 {SUMMARY_TABS.map((t) => (
                     <button type="button" role="tab" id={`sum-tab-${t}`} aria-selected={tab === t} aria-controls="sum-panel"
                         class={`sum-tab${tab === t ? " on" : ""}`} onClick={() => setTab(t)}>{TAB_NAME[t]}</button>
@@ -198,7 +210,8 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
                 {tab === "summary"
                     ? <dl class="sum-lines">{summaryLines(s, rt, now).map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt>
                         <dd>{l.key === "tab" && showTab ? <button type="button" class="sum-go" data-inline-target {...cursorTipOn("Bring this tab to the front")} onClick={showTab}>{l.value}</button> : l.value}</dd></div>)}</dl>
-                    : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} bareKeys={bareKeys} />
+                    : tab === "usage" ? <SessionUsage mapKey={bareKeys ? s.id.hash : sessionKey(s.id)} />
+                    : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} />
                     : tab === "tasks" ? <TasksTab s={s} />
                     : <p class="sum-empty">{EMPTY_TAB[tab]}</p>}
             </div>

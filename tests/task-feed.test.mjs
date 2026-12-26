@@ -232,6 +232,38 @@ test("a really detached isolated exec lists with its script's first line as the 
     await bg.context.__mlCancelAllRunsForTest();
 });
 
+test("a really detached fetch_url lists as a fetch, with its address", T, async () => {
+    let turns = 0, bg;
+    const releases = [];
+    bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test-key-0123456789abcdef0123", model: "m", apiFormat: "openai", debugMode: "off" },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        local: { ml_site_always: ["https://site.example"] },
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (call.url.startsWith("https://slow.example/")) return new Promise((res) => releases.push(() => res(jsonResponse({}))));
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            if (turns++ === 0) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "fetch_url", arguments: JSON.stringify({ url: "https://slow.example/fares", expect_ms: 30 }) } }] } }] });
+            // The turn stays open, so its end does not cancel the fetch before the list is read.
+            return new Promise((res) => releases.push(() => res(jsonResponse({ choices: [{ message: { content: "done" } }] }))));
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            return msg.type === "RUN_TOOL_IN_PAGE" ? {} : undefined;
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "fetch it", hud: "quiet", surface: "hud", maxSteps: 5 });
+    const rowsOf = async () => (await bg.send({ type: "TASK_LIST" }, EXT)).data.rows.filter((x) => x.owner.run === hash);
+    assert.ok(await until(async () => (await rowsOf()).length === 1), "the fetch detached");
+    const [row] = await rowsOf();
+    assert.deepEqual({ kind: row.kind, status: row.status, stopCost: row.stopCost }, { kind: "fetch", status: "running", stopCost: "aborts-request" });
+    assert.match(row.summary, /https:\/\/slow\.example\/fares/);
+    for (const release of releases) release();
+    await bg.context.__mlCancelAllRunsForTest();
+});
+
 // --- a run no tab holds, and a covered session's title ---
 
 const SALT = "0123456789abcdef0123456789abcdef0123";

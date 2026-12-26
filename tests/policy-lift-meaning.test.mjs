@@ -408,7 +408,7 @@ test("the generator makes every op the lifter makes at every place of both table
 const why = (src, name = "sh") => { const l = liftPolicy(src, name); return l.why ?? l.tree; };
 
 test("the length, an index and a whole-list reading of an argument stay code, negated and in both quantifiers", () => {
-    const LENGTH = "a string's length", INDEX = "an index into a list other than argv, or not by a constant", LIST = /on argv, which is a list$/;
+    const LENGTH = "a string's length", INDEX = "an index other than argv[n] with n a whole number written in the code", LIST = /on argv, which is a list$/;
     for (const m of ["some", "every"]) for (const wrap of [(b) => b, (b) => `!(${b})`, (b) => `x.startsWith("g") && ${b}`]) for (const eq of ["===", "!=="]) {
         for (const x of ["x", "c"]) {
             assert.equal(why(`(c) => c.argv.${m}((${x}) => ${wrap(`${x}.length ${eq} 3`).replaceAll("x.", `${x}.`)})`), LENGTH);
@@ -451,7 +451,7 @@ test("a quantifier's parameter hides the function's, on every list of both table
 });
 
 test("a proposed rule that reads an argument's length, its index or the list as text is refused before a card, with the reason", () => {
-    for (const [t, reason] of [["c.argv.some((x) => x.length === 3)", "a string's length"], ['c.argv.some((x) => x[0] === "g")', "an index into a list other than argv, or not by a constant"], ['c.argv.startsWith("g")', "a method call the rule language does not have"]]) {
+    for (const [t, reason] of [["c.argv.some((x) => x.length === 3)", "a string's length"], ['c.argv.some((x) => x[0] === "g")', "an index other than argv[n] with n a whole number written in the code"], ['c.argv.startsWith("g")', "a method call the rule language does not have"]]) {
         const r = checkShRule(`(c) => c.argv[0] === "git" && ${t}`, "deny");
         assert.ok(r.error?.includes(reason), `${t}: ${r.error}`);
     }
