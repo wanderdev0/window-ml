@@ -324,7 +324,7 @@ function App() {
         <div class="app" onWheel={wheelThroughPanel}>
             <ContextMenu />
             <CursorTipLayer />{/* the cursor-following tip (a marked failing line, and anything else too wide to anchor) */}
-            <div class="head">
+            <div class="head panel-head">
                 {v.name !== "list" && !inBench ? <button class="tt nav" aria-label={backTo ? "Back" : "Back to sessions"} onClick={() => {
                     // Back is a RETURN — to the exact place you left, from ANY view that replaced it
                     // (settings, the server-tool list, the full-page bench). Landing on the sessions list is

@@ -2,7 +2,6 @@
 // agent run's final answer), the user/assistant turn pair, and the session-list row. Extracted from
 // app.tsx; a leaf view layer over ui-kit + answer-render (no agent-detail / HUD deps, so agent-detail
 // can import ReplyBubble without a cycle).
-import { PinMark } from "../../chat/row-menu";
 import { ThoughtAway, thinkingQuiet } from "./thinking-quiet";
 import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentGroup, SentImages, UserActions, UserText } from "./user-text";
 import { cssDurationMs } from "../use-close";
@@ -20,7 +19,7 @@ import { finalAttr, linkClick, msgOpt, type MsgLinker } from "./msg-links";
 import { fileOpt } from "./file-links";
 import { annotatedConfig, turnProfile } from "../model";
 import { IconAgent, IconChevron, IconPlay } from "../icons";
-import { cursorTipOn, openCtxMenu, Dot, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
+import { cursorTipOn, openCtxMenu, Dot, PinMark, Stamp, TagBadge, CopyBtn, CopyModel, Code } from "../ui-kit";
 import { Hash } from "../copy-hash";
 import { STEP_BUDGETS } from "../../agent/step-budget";
 import { aliasOf, AnswerBody, ResultBlock } from "./answer-render";

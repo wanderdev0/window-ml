@@ -70,14 +70,15 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
     border-bottom: 1px solid var(--border); flex: 0 0 auto;
 }
 .head b { font-size: 1.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The controls keep to the right edge. A panel too narrow for the whole row puts them on a second line, as one group;
-   `.head-model` below lets the model's name give way first. */
-.head { flex-wrap: wrap; row-gap: 6px; }
+/* `.panel-head`: the sidebar's own header; the chat page's headers are `.head` too and keep one line. */
+.panel-head { flex-wrap: wrap; row-gap: 6px; }
+/* `.head-controls`: the buttons of the sidebar's header, kept to its right edge. A panel too narrow for the whole row puts
+   them on a second line, as one group; `.head-model` below lets the model's name give way first. */
 .head-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 8px; margin-left: auto; }
-@media (max-width: 460px) { .head, .head-controls { column-gap: 5px; } }
+@media (max-width: 460px) { .panel-head, .head-controls { column-gap: 5px; } }
 /* At the narrowest a menu is wider than the room left of its button, so it hangs from the header's right edge instead. */
 @media (max-width: 320px) {
-    .head { position: relative; }
+    .panel-head { position: relative; }
     .head-controls { column-gap: 3px; }
     .head-controls .menuwrap { position: static; }
     .head-controls .menuwrap > [role="menu"] { right: 12px; }

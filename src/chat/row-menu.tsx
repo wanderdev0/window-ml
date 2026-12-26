@@ -50,11 +50,6 @@ export function isPinned(s: SessionSummary): boolean {
     return pinned.value.has(`${s.id.runtime}:${s.id.hash}`) || !!s.pinned;
 }
 
-/** The mark a pinned session's row carries where no Pinned group says it. */
-export function PinMark() {
-    return <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span>;
-}
-
 /**
  * Pin or unpin: this device's copy (which orders the Pinned section) at once, and the runtime's where it can take
  * one, which is the pin that keeps the session. The runtime's answer is not assumed: the row's `pinned` changes when
