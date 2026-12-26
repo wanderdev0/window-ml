@@ -350,13 +350,13 @@ export function EventLane({ samples, events: all, session }: { samples: Resource
  *  lane, the scrub strip's ticks AND the rules drawn through the plots, and offered in two places (the lane's
  *  chips and the chart's gear, since the lane is collapsed by default). Two independent sets would let "loads"
  *  be hidden in one surface and shown in another: the panel saying two things about one run. */
-export const LANE_KINDS: { kind: ResourceEvent["kind"]; label: string }[] = [
-    { kind: "run", label: "runs" }, { kind: "session", label: "sessions" },
-    { kind: "tool", label: "steps" }, { kind: "gen", label: "calls" },
-    { kind: "embed", label: "sub-calls" }, { kind: "load", label: "loads" }, { kind: "evict", label: "evictions" },
+export const LANE_KINDS: { kind: ResourceEvent["kind"]; label: string; /** the label for a count of one */ one: string }[] = [
+    { kind: "run", label: "runs", one: "run" }, { kind: "session", label: "sessions", one: "session" },
+    { kind: "tool", label: "steps", one: "step" }, { kind: "gen", label: "calls", one: "call" },
+    { kind: "embed", label: "sub-calls", one: "sub-call" }, { kind: "load", label: "loads", one: "load" }, { kind: "evict", label: "evictions", one: "eviction" },
     // What the BOX was doing, as opposed to what this browser asked for — a serving span covers traffic
     // from any client, which is exactly why it is worth drawing and why it is separately hideable.
-    { kind: "serve", label: "serving" },
+    { kind: "serve", label: "serving", one: "serving" },
 ];
 
 /** Show or hide one kind everywhere the panel draws events, and remember it. */
@@ -376,7 +376,7 @@ function LaneFilterBar({ counts, shown, total }: { counts: Record<string, number
     // state: a filter is about what is DRAWN, and nothing is drawn while it is closed. And ONLY while it is
     // closed: open, the chips directly below say the same counts in the same order, so the header was
     // reciting the row under it.
-    const summary = open ? "" : KINDS.filter((k) => counts[k.kind]).map((k) => `${counts[k.kind]} ${k.label}`).join(" · ");
+    const summary = open ? "" : KINDS.filter((k) => counts[k.kind]).map((k) => `${counts[k.kind]} ${counts[k.kind] === 1 ? k.one : k.label}`).join(" · ");
     const setOpen = (v: boolean) => {
         showLane.value = v;
         try { chrome.storage.local.set({ [SECTIONS_KEY]: { laneOn: laneEnabled.value, laneOpen: v, models: showModels.value } }); } catch { /* opaque origin */ }

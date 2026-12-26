@@ -475,7 +475,7 @@ test("pool tooltip: each model consumer carries its colour, the residual doesn't
         w.shadow.querySelector(".vram-row .vram-dot").getAttribute("style"), "…in the colour its row uses");
     // The residual keeps the dot's FOOTPRINT so the names line up in the grid's first column, but as an empty
     // ring: omitting it left the column ragged, and a filled one would claim the residual is a model.
-    const residual = [...tip.querySelectorAll(".rc-tip-row")].find((l) => /driver overhead|unattributed/.test(l.textContent));
+    const residual = [...tip.querySelectorAll(".rc-tip-row")].find((l) => /driver overhead|\bother\b/.test(l.textContent));
     if (residual) {
         const ring = residual.querySelector(".rc-tip-dot");
         assert.ok(ring, "the residual still occupies the dot column, so the names align");
@@ -550,6 +550,31 @@ test("scrub strip: is there from the first samples, and narrows as the session o
     // And the panel is holding an explicit range now rather than the rolling window.
     assert.ok(w.shadow.querySelector(".vram-zoom.pinned"), "the window became a range you chose");
     w.window.dispatchEvent(new w.window.MouseEvent("pointerup", { bubbles: true, clientX: 0, clientY: 0 }));
+});
+
+test("lane header, closed: a count of one reads in the singular", async () => {
+    const GB = 1024 ** 3;
+    const w = await loadSidebarWorld({
+        local: { ml_lane_scope: false },
+        vram: [{ model: "gemma4:31b", vramGB: 19, vramBytes: 19 * GB, sizeBytes: 19 * GB,
+                 gpus: [{ id: "0", runner: "CUDA", vramBytes: 19 * GB }], expiresAt: null }],
+        info: INFO_2CARD,
+    });
+    await w.raw({ __mlSidebarOpen: true });
+    w.shadow.querySelector('[aria-label="VRAM monitor"]').click();
+    for (let i = 0; i < 25 && w.shadow.querySelectorAll(".rc-seg").length < 1; i++) {
+        await w.flush(); await new Promise((r) => setTimeout(r, 150));
+    }
+    await w.dispatch(agentStart("one", "go", "gemma4:31b"));
+    await w.dispatch({ ...agentStep("one", 1, { seq: 1, tool: "exec", toolMs: 60,
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15, genMs: 50 } }), ts: Date.now() });
+    await w.flush();
+    await w.flush();
+    const head = () => [...w.shadow.querySelectorAll(".disc-head")].find((b) => b.textContent.startsWith("events"));
+    if (head().getAttribute("aria-expanded") === "true") { head().click(); await w.flush(); }
+    const counts = head().querySelector(".disc-note").textContent.split(" · ");
+    assert.ok(counts.includes("1 run") && counts.includes("1 step"), counts.join(" | "));
+    assert.deepEqual(counts.filter((c) => /^1 .*s$/.test(c)), [], "no plural after a one");
 });
 
 // The lane draws every session's events, which is right until a browsing session holds a dozen runs. The
