@@ -10,7 +10,8 @@
 //   ran, never the importable `json`/`base64`, which a cell may have patched. For the synchronous members (`ml.table`) it
 //   also carries `run_sync` (Pyodide's, over JSPI; None where there is none), `charge(chars)`, which bills the dialect's
 //   budget inside and does nothing outside, `frame(value)`, the DataFrame builder, and `asks`, the exception an inside
-//   call raises when its source needs the person (None outside).
+//   call raises when its source needs the person (None outside). `points` is the module holding `ml.Point` and `ml.Box`
+//   (ml-points.ts), built once per interpreter, never here: the facade is rebuilt each cell.
 // The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
 // made (`AskSite`, display only; `_site` below). Which client and run it is for is stamped outside, by the offscreen
 // document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
@@ -122,7 +123,7 @@ def _ml_make(_send, _codec):
             return None
 
     _seq = [0]
-    _run_sync, _charge, _frame, _asks = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks"))
+    _run_sync, _charge, _frame, _asks, _points = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks", "points"))
 
     async def _ask(name, args, kwargs, site=None):
         _seq[0] += 1
@@ -195,6 +196,30 @@ def _ml_make(_send, _codec):
         return _call_sync("fetch", (url,), {"format": format} if format != "markdown" else {})
     _fetch.__name__ = _fetch.__qualname__ = "fetch"
 
+    def _wait(id, timeoutMs=None):
+        """Wait for a task of this run and get its result: \`r = ml.tasks.wait(e.task)\`, then \`r["status"]\`, \`r["text"]\` and,
+        when the whole result was stored, \`r["value"]\`. Past \`timeoutMs\` it raises MlError \`StillRunning\`; the task runs on."""
+        return _call_sync("tasks.wait", (id,), {} if timeoutMs is None else {"timeoutMs": timeoutMs})
+
+    def _cancel(id):
+        """End a task of this run. \`cancelled\` is True only when this call ended it and that was confirmed."""
+        return _call_sync("tasks.cancel", (id,), {})
+
+    def _tail(id, lines=None):
+        """A running task's last \`lines\` lines of output (default 20, at most 200), or an ended one's text, in \`text\`."""
+        # Exact types: read-only code calls this lifted, so no method of an object the cell made may run here.
+        if type(id) is not str: raise TypeError("ml.tasks.tail takes a task id string, got " + type(id).__name__)
+        if lines is not None and (type(lines) is not int or lines <= 0): raise TypeError("ml.tasks.tail: lines is a whole number above 0")
+        return _call_sync("tasks.tail", (id,), {} if lines is None else {"lines": lines})
+
+    class _Tasks:
+        """This run's tasks, from code: \`wait\`, \`cancel\` and \`tail\`, each answering in place."""
+        __slots__ = ()
+        wait, cancel, tail = staticmethod(_wait), staticmethod(_cancel), staticmethod(_tail)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __repr__(self): return "<ml.tasks: wait, cancel, tail>"
+    for _k, _f in (("wait", _wait), ("cancel", _cancel), ("tail", _tail)): _f.__name__, _f.__qualname__ = _k, "tasks." + _k
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -249,12 +274,15 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
+        \`ml.table\`, \`ml.fetch\` and \`ml.tasks\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`,
+        \`r = ml.tasks.wait(id)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
+        tasks = _Tasks()
+        if _points is not None: Point, Box = _points.Point, _points.Box
         # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
         # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):

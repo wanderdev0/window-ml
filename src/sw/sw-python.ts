@@ -3,6 +3,8 @@
 // whoever is awaiting the run. Created lazily on first use and reused after.
 
 import { senderTrust, tabGrants } from "./sw-consent";
+import type { AnswerGate } from "./sw-answer-gate";
+import { toAsker } from "./top-frame";
 import { isExtensionSender } from "./sw-site-access";
 import { recordHousekeeping, sessionArea } from "./sw-housekeeping";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
@@ -101,7 +103,7 @@ async function forgetPythonBridged(runId: string): Promise<void> {
     bridgedRuns.delete(runId);
     await editBridged((ids) => ids.includes(runId) ? ids.filter((x) => x !== runId) : null);
 }
-const pyStreamTabs = new Map<string, number | null | ((chunk: string, ts?: number) => void)>();
+const pyStreamTabs = new Map<string, null | ((chunk: string, ts?: number) => void)>();
 
 defineJob({
     id: "pyodide.prewarm",
@@ -156,8 +158,9 @@ export interface PythonCaller {
     /** Whether this caller may read a stored table held by `holders`. Absent: a run hosted on its tab, or the tab the
      *  key was disclosed to. */
     valueOk?: (holders: string[], key: string) => boolean;
-    /** Where live stdout goes: a tab, one of our surfaces (null), or a function (a run's own output, in the worker). */
-    stream?: number | null | ((chunk: string, ts?: number) => void);
+    /** Where live stdout goes: one of our surfaces (null), or a function (a run's own output, in the worker, or a page's
+     *  gate). Absent: nowhere. */
+    stream?: null | ((chunk: string, ts?: number) => void);
     /** Record a returned frame's key as disclosed to the tab (`pageValueSession`). False for a run in the worker, whose
      *  loop claims it under the run's own session. */
     disclose: boolean;
@@ -166,6 +169,8 @@ export interface PythonCaller {
     wireRun?: string;
     /** The running step of `wireRun` that started the cell, recorded on its wire client: where an ask it raises is shown. */
     wireStep?: { seq: number; local: { step: number; seq: number } };
+    /** What the call the cell came from was approved for, carried on its wire client: what its `ml.table` is judged on. */
+    wireGrant?: import("./worker-tools").PyGrant;
     /** The abort of the turn that started the cell, recorded on its wire client: its calls are refused once it is stopped. */
     wireTurn?: AbortSignal;
     /** Told the cell's wire client handle once it is open: a leased cell's caller marks it at the detach (`markWireTask`). */
@@ -244,15 +249,19 @@ export async function hoistedAsRead(sent: { src: string; opts?: unknown }[], tab
     });
 }
 
-/** PYTHON_EXEC through the router: the caller is read off the sender, which the browser sets. */
-export function pythonExec(message: any, sender: chrome.runtime.MessageSender, sendResponse: (r: any) => void): void {
+/** PYTHON_EXEC through the router: the caller is read off the sender, which the browser sets. A page's live chunks go
+ *  through the message's `gate`, which asks its gates again at each one. */
+export function pythonExec(message: any, sender: chrome.runtime.MessageSender, sendResponse: (r: any) => void, gate?: AnswerGate): void {
     const ownSurface = isExtensionSender(sender);
+    const tabId = sender.tab?.id;
     void runPython(message.payload, message.requestId, {
         ownSurface, tabId: sender.tab?.id, untrusted: async () => (await senderTrust(sender)) === "untrusted",
         // The discriminator is the sending FRAME's own url, not `sender.tab`: the overlay sidebar is an extension
         // iframe INSIDE a tab, and relaying its chunks through that tab's content script would post them to the page
         // instead of to the bench that asked. `sender.url` is set by Chrome and a page cannot forge it.
-        stream: ownSurface ? null : sender.tab?.id, disclose: true, tabUrl: () => sender.tab?.url ?? "",
+        stream: ownSurface ? null : gate && tabId != null
+            ? (chunk, ts) => gate.frame(() => { const to = toAsker(sender); if (to) chrome.tabs.sendMessage(tabId, { type: "PYTHON_STREAM", requestId: message.requestId, chunk, ts }, to).catch(() => { /* page gone */ }); })
+            : undefined, disclose: true, tabUrl: () => sender.tab?.url ?? "",
     }).then(sendResponse);
 }
 
@@ -360,7 +369,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(caller.wireTurn ? { turn: caller.wireTurn } : {}), ...(caller.wireGrant ? { grant: caller.wireGrant } : {}), ...(caller.cuts ? { cuts: caller.cuts } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}), ...(cell ? { waits: true } : {}) });
     if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
@@ -724,15 +733,14 @@ export function relayPyStdout(message: any): void {
     // A live stdout chunk from the offscreen Pyodide host → relay to the run's page (keyed by streamId), which
     // resolves it as a PYTHON_EXEC_RESPONSE progress event to the awaiting ml.pythonExec (→ the tool's ctx.stream).
     if (!pyStreamTabs.has(message.streamId)) return;
-    const tabId = pyStreamTabs.get(message.streamId);
-    // A run's tool answered in the worker: straight to its output, never through a tab.
-    if (typeof tabId === "function") { try { tabId(String(message.chunk ?? ""), message.ts); } catch { /* a bad sink must not break the relay */ } return; }
+    const sink = pyStreamTabs.get(message.streamId);
+    // A run's tool answered in the worker, straight to its output, or a page's own call, to its gate.
+    if (sink) { try { sink(String(message.chunk ?? ""), message.ts); } catch { /* a bad sink must not break the relay */ } return; }
     const chunk = { type: "PYTHON_STREAM", requestId: message.streamId, chunk: message.chunk, ts: message.ts };
     // A SURFACE (the bench) is an extension context, so the chunk goes out on the runtime channel every
-    // such context hears; it is filtered by requestId at the other end, which is unique per run. A PAGE
-    // is reached the long way, through its content script.
-    if (tabId == null) chrome.runtime.sendMessage(chunk).catch(() => { /* nobody listening → drop */ });
-    else chrome.tabs.sendMessage(tabId, chunk).catch(() => { /* page gone → drop */ });
+    // such context hears; it is filtered by requestId at the other end, which is unique per run. A PAGE's chunks
+    // took the branch above: its sink sends them through its content script, behind the message's gate (`pythonExec`).
+    chrome.runtime.sendMessage(chunk).catch(() => { /* nobody listening → drop */ });
 }
 
 let bundleChecked: Promise<boolean> | null = null;
@@ -770,13 +778,15 @@ export function pythonBundlePresent(): Promise<boolean> {
  * names its last cell reported. With no offscreen document open there is none, and none is opened to ask.
  * @param runId the run
  * @returns `held` true when some worker holds a dict for it, false when none does or the sandbox did not answer;
- *   `count` when held and a cell reported its names
+ *   `count` when held and a cell reported its names; `marked` when a cell outside the dialect ran, or is running, in its
+ *   sandbox, which then runs no cell inside (py-mark.ts)
  */
-export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number }> {
+export async function pythonNamespace(runId: string): Promise<{ held: boolean; count?: number; marked?: true }> {
     if (!(await chrome.offscreen?.hasDocument?.().catch(() => false))) return { held: false };
-    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown } | undefined;
-    if (res?.held !== true) return { held: false };
-    return { held: true, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
+    const res = await Promise.resolve(chrome.runtime.sendMessage({ type: "PY_HAS_RUN", run: runId })).catch(() => undefined) as { held?: boolean; count?: unknown; marked?: unknown } | undefined;
+    const marked = res?.marked === true ? { marked: true as const } : {};
+    if (res?.held !== true) return { held: false, ...marked };
+    return { held: true, ...marked, ...(typeof res.count === "number" && Number.isSafeInteger(res.count) && res.count >= 0 ? { count: res.count } : {}) };
 }
 
 /** A namespace loss the session's record holds and its run has not been told, as a cell carries it to the offscreen document. */

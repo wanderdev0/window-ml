@@ -8,6 +8,7 @@ import { Code, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { mentionsApi } from "../../effects";
 import { SecretInput } from "../secret-input";
 import { VisibleText } from "../visible-text";
+import { OnOff } from "../switch";
 import { visibleControlsLine } from "../../agent/security";
 import { StorageBody } from "./storage-section";
 import { LocalArchiveFolder } from "./archive-section";
@@ -604,7 +605,7 @@ function CodeThemeSetting() {
                     </div>
                     {err ? <div class="set-warn" role="alert">{err}</div> : null}
                     <label class="set-check">
-                        <input type="checkbox" checked={codeThemeUi.value}
+                        <OnOff checked={codeThemeUi.value}
                             onChange={(e: any) => { codeThemeUi.value = e.target.checked; chrome.storage.local.set({ [CODE_THEME_UI_KEY]: codeThemeUi.value }); applyTheme(); }} />
                         <span>Colour the whole panel with this theme, not only the code</span>
                     </label>
@@ -901,7 +902,7 @@ function SiteApprovals() {
         <Section id="siteapprovals" title="Sites that may use window.ml">
             <div class="set-note">A page can use <code>window.ml</code> (and so your models) only once its site is allowed here or from the toolbar button. Every other site is refused, whatever the browser's site-access setting. A run you start yourself still works on any page: it is built by the extension, not by the page. Each scheme and port is its own site: <code>http://</code> and <code>https://</code> are separate decisions. A site that approves its own actions (below) is allowed too. Starting an agent is a separate permission. A site can use window.ml without it. With "Ask each time", every agent the site starts shows a card with its task, tools, model and budget before anything runs.</div>
             <label data-setting="siteRequests" class="set-check">
-                <input type="checkbox" checked={config.value.siteRequests === true}
+                <OnOff checked={config.value.siteRequests === true}
                     onChange={(e: any) => setField("siteRequests", e.target.checked)} />
                 <SettingLbl k="siteRequests" />
             </label>
@@ -1049,7 +1050,7 @@ function CdpToggle() {
     return (
         <>
             <label data-setting="cdp" class="set-check">
-                <input type="checkbox" checked={on} onChange={(e: any) => setField("cdp", e.target.checked)} />
+                <OnOff checked={on} onChange={(e: any) => setField("cdp", e.target.checked)} />
                 <SettingLbl k="cdp" />
             </label>
             {on && granted === false
@@ -1680,12 +1681,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="number" min="512" step="512" value={c.utilityNumCtx} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityNumCtx", parseInt(e.target.value, 10) || DEFAULT_CONFIG.utilityNumCtx)} /></label>
                 <label data-setting="utilityForceCpu" class={`set-check${utilOn ? "" : " off"}`}>
-                    <input type="checkbox" checked={c.utilityForceCpu} disabled={!utilOn}
+                    <OnOff checked={c.utilityForceCpu} disabled={!utilOn}
                         onChange={(e: any) => setField("utilityForceCpu", e.target.checked)} />
                     <SettingLbl k="utilityForceCpu" />
                 </label>
                 <label data-setting="autoTitles" class={`set-check${utilOn ? "" : " off"}`}>
-                    <input type="checkbox" checked={c.autoTitles} disabled={!utilOn}
+                    <OnOff checked={c.autoTitles} disabled={!utilOn}
                         onChange={(e: any) => setField("autoTitles", e.target.checked)} />
                     <SettingLbl k="autoTitles" />
                 </label>
@@ -1716,12 +1717,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         ? <div class="set-hint">{embedDims.value[c.embeddingModel.trim()]} dimensions</div> : null}
                 </div>
                 <label data-setting="embeddingKeepAlive" class="set-check">
-                    <input type="checkbox" checked={c.embeddingKeepAlive}
+                    <OnOff checked={c.embeddingKeepAlive}
                         onChange={(e: any) => setField("embeddingKeepAlive", e.target.checked)} />
                     <SettingLbl k="embeddingKeepAlive" />
                 </label>
                 <label data-setting="embeddingForceCpu" class="set-check">
-                    <input type="checkbox" checked={c.embeddingForceCpu}
+                    <OnOff checked={c.embeddingForceCpu}
                         onChange={(e: any) => setField("embeddingForceCpu", e.target.checked)} />
                     <SettingLbl k="embeddingForceCpu" />
                 </label>
@@ -1730,7 +1731,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="grounding" title="Visual grounding">
                 <div class="set-note">Optional coordinate model for the agent's <code>locate</code> tool. <b>Loads an extra model into VRAM</b> — leave off if memory is tight. Off = <code>locate</code> still works via the Set-of-Marks screenshot tool (no extra model). Recommended: <code>qwen2.5vl:7b</code> (or <code>:3b</code>); accuracy is unproven.</div>
                 <label data-setting="groundingEnabled" class="set-check">
-                    <input type="checkbox" checked={c.groundingEnabled}
+                    <OnOff checked={c.groundingEnabled}
                         onChange={(e: any) => setField("groundingEnabled", e.target.checked)} />
                     <SettingLbl k="groundingEnabled" />
                 </label>
@@ -1778,13 +1779,13 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <div class="set-hint">Where this debug log renders. <b>In-page</b> = a slide-out on every page. <b>DevTools</b> = the “window.ml” tab, no on-page overlay. (Same setting as the toolbar popup.)</div>
                 </label>
                 <label data-setting="listPageSessions" class="set-check">
-                    <input type="checkbox" checked={c.listPageSessions}
+                    <OnOff checked={c.listPageSessions}
                         onChange={(e: any) => setField("listPageSessions", e.target.checked)} />
                     <SettingLbl k="listPageSessions" />
                 </label>
                 <div class="set-hint">Agents the extension runs are always listed. With the panel off, a page's own <code>ml.chat</code> and <code>ml.agent</code> calls are not, because reporting them costs every page a little work.</div>
                 <label data-setting="persistUiRuns" class="set-check">
-                    <input type="checkbox" checked={c.persistUiRuns}
+                    <OnOff checked={c.persistUiRuns}
                         onChange={(e: any) => setField("persistUiRuns", e.target.checked)} />
                     <SettingLbl k="persistUiRuns" />
                 </label>
@@ -1834,7 +1835,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => setField("electricityOffPeakHours", e.target.value.trim())} />
                 </label>
                 <label data-setting="electricityOffPeakWeekends" class="set-check">
-                    <input type="checkbox" checked={c.electricityOffPeakWeekends}
+                    <OnOff checked={c.electricityOffPeakWeekends}
                         onChange={(e: any) => setField("electricityOffPeakWeekends", e.target.checked)} />
                     <SettingLbl k="electricityOffPeakWeekends" />
                 </label>
@@ -1863,7 +1864,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="storage" title="Storage">
                 <label data-setting="sessionArchive" class="set-check">
-                    <input type="checkbox" checked={c.sessionArchive}
+                    <OnOff checked={c.sessionArchive}
                         onChange={(e: any) => setField("sessionArchive", e.target.checked)} />
                     <SettingLbl k="sessionArchive" />
                 </label>
@@ -1906,7 +1907,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <div class="set-hint"><b>Progress</b> shows a small pill in the corner while an agent runs (off mode). <b>Quiet</b> hides it — the card still appears for an approval or the final answer.</div>
                 </label>
                 <label data-setting="agentHudInDevtools" class="set-check">
-                    <input type="checkbox" checked={c.agentHudInDevtools}
+                    <OnOff checked={c.agentHudInDevtools}
                         onChange={(e: any) => setField("agentHudInDevtools", e.target.checked)} />
                     <SettingLbl k="agentHudInDevtools" />
                 </label>
@@ -1930,13 +1931,13 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     </select></label>
                 <div class="set-note">How tall ANY tool's output grows before it scrolls (python_exec, exec, a big fetch_url page — every tool's output uses the same cell) — Jupyter-style, so a chatty run can't bury the transcript. Drag the grip under any cell to resize just that one, and Ctrl+F inside one to search it. While you're scrolled to the bottom it follows new streamed output; scroll up and it holds still.</div>
                 <label class="set-check">
-                    <input type="checkbox" checked={showOutTimes.value}
+                    <OnOff checked={showOutTimes.value}
                         onChange={(e: any) => { showOutTimes.value = e.target.checked; chrome.storage.local.set({ [OUTTS_KEY]: showOutTimes.value }); }} />
                     <span>Timestamp streamed output lines</span>
                 </label>
                 <div class="set-note">Shows when each line of a tool's live output was produced, in a gutter beside it (never part of the text — it won't be copied, and the model never sees it). The times come from whatever PRODUCED the output — python_exec stamps inside its worker, so they aren't skewed by the hops back to the UI.</div>
                 <label class="set-check">
-                    <input type="checkbox" checked={codeLineNumbers.value}
+                    <OnOff checked={codeLineNumbers.value}
                         onChange={(e: any) => { codeLineNumbers.value = e.target.checked; applyCodePrefs(); chrome.storage.local.set({ [LINES_KEY]: codeLineNumbers.value }); }} />
                     <span>Show line numbers</span>
                 </label>
@@ -1944,12 +1945,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="runstats" title="Run stats">
                 <label class="set-check">
-                    <input type="checkbox" checked={showStatsTokens.value}
+                    <OnOff checked={showStatsTokens.value}
                         onChange={(e: any) => { showStatsTokens.value = e.target.checked; chrome.storage.local.set({ [STATS_TOKENS_KEY]: showStatsTokens.value }); }} />
                     <span>Show cumulative tokens (in / out)</span>
                 </label>
                 <label class="set-check">
-                    <input type="checkbox" checked={showStatsTps.value}
+                    <OnOff checked={showStatsTps.value}
                         onChange={(e: any) => { showStatsTps.value = e.target.checked; chrome.storage.local.set({ [STATS_TPS_KEY]: showStatsTps.value }); }} />
                     <span>Show generation speed (tokens/sec)</span>
                 </label>
@@ -1958,7 +1959,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <Section id="export" title="Export">
                 <label data-setting="exportToolDefs" class="set-check">
-                    <input type="checkbox" checked={c.exportToolDefs}
+                    <OnOff checked={c.exportToolDefs}
                         onChange={(e: any) => setField("exportToolDefs", e.target.checked)} />
                     <SettingLbl k="exportToolDefs" />
                 </label>
@@ -1974,12 +1975,12 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="javascript" title="JavaScript">
                 <div class="set-note">Auto-approve <b>read-only</b> <code>exec</code> surveys (querySelectorAll → filter → map, no mutation). They run through a mediated interpreter that never touches <code>window</code>/<code>fetch</code> and never <code>eval</code>s a string (so it also works on Trusted-Types pages). Anything mutating or unrecognised still asks for approval.</div>
                 <label data-setting="autoApproveReadonly" class="set-check">
-                    <input type="checkbox" checked={c.autoApproveReadonly}
+                    <OnOff checked={c.autoApproveReadonly}
                         onChange={(e: any) => setField("autoApproveReadonly", e.target.checked)} />
                     <SettingLbl k="autoApproveReadonly" />
                 </label>
                 <label data-setting="functionSurface" class="set-check">
-                    <input type="checkbox" checked={c.functionSurface}
+                    <OnOff checked={c.functionSurface}
                         onChange={(e: any) => setField("functionSurface", e.target.checked)} />
                     <SettingLbl k="functionSurface" />
                 </label>
@@ -2019,7 +2020,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
 
                 <div class="set-note">Auto-approve <code>python_exec</code> cells that the read-only Python dialect covers. The Python runs in a WASM sandbox with no DOM, no filesystem, no network and no JS/extension scope. A cell outside the dialect always asks; code with hidden/bidi characters always asks.</div>
                 <label data-setting="autoApprovePython" class="set-check">
-                    <input type="checkbox" checked={c.autoApprovePython}
+                    <OnOff checked={c.autoApprovePython}
                         onChange={(e: any) => setField("autoApprovePython", e.target.checked)} />
                     <SettingLbl k="autoApprovePython" />
                 </label>
@@ -2039,7 +2040,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 </label>
                 <div class="set-hint">When the tab a run is on closes, the run keeps its Python names, stored values and background tasks for this many minutes, then they are released. Reopening the session or sending it a message within that time keeps them. 0 releases at once. The session and its transcript are kept either way; a later Continue starts with a fresh namespace. A run with a task still running is released this long after the task ends.</div>
                 <label data-setting="taskNotifyOnly" class="set-check">
-                    <input type="checkbox" checked={c.taskNotifyOnly}
+                    <OnOff checked={c.taskNotifyOnly}
                         onChange={(e: any) => setField("taskNotifyOnly", e.target.checked)} />
                     <SettingLbl k="taskNotifyOnly" />
                 </label>
@@ -2059,7 +2060,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="fetch" title="Fetching (fetch_url / ml.fetch)">
                 <div class="set-note">Let the agent read <b>its own repo source</b> without an approval prompt — an <b>uncredentialed</b> GET of committed files (<code>raw.githubusercontent.com</code>) or structural/code API endpoints (<code>api.github.com/repos/…</code>), locked to this build's repo. <b>Never</b> auto-approves <b>issues, PRs, comments, discussions, or releases</b> (user-generated prose is a prompt-injection surface), a credentialed fetch, or a rendered load — those still ask. Public + read-only, so near-zero risk. <b>On by default.</b></div>
                 <label data-setting="autoApproveSelfSource" class="set-check">
-                    <input type="checkbox" checked={c.autoApproveSelfSource}
+                    <OnOff checked={c.autoApproveSelfSource}
                         onChange={(e: any) => setField("autoApproveSelfSource", e.target.checked)} />
                     <SettingLbl k="autoApproveSelfSource" />
                 </label>
@@ -2068,7 +2069,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="focus" title="Where you are (chat_metadata)">
                 <div class="set-note">When you are <b>not</b> on the agent's tab, <code>chat_metadata</code> tells it so: that you are in the chat page (and whether you are reading this run), on another tab, or away from the browser. For a run started from the extension's own UI (the chat page, the HUD, this panel) it also names that tab's <b>site and title</b>, never the full address and never a private window's. A run a <b>page</b> started only learns "another tab", because the page can read its own run's results. With a <b>cloud</b> model, the site you are on goes to the provider. <b>On by default.</b></div>
                 <label data-setting="agentSeesFocus" class="set-check">
-                    <input type="checkbox" checked={c.agentSeesFocus}
+                    <OnOff checked={c.agentSeesFocus}
                         onChange={(e: any) => setField("agentSeesFocus", e.target.checked)} />
                     <SettingLbl k="agentSeesFocus" />
                 </label>
@@ -2086,7 +2087,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <SecretsSectionBody />
                 <div class="set-note">Take a <b>registered secret's value</b>, and the extension's own saved API key, out of what you send (a typed message, a paste, an attached file's text): the model and the stored session see <code>[REDACTED:NAME]</code> instead. Off, what you send reaches the model as typed. <b>On by default.</b></div>
                 <label data-setting="scrubPersonInput" class="set-check">
-                    <input type="checkbox" checked={c.scrubPersonInput !== false}
+                    <OnOff checked={c.scrubPersonInput !== false}
                         onChange={(e: any) => setField("scrubPersonInput", e.target.checked)} />
                     <SettingLbl k="scrubPersonInput" />
                 </label>
@@ -2099,7 +2100,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="introspection" title="The agent reading its own run (ml.current)">
                 <div class="set-note">Let the agent read <b>its own run as data</b>: <code>ml.current</code> holds the context it is given, what is known about each message (ids, times, tokens, which tool), its execution log, and the watches you share from the Run state panel. Read-only, and only inside a read-only <code>exec</code> the extension runs for itself, never on the page. On, its system prompt also says so, in one line with <code>ml.current</code>'s shape. <b>On by default.</b></div>
                 <label data-setting="selfIntrospection" class="set-check">
-                    <input type="checkbox" checked={c.selfIntrospection}
+                    <OnOff checked={c.selfIntrospection}
                         onChange={(e: any) => setField("selfIntrospection", e.target.checked)} />
                     <SettingLbl k="selfIntrospection" />
                 </label>
@@ -2140,7 +2141,7 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                 <Section id="shadow" title="Shadow DOM">
                 <div class="set-note">Let the DOM tools reach inside <b>closed</b> shadow roots (normally invisible to selectors). A tiny script captures each closed root as the page builds it, so the tools treat it like an open one (same <code>host &gt;&gt;&gt; inner</code> syntax). Closed shadow DOM is encapsulation, not a security boundary — this crosses no origin. <b>On by default</b>: the capture script wraps <code>attachShadow</code> on every page regardless of this toggle (capture only; page behaviour unchanged), so this just gates whether the tools use it. Declarative/native closed roots still fall back to visual <code>locate</code>/@pt.</div>
                 <label data-setting="pierceClosedShadow" class="set-check">
-                    <input type="checkbox" checked={c.pierceClosedShadow}
+                    <OnOff checked={c.pierceClosedShadow}
                         onChange={(e: any) => setField("pierceClosedShadow", e.target.checked)} />
                     <SettingLbl k="pierceClosedShadow" />
                 </label>

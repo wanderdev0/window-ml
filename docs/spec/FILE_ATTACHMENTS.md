@@ -565,8 +565,14 @@ The files a session holds, in one place, in the CALM view.
   The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
   same header again reverses it, and `aria-sort` says which; a folder row opens on a double click or Enter (a tap on
   touch; selecting is [`FILE_MANAGE.md`](FILE_MANAGE.md)'s), and a way up leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
-  extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
-  bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
+  extension, with the name under it. A name takes up to two lines, broken at a space, `_`, `-` or `.` where that fits
+  and inside a word only where nothing else does. One too long for two shows its start with an ellipsis on the first
+  line and its ending on the second, so the extension stays on screen, and the tip has the whole name. The ending is
+  the end of the stored name in stored order, so the true extension is what a person reads last, whatever direction
+  characters the name holds. A control character's marker is never broken across lines, and a cut leaves the first one
+  on screen, whole. Later markers of a cut name can be hidden, and a touch screen, which has no tip, does not show
+  them. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's bytes, which the panel does
+  not have; the list and the grid read only the fields the listing already carries.
 - **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
   (pressing the bar's empty space, or its edit control) that completes the folders of the folder being typed in by
   case-insensitive prefix, listing them lazily through a listing of its own, so typing does not expand the tree. Up
@@ -1487,6 +1493,48 @@ the text above, this is what the code does:
   its arguments have no roles. The change is seen at the next listing. A worker restart forgets every listed root, and a
   worker evicted while a hint waits out its 250 ms loses that hint: the change shows at the next listing.
 
+#### The panel shows the roots
+
+The chat page's half of the section above. It adds no command, wire field or host call.
+
+**What a person sees of a root.**
+
+- The files panel opens on the shelf, as before. When the session has roots, the first part of the path bar, "Files",
+  is a menu: Files, then each root by its name. With no roots the panel is as it was. A missing `mounts` does not say
+  whether no host is connected or no root is set, so the panel does not guess at a reason.
+- A chosen root is browsed as the shelf is: tree, list and grid, with pages, thumbnails of the images near the view,
+  and the file overlay. It is read-only: no delete, rename, move, download or drop, in the panel or in the overlay.
+- A root that leaves the list while it is shown puts the panel back on the shelf, with a line saying it is not
+  available now.
+- Over the hub a root is listed with kind icons, with no thumbnail and no preview (limit 1 above).
+- A name from disk is outside text. A file's, a folder's and a root's name is drawn as text in its own direction, and a
+  control, direction or invisible character in it shows as its marker (`⟨U+202E⟩`), also in a tooltip and an accessible
+  name. The path sent to the runtime keeps the name as it is. The shelf's names are drawn the same way.
+
+**Where the token lives on the page** (`src/chat/files-roots.ts`).
+
+- In one private map of the page's store: session, then root name, to token. Everything else on the page holds the
+  root's name, and the token is put in as the command is sent. So no component, address, export or message to the
+  person has one to show.
+- It is in page memory only and is never stored. The map of a session is replaced by each listing of the shelf's root
+  and dropped when that listing has no `mounts`, when the session leaves the page, and when the page closes. Nothing a
+  run does depends on it, so it has a `state: plumbing` marker and no entry in the state registry.
+- The runtime forgets tokens in ordinary use: the port to its host closes after 5 idle minutes (`SHELL_IDLE_MS`), and
+  its worker restarts. A command whose token is refused as unknown is answered by one listing of the roots and one
+  more try, under the same name with its new token. If that is refused, or the name or the token did not change, the
+  person reads "this folder is not available now". Any other refusal is shown as it came and is not tried again.
+  After a new token, the panel drops what it listed of that root and lists it again from its top, then the folders that
+  were open and still exist, so what is shown is one folder's content and never a mix of the old and the new.
+  After 3 new tokens in a row (`RENEWALS_MAX`), each less than a minute (`RENEWALS_APART_MS`) after the one before, the
+  panel stops listing that root again by itself. A listing that worked in between does not end the row, because the next
+  refusal can be of a folder below it or of a thumbnail. The person then reads "this folder is not available now" where
+  the files of a refused folder would be, and an image whose thumbnail was refused keeps its icon. Choosing the root
+  again starts afresh, and so does a new token a minute or more after the last one the panel followed. A runtime that
+  sends a new token a minute or more apart each time is followed each time, so the panel lists that root again at most
+  once a minute for it.
+- **Named cost.** The suffix that tells two roots of one name apart follows the order in Settings. After the roots are
+  edited there, a name can mean another folder, and an open panel then shows that folder under the same name.
+
 #### A `python_install` candidate worker
 
 never mounts `/files/` and never gets `ml.fs` (the packages lane's constraint): the worker an install is tried in sees
@@ -1834,6 +1882,10 @@ size; a stopped read adds one line, "Showing the first <read> of <size>", from t
 on a shelf file's row or tile opens it, and so does the edits row's gesture once the panel has gone to the file. When
 the file's folder is listed again while the overlay is open and the file is no longer listed, or is hidden, the
 overlay drops the text and says which.
+
+The name in the bar wraps and is shown whole, with every control character's marker in one piece; one that would fill
+the screen scrolls in the bar. On a phone, when the overlay can step to the previous and next file, the name has its
+own row under the controls. A longer name moves no control.
 
 - "Changed since this cell" is not drawn: the go-to signal carries no `after` size, so that figure is absent rather
   than guessed. It returns when the signal carries the entry's size.

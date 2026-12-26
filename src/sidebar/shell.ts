@@ -23,6 +23,7 @@ import { resolveContextContainer, domToContext, queryAll, viewportRect, setClose
 import type { ElementContext } from "../contract/contract-run";
 import type { DebugMode } from "../contract/contract-config";
 import { eventSession, pageMayWrite, withoutPageCuts, type WorkerClaim } from "../event-admission";
+import { cardFocusGate } from "./card-focus-gate";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
 import { setHostHidden } from "../dom/host-hide";
 import { topLayerKeeper, browserTopLayerDoc, browserClock } from "./shell-top-layer";
@@ -893,6 +894,9 @@ const pageShotSurface = {
 const shot = pageShotGate(pageShotSurface);
 /** The worker's hide around each trusted click (sw-cdp.ts `cdpClick`), one bounded hold per click. */
 const clickShot = clickHideGate(heldBy);
+/** The worker's hold on the card's own ask for the focus, while it sends a trusted click or type. */
+const cardFocus = cardFocusGate(() => toApp({ __mlCardFocusFree: true }));
+chrome.runtime.onConnect?.addListener((port) => cardFocus.onConnect(port));
 
 function onWindowMessage(e: ChannelMessage): void {
     const d = e.data;
@@ -930,8 +934,9 @@ function onWindowMessage(e: ChannelMessage): void {
 
 /** Sessions the worker has spoken for on this tab, from its own stream: a start (`started`) means it emits the whole
  *  lifecycle itself; any event (`spoken`) that it hosts the run. What the page may add to each is `pageMayWrite`'s.
- *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. */
-const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>() };
+ *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. `withheld` holds the runs
+ *  whose page the worker says was refused an end: the page tells none of them from then on, the worker all (sw-run-host.ts). */
+const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>(), withheld: new Set<string>() };
 
 /**
  * Mark a run as the worker's before its id reaches the page. The messages that hand the page a run's id (the adopt
@@ -976,9 +981,10 @@ function feedDebug(ev: any, fromWorker: boolean): void {
             if (ev.kind === "agent" && workerSessions.page.has(h)) dropPageSession(h);
             workerSessions.spoken.add(h);
             if (ev.kind === "agent") workerSessions.started.add(h);
+            if (ev.workerEnds === true) workerSessions.withheld.add(h);
         }
     } else {
-        if (!pageMayWrite(ev.kind, workerClaim(ev))) return;
+        if (!pageMayWrite(ev.kind, workerClaim(ev), !!h && workerSessions.withheld.has(h))) return;
         if (h) workerSessions.page.add(h);
         ev = withoutPageCuts(ev);
     }
@@ -1237,7 +1243,9 @@ function fromApp(d: any): void {
     // The card app asks us to focus its iframe (an approval appeared) so Enter/Esc work without a click.
     // Moving focus is harmless — the page still can't inject a trusted keypress into this cross-origin
     // extension frame — so the keyboard gate stays unforgeable.
+    // "approval" is the card's own ask, put off while the worker types or clicks; `true` is a person's press (Steer).
     if (d.__mlSidebarCardFocus && frame) {
+        if (d.__mlSidebarCardFocus === "approval" && cardFocus.putOff()) return;
         // REMEMBER the page element that had focus before we borrow it for the approval, so the approval
         // handler can hand it back. Skip the card's own elements (don't "restore" focus to the card) and the
         // bare body/root (nothing worth restoring). Only capture the first grab of an approval cycle.

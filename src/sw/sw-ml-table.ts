@@ -13,7 +13,7 @@ import type { AskSite } from "../contract";
 import type { SiteOfCall } from "../ask-site";
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { derefByRun, isWorkerRun, runOffersTool, sessionTokens } from "./sw-runs";
-import { valueHolders } from "./sw-values";
+import { readStoredText, valueHolders } from "./sw-values";
 import { raiseAsk, unapprovedWords } from "./sw-asks";
 import { clientTurnStopped } from "./sw-call-dispatch";
 import { tableCtxOf, workerTableRead } from "./worker-tools";
@@ -34,13 +34,16 @@ export function tableMemberFor(client: WireClient, task?: CallTask): WireMember 
     const run = client.run;
     if (run && isWorkerRun(run)) {
         const read = async (site: AskSite | undefined, src: unknown, opts?: unknown) => {
-            const ctx = tableCtxOf(run);
+            const ctx = tableCtxOf(run, client.grant);
             if (!ctx) throw new WireError("Absent", "ml.table is not available here: this run has no tab to read for");
             const o = tableOpts(opts);
             const answer = await workerTableRead(ctx, src, o, {
                 deref: derefByRun.get(run),
                 file: (ref) => sessionTokens(run).files.resolve(ref),
                 holds: async (key) => (await valueHolders(key))?.includes(run) ?? false,
+                stored: (key) => readStoredText(key, run),
+                lang: client.lang ?? "python",
+                approved: client.realm === "full",
                 sheet: (id, url) => sheetAsk(client, run, id, url, site && { ...site, call: "ml.table" }, task),
                 stopped: () => clientTurnStopped(client),
                 offersFilesRule: runOffersTool(run, "propose_files_rule"),

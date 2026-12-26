@@ -101,6 +101,51 @@ test("an option stands alone only when the rule admits one command, and carries 
     assert.ok(flags('["git","rg"].includes(c.argv[0])').every((f) => /^(git|rg) /.test(f)));
 });
 
+// --- a write to an API beside a write to a file ---
+
+const { API_WRITES, API_WRITES_RULE } = await import("./fixtures/api-writes-manifest.mjs");
+const { deriveBreadth } = await import("../src/shell/sh-breadth.ts");
+const { liftPolicy } = await import("../src/readonly-exec/policy-lift.ts");
+const BEFORE = JSON.parse(readFileSync(new URL("./fixtures/rule-card-before-api-writes.json", import.meta.url), "utf8"));
+
+/** The card, its prose and its breadth for a rule over the manifest with API writes. */
+function overApi(effect, source = API_WRITES_RULE) {
+    const { tree } = liftPolicy(source, "sh"), breadth = deriveBreadth(tree, API_WRITES);
+    const p = { consumer: "sh", effect, source, label: "Use hubber", sh: { tree, source, breadth } };
+    return { breadth, card: CARD.shRuleCard(p, RECORD), note: CARD.shCardNote(p, RECORD).split("\n") };
+}
+
+test("the closed line and the box name an API write and a file write apart, and an option that does both once under each", () => {
+    for (const effect of ["allow", "ask", "deny"]) {
+        const { card, note } = overApi(effect);
+        assert.deepEqual(card.also.effects, [
+            { label: "Changes data online", flags: ["--merge", "--both"] }, { label: "Reaches the network", flags: ["--merge", "--both", "--fetch"] }, { label: "Writes a file", flags: ["--save", "--both"] },
+        ]);
+        // The kinds with their counts and nothing else: no total that would count `--both` twice.
+        const counts = "changes data online (2), reaches the network (3), writes a file (2)", lines = card.also.lines.filter((l) => !l.outside).map((l) => l.text);
+        assert.equal(card.also.closed, `${T.also[effect]} ${[counts, ...lines].join(", ")}`);
+        const of = (flag) => note.filter((l) => l.startsWith(`\`hubber ${flag}\`: `)).map((l) => l.split(": ")[1]).sort();
+        assert.deepEqual(of("--both"), ["changes data online", "reaches the network", "writes a file"]);
+        assert.deepEqual(of("--merge"), ["changes data online", "reaches the network"]);
+        assert.deepEqual(of("--save"), ["writes a file"]);
+        assert.deepEqual(of("--fetch"), ["reaches the network"], "a plain network term says no more than that");
+    }
+});
+
+test("every kind of option has a phrase of its own", () => {
+    const words = Object.values(T.flag);
+    assert.equal(new Set(words).size, words.length);
+    for (const w of overApi("allow").breadth.warnings) if (w.flag) assert.ok(T.flag[w.kind], w.kind);
+});
+
+test("upgrade: a rule stored before the API phrase holds no kind, and proposing it again derives them afresh", () => {
+    assert.deepEqual(Object.keys(BEFORE.policy).sort(), ["consumer", "effect", "label", "source"]);
+    assert.ok(!JSON.stringify(BEFORE).includes("hanges data online"), "control: the fixture is from before the phrase");
+    const { card } = overApi(BEFORE.policy.effect, BEFORE.policy.source);
+    assert.ok(card.also.closed.includes("changes data online (2)"), card.also.closed);
+    assert.equal(BEFORE.renderIn.card.also.effects.find((e) => e.label === "Writes a file").flags.includes("--merge"), true, "control: the old card said it of an API write");
+});
+
 // --- the sentence ---
 
 test("the sentence is closed only when the rows say every condition of the rule", () => {
@@ -233,4 +278,106 @@ test("a card names the rule's place in the call only where the model's text diff
     assert.equal("written" in many[0], false);
     assert.equal(cards(row(typed))[0].written, 0, "the one-rule form is place 0");
     assert.ok(!JSON.stringify(many).includes("reads"));
+});
+
+// --- which conditions the rows state, and which leave the sentence open ---
+
+/** The card of a rule, with its tree or breadth replaced: for a shape no source lifts to. */
+function patched(when, patch) {
+    const { p } = both(when);
+    return CARD.shRuleCard({ ...p, sh: { ...p.sh, ...patch(p.sh) } }, RECORD);
+}
+const LOG = 'c.argv[0] === "git" && c.argv[1] === "log"';
+
+test("a condition that reads like a row but is not what the row states leaves the sentence open", () => {
+    const thirteen = JSON.stringify(Array.from({ length: CARD.LIST_MAX + 1 }, (_, i) => `a${i}`));
+    for (const [name, when] of [
+        ["every over another list", `${LOG} && ${INSIDE} && c.effects.writes.every((p) => p.inRoot && !p.secret)`],
+        ["a third condition on each path", `${LOG} && ${INSIDE} && c.paths.every((p) => p.inRoot && !p.secret && p.exists)`],
+        ["secret turned round", `${LOG} && ${INSIDE} && c.paths.every((p) => p.inRoot && p.secret)`],
+        ["cwd.inRoot false", `${LOG} && c.cwd.inRoot && c.cwd.inRoot === false`],
+        ["repoConfigRunsCode true", `${LOG} && c.repoConfigRunsCode === false && c.repoConfigRunsCode === true`],
+        ["a list longer than a row draws", `${LOG} && ${thirteen}.includes(c.argv[2])`],
+        ["a blank constant", `${LOG} && c.argv[2] === " "`],
+        ["an empty constant", `${LOG} && c.argv[2] === ""`],
+    ]) assert.equal(both(when).card.sentenceOpen, true, name);
+});
+
+test("a prefix of a placement is not the placement, and a position of another field is not an argument", () => {
+    const and = (atom) => (sh) => ({ tree: { op: "all", of: [...sh.tree.of.slice(0, 2), atom] } });
+    const at = (when, atom) => patched(when, and(atom)).sentenceOpen;
+    const placed = `${LOG} && c.placement === "container"`;
+    assert.equal(at(placed, { op: "is", field: ["placement"], value: "container" }), false, "control");
+    assert.equal(at(placed, { op: "startsWith", field: ["placement"], values: ["container"] }), true);
+    const third = `${LOG} && c.argv[2] === "x"`;
+    assert.equal(at(third, { op: "is", field: ["argv", 2], value: "x" }), false, "control");
+    assert.equal(at(third, { op: "is", field: ["other", 2], value: "x" }), true);
+});
+
+test("argv[1] is stated by the subcommand row, and no later position is", () => {
+    assert.equal(both(LOG).card.sentenceOpen, false, "argv[1], which has no row of its own here");
+    const card = patched(`${LOG} && c.argv[2] === "log"`, (sh) => ({ breadth: { ...sh.breadth, args: sh.breadth.args.filter((a) => a.index !== 2) } }));
+    assert.equal(row(card, "Argument 2"), undefined, "control: no row for the position");
+    assert.equal(card.sentenceOpen, true);
+});
+
+test("a choice between conditions leaves the sentence open, also where each of them reads as a row", () => {
+    const card = both('c.argv[0] === "foo" || c.argv[0] === "foo"').card;
+    assert.equal(row(card, "Program").value, "foo", "control: the row reads as each condition does");
+    assert.equal(card.sentenceOpen, true);
+});
+
+// --- which rows are marked wide, and which are drawn as code ---
+
+test("each row is marked wide only where it leaves an allow open, and is code only where it quotes the rule", () => {
+    const labels = [T.program, T.subcommand, T.count, T.paths, T.cwd, T.repo, T.runs];
+    /** [rule, the marks of its rows in `labels`' order, then of each argument row] */
+    const table = [
+        ['c.argv[0] === "git"', ["code", "wide", "", "wide", "wide", "wide", "wide"]],
+        [`${LOG} && c.argv[2].startsWith("--format=") && c.argv.length === 3 && c.cwd.inRoot && c.repoConfigRunsCode === false && c.placement === "host-sandbox" && ${INSIDE}`,
+            ["code", "code", "", "", "", "", ""], { 2: "code" }],
+        ['c.argv[0] === "foo" && c.argv.length === 1 && c.cwd.path === "/w/proj" && c.placement === "container"', ["code", "", "", "wide", "code", "wide", ""]],
+        ['c.argv[0] === "rg" && c.argv[1] === "TODO" && c.argv[2] !== "x" && c.repoConfigRunsCode === true && c.placement === "host-plain" && c.paths.every((p) => !p.secret)',
+            ["code", "", "", "wide", "wide", "wide", "wide"], { 1: "code", 2: "wide" }],
+        ['c.argv[0] === "git" && c.paths.every((p) => p.inRoot)', ["code", "wide", "", "wide", "wide", "wide", "wide"]],
+    ];
+    const marks = (x) => [x.code ? "code" : "", x.wide ? "wide" : ""].filter(Boolean).join(" ");
+    for (const [when, want, args = {}] of table) {
+        const { card } = both(when);
+        assert.deepEqual(labels.map((l) => `${l}: ${marks(row(card, l))}`), labels.map((l, i) => `${l}: ${want[i]}`), when);
+        assert.deepEqual(Object.fromEntries(card.rows.filter((x) => x.label.startsWith(`${T.argument} `)).map((x) => [x.label.slice(T.argument.length + 1), marks(x)])), args, when);
+    }
+});
+
+test("a program that could not be said is \"not known\", marked wide and not drawn as code", () => {
+    const card = patched(LOG, (sh) => ({ breadth: { ...sh.breadth, program: { ...sh.breadth.program, other: true } } }));
+    assert.deepEqual(row(card, T.program), { label: T.program, value: T.notKnown, wide: true });
+});
+
+// --- the options' names ---
+
+test("an option carries its full command where the program or the subcommand is not one known name, or it is another's", () => {
+    const flags = (card) => card.also.effects.flatMap((e) => e.flags);
+    const full = (card, name) => assert.ok(flags(card).length && flags(card).every((f) => /^(git|rg|frob) /.test(f)), `${name}: ${flags(card)}`);
+    assert.ok(flags(both(LOG).card).includes("--output"), "control: one command");
+    // A program with no subcommands, so nothing but the program's own name is in question.
+    const program = (more) => patched('c.argv[0] === "rg"', (sh) => ({ breadth: { ...sh.breadth, program: { ...sh.breadth.program, ...more } } }));
+    assert.ok(flags(program({})).includes("--pre"), "control: one command");
+    full(program({ other: true }), "a program not known");
+    full(program({ prefixes: ["r"] }), "a program prefix");
+    full(both('["rg","frob"].includes(c.argv[0])').card, "two programs with no subcommands");
+    full(patched(LOG, (sh) => ({ breadth: { ...sh.breadth, args: sh.breadth.args.map((a) => a.index === 1 ? { ...a, admitted: { ...a.admitted, other: true } } : a) } })), "a subcommand not known");
+    const another = patched(LOG, (sh) => ({ breadth: { ...sh.breadth, warnings: [...sh.breadth.warnings, { kind: "writes", program: "git", under: ["diff"], flag: "--elsewhere" }] } }));
+    full(another, "an option of another subcommand");
+    assert.ok(flags(another).includes("git diff --elsewhere"));
+});
+
+test("an option's name and a program's name reach the fields with their unseen characters marked", () => {
+    const warnings = [{ kind: "writes", program: "git", under: ["log"], flag: "--a\u202Eb" }, { kind: "unannotated", program: "fr\u200Bob" }];
+    for (const [name, when] of [["the option alone", LOG], ["the full command", 'c.argv[0] === "git"']]) {
+        const card = patched(when, (sh) => ({ breadth: { ...sh.breadth, warnings } }));
+        const [flag] = card.also.effects[0].flags, [line] = card.also.lines;
+        assert.ok(flag.includes("--a\u27E8U+202E\u27E9b") && !flag.includes("\u202E"), `${name}: ${flag}`);
+        assert.equal(line.code, "fr\u27E8U+200B\u27E9ob", name);
+    }
 });

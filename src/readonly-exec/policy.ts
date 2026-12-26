@@ -3,7 +3,7 @@
 
 import { isTable } from "../table/table-brand";   // a table facade is recognised by BRAND, and the brand module is itself dependency-free
 import { isEmbedding } from "../ml/embedding";   // an embedding is recognised by BRAND too; embedding.ts imports nothing
-import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP } from "./limits";
+import { Denied, ResourceStop, riskyRegex, PIPE_CHARS_PER_STEP, MAX_STRING, NotInDialect, NeedsPage, EMBED_SURVEY_CHARS, EMBED_SURVEY_CALLS, EMBED_CALL_INPUTS, HOST_SCAN_CHARS_PER_STEP, TASK_TAIL_STEPS } from "./limits";
 
 // Property names that can walk back to the realm (window/Function/…). Denied on
 // every read, static or computed. `constructor`/`__proto__` kill the
@@ -388,6 +388,12 @@ const regexpGlobal = Object.getOwnPropertyDescriptor(RegExp.prototype, "global")
  *  RegExp's internal slot, and answers `undefined` only for this realm's `RegExp.prototype`, which is no regexp. */
 export const isRegExpObject = (o: object): boolean => { try { return typeof regexpGlobal?.call(o) === "boolean"; } catch { return false; } };
 
+const regexpSticky = Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")?.get;
+
+/** Does a search with this RegExp write its `lastIndex`? With the `g` or `y` flag it does. Read by the intrinsic accessors,
+ *  so a flag the object claims for itself changes nothing. */
+export const regexKeepsPlace = (re: RegExp): boolean => regexpGlobal?.call(re) === true || regexpSticky?.call(re) === true;
+
 const ITERATOR_NEXTS = [[], new Set(), new Map()].map((c) => Object.getPrototypeOf((c as Iterable<unknown>)[Symbol.iterator]()).next as (this: unknown) => IteratorResult<unknown>);
 
 /** The items of a real Array, Set or Map ITERATOR of this realm, drained by BORROWING the intrinsic `next` (it throws on
@@ -514,27 +520,40 @@ export const ML_READONLY_METHODS = ["getModel", "config", "models", "capabilitie
  *  them, and no other realm does: a program is run by the worker, from a step it holds. */
 export const SH_READONLY_METHODS: ReadonlySet<string> = new Set(["run", "read"]);
 
+/** The one `ml.tasks` member a survey may call: read a task's output so far. `wait` claims a result and `cancel` ends a task,
+ *  so a script calling either is put to the person whole. The worker's survey has it, and no other realm does. */
+export const TASKS_READONLY_METHODS: ReadonlySet<string> = new Set(["tail"]);
+/** The `ml.tasks` members a survey may not call. They are on its facade only as names that refuse, so a script that takes one
+ *  off it first (`const { wait } = ml.tasks`) is put to the person too, and never told the member does not exist. */
+const TASKS_ASKING = ["wait", "cancel"];
+
+/** The refusal of an `ml.tasks` member outside {@link TASKS_READONLY_METHODS}. */
+export function tasksAsks(key: string): NotInDialect {
+    return new NotInDialect(`ml.tasks.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.tasks.${key}` });
+}
+
 /**
- * A fresh, plain copy of an argument handed to the host's `ml.sh`: strings, finite numbers, booleans, null, and arrays and
+ * A fresh, plain copy of an argument handed to the host's `ml.sh` or `ml.tasks`: strings, finite numbers, booleans, null, and arrays and
  * plain objects of those, by own data properties only. A getter, a Proxy, a function, a symbol or anything else the script
  * built is refused here, so the host reads data and never runs the script's code, and the copy is the only thing it holds.
  * @param v the script's value
  * @param depth how far down this is
+ * @param of the member's namespace, for the refusals
  */
-function plainCopy(v: unknown, depth = 0): unknown {
+function plainCopy(v: unknown, depth = 0, of = "ml.sh"): unknown {
     if (v === null || typeof v === "string" || typeof v === "boolean") return v;
     if (typeof v === "number" && Number.isFinite(v)) return v;
     // A String OBJECT (what `ml.dereference` returns) is its string, told by brand and read by `valueOf` on the String prototype, never
     // through anything the object itself defines.
     if (typeof v === "object" && v !== null && isStringObject(v)) return String.prototype.valueOf.call(v);
-    if (depth > 4) throw new TypeError("ml.sh: an argument nests too deep");
+    if (depth > 4) throw new TypeError(`${of}: an argument nests too deep`);
     if (Array.isArray(v)) {
         // An index loop, NOT `map`: `map` skips a hole, so the check below would never see one.
         const out: unknown[] = [];
         for (let i = 0; i < v.length; i++) {
             const d = Object.getOwnPropertyDescriptor(v, i);
-            if (!d || !("value" in d)) throw new TypeError("ml.sh: an argument has a hole or an accessor");
-            out.push(plainCopy(d.value, depth + 1));
+            if (!d || !("value" in d)) throw new TypeError(`${of}: an argument has a hole or an accessor`);
+            out.push(plainCopy(d.value, depth + 1, of));
         }
         return out;
     }
@@ -542,12 +561,12 @@ function plainCopy(v: unknown, depth = 0): unknown {
         const out: Record<string, unknown> = Object.create(null);
         for (const k of Object.keys(v)) {
             const d = Object.getOwnPropertyDescriptor(v, k);
-            if (!d || !("value" in d)) throw new TypeError("ml.sh: an argument has an accessor");
-            out[k] = plainCopy(d.value, depth + 1);
+            if (!d || !("value" in d)) throw new TypeError(`${of}: an argument has an accessor`);
+            out[k] = plainCopy(d.value, depth + 1, of);
         }
         return out;
     }
-    throw new TypeError(`ml.sh: an argument must be plain data (strings, numbers, booleans, arrays, plain objects), got ${typeof v}`);
+    throw new TypeError(`${of}: an argument must be plain data (strings, numbers, booleans, arrays, plain objects), got ${typeof v}`);
 }
 
 /** The read-only members that read the PAGE, so a worker-side evaluation has none of them and defers to the page. */
@@ -750,6 +769,18 @@ export function mlFacade(ml: unknown, reused?: string[], answerFacade?: unknown,
             if (typeof fn === "function") sh[name] = (...args: unknown[]): unknown => (fn as (...a: unknown[]) => unknown).apply(hostSh, args.slice(0, 2).map((x) => x === undefined ? undefined : plainCopy(x)));
         }
         if (Object.keys(sh).length) out.sh = Object.freeze(sh);
+    }
+    // `ml.tasks.tail` — a task's output so far, as the worker's own call answers it (sw-ml-tasks.ts): scoped to this run, scrubbed,
+    // and writing nothing, so a script that falls out of the dialect after one can be run again. Charged before the call.
+    const hostTail = ((ml as Record<string, unknown>)["tasks"] as Record<string, unknown> | undefined)?.tail;
+    if (worker && typeof hostTail === "function") {
+        const tasks: Record<string, unknown> = Object.create(null);
+        tasks.tail = (...args: unknown[]): unknown => {
+            meter?.charge(TASK_TAIL_STEPS);
+            return (hostTail as (...a: unknown[]) => unknown)(...args.slice(0, 3).map((x) => x === undefined ? undefined : plainCopy(x, 0, "ml.tasks")));
+        };
+        for (const name of TASKS_ASKING) tasks[name] = (): never => { throw tasksAsks(name); };
+        out.tasks = Object.freeze(tasks);
     }
     // `ml.answer` — the run's curated answer set (a curate-only facade: add/remove/clear/dump/length, built by
     // the CALLER via makeAnswerFacade so this interpreter stays dependency-free + DOM-free). Mutating your OWN

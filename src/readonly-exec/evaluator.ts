@@ -7,8 +7,9 @@ import { isTable, isStoredTable, isFrozenTablePart, isEditableTable, READ_ONLY_T
 import { NotInDialect, ResourceStop, Stopped, MAX_STRING, MAX_COLLECTION, Denied, riskyRegex, MAX_STORED_CELLS, STEP_BUDGET, NeedsPage, MAX_CALL_DEPTH, HOST_CHARS_PER_STEP, HOST_SCAN_CHARS_PER_STEP, FIXED_SLICE_FREE_CHARS, HOST_SCAN_ELEMENTS_PER_STEP, HOST_COPY_ELEMENTS_PER_STEP, EXPANDED_PARTS_PER_STEP, MAX_EXPANDED, MAX_EXPANDED_CHARS } from "./limits";
 import { Node } from "./parser";
 import { regexSteps } from "./regex-cost";
+import { buildsResult } from "./result-marks";
 import { replaceSize, replaceWorstCase } from "./replace-size";
-import { isSet, isMap, isStringObject, isRegExpObject, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
+import { isSet, isMap, isStringObject, isRegExpObject, regexKeepsPlace, drainIterator, isWritableTarget, ReadonlyRealm, DENIED_PROPS, isDomCollection, tokenListBrand, SAFE_CONSTRUCTORS, ANSWER_METHODS, SH_READONLY_METHODS, TASKS_READONLY_METHODS, tasksAsks, methodAllowed, kindOf, MUTATING_METHODS, CALLABLE_ROOTS, INTRINSIC_CALLBACKS, INTRINSIC_ROOTS, COERCING_CALLBACKS, convertingArgs, ROOT_CONVERTS, CTOR_CONVERTS, CTOR_ITERABLES, convertsByIntrinsics, argWrites } from "./policy";
 import { PrintSwap, abridgeRow, diffSwap, jsonPathKey } from "./print";
 
 /** Per-frame set of names declared `const`, kept off the frame's own enumerable keys. */
@@ -45,6 +46,9 @@ const FIXED_SLICE_STRING = new Set(["charAt", "charCodeAt", "codePointAt", "at",
 
 /** String methods that run a regex when handed one (regex-cost.ts prices the search). */
 const REGEX_STRING = new Set(["match", "matchAll", "search", "replace", "replaceAll", "split"]);
+
+/** The String methods that move the `lastIndex` of a `g` or `y` pattern. The other three leave it as it was. */
+const MOVES_PATTERN = new Set(["match", "replace", "replaceAll"]);
 
 /** The String methods that also COMPILE a pattern handed as anything other than a RegExp. */
 const COMPILES_PATTERN = new Set(["match", "matchAll", "search"]);
@@ -192,6 +196,7 @@ export class Evaluator {
     /** `Array.from` of an iterable a pattern destructures, charged its size first: a string's characters, a Set's or a
      *  Map's members. Destructuring a 10-million-character string in a loop was one step an iteration. */
     private copied(val: unknown): unknown[] {
+        this.iteratorIsOurs("destructuring", val);
         const n = typeof val === "string" ? val.length / HOST_SCAN_CHARS_PER_STEP
             : (isSet(val) || isMap(val)) ? (val as Set<unknown>).size / HOST_COPY_ELEMENTS_PER_STEP
                 : typeof (val as { length?: unknown }).length === "number" ? (val as { length: number }).length / HOST_COPY_ELEMENTS_PER_STEP : 0;
@@ -420,6 +425,7 @@ export class Evaluator {
         const pattern = kind === "string" && (key === "split" || key === "replace" || key === "replaceAll");
         for (const i of convertingArgs(kind, key, args.length)) args[i] = this.converts(key, args[i], pattern && i === 0);
         if (kind === "ArrayCtor" && key === "from" && args.length) args[0] = this.iterates("Array.from", args[0], true);
+        if (kind === "PromiseCtor" || (kind === "ObjectCtor" && key === "fromEntries")) this.iteratorIsOurs(key, args[0]);
     }
     /** A host method is handed a FUNCTION only if the script wrote it: the host calls its callbacks itself (`map`, `sort`,
      *  `Array.from`'s mapper, `JSON.parse`'s reviver, `forEach` of a Set, a Map or a DOM collection, ...), outside the
@@ -573,12 +579,29 @@ export class Evaluator {
             }
         }
     }
-    // Containers the SCRIPT created (plain object/array literals, `new`, and the fresh arrays/objects our
-    // allowlisted methods return — .map/.filter/.slice/Object.entries/JSON.parse/spread/…). ONLY these may be
-    // mutated (assignment + push/sort/…). An array/object reached by READING a property off a page value is
-    // NOT here, so page state can't be written. Page arrays are never RETURNED by an allowlisted method (those
-    // all build new ones), so marking method results owned can't launder a live page container.
+    // Containers the SCRIPT created: plain object/array literals, `new`, and what an admitted method BUILT (BUILDS in
+    // result-marks.ts: .map/.filter/.slice/Object.entries/JSON.parse/…). ONLY these may be mutated (assignment +
+    // push/sort/…). A value reached by reading a property, or handed back by a method that returns something that
+    // already existed (KEEPS_MARK: .at/.find/.reduce/Map.get/…), is not marked by that: it is here only if the script
+    // built it earlier.
     private owned = new WeakSet<object>();
+    // What the script MADE that is no container: a regex literal, and the iterator `matchAll` hands back. Using one changes
+    // it (`lastIndex`, the position), which is the script's to do only here; no property of either may be written.
+    private made = new WeakSet<object>();
+    /** Refuse a call that would move the `lastIndex` of a regex the script did not build: a `g` or `y` regex as the receiver of
+     *  `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`. `matchAll` and `split` work on a copy and `search`
+     *  puts `lastIndex` back, so those are free. The flags are read by the intrinsic accessors, never the object's own. */
+    private regexIsOurs(kind: ReturnType<typeof kindOf>, obj: unknown, key: string, args: unknown[]): void {
+        const re = kind === "regexp" && key !== "toString" ? obj : kind === "string" && MOVES_PATTERN.has(key) ? args[0] : null;
+        if (!isRegExp(re) || !regexKeepsPlace(re) || this.owned.has(re) || this.made.has(re)) return;
+        throw new Denied(`'${key}' would change the lastIndex of a regex the script did not build (it has the g or y flag): use a copy, new RegExp(re)`, { name: key });
+    }
+    /** Refuse to walk an ITERATOR the script did not make: reading one uses it up, for whoever holds it. A collection is not
+     *  one: each walk of an array, a Set, a Map, a string or a DOM list starts an iterator of its own. */
+    private iteratorIsOurs(via: string, v: unknown): void {
+        if (v === null || typeof v !== "object" || Array.isArray(v) || isSet(v) || isMap(v) || isTable(v) || this.made.has(v)) return;
+        if (typeof (v as { next?: unknown }).next === "function") throw new Denied(`${via} would use up an iterator the script did not build`);
+    }
     private own<T>(v: T): T {
         if (v === null || typeof v !== "object" || isFrozenTablePart(v)) return v;   // a read-only table is never the script's
         // A COPY (`t.copy()` and its own `select`/`head`) is the script's down to its rows, so `c.rows[0][1] = x` and
@@ -592,6 +615,20 @@ export class Evaluator {
         }
         if (isWritableTarget(v)) this.owned.add(v as object);
         return v;
+    }
+    /** Whether a list is the script's own down to the values of its records, by provenance: an object it did not build
+     *  answers false before anything reads a property of it. Charged a step for each part it looks at. */
+    private ownRecords(list: unknown[]): boolean {
+        const ours = (v: unknown): boolean => v === null || typeof v !== "object" || this.owned.has(v);
+        if (!this.owned.has(list)) return false;
+        for (let i = 0; i < list.length; i++) {
+            const record = list[i];
+            this.tick(1);
+            if (!ours(record)) return false;
+            if (record === null || typeof record !== "object") continue;
+            for (const k of Object.keys(record)) { this.tick(1); if (!ours((record as Record<string, unknown>)[k])) return false; }
+        }
+        return true;
     }
     /** Containers that are READ-ONLY with a message saying so: `ml.current.messages`, its rows, and everything inside
      *  them. A write there is not a refusal (the human gate would then run the script on the page, where there is no
@@ -971,6 +1008,7 @@ export class Evaluator {
                     // same termination property spread already relies on. The body is mediated like any code.
                     if (iterable == null || typeof (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator] !== "function")
                         throw new TypeError("for…of over a non-iterable value");
+                    this.iteratorIsOurs("for…of", iterable);
                     // HELD for the loop's whole life, released however it ends (return, throw, a closed generator):
                     // the body may read the collection but not change it, so the iteration cannot outrun itself.
                     this.hold(iterable);
@@ -1019,7 +1057,10 @@ export class Evaluator {
                 case "Regex": {
                     const risk = riskyRegex(node.pattern);
                     if (risk) throw new NotInDialect(`a regex that could backtrack without end (${risk})`);
-                    try { return new RegExp(node.pattern, node.flags); } catch { throw new NotInDialect("invalid regex"); }
+                    let re: RegExp;
+                    try { re = new RegExp(node.pattern, node.flags); } catch { throw new NotInDialect("invalid regex"); }
+                    this.made.add(re);
+                    return re;
                 }
                 case "Ident": {
                     if (node.name in scope) return scope[node.name];
@@ -1028,7 +1069,7 @@ export class Evaluator {
                 case "Array": {
                     const arr: unknown[] = [];
                     for (const e of node.elements) {
-                        if (e.type === "Spread") { for (const v of (yield* this.eval(e.arg, scope)) as Iterable<unknown>) { this.tick(); arr.push(v); } }
+                        if (e.type === "Spread") { for (const v of this.spreads(yield* this.eval(e.arg, scope))) { this.tick(); arr.push(v); } }
                         else arr.push(yield* this.eval(e, scope));
                     }
                     return this.own(this.sized(arr));
@@ -1076,7 +1117,7 @@ export class Evaluator {
                     // A policy is a function of the call alone: the clock is not one of its facts.
                     if (node.ctor === "Date" && this.realm === "policy") throw new NotInDialect("new Date() reads the clock, which is not a fact of the call");
                     if (!ctor) throw new Denied(`new ${node.ctor}() is not allowed — only pure builtins (Set, Map, Array, Date, RegExp, …)`, { name: node.ctor });
-                    // A script-CREATED instance is owned, so its own mutators (Set.add / Map.set/…) pass the
+                    // A script-CREATED instance is owned (not an argument handed back: `new Object(o)` is `o`), so its own mutators (Set.add / Map.set/…) pass the
                     // MUTATING_METHODS gate. Mark it directly, not via own(): a Set/Map's prototype isn't
                     // Object.prototype, so own()'s isWritableTarget check would skip it. (Assignment `o[k]=v`
                     // stays restricted to plain objects/arrays — the Assign case re-checks isWritableTarget.)
@@ -1090,7 +1131,7 @@ export class Evaluator {
                     if (node.ctor === "RegExp") this.patternArg(isRegExp(args[0]) ? String(args[0].source) : args[0]);
                     for (const a of args) if (ONE_LEVEL_CTORS.has(node.ctor)) this.shallow(a); else this.expands(a);
                     const inst = new ctor(...args);
-                    if (inst !== null && typeof inst === "object") this.owned.add(inst as object);
+                    if (inst !== null && typeof inst === "object" && buildsResult("new", node.ctor, args, inst)) this.owned.add(inst as object);
                     return this.sized(inst);
                 }
                 case "Assign": {
@@ -1228,10 +1269,12 @@ export class Evaluator {
     }
 
     // Evaluate call arguments, expanding spread (`f(...args)`).
+    /** What `...v` walks, refused when it is an iterator that is not the script's ({@link iteratorIsOurs}). */
+    private spreads(v: unknown): Iterable<unknown> { this.iteratorIsOurs("a spread", v); return v as Iterable<unknown>; }
     private *evalArgs(args: Node[], scope: any): Ev<unknown[]> {
         const out: unknown[] = [];
         for (const a of args) {
-            if (a.type === "Spread") { for (const v of (yield* this.eval(a.arg, scope)) as Iterable<unknown>) { this.tick(); out.push(v); } }
+            if (a.type === "Spread") { for (const v of this.spreads(yield* this.eval(a.arg, scope))) { this.tick(); out.push(v); } }
             else out.push(yield* this.eval(a, scope));
         }
         return out;
@@ -1278,6 +1321,8 @@ export class Evaluator {
             const onAnswer = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).answer;
             // `ml.sh` — the worker's program runner, with its OWN allowlist (SH_READONLY_METHODS: run, read), by identity too.
             const onSh = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).sh;
+            // `ml.tasks` — a task's output, with its OWN allowlist (TASKS_READONLY_METHODS: tail), by identity too.
+            const onTasks = this.ml !== null && obj != null && obj === (this.ml as Record<string, unknown>).tasks;
             // THE CURATED FACADES FIRST, where absence is a REFUSAL rather than a typo. `ml` holds only the
             // read-only API, and `ml.answer` only its four curate methods — the real `window.ml` has
             // `setModel`/`chat`/`pythonExec`, so a missing name here means "the dialect withheld it", which
@@ -1295,6 +1340,8 @@ export class Evaluator {
                 if (!ANSWER_METHODS.has(key)) throw new NotInDialect(`method '${key}' not allowed`, { name: `ml.answer.${key}` });
             } else if (onSh) {
                 if (!SH_READONLY_METHODS.has(key)) throw new NotInDialect(`ml.sh.${key} is not in the read-only dialect: it is put to the person`, { name: `ml.sh.${key}` });
+            } else if (onTasks) {
+                if (!TASKS_READONLY_METHODS.has(key)) throw tasksAsks(key);
             } else if (!methodAllowed(obj, key, this.isTokenList)) {
                 // WHICH KIND OF "no" IS THIS? The distinction decides whether a human gets interrupted.
                 //
@@ -1355,10 +1402,17 @@ export class Evaluator {
                     throw new Denied(`${key} can only write into an object or array you built — never a DOM node, a page object, or a builtin`, { name: key });
                 this.notIterating(target, "write into");
             }
-            this.convertingArgsAreData(kindOf(obj, this.isTokenList), key, args);
+            // Before the preflight, which walks the arguments: a list `ml.table` reads as records is the script's own all
+            // through, or the person is asked and nothing of it is read (docs/spec/ML_TABLE.md, "A JSON list of records").
+            if (onMl && key === "table" && Array.isArray(args[0]) && !this.ownRecords(args[0]))
+                throw new Denied("ml.table over a list this script did not build needs approval. Pass the fetch result, its URL or its pointer to read it without one", { name: "ml.table" });
+            const kind = kindOf(obj, this.isTokenList);
+            this.convertingArgsAreData(kind, key, args);
+            this.regexIsOurs(kind, obj, key, args);
+            const builder = onMl ? "ml" : onAnswer ? "answer" : onSh ? "sh" : onTasks ? "tasks" : onStrict ? "effects" : kind;   // the row of BUILDS / KEEPS_MARK
             // The cell's meter (CELL_FACTS.md): from the preflight to the copy's charge every step is this call's, but a callback's.
-            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
-            if (row !== null && (onMl || onSh)) { const member = onSh ? `sh.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
+            const row = this.meter === null ? null : this.meterRow(onMl ? `ml.${key}` : onSh ? `ml.sh.${key}` : onTasks ? `ml.tasks.${key}` : onAnswer ? `ml.answer.${key}` : hostName(obj, key, this.isTokenList));
+            if (row !== null && (onMl || onSh || onTasks)) { const member = onSh ? `sh.${key}` : onTasks ? `tasks.${key}` : key; this.meter!.wire.set(member, (this.meter!.wire.get(member) ?? 0) + 1); }
             const chargedBefore = this.chargeTo;
             if (row !== null) this.chargeTo = row;
             let out: unknown;
@@ -1382,7 +1436,9 @@ export class Evaluator {
                 try { out = fn.apply(obj, args); } finally { for (const h of held) this.release(h); this.coercingAt = wasCoercing; this.replacing = wasReplacing; }
                 // A Map, Set or Array ITERATOR is materialised into an array when a host call returns one: a walk cannot see
                 // through an iterator without consuming it, and a Map's could carry a shared-part key into `Object.fromEntries`.
-                if (out !== null && typeof out === "object") out = drainIterator(out) ?? out;
+                // Only one the call MADE: `[it].at(0)` hands back an iterator somebody else holds, and draining it would use it up.
+                if (out !== null && typeof out === "object" && buildsResult(builder, key, args, out)) out = drainIterator(out) ?? out;
+                if (kind === "string" && key === "matchAll" && !onMl && out !== null && typeof out === "object") this.made.add(out);
                 // A NEW array is charged its length: what `slice`, `map` or `split` built is a copy proportional to it.
                 if (Array.isArray(out) && out !== obj) this.tick(Math.floor(out.length / HOST_COPY_ELEMENTS_PER_STEP));
             } finally { if (row !== null) this.chargeTo = chargedBefore; }
@@ -1391,18 +1447,18 @@ export class Evaluator {
             // value — pass it straight through WITHOUT yielding, so they work inside a `.map`/`.filter` callback
             // (the sync driver can't honour a yield). Yielding those unconditionally was why `cs.map(s =>
             // ml.queryAll(s).length)` fell out of dialect.
-            // `this.own`: a FRESH plain array/object our allowlisted methods return (.map/.filter/.slice/
-            // Object.entries/JSON.parse/…) becomes mutable, so `arr.filter(…).push(x)` and the accumulator
-            // idioms work. Page arrays are never RETURNED by an allowlisted method (they all build new ones),
-            // so this can't launder a live page container — the mutator gate above still refuses page arrays.
+            // The result is the script's own only when this method BUILT it (`buildsResult`, result-marks.ts), so
+            // `arr.filter(…).push(x)` and the accumulator idioms work. Any other result keeps the mark it had: an
+            // element `.at(0)` hands back is writable when the script built it, and is the page's when it did not.
+            const done = <T>(v: T): T => { const sized = this.sized(v); return buildsResult(builder, key, args, sized) ? this.own(sized) : sized; };
             // A STORED table's reads are requests too (POINTER_VALUES slice 7), awaited the same way. Inside a `.map`
             // callback there is nowhere to await, so one there falls out of dialect rather than handing back a promise.
-            if (onMl || isStoredTable(obj)) return this.own(this.sized((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out));
+            if (onMl || isStoredTable(obj)) return done((out != null && typeof (out as { then?: unknown }).then === "function") ? yield out : out);
             // Accommodate a common model mistake: querySelectorAll / getElementsBy* return a NodeList /
             // HTMLCollection, which have no .map/.filter, so `querySelectorAll('x').map(…)` throws (the
             // model forgets to spread). In this read-only dialect it's safe to just hand back a real
             // Array, so the survey runs instead of falling through to the manual gate.
-            return this.own(this.sized(isDomCollection(out, this.isTokenList) ? this.domArray(out as ArrayLike<unknown>) : out));
+            return done(isDomCollection(out, this.isTokenList) ? this.domArray(out as ArrayLike<unknown>) : out);
         }
         // Ident(args) — only whitelisted coercion/parse builtins.
         // Judged by VALUE: the root's own function, by identity. A script that rebinds the name (`const Number = …`) has an ordinary

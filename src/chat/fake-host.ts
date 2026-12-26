@@ -5,6 +5,7 @@
 // the runtime's grants and capabilities, recorded, and answered with plausible events.
 //
 // Development only. It ships in the web build until `HubHost` exists (slice 6) and never in the extension.
+import { MOUNT_SENTENCE } from "../session/files-mount-say";
 import type { MlDebugEvent } from "../contract/contract-debug";
 import {
     COMMAND_SCOPE, SESSION_CONTRACT_VERSION, parseSessionKey, sessionKey,
@@ -122,6 +123,24 @@ export const DEMO_FILES: FakeFsNode[] = [
     ] },
 ];
 
+/** One folder on disk the fake runtime lists beside a session's files: its name and what is in it. */
+export interface FakeRoot { name: string; children: FakeFsNode[] }
+
+/** The folders on disk of a session that has the demo's files (`setRoots` gives another session its own). One name holds
+ *  a right-to-left override, as a file from disk may: drawn as written it would read `invoiceexe.txt`. */
+export const DEMO_ROOTS: FakeRoot[] = [
+    { name: "work", children: [
+        { name: "data", children: [{ name: "results.csv", size: 64, mtimeMs: DEMO_MTIME, preview: { text: "region,amount\nnorth,10\nsouth,20\n" } }] },
+        { name: "README.md", size: 92, mtimeMs: DEMO_MTIME + 3_600_000, preview: { text: "# work\n\nNotes on the numbers in `data/`.\n\n- north and south so far\n" } },
+        { name: "chart.png", size: 40960, mtimeMs: DEMO_MTIME + 7_200_000, preview: {} },
+        { name: "invoice\u202Etxt.exe", size: 2048, mtimeMs: DEMO_MTIME, preview: {} },
+    ] },
+    { name: "notes", children: [
+        { name: "photos", children: [{ name: "holiday.jpg", size: 81920, mtimeMs: DEMO_MTIME, preview: {} }] },
+        { name: "ideas.md", size: 38, mtimeMs: DEMO_MTIME, preview: { text: "- ask about the roof\n- book the train\n" } },
+    ] },
+];
+
 /** A session hash for something the demo world just started: the same 8 hex characters a runtime mints. */
 let hashSeq = 0;
 const newHash = () => (0xd0000000 + ++hashSeq).toString(16);
@@ -172,6 +191,54 @@ export class FakeHost implements SessionHost {
     /** each session's hiding rules, as `policy.files` made them: literal paths only, the fake's whole rule language */
     private filesRules = new Map<SessionKey, { id: string; effect: "hide" | "show"; source: string }[]>();
     private filesRuleSeq = 0;
+
+    /** each session's folders on disk, where `setRoots` gave it its own */
+    private rootsOf = new Map<SessionKey, FakeRoot[]>();
+    /** the tokens a roots listing gave, each for one folder of one session, until `forgetRoots` */
+    private rootTokens = new Map<string, { key: SessionKey; name: string }>();
+    /** the cursors of the folders' listings, each bound to its token and directory */
+    private rootCursors = new Map<string, { token: string; path: string; at: number }>();
+    private rootSeq = 0;
+    /** every `files.list` answer is read at once and delivered only when this opens (`holdLists`) */
+    private listGate: Promise<void> | null = null;
+
+    /** A session's folders on disk: its own, or the demo's beside the demo's files. */
+    private rootsFor(key: SessionKey | undefined): FakeRoot[] {
+        if (!key) return [];
+        return this.rootsOf.get(key) ?? (this.filesOf.has(key) ? [] : DEMO_ROOTS);
+    }
+
+    /** Script one session's folders on disk. A token already given keeps answering from the folder of its name. */
+    setRoots(key: SessionKey, roots: FakeRoot[]): void { this.rootsOf.set(key, roots); }
+
+    /** Forget every token and cursor, as the runtime does when its host's connection closes: the next listing of the
+     *  session's own root gives new ones. */
+    forgetRoots(): void { this.rootTokens.clear(); this.rootCursors.clear(); }
+
+    /** Hold the `files.list` answers from now on, each holding what was listed when it was asked; the returned function
+     *  releases them. For a test that answers late. */
+    holdLists(): () => void {
+        let open!: () => void;
+        this.listGate = new Promise<void>((r) => { open = r; });
+        return () => { this.listGate = null; open(); };
+    }
+
+    /** The token of one folder of a session: the one it has, or a new one. */
+    private rootToken(key: SessionKey, name: string): string {
+        for (const [token, t] of this.rootTokens) if (t.key === key && t.name === name) return token;
+        const token = `fr-${++this.rootSeq}-${Math.random().toString(36).slice(2, 10)}`;
+        this.rootTokens.set(token, { key, name });
+        return token;
+    }
+
+    /** What a command reads: the session's files (`mount` absent or `files`), a folder on disk by its token, or null for
+     *  a token this session does not have. */
+    private treeOf(key: SessionKey | undefined, mount: string | undefined): { nodes: FakeFsNode[]; root: boolean } | null {
+        if (!mount || mount === "files") return { nodes: (key && this.filesOf.get(key)) || DEMO_FILES, root: false };
+        const held = this.rootTokens.get(mount);
+        const root = held && held.key === key ? this.rootsFor(key).find((r) => r.name === held.name) : undefined;
+        return root ? { nodes: root.children, root: true } : null;
+    }
 
     /** Which session rule decides a stored path, the fake's layer rule: a literal on the path itself, else a `hide` on an
      *  ancestor; on the path itself a `hide` wins a tie. Undefined: the node's own `hidden` (a default) decides. */
@@ -326,8 +393,9 @@ export class FakeHost implements SessionHost {
     private preview(key: SessionKey | undefined, c: Extract<Command, { type: "files.preview" }>): CommandResult<"files.preview"> {
         const bad = (code: "invalid" | "not-found" | "unsupported" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
         if (!this.filesPreview) return bad("unsupported", "this runtime previews no files");
-        if (c.mount) return bad("unsupported", "a mount is not previewed here");
-        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        const from = this.treeOf(key, c.mount);
+        if (!from) return bad("invalid", MOUNT_SENTENCE.unknown);
+        let level: FakeFsNode[] | undefined = from.nodes;
         let node: FakeFsNode | undefined;
         const stored: string[] = [];
         for (const part of c.path.split("/").filter(Boolean)) {
@@ -336,7 +404,7 @@ export class FakeHost implements SessionHost {
             node = level.find((n) => n.name === part);
             if (!node) return bad("not-found", "no such file");
             stored.push(node.realName ?? node.name);
-            if (node.hidden || this.ruleFor(key, stored.join("/"))?.effect === "hide") return bad("forbidden", "this file is hidden");
+            if (node.hidden || (!from.root && this.ruleFor(key, stored.join("/"))?.effect === "hide")) return bad("forbidden", "this file is hidden");
             level = node.children;
         }
         if (!node || node.children) return bad("invalid", "not a file");
@@ -419,8 +487,9 @@ export class FakeHost implements SessionHost {
     private thumbnail(key: SessionKey | undefined, c: Extract<Command, { type: "files.thumbnail" }>): CommandResult<"files.thumbnail"> {
         const bad = (code: "invalid" | "not-found" | "unsupported" | "forbidden", message: string) => ({ ok: false as const, error: { code, message } });
         if (!this.filesThumbnails) return bad("unsupported", "this runtime draws no thumbnails");
-        if (c.mount && c.mount !== "files") return bad("unsupported", "the only mount with thumbnails is files");
-        let level: FakeFsNode[] | undefined = (key && this.filesOf.get(key)) || DEMO_FILES;
+        const from = this.treeOf(key, c.mount);
+        if (!from) return bad("invalid", MOUNT_SENTENCE.unknown);
+        let level: FakeFsNode[] | undefined = from.nodes;
         let node: FakeFsNode | undefined;
         const stored: string[] = [];
         for (const part of c.path.split("/").filter(Boolean)) {
@@ -429,7 +498,7 @@ export class FakeHost implements SessionHost {
             node = level.find((n) => n.name === part);
             if (!node) return bad("not-found", "no such file");
             stored.push(node.realName ?? node.name);
-            if (node.hidden || this.ruleFor(key, stored.join("/"))?.effect === "hide") return bad("forbidden", "this file is hidden");
+            if (node.hidden || (!from.root && this.ruleFor(key, stored.join("/"))?.effect === "hide")) return bad("forbidden", "this file is hidden");
             level = node.children;
         }
         if (!node || node.children) return bad("invalid", "not a file");
@@ -451,8 +520,10 @@ export class FakeHost implements SessionHost {
     private listFiles(key: SessionKey | undefined, c: Extract<Command, { type: "files.list" }>): CommandResult<"files.list"> {
         const bad = (code: "invalid" | "not-found" | "unsupported", message: string) => ({ ok: false as const, error: { code, message } });
         if (!this.filesListed) return bad("unsupported", "this runtime lists no files");
-        if (c.mount && c.mount !== "files") return bad("unsupported", `no mount ${c.mount}`);
-        const tree = (key && this.filesOf.get(key)) || DEMO_FILES;
+        const from = this.treeOf(key, c.mount);
+        if (!from) return bad("invalid", MOUNT_SENTENCE.unknown);
+        if (from.root) return this.listRoot(c, from.nodes);
+        const tree = from.nodes;
         let level: FakeFsNode[] | undefined = tree;
         const storedDir: string[] = [];
         for (const part of c.path.split("/").filter(Boolean)) {
@@ -488,7 +559,32 @@ export class FakeHost implements SessionHost {
         return { ok: true, data: {
             entries, ...(at + n < level!.length ? { next: String(at + n) } : {}), ...(detail ? { detail: true as const } : {}),
             ...(c.path === "" ? { count: { attached: files(shelf("attached")), ...(this.filesCountsAgent ? { agent: files(shelf("agent")) } : {}) } } : {}),
+            ...(c.path === "" && !c.mount && this.rootsFor(key).length ? { mounts: this.rootsFor(key).map((r) => ({ token: this.rootToken(key!, r.name), name: r.name })) } : {}),
         } };
+    }
+
+    /** One page of one directory of a folder on disk: every entry read-only, and a cursor of its own, refused when it is
+     *  not one this listing gave. */
+    private listRoot(c: Extract<Command, { type: "files.list" }>, nodes: FakeFsNode[]): CommandResult<"files.list"> {
+        const bad = (code: "invalid" | "not-found", message: string) => ({ ok: false as const, error: { code, message } });
+        let level = nodes;
+        for (const part of c.path.split("/").filter(Boolean)) {
+            const hit = level.find((n) => n.name === part);
+            if (!hit) return bad("not-found", MOUNT_SENTENCE.noSuchFolder);
+            if (!hit.children) return bad("invalid", MOUNT_SENTENCE.notAFolder);
+            level = hit.children;
+        }
+        let at = 0;
+        if (c.cursor != null) {
+            const held = this.rootCursors.get(c.cursor);
+            if (!held || held.token !== c.mount || held.path !== c.path) return bad("invalid", MOUNT_SENTENCE.cursor);
+            at = held.at;
+        }
+        const n = Math.min(Math.max(1, c.limit ?? this.filesPageSize), this.filesPageSize, 500);
+        const entries = level.slice(at, at + n).map((f): FileListEntry => ({ name: f.name, kind: f.children ? "dir" : "file", size: f.size ?? 0, mtimeMs: f.mtimeMs ?? DEMO_MTIME, hidden: !!f.hidden, readonly: true }));
+        let next: string | undefined;
+        if (at + n < level.length) { next = `frc-${++this.rootSeq}`; this.rootCursors.set(next, { token: c.mount!, path: c.path, at: at + n }); }
+        return { ok: true, data: { entries, ...(next ? { next } : {}), ...(this.filesDetail ? { detail: true as const } : {}) } };
     }
 
     /** `files.read`: one range of a scripted file, with the runtime's refusals. The version names the path, time and size. */
@@ -667,6 +763,11 @@ export class FakeHost implements SessionHost {
         }
         await new Promise<void>((r) => this.later(r));
         if (command.type === "files.preview" && this.previewGate) await this.previewGate;
+        if (command.type === "files.list" && this.listGate) {
+            const late = this.answer(command) as CommandResult<C["type"]>;
+            await this.listGate;
+            return late;
+        }
         if (opts?.signal?.aborted) return { ok: false, error: { code: "aborted", message: "" } };
         return this.answer(command) as CommandResult<C["type"]>;
     }

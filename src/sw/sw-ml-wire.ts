@@ -18,7 +18,7 @@ import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 import { pipeStages } from "../pointers/token-pipe";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PipeLimits } from "../pointers/text-pipe";
-import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET } from "../readonly-exec/limits";
+import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET, TASK_TAIL_STEPS } from "../readonly-exec/limits";
 import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
 import { forPage } from "./sw-scrub";
@@ -27,13 +27,13 @@ import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
-import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
-import { taskCallEnded, taskEndedRefusal } from "./sw-tasks";
+import { WIRE_VALUE_CAP, serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, endWireTask, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
+import { onTaskEnd, taskCallEnded, taskEndedRefusal } from "./sw-tasks";
+import { TASKS_CALLS, tasksCall, type TasksCall } from "./sw-ml-tasks";
+import { TaskCallError } from "./task-waits";
 import { clientTurnStopped } from "./sw-call-dispatch";
 
-/** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
- *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
-export const WIRE_VALUE_CAP = 1 << 20;
+export { WIRE_VALUE_CAP };
 
 /**
  * Whether the browser-set sender is the one the client was opened for. Every fact must match, and an absent one does not.
@@ -79,6 +79,8 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // ml.dynamicTools: with the function surface on, a full client of a run the worker built (sw-ml-dynamic.ts).
     const dynamic = functionSurface ? dynamicMemberFor(client, meterOf(client).charge!, task) : undefined;
     if (dynamic) out[DYNAMIC_MEMBER] = dynamic;
+    // ml.tasks: a run the worker built, for code whose opener settles what it read (`WireClient.cell`).
+    for (const name of client.cell && client.step && isWorkerRun(client.cell.runId) ? TASKS_CALLS : []) out[`tasks.${name}`] = { run: (...a: unknown[]) => tasksMember(client, name, a) };
     const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -86,6 +88,38 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
         out["sh.put"] = { run: (...a: unknown[]) => shMember(shPut, sh, a), at: (site, ...a) => shMember(shPut, { ...sh, site: { ...site, call: "ml.sh.put" } }, a) };
     }
     return out;
+}
+
+/** Why read-only code may not make the call: the cell goes to the person whole. `tail` only reads. */
+const TASKS_ASK: Partial<Record<TasksCall, string>> = { wait: "it waits for a task, which needs the person's approval", cancel: "it ends a task, which needs the person's approval" };
+
+/**
+ * One `ml.tasks` call as a wire member: its answer, or a WireError with the call's own code.
+ * @param client the caller's client, which has a cell and a step
+ * @param call which one
+ * @param args the copied arguments
+ */
+async function tasksMember(client: WireClient, call: TasksCall, args: unknown[]): Promise<unknown> {
+    const asks = client.realm === "full" ? undefined : TASKS_ASK[call];
+    if (asks) throw new WireError("Asks", asks);
+    // Read-only code's tails are bounded in number, as a survey's are (readonly-exec/policy.ts): each may ask the process host.
+    if (client.realm !== "full") meterOf(client).steps!(TASK_TAIL_STEPS);
+    hearTaskEnds();
+    try {
+        const r = await tasksCall({ cell: client.cell!, step: { ...client.step!.local }, tokens: sessionTokens(client.run!) }, call, args);
+        // Only a tail's text is charged: a wait's result is already claimed, so refusing it here would lose it to the code.
+        if (call === "tail" && typeof r.text === "string") meterOf(client).charge!(r.text.length);
+        return r;
+    } catch (e) { throw e instanceof TaskCallError ? new WireError(e.code, e.message, e.task) : e; }
+}
+
+let hearingEnds = false;   // state: plumbing — whether this module listens for task ends yet (from the first `ml.tasks` call)
+
+/** A cancelled task's code stops waiting at once. Listened for from the first call, never at load: sw-tasks may still be loading then. */
+function hearTaskEnds(): void {
+    if (hearingEnds) return;
+    hearingEnds = true;
+    onTaskEnd(endWireTask);
 }
 
 /**

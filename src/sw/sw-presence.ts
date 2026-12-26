@@ -216,14 +216,16 @@ function injectRunToolsNow(tabId: number, documentId?: string): Promise<void> {
  * gets the main-world scripts when its origin may use window.ml (a document that loaded before its origin's registration
  * covered it), and the run's tools in the content scripts' world otherwise. Read from the browser's frame, never the page.
  * @param tabId the tab
+ * @param only the one document they may go into, for a run being placed here: any other the tab shows by now gets nothing
  * @returns once the scripts have run in the top frame
  * @throws when the extension may not script the tab or the document is gone
  */
-export async function injectForRun(tabId: number): Promise<void> {
+export async function injectForRun(tabId: number, only?: string): Promise<void> {
     // Privacy mode (PRIVACY_MODE.md, gate 5): nothing of a run's is put into a covered tab.
     await refuseIfCovered("inject", tabId);
     const frame = await topFrame(tabId) as { documentId?: string; url?: string } | null;
     const documentId = frame?.documentId;
+    if (only !== undefined && documentId !== only) throw new Error("the tab shows another document");
     // Only a document named by id gets the main-world scripts: a tab that navigated meanwhile is given nothing of the page's.
     if (documentId && await presence(frame?.url) === "full") return injectPageScripts(tabId, documentId);
     return injectRunTools(tabId, documentId);

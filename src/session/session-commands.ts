@@ -34,6 +34,7 @@ import { PREVIEW_SENTENCE } from "./files-preview";
 import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
+import { SESSIONS_UNREAD } from "./readback";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
 
@@ -44,6 +45,22 @@ const personOf = (from: CommandFrom | undefined): boolean => from?.via === "this
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
 export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
+
+/** What the person is told when the tab shows another site than the one they asked for the session on. Names no site. */
+export const OTHER_SITE = "The tab went to another site before the session arrived, so the session was not moved. Bring it here again if you want it on this site.";
+
+/**
+ * The site a resume that opened its own tab is held to: the address's origin, or its https form when the site answered
+ * http with https on the same host and default ports. Any other origin is another site, `www.` included.
+ * @param asked the address the tab was opened at
+ * @param landed the page it shows, if the browser reports it
+ */
+export function openedSite(asked: string, landed: string | undefined): string {
+    const a = new URL(asked);
+    let l: URL;
+    try { l = new URL(landed ?? asked); } catch { return a.origin; }
+    return a.protocol === "http:" && l.protocol === "https:" && a.hostname === l.hostname && !a.port && !l.port ? l.origin : a.origin;
+}
 
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
@@ -110,6 +127,8 @@ export interface CommandDeps {
     unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
+    /** The document a tab shows now, as the browser names it; undefined when it names none (a tab it put to sleep). */
+    documentOf?(tabId: number): Promise<string | undefined>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
     /** the tab a run the worker drives is on by the worker's own record: a tab, or the no-tab sentinel (sw/no-tab.ts) for
      *  a run held with none; undefined when the worker drives no such run. Asked when the index names no tab. */
@@ -189,9 +208,10 @@ export interface CommandDeps {
     history(hash: string): Promise<SessionHistory | null>;
     /**
      * Hand a saved run back to a page: put it where a resume looks for it, and have the page rebuild its toolset.
-     * `"adopted"` when that page now holds it.
+     * `"adopted"` when that page now holds it; `"other-site"` when the tab is no longer on `site`, and nothing was kept.
+     * `documentId` is the document the tab showed when it was picked: no other one is asked.
      */
-    adoptSession(tabId: number, hash: string, history: SessionHistory): Promise<PageOutcome | "adopted">;
+    adoptSession(tabId: number, hash: string, history: SessionHistory, site?: string, documentId?: string): Promise<PageOutcome | "adopted" | "other-site">;
     /** The labels of the run policies a session carries across a resume (sw-policies.ts), for the note's `kept`. */
     runPolicyLabels?(hash: string): string[];
     /** The run policies a session LOST when it was archived, and when (sw-policies.ts), for the note's `dropped`. */
@@ -343,9 +363,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
     /** The session a command names, when it is this runtime's and the index holds it. */
     const session = (c: { session?: unknown }): { id: SessionId; error?: undefined } | { id?: undefined; error: CommandResult<any> } => {
         if (!isSessionId(c.session)) return { error: fail("invalid", "a session id is required") };
-        if (!ours(c.session.runtime) || !deps.index.get(c.session.hash)) return { error: fail("not-found", "no such session on this browser") };
+        if (!ours(c.session.runtime)) return { error: fail("not-found", "no such session on this browser") };
+        if (!deps.index.get(c.session.hash)) return { error: unread() ?? fail("not-found", "no such session on this browser") };
         return { id: c.session };
     };
+    /** A session the index does not hold may still be saved when the saved rows could not be read: that is said, never "no such session". */
+    const unread = (): CommandResult<any> | null => (deps.index.savedUnread ? fail("unavailable", SESSIONS_UNREAD) : null);
     /** Is this command addressed to us? By the id we report, or by one we still answer to. */
     const ours = (id: unknown): boolean => (deps.ownsRuntime ? deps.ownsRuntime(id) : id === deps.runtime);
     const ownRuntime = (c: { runtime?: unknown }): CommandResult<any> | null =>
@@ -385,15 +408,17 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
      * `session.resume`, which ask the same question — resuming on another page IS a navigation, so it picks a target
      * the way starting does.
      */
-    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; error?: undefined } | { tabId?: undefined; url?: undefined; error: CommandResult<any> }> => {
+    const resolveTarget = async (target: { kind?: unknown; tabId?: unknown; url?: unknown } | undefined): Promise<{ tabId: number; url: string; documentId?: string; error?: undefined } | { tabId?: undefined; url?: undefined; documentId?: undefined; error: CommandResult<any> }> => {
         if (target?.kind === "tab") {
             if (typeof target.tabId !== "number") return { error: fail("invalid", "a tab target needs a tab id") };
+            // The document first: one that replaces it before the tab is read is then another document, never the one picked.
+            const documentId = await deps.documentOf?.(target.tabId);
             const tab = await deps.getTab(target.tabId);
             if (!tab) return { error: fail("not-found", "no such tab") };
             // The extension's content script does not run on the browser's own pages, so a run there could
             // never see anything. Refused here rather than started and left waiting for a page that cannot answer.
             if (!/^https?:/i.test(tab.url)) return { error: fail("forbidden", "the extension cannot run on that page") };
-            return { tabId: target.tabId, url: tab.url };
+            return { tabId: target.tabId, url: tab.url, documentId };
         }
         if (target?.kind === "blank") {
             // The client's own URL, else this browser's configured start page, else the published empty page. There is
@@ -412,6 +437,25 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         return { error: fail("invalid", "a run needs a target: a tab, or a blank tab") };
     };
 
+    /** Hold a run with NO tab, from its history, and say so in its transcript: what `session.resume` with a `detached`
+     *  target does, and what `session.send` does first for a run this worker no longer holds. */
+    const holdNoTab = async (id: SessionId, summary: SessionSummary, history: SessionHistory): Promise<CommandResult<any> | null> => {
+        // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
+        // page it STARTED on, and a resume of a saved session onto a tab does not move it.
+        const python = await deps.pythonState?.(id.hash, history).catch(() => undefined);
+        const held = await deps.resumeDetached!(id.hash, history, summary.page?.url, python);
+        if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
+        if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
+        noteResume(id.hash, summary, undefined, undefined, python);
+        return null;
+    };
+    /** Before a settled run's next turn: hold it again with no tab when its row says it has none and this worker does not
+     *  hold it (an eviction drops a settled run). null when nothing needs holding, at once: the caller then goes on with no wait. Else a promise of the
+     *  refusal, or of null once it is held. */
+    const heldAgain = (id: SessionId, row: SessionSummary): Promise<CommandResult<any> | null> | null => {
+        if (row.kind !== "agent" || !row.saved || !row.background?.noTab || !deps.resumeDetached || deps.workerTab?.(id.hash) != null) return null;
+        return deps.history(id.hash).then((history) => (history?.kind === "agent" && history.payload ? holdNoTab(id, row, history) : null));
+    };
     /** Relay to the session's page; a page with nothing listening, or no answer, is unavailable. */
     const viaPage = async (hash: string, action: "send" | "cancel" | "continue", body: { text?: string; images?: string[]; files?: SentFile[]; elementContext?: unknown; maxSteps?: number; asIs?: string[] } = {}, origin?: PromptOrigin): Promise<PageOutcome | CommandResult<any>> => {
         const t = tabOf(hash);
@@ -567,7 +611,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
             const r = await deps.unarchive(id.hash);
-            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : unread() ?? fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what
@@ -645,7 +689,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
          * It does not take a turn. Resuming makes the session live on that page; the person's next `session.send`
          * is the turn, which is also why a resume of something already running is a conflict rather than a no-op.
          */
-        "session.resume": async (c) => {
+        "session.resume": async (c, from) => {
             // An archived session resumes like any other: brought back into the live store first, since everything
             // after this (its history, its page, its events) is read from there.
             if (c.session && typeof c.session.hash === "string" && !deps.index.get(c.session.hash) && deps.unarchive) {
@@ -687,13 +731,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // held with no tab, as a closed tab leaves one, and the person's next message is its turn.
             if ((c.target as { kind?: unknown } | undefined)?.kind === "detached") {
                 if (!deps.resumeDetached) return fail("unsupported", "this runtime cannot resume a session with no tab");
-                // The page it was last on is the row's, as the divider says (`noteResume`): the payload's `pageUrl` is the
-                // page it STARTED on, and a resume of a saved session onto a tab does not move it.
-                const python = await deps.pythonState?.(s.id.hash, resumed).catch(() => undefined);
-                const held = await deps.resumeDetached(s.id.hash, resumed, summary.page?.url, python);
-                if (held === "on-tab") return fail("conflict", "that session is on a tab; bring it to another tab instead");
-                if (held !== "held") return fail("failed", "this browser could not hold that session with no tab");
-                noteResume(s.id.hash, summary, undefined, undefined, python);
+                const refused = await holdNoTab(s.id, summary, resumed);
+                if (refused) return refused;
                 if (c.maxSteps != null) {
                     const carried = await viaPage(s.id.hash, "continue", { maxSteps: c.maxSteps });
                     if (typeof carried !== "string") return carried;
@@ -704,8 +743,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const t = await resolveTarget(c.target as { kind?: unknown; tabId?: unknown; url?: unknown } | undefined);
             if (t.error) return t.error;
 
-            let outcome: PageOutcome | "adopted";
-            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed); }
+            // The site the person asked for it on: the asking surface's own tab, else the chosen tab as it is now, else the
+            // address of the tab this command opened, which may have led elsewhere.
+            const opened = (c.target as { kind?: unknown } | undefined)?.kind !== "tab";
+            const site = from.site ?? (opened ? openedSite(t.url, (await deps.getTab(t.tabId))?.url) : new URL(t.url).origin);
+            let outcome: PageOutcome | "adopted" | "other-site";
+            try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed, site, t.documentId); }
             catch (e) {
                 // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
                 // is the reason, as for a covered tab, never "not reachable".
@@ -713,6 +756,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 return fail("unavailable", "that page is not reachable; the extension may not run there");
             }
             if (outcome !== "adopted") {
+                if (outcome === "other-site") return fail("conflict", OTHER_SITE);
                 if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
                 return fail("failed", "that page did not take the session");
@@ -797,6 +841,13 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             }
             const status = deps.index.get(s.id.hash)!.status;
             const running = status === "running" || status === "waiting";
+            // A ROW THAT SAYS `noTab` TAKES THE MESSAGE, so a client sends it with no resume first. The worker's memory
+            // may no longer hold the run (an eviction drops a settled one, while its waiting results keep the mark), and
+            // is then filled from the stored history, as a pageless chat's is.
+            const row = deps.index.get(s.id.hash)!;
+            const holding = running ? null : heldAgain(s.id, row);
+            const refused = holding && await holding;
+            if (refused) return refused;
             // A background loop that is running takes the steer directly: the page's handle may be gone (the run
             // navigated), and the inbox is the same one the handle's `say` reaches.
             if (running && !images.length && !att.files && !c.elementContext) {
@@ -864,6 +915,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
                 return fail("invalid", `maxSteps must be a whole number of steps, 1 to ${MAX_CONTINUE_STEPS}`);
+            const holding = heldAgain(s.id, deps.index.get(s.id.hash)!);
+            const refused = holding && await holding;
+            if (refused) return refused;
             const r = await viaPage(s.id.hash, "continue", c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
             if (typeof r !== "string") return r;
             if (r === "continued") return ok(c.maxSteps != null ? { maxSteps: c.maxSteps } : {});
