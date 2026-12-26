@@ -114,9 +114,9 @@ together, so one delete removes all of it and one MAC covers all of it.
   To stop saving, the person turns the setting off.
 - A save in progress when the delete arrives is abandoned and stores nothing. A restore that has already read the image
   finishes; one that has not finds none, and the model is told `lost`, reason `removed`.
-- It is answered only to an extension page (the `ml-sessions` port, which `serveSessionsPort` in `src/sw/sw-sessions.ts`
-  serves only when `isExtensionSender` holds) or to a hub client of the session's own account, with the scope that
-  spec chooses. It is absent from `HANDLE_MAP` and `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool, `ml.*`
+- It is answered only to this browser's extension pages (the `ml-sessions` port, which `serveSessionsPort` in
+  `src/sw/sw-sessions.ts` serves only when `isExtensionSender` holds). A hub client is refused whatever its scopes, as
+  FILE_MANAGE.md, "Who may send them", has it for every path. It is absent from `HANDLE_MAP` and `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool, `ml.*`
   member or dialect form reaches it for `system/`.
 - Deleting wakes no Python worker and starts no turn: it can delete in the service worker's own handle on the database,
   as `forgetAgentFiles` does.
@@ -170,7 +170,7 @@ for a top-level name that does not exist (`nosuch/…`): `ENOENT` for a read, a 
 | A `python_install` candidate, the bench, a page's `ml.pythonExec`, `library` | no mount (`attachFiles` serves `run:` principals only) | no channel at all | no |
 | `ml.dereference`, `@file:` pointers | attachments and frozen versions, not the live tree | not under `system/` | no |
 | Backup and the archive folder carrying files | not built (FILE_ATTACHMENTS.md, rulings 35 and 47) | rule for when built: they read `AgentFiles.all` or a non-person channel, so `system/` is skipped by construction; a test row | yes, recorded now |
-| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; `files.delete`, under the requirements above | no |
+| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; `files.delete` is refused | no |
 | `policy.files` hide rules | rules over paths | the panel offers no Hide/Show on `system/`; a rule there changes nothing for runs, which never see it | no |
 
 ## Integrity: a keyed MAC, required
