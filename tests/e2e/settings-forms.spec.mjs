@@ -304,7 +304,7 @@ test("real input: a held Enter and a press begun before the dialog drew add noth
 
 // --- the remove button (.perm-x) under a finger, in the panel's and the overlay's app ---
 
-const ORIGINS = ["https://a.test", "https://b.test", "https://c.test", "https://d.test", "https://alpha.example.com", "https://bravo.example.org", "https://charlie-reporting.example.net", "https://delta.example", "https://echo.example.com", "https://foxtrot-internal.example.org"];
+const ORIGINS = ["https://a.co", "https://b.co", "https://a.test", "https://b.test", "https://c.test", "https://d.test", "https://alpha.example.com", "https://bravo.example.org", "https://charlie-reporting.example.net", "https://delta.example", "https://echo.example.com", "https://foxtrot-internal.example.org"];
 /** Each list that has a remove button, by the selector of its buttons. */
 const LISTS = {
     "allowed sites": ".perm-row .perm-x",
@@ -374,28 +374,43 @@ async function onEachTab(page, each) {
     }
 }
 
-/** Every remove button drawn: its list, its size, and what its box runs into (another control, another chip, its own
- *  row's controls) or what else answers a press at its middle and near each of its sides. */
+/** Every remove button drawn: its list, its box, the area that takes its press (the box, or the `::before` reaching past
+ *  it), what that area runs into (another control or its press area, another chip), how many points across its 40px, around its
+ *  middle press something else, and on a chip the chip's size, its line and the gap drawn between its text and the x. */
 const measureRemoves = (page) => page.evaluate((lists) => {
-    const found = [];
     const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const area = (e) => {
+        const r = e.getBoundingClientRect(), before = getComputedStyle(e, "::before");
+        const out = (side) => (e.matches(".perm-x") && before.content !== "none" ? Math.max(0, -parseFloat(before[side]) || 0) : 0);
+        return { left: r.left - out("left"), right: r.right + out("right"), top: r.top - out("top"), bottom: r.bottom + out("bottom") };
+    };
+    const inked = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
     const others = [...document.querySelectorAll(".settings button, .settings input, .settings select, .settings textarea, .settings summary, .settings a, .perm-chip")]
         .filter((e) => e.getClientRects().length);
+    const found = [];
+    let sideways = 0;
     for (const [list, selector] of Object.entries(lists)) {
         for (const x of document.querySelectorAll(selector)) {
             if (!x.getClientRects().length) continue;
             x.scrollIntoView({ block: "center" });
-            const r = x.getBoundingClientRect();
-            const overlaps = others.filter((o) => o !== x && !o.contains(x) && hit(r, o.getBoundingClientRect()))
+            const r = x.getBoundingClientRect(), press = area(x), chip = x.closest(".perm-chip");
+            const overlaps = others.filter((o) => o !== x && !o.contains(x) && hit(press, area(o)))
                 .map((o) => o.getAttribute("aria-label") || `${o.tagName}.${o.className} ${o.textContent.slice(0, 30)}`);
             const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-            const missed = [[cx, cy], [r.left + 2, cy], [r.right - 2, cy], [cx, r.top + 2], [cx, r.bottom - 2]]
-                .filter(([px, py]) => document.elementFromPoint(px, py) !== x).length;
-            const chip = x.closest(".perm-chip");
-            found.push({ list, width: r.width, height: r.height, overlaps, missed, chip: chip ? chip.getBoundingClientRect().height : null, top: chip ? chip.offsetTop : null });
+            // A row's button is round, so only a chip's area is asked for its corners. The points stop 1px inside the 40px: the
+            // edge itself is where the next area starts.
+            const points = [[0, 0], [-19, 0], [19, 0], [0, -19], [0, 19], ...(chip ? [[-19, -19], [19, -19], [-19, 19], [19, 19]] : [])];
+            const missed = points.filter(([dx, dy]) => document.elementFromPoint(cx + dx, cy + dy) !== x).length;
+            for (let e = x.parentElement; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowX)) sideways = Math.max(sideways, e.scrollWidth - e.clientWidth);
+            found.push({
+                list, name: x.getAttribute("aria-label"), width: r.width, height: r.height,
+                areaWidth: press.right - press.left, areaHeight: press.bottom - press.top, overlaps, missed,
+                chip: chip ? chip.getBoundingClientRect().height : null, chipWidth: chip ? chip.getBoundingClientRect().width : null,
+                top: chip ? chip.offsetTop : null, gap: chip ? inked(x).left - inked(chip.querySelector(".perm-host")).right : null,
+            });
         }
     }
-    return { found, overflow: document.scrollingElement.scrollWidth - innerWidth };
+    return { found, overflow: Math.max(sideways, document.scrollingElement.scrollWidth - innerWidth) };
 }, LISTS);
 
 /** The measurements of both tabs together. */
@@ -410,15 +425,15 @@ async function removes(page) {
 }
 
 for (const width of [390, 1100]) {
-    test(`touch, ${width}px: every list's remove button is a 40px target that runs into nothing`, async () => {
+    test(`touch, ${width}px: every list's remove button takes a press over 40px and runs into nothing`, async () => {
         const { ext, page } = await openLists(TOUCH, { width, height: 844 });
         try {
             const found = await removes(page);
             expect([...new Set(found.map((f) => f.list))].sort()).toEqual(Object.keys(LISTS).sort());
             for (const f of found) {
-                expect.soft(Math.min(f.width, f.height), `${f.list}: ${f.width} x ${f.height}`).toBeGreaterThanOrEqual(39.5);
-                expect.soft(f.overlaps, `${f.list}: what its box covers`).toEqual([]);
-                expect.soft(f.missed, `${f.list}: points of the box that press something else`).toBe(0);
+                expect.soft(Math.min(f.areaWidth, f.areaHeight), `${f.name}: ${f.areaWidth} x ${f.areaHeight}`).toBeGreaterThanOrEqual(39.5);
+                expect.soft(f.overlaps, `${f.name}: what its area covers`).toEqual([]);
+                expect.soft(f.missed, `${f.name}: points of 40px that press something else`).toBe(0);
             }
             // The chips under test wrap, and at the wider size also stand side by side.
             for (const list of CHIP_LISTS) {
@@ -430,6 +445,27 @@ for (const width of [390, 1100]) {
         } finally { await ext.close(); }
     });
 }
+
+test("touch, 390px: a chip is drawn about as wide as under a mouse, with its x close to the text", async () => {
+    const chipsOf = async (args) => {
+        const { ext, page } = await openLists(args, { width: 390, height: 844 });
+        try { return (await removes(page)).filter((f) => CHIP_LISTS.includes(f.list)); } finally { await ext.close(); }
+    };
+    const mouse = await chipsOf([]), touch = await chipsOf(TOUCH);
+    expect(touch.map((f) => f.name)).toEqual(mouse.map((f) => f.name));
+    for (const [i, f] of touch.entries()) {
+        expect.soft(f.chipWidth - mouse[i].chipWidth, `${f.name}: wider than under a mouse`).toBeLessThanOrEqual(6);
+        expect.soft(f.gap, `${f.name}: between the text and the x`).toBeLessThanOrEqual(8.5);
+    }
+    // The same chips share each line as under a mouse, two short names among them.
+    const lines = (found) => CHIP_LISTS.map((list) => {
+        const chips = found.filter((f) => f.list === list);
+        return chips.map((f, i) => i > 0 && f.top === chips[i - 1].top);
+    });
+    expect(lines(touch)).toEqual(lines(mouse));
+    const short = ["Revoke a.co", "Revoke b.co"].map((name) => touch.find((f) => f.name === name));
+    expect(short[1].top, "a.co and b.co stand side by side").toBe(short[0].top);
+});
 
 test("mouse: every list's remove button is 18 x 18", async () => {
     const { ext, page } = await openLists([], { width: 390, height: 844 });

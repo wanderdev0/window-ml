@@ -3543,11 +3543,14 @@ html[data-focus] .action-verb { font-weight: 500; }
     /* A site's x stays level with its address's first line, and clear of the dropdown under it. */
     .perm-top .perm-x { margin-block: -4px; }
     .perm-top:where(:not(.chat-settings-body *)) { margin-bottom: 4px; }
-    /* Chips stand close: each is 32px tall with 8px between lines, so the 40px boxes of two lines meet and do not cross.
-       The chat page sizes its own chips. */
+    /* A chip is drawn close: the button stays the 18px circle the hover fill and focus ring are drawn on, and its 40px
+       press area (`::before`) lies over the end of the text, which does nothing when pressed, and into the space around
+       the chip. 32px chips with 8px between lines and 6px between chips keep two areas from crossing. The chat page sizes
+       its own chips. */
     .perm-list:has(> .perm-chip > .perm-x) { row-gap: 8px; }
-    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 0; padding-right: 0; }
-    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { margin: -5px -1px -5px 0; }
+    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 6px; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { position: relative; width: 18px; height: 18px; margin: 0; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *))::before { content: ""; position: absolute; inset: -11px; }
 }
 /* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
    the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
