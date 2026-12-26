@@ -191,3 +191,18 @@ test("a result json cannot write still sends its table, so a stored whole always
     assert.ok(r.ipc, "the whole was written");
     assert.equal(r.table?.rowCount, 300, "and its table goes with it");
 });
+
+// --- a table a cell returns is used only when it has a table's shape, and a real wide one has it ---
+
+test("a frame of 100 rows and 3,000 columns comes through whole, and a later cell reads it whole", T, async () => {
+    const r = await cell(PD + "pd.DataFrame(np.arange(300000).reshape(100, 3000), columns=[f'c{i}' for i in range(3000)])");
+    assert.deepEqual([r.table?.columns.length, r.table?.rows.length, r.table?.rows[99][2999], r.tableCuts], [3000, 100, 299999, undefined]);
+    const back = await cell("d = ml.table('@tool:abc1234')\n[list(d.shape), int(d['c2999'].iloc[-1])]", false, r, "wide");
+    assert.deepEqual(back.value, [[100, 3000], 299999], back.error);
+});
+
+test("a frame past the cell limit is cut in the worker, which says so", T, async () => {
+    const r = await cell(PD + "pd.DataFrame(np.zeros((200, 21000), dtype='int8'))");
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual([r.table.columns.length, r.table.rows.length, r.table.rowCount, r.tableCuts], [21000, 190, 200, [{ field: "rows", what: "rows", from: 200, to: 190 }]]);
+});

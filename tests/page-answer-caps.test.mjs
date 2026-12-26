@@ -8,7 +8,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-const { capPageAnswer, capPageTable, pageResultCap, droppedNote } = await import("../src/sw/page-answer-caps.ts");
+const { capPageAnswer, pageResultCap, droppedNote } = await import("../src/sw/page-answer-caps.ts");
+const { capPageTable } = await import("../src/table/table-fit.ts");
 const { checkPageTable, PAGE_TABLE_CAPS, PAGE_HTML_MAX } = await import("../src/sw/worker-page-read.ts");
 const { UI_OUT_CAP } = await import("../src/contract/contract-chat.ts");
 const { OUTPUT_CAP } = await import("../src/contract/contract-pointers.ts");

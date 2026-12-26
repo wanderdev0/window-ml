@@ -307,6 +307,7 @@ const GENRES = {
             "table-answer.test.mjs",
             "table-data.test.mjs",
             "table-file-names.test.mjs",
+            "table-fit.test.mjs",
             "table-literals.test.mjs",
             "table-summary.test.mjs",
         ],
