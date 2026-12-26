@@ -362,7 +362,7 @@ fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
 4. **Step 2: the offer and the listing, under the switch.**
    - With the switch on, `assembleRun` drops remote tools and handed-over site tools.
    - A listing names only what the run was given, one line per function, with the schema on `.schema`. Each claim has a named row, and the text goes to the coordinator with characters and tokens before the PR.
-   - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
+   - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on. The read-only survey does not answer a script that names `ml.dynamicTools`; it is put to the person. (Both built.)
    - **Reserved page key.** The bundle key for page tools is `"@page"` (accepted 2026-12-19): not an identifier, so it is reached by subscript only (`ml.dynamicTools["@page"]`), and not a server id. A server bundle listed under that id is dropped and never shadows it; `"@Page"` and `" @page"` do not alias it; `dir`, `help` and `vars` print the key exactly as code writes it. Each has a row.
    - An upgrade row: a session stored with remote tools offered, resumed with the switch on.
 

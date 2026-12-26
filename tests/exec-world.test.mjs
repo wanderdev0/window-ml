@@ -22,7 +22,7 @@ const ROOT = new URL("..", import.meta.url).pathname;
 
 // --- the route: every input ---
 
-const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", tasks: "return (await ml.tasks.wait('t1')).text", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")", view: "return await ml.view.compile(\"({ data }) => <Text>{data.a}</Text>\", \"@tool:a1b2c3d\")" };
+const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", tasks: "return (await ml.tasks.wait('t1')).text", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")", view: "return await ml.view.compile(\"({ data }) => <Text>{data.a}</Text>\", \"@tool:a1b2c3d\")", "dynamic-tools": "return await ml.dynamicTools.srv1.search({ q: 'x' })" };
 /** Each policy that forces isolation, and none: [approved page, script]. */
 const FORCED = { pointer: [true, SCRIPTS.pointer], current: [true, SCRIPTS.current], sh: [true, SCRIPTS.sh], tasks: [true, SCRIPTS.tasks], view: [true, SCRIPTS.view], "unapproved-page": [false, SCRIPTS.plain], none: [true, SCRIPTS.plain] };
 const AVAIL = { userScripts: { userScripts: true, cdp: false }, cdp: { userScripts: false, cdp: true }, none: { userScripts: false, cdp: false } };
@@ -117,6 +117,30 @@ test("a script that reaches ml.view by a form the lexical read misses is routed 
     }
     // An alias still names `ml.view` literally, so it is read and isolated, where the member is bound.
     assert.deepEqual(routeExec(`const v = ml.view; return await v.compile("x", "@tool:a1b2c3d")`, true, AVAIL.userScripts), { where: "isolated", how: "userScripts", reason: "view" });
+});
+
+// --- ml.dynamicTools: routed as ml.sh is, with the function surface on ---
+
+test("with the function surface on, an exec that names ml.dynamicTools is routed as one that names ml.sh, for every input", () => {
+    let n = 0;
+    for (const approved of [true, false]) for (const world of [undefined, null, "isolated", "page", "main"]) for (const defaultWorld of ["page", "isolated"]) for (const avail of Object.values(AVAIL)) {
+        const ask = { world, defaultWorld, surface: true };
+        const dyn = routeExec(SCRIPTS["dynamic-tools"], approved, avail, ask), sh = routeExec(SCRIPTS.sh, approved, avail, ask);
+        assert.deepEqual([dyn.where, dyn.how, dyn.reason], [sh.where, sh.how, sh.reason === "sh" ? "dynamic-tools" : sh.reason], JSON.stringify({ approved, ...ask, avail }));
+        n++;
+    }
+    assert.equal(n, 60);
+    assert.equal(routeExec(SCRIPTS["dynamic-tools"], true, AVAIL.none, { surface: true }).result,
+        `Error: this exec calls tools through ml.dynamicTools, which only an isolated world is given, and none is available. Turn on Debugger-based actions, or allow user scripts, in window.ml Settings → Advanced → "Debugger-based actions and user scripts".`);
+    assert.equal(routeExec(SCRIPTS["dynamic-tools"], true, AVAIL.userScripts, { surface: true, world: "page" }).result,
+        `Error: world "page" is refused here: it calls tools through ml.dynamicTools, so this exec runs only in an isolated world. Omit world.`);
+});
+
+test("with the function surface off, or not given, the member decides no route", () => {
+    for (const surface of [undefined, false]) for (const world of [undefined, "isolated", "page"]) for (const defaultWorld of ["page", "isolated"]) for (const avail of Object.values(AVAIL))
+        assert.deepEqual(routeExec(SCRIPTS["dynamic-tools"], true, avail, { world, defaultWorld, surface }), routeExec(SCRIPTS.plain, true, avail, { world, defaultWorld }));
+    assert.equal(surveyMayEnterPage(SCRIPTS["dynamic-tools"]), true);
+    assert.equal(surveyMayEnterPage(SCRIPTS["dynamic-tools"], false), true);
 });
 
 // --- the build constant and the stored setting ---
@@ -393,20 +417,20 @@ test("on the default build, a world-less read-only survey still auto-answers on 
 
 /** Every reason, placed: `page` keeps the survey's page leg, `script` is read off the script and loses it, `call` is
  *  never read off the script (the page's approval, the call's `world`, the default world). An unplaced one fails. */
-const LEG = { plain: "page", sh: "script", tasks: "script", fs: "script", view: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", requested: "call", default: "call" };
+const LEG = { plain: "page", sh: "script", "dynamic-tools": "script", tasks: "script", fs: "script", view: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", requested: "call", default: "call" };
 
 test("every route reason is placed for the survey's page leg, and only a plain script keeps it", () => {
     assert.deepEqual([...EXEC_REASONS].sort(), Object.keys(LEG).sort(), `a reason is not placed: ${EXEC_REASONS.filter((r) => !(r in LEG))}`);
-    const any = { userScripts: true, cdp: true };
+    const any = { userScripts: true, cdp: true }, on = { surface: true };   // ml.dynamicTools is read only with the function surface on
     for (const reason of EXEC_REASONS) {
         if (LEG[reason] === "call") {
-            for (const js of Object.values(SCRIPTS)) assert.notEqual(routeExec(js, true, any).reason, reason, `${reason} was read off a script`);
+            for (const js of Object.values(SCRIPTS)) assert.notEqual(routeExec(js, true, any, on).reason, reason, `${reason} was read off a script`);
             continue;
         }
         const js = SCRIPTS[reason];
         assert.ok(js, `${reason} has no script here`);
-        assert.equal(routeExec(js, true, any).reason, reason);
-        assert.equal(surveyMayEnterPage(js), LEG[reason] === "page", reason);
+        assert.equal(routeExec(js, true, any, on).reason, reason);
+        assert.equal(surveyMayEnterPage(js, true), LEG[reason] === "page", reason);
     }
     // ml.sh outranks the others when a script names several, and none of them has a page leg.
     assert.equal(surveyMayEnterPage(`${SCRIPTS.pointer}; ${SCRIPTS.sh}`), false);
@@ -424,6 +448,44 @@ test("on the default config, a survey naming ml.sh never reaches the page's leg:
     assert.equal(out.execMsgs.filter((p) => p.readonlyTry).length, 0, "never the page's leg");
     assert.deepEqual(out.log, [["exec-isolated", "sh"]]);
     assert.equal(out.approvals, 1, "it went to the gate");
+});
+
+/** Every spelling of the member, and whether the lexical reading sees its name; `unreached`: it does, in a script that never reaches the member. */
+const SPELLINGS = [
+    ["dotted", `return ml.dynamicTools`, true], ["a member of it", `return ml.dynamicTools["@page"]`, true], ["called", `return ml.dynamicTools("@page")`, true],
+    ["typeof", `return typeof ml.dynamicTools`, true], ["an existence guard", `return ml.dynamicTools ? 1 : 0`, true], ["inside try", `try { return ml.dynamicTools.a.b() } catch (e) { return "caught" }`, true],
+    ["aliased", `const d = ml.dynamicTools; return d`, true], ["spaced", `return ml . dynamicTools`, true], ["on the next line", `return ml\n    .dynamicTools`, true], ["commented between", `return ml/* x */./* y */dynamicTools`, false],
+    ["subscript", `return ml["dynamicTools"]`, false], ["subscript, joined", `return ml["dynamic" + "Tools"]`, false], ["destructured", `const { dynamicTools } = ml; return dynamicTools`, false],
+    ["destructured, renamed", `const { dynamicTools: d } = ml; return d`, false], ["ml aliased", `const m = ml; return m.dynamicTools`, false], ["optional", `return ml?.dynamicTools`, false],
+    ["only in a comment", `return 1 // ml.dynamicTools`, "unreached"], ["only in a string", `return "ml.dynamicTools"`, "unreached"],
+];
+
+test("the survey and the route read the name ml.dynamicTools the same way, for every spelling", { timeout: 60000 }, async () => {
+    const seen = ({ roLog, log, approvals, execMsgs }) => ({ roLog, log, approvals, tries: execMsgs.filter((p) => p.readonlyTry).length });
+    for (const [name, js, named] of SPELLINGS) {
+        assert.equal(routeExec(js, true, AVAIL.userScripts, { surface: true }).reason === "dynamic-tools", !!named, `${name}: the route`);
+        assert.equal(surveyMayEnterPage(js, true), !named, `${name}: the page's leg`);
+        const on = seen(await worldRun([{ js }], { autoRO: true, config: { functionSurface: true } }));
+        if (named === "unreached") assert.deepEqual(on, { roLog: [["readonly-worker", "no-page-reads"]], log: [], approvals: 0, tries: 0 }, `${name}: answered in the worker, never on the page`);
+        else if (named) assert.deepEqual(on, { roLog: [["readonly-worker", "out-of-dialect"]], log: [["exec-isolated", "dynamic-tools"]], approvals: 1, tries: 0 }, `${name}: put to the person, then isolated`);
+        else assert.deepEqual(on, seen(await worldRun([{ js }], { autoRO: true })), `${name}: as with the function surface off`);
+    }
+});
+
+test("with the function surface off, a survey naming ml.dynamicTools keeps the page's leg and nobody is asked", T, async () => {
+    const r = await worldRun([{ js: "return ml.dynamicTools" }], { autoRO: true, config: { functionSurface: false } });
+    assert.deepEqual(r.roLog, [["readonly-page", "reads-page"]]);
+    assert.equal(r.approvals, 0);
+});
+
+test("with the function surface on and no isolated world, an exec naming ml.dynamicTools is refused and nothing of it reaches the page", T, async () => {
+    const r = await worldRun([{ js: SCRIPTS["dynamic-tools"] }, { js: SCRIPTS["dynamic-tools"], world: "page" }], { us: "off", autoRO: true, config: { functionSurface: true } });
+    assert.match(r.results[0], /^Error: this exec calls tools through ml\.dynamicTools, which only an isolated world is given/);
+    assert.match(r.results[1], /^Error: world "page" is refused here: it calls tools through ml\.dynamicTools/);
+    assert.equal(r.execMsgs.length, 0, JSON.stringify(r.execMsgs));
+    // As for ml.sh: a named world is refused before the gate, no world after it.
+    const sh = await worldRun([{ js: `document.title; ${SCRIPTS.sh}` }, { js: SCRIPTS.sh, world: "page" }], { us: "off", autoRO: true });
+    assert.deepEqual([r.approvals, sh.approvals], [1, 1]);
 });
 
 test("a run the PAGE built keeps the survey's page leg for any script: its exec runs in the page's world, so the survey answers where the exec would", T, async () => {
