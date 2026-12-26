@@ -1485,3 +1485,23 @@ test("a highlight on a restored session's tab goes to the document that was chec
     assert.equal((await w.run({ type: "page.highlight", session: { runtime: "local", hash: "feed0003" }, ref: { selector: "h1" } })).ok, true);
     assert.deepEqual(sent, [[TAB, { selector: "h1" }, "d1"]]);
 });
+
+test("a restored run goes back on its tab with the site it was last on and the document read before that was compared; on another site its tab is not asked at all", async () => {
+    let url = "https://ran.example/b";
+    const order = [];
+    const w = world({
+        getTab: async () => { order.push("address"); return ranTab(url); }, documentOf: async () => { order.push("document"); return "d1"; },
+        tabRefusal: async () => { order.push("privacy"); return null; }, resumeDetached: async () => "held", leaveTab: () => {},
+    });
+    restoredOn(w, "feed0004");
+    restoredOn(w, "feed0005");
+    const say = (hash) => w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    await say("feed0004");
+    const adopts = w.named("adoptSession");
+    assert.equal(adopts.length, 1);
+    assert.deepEqual([adopts[0][1], adopts[0][2], adopts[0][4], adopts[0][5]], [TAB, "feed0004", "https://ran.example", "d1"]);
+    assert.deepEqual(order, ["privacy", "document", "address"]);
+    url = "https://other.example/";
+    await say("feed0005");
+    assert.equal(w.named("adoptSession").length, 1, "nothing is offered to a tab on another site");
+});
