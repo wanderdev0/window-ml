@@ -273,7 +273,6 @@ const GENRES = {
             "task-ask-reduce.test.mjs",
             "task-ask-refusals.test.mjs",
             "task-ask-rest-host.test.mjs",
-            "view-only-answers.test.mjs",
             "task-ask-restart.test.mjs",
             "task-ask-step.test.mjs",
             "task-ask-wiring.test.mjs",
@@ -289,6 +288,7 @@ const GENRES = {
             "task-tail-pointer.test.mjs",
             "task-turn.test.mjs",
             "task-waits.test.mjs",
+            "view-only-answers.test.mjs",
         ],
     },
     // The exports of a session (docs/dev/export.md): the Markdown and print documents, the JSON one with its schema.

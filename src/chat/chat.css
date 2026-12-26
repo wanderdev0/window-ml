@@ -1226,6 +1226,8 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* The request itself, in the approval card: room around it, so it reads as the card's sentence rather than a line
    pressed against the grant summary above it and the card's edge. */
 .chat.calm .action-sentence { padding: 8px 10px 4px; }
+/* The line drawn in place of the answers starts where the sentence above it starts. */
+.chat.calm .action-sentence ~ .appr-dead { padding-inline: 10px; }
 .chat.calm .appr-grant {
     background: color-mix(in srgb, var(--fg) 4%, transparent);
     border-color: var(--border);

@@ -6700,6 +6700,9 @@ test("a view-only device draws no answers on a waiting gate, and draws them agai
     await grant("view", "drive");
     await expect(gate.locator(".appr-dead")).toHaveText(/^This device may watch sessions on .+, not answer their calls\.$/);
     await expect(gate.locator(".appr-btn")).toHaveCount(0);
+    // the line starts where the sentence above it starts
+    const textLeft = (sel) => gate.locator(sel).evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getClientRects()[0].left); });
+    expect(await textLeft(".appr-dead")).toBe(await textLeft(".action-sentence"));
 
     await grant("view", "approve");
     await expect(gate.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
