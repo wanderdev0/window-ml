@@ -72,6 +72,24 @@ export function weightOf(file, weights) {
 }
 
 /**
+ * Test files in the order to start them: slowest first by weight, equal weights by name. `node --test` starts files in
+ * the order given, and a long one that starts last runs on alone while every other worker is idle.
+ *
+ * @param {string[]} files bare test file names or repo-relative paths
+ * @param {{default: number, files: Record<string, number>}} [weights]
+ * @returns {string[]} a new list
+ */
+export function slowestFirst(files, weights = loadWeights()) {
+    return [...files].sort((a, b) => {
+        const d = weightOf(b, weights) - weightOf(a, weights);
+        if (d !== 0) return d;
+        const ka = keyOf(a);
+        const kb = keyOf(b);
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+}
+
+/**
  * Split `files` into `total` disjoint, deterministic, time-balanced shards (longest-processing-time first).
  *
  * @param {string[]} files bare test file names or repo-relative paths
@@ -83,13 +101,7 @@ export function partition(files, total, weights = loadWeights()) {
     if (!Number.isInteger(total) || total < 1) throw new Error(`partition: total must be a positive integer, got ${total}`);
     const sums = new Array(total).fill(0);
     const bins = Array.from({ length: total }, () => []);
-    const ordered = [...new Set(files)].sort((a, b) => {
-        const d = weightOf(b, weights) - weightOf(a, weights);
-        if (d !== 0) return d;
-        const ka = keyOf(a);
-        const kb = keyOf(b);
-        return ka < kb ? -1 : ka > kb ? 1 : 0;
-    });
+    const ordered = slowestFirst([...new Set(files)], weights);
     for (const f of ordered) {
         let i = 0;
         for (let j = 1; j < total; j++) if (sums[j] < sums[i]) i = j;

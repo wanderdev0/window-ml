@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, weightOf,
+    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, fileSums, loadWeights, parseShard, partition, slimTimings, slowestFirst, weightOf,
 } from "../scripts/test-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -83,6 +83,13 @@ test("heaviest first: a shard's total is within one heaviest file of the lightes
     const sums = bins.map((b) => b.reduce((s, f) => s + weightOf(f, w), 0));
     const heaviest = Math.max(...ALL.map((f) => weightOf(f, w)));
     assert.ok(Math.max(...sums) - Math.min(...sums) <= heaviest, `shard sums ${sums.join(", ")} differ by more than ${heaviest} ms`);
+});
+
+test("slowestFirst: by measured weight, a file without one by the default, equal weights by name", () => {
+    const w = { default: 2000, files: { "tests/slow.test.mjs": 9000, "tests/quick.test.mjs": 2100 } };
+    const given = ["b.test.mjs", "quick.test.mjs", "a.test.mjs", "slow.test.mjs"];
+    assert.deepEqual(slowestFirst(given, w), ["slow.test.mjs", "quick.test.mjs", "a.test.mjs", "b.test.mjs"]);
+    assert.deepEqual(given[0], "b.test.mjs", "the list given is left as it was");
 });
 
 test("parseShard accepts i/n in range and refuses anything else", () => {
@@ -218,6 +225,7 @@ test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", ()
             assert.match(r.stdout, new RegExp(`shard ${k}/${SHARD_COUNT}`), `the run labels itself as shard ${k}`);
             const ran = JSON.parse(readFileSync(out, "utf8")).map((f) => f.replace(/^tests\//, ""));
             assert.deepEqual([...ran].sort(), [...bins[k - 1]].sort(), `shard ${k} runs exactly its own files`);
+            assert.deepEqual(ran, slowestFirst(bins[k - 1], loadWeights()), `shard ${k} starts its slowest files first`);
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
