@@ -272,21 +272,21 @@ export class TokenStore {
         return hits.length ? hits[hits.length - 1] : null;
     }
 
-    /** Resolve `@tool:<id>`, a bare id, a tool-name alias, or the model's own LABEL — quoted
-     *  (`@tool:"the sales table"`, unambiguous) or, as a last resort, bare. Null when nothing matches.
+    /** Resolve `@tool:<id>`, a bare id, a tool-name alias, or the model's own LABEL, which must be
+     *  quoted (`@tool:"the sales table"`). Null when nothing matches.
      *
      *  A label is the most reliable handle a model has, because it CHOSE it at the moment it knew what the
      *  output was for: it is recalled rather than transcribed, so it degrades gracefully where a hex id
      *  degrades into garbage. Before this, a labelled output could be named in a fault's candidate list but
      *  not actually resolved — the store knew the name and still refused it.
      *
-     *  Order matters. A QUOTED ref is a label lookup and nothing else. An UNQUOTED one tries id, then tool
-     *  name, then label — label last, so a label can never shadow a real id or a tool alias. */
+     *  The SHAPE decides, with no fallback. A QUOTED ref is a label lookup and nothing else. An UNQUOTED one
+     *  is an id when it has an id's shape, else a tool name; it is never tried as a label. */
     get(ref: string): TokenValue | null { return this.resolveRef(ref).value; }
 
-    /** {@link get}, plus HOW it resolved — so a caller can hand back the canonical handle. An unquoted label
-     *  works but teaches nothing; the reply says what the quoted form would have been, the same way reading
-     *  through a tool-name alias hands over the stable id. */
+    /** {@link get}, plus HOW it resolved — so a caller can hand back the canonical handle: reading through a
+     *  tool-name alias hands over the stable id. An unquoted label resolves to nothing, and the reply for the
+     *  miss says what the quoted form would have been. */
     resolveRef(ref: string, metric?: LexicalMetric): { value: TokenValue | null; via: "id" | "tool" | "label"; matched?: string; score?: number } {
         const { label, id } = parseRef(ref);
         const touch = (v: TokenValue | null): TokenValue | null => { if (v) this.used.set(v.id, ++this.clock); return v; };
