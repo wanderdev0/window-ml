@@ -508,11 +508,11 @@ test("11. usage holds counts and model names only, and an unknown figure is null
     // vision: an old tally without its single calls, or calls that reported nothing, is null, never 0
     const rec = (model, prompt, completion) => ({ model, ts: 1, ms: 1, prompt, completion });
     const sub = (calls_, calls = 2) => ({ prompt: 30, completion: 3, calls, byModel: [{ model: "vision-a", prompt: 30, completion: 3, calls }], ...(calls_ ? { calls_: calls_ } : {}) });
-    const old = usageOf([], sub(null)).vision;
+    const old = usageOf([], sub(null)).subcalls;
     assert.deepEqual(old, { calls: 2, inTokens: null, outTokens: null, byModel: [{ model: "vision-a", calls: 2, inTokens: null, outTokens: null }] }, "an old tally's tokens");
-    const zero = usageOf([], sub([rec("vision-a", 0, 0), rec("vision-a", 0, 0)])).vision;
+    const zero = usageOf([], sub([rec("vision-a", 0, 0), rec("vision-a", 0, 0)])).subcalls;
     assert.deepEqual(zero, old, "a vision call that reported nothing counted as 0");
-    const known = usageOf([], sub([rec("vision-a", 10, 1), rec("vision-a", 20, 2)])).vision;
+    const known = usageOf([], sub([rec("vision-a", 10, 1), rec("vision-a", 20, 2)])).subcalls;
     assert.deepEqual(known, { calls: 2, inTokens: 30, outTokens: 3, byModel: [{ model: "vision-a", calls: 2, inTokens: 30, outTokens: 3 }] }, "positive control: a fully reported vision tally sums");
 });
 
@@ -621,7 +621,7 @@ test("15. a run stored before the fields, resumed, reads them absent or from zer
     fixture.sub = { prompt: 30, completion: 3, calls: 2, byModel: [{ model: "vision-a", prompt: 30, completion: 3, calls: 2 }] };
     // A compact in-world projection: the model's copy is clipped at the exec output cap, so the full snapshot does not fit.
     const resumed = await resumedRun(fixtureKey, fixture, [
-        'const k = "fo" + "cus"; const s = ml.current; const u = s.usage; const v = u.vision;',
+        'const k = "fo" + "cus"; const s = ml.current; const u = s.usage; const v = u.subcalls;',
         'return JSON.stringify({ hasFocus: Object.keys(s).includes(k), focusType: typeof s[k], backend: s.run.backend, calls: u.calls,',
         '  vision: [v.calls, v.inTokens, v.outTokens, v.byModel.map((m) => [m.model, m.calls, m.inTokens, m.outTokens])],',
         '  unknownNull: ["contextTokens", "inTokens", "outTokens", "tokensPerSec", "rateBasis"].every((x) => u[x] === null),',
