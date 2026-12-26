@@ -426,7 +426,8 @@ covers the page's own loop, a page-started cell, a grant's prefix and the run's 
 A grant keeps the old prefixes (`full:` outside, `readonly:` inside), so a stored `full:` grant still covers its code
 and a stored `readonly:` one no longer does.
 Config `autoApprovePython`
-(ON by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). A cell with hidden/bidi
+(off by default, Advanced settings) lets the inside try run (badge provenance `sandbox`). With it off every cell asks, and
+the card and the model are told that and nothing about the dialect (`pythonAutoOffWhy`, cause `auto-approval-off`). A cell with hidden/bidi
 characters (`suspiciousChars`, the same check the manual prompt shows), an unapproved external sheet or a raised
 output cap is never tried: it goes to the prompt. Cost: one inside run measured against the same cell on the full
 path in Node on the fork core (`tests/python-dialect-inside.test.mjs`, COST) differs by about a millisecond. The background
