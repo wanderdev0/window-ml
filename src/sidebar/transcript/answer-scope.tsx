@@ -21,5 +21,5 @@ export const answersHere = (session: string | undefined): true | { runtime: stri
 export function AnswerScope({ session, children }: { session: string | undefined; children?: ComponentChildren }) {
     const may = answersHere(session);
     if (may === true || !children) return <>{children}</>;
-    return <span class="appr-dead">This device may watch sessions on <VisibleText text={may.runtime} line />, not answer their calls.</span>;
+    return <span class="appr-dead appr-watch">This device may watch sessions on <VisibleText text={may.runtime} line />, not answer their calls.</span>;
 }
