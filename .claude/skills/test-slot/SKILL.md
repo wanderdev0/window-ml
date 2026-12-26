@@ -198,9 +198,9 @@ What such a run may send is the worktree's own setting, `testslot.box`:
 | --- | --- |
 | unset | a pushed commit with no tracked change; an untracked file is not sent and does not matter unless it is named |
 | `changes` | also the tracked uncommitted changes, within the limits of `--with-changes`; with a new file in the tree that is in no commit, staged or not, the run stays |
-| `never` | nothing, clean commits and full suites included |
+| `never` | nothing, clean commits and full suites included; a `run --box` you type and `mutate-box.mjs` are refused too |
 
-Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. `--with-changes` is refused there too. A named file that is not in the commit keeps the run here, and its name is not sent.
+Set it with `git config extensions.worktreeConfig true`, then `git config --worktree testslot.box <value>`. `changes` counts only when set that way, for one worktree; `never` counts from the clone's shared config as well, and any other value is read as `never`. **Set `never` where you hold private work**, before you start on it. A named file that is not in the commit keeps the run here, and its name is not sent.
 
 Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 
@@ -294,7 +294,7 @@ reached, yet a cancel still ends Playwright's browsers because Playwright closes
 queue. A copy below the script-version floor refuses to submit (see that section); one that predates the check and
 the 2026-11-22 fix does worse than ignore the queue: it reaps this machine's queue under its own locale, reads live
 jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running suites `lost`, three waiting tickets
-`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -f 'node --import tsx --test'`
+`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -fl 'import ts[x].*(--test |run-test-files)'`
 and wait if another run is going, and merge main in that clone; a current copy names such a writer once per queue
 folder (`grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull).
 
