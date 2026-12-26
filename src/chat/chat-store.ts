@@ -34,6 +34,7 @@ export const WAIT_SILENT_MS = 15_000;
 export type Waiting = "slow" | "silent";
 import { speaksOurContract } from "./grants";
 import type { MlDebugEvent } from "../contract/contract-debug";
+import { WHOLE_REFUSALS } from "../session/turn-refused";
 
 /** A short message the page shows and then lets go of: a command that failed, a session that was deleted. The text
  *  may carry a runtime's message, so it renders as text. */
@@ -626,7 +627,10 @@ export class ChatStore {
         if (this.ui && (command.type === "session.send" || command.type === "agent.start") && !("ui" in command)) command = { ...command, ui: [...this.ui] };
         const r = await this.host.send(command, opts);
         if (!r.ok && !opts?.quiet && r.error.code !== "aborted") {
-            this.notify(`${FAILURE[r.error.code] ?? "Failed"}${r.error.message ? `: ${r.error.message}` : ""}`, "error");
+            const { code, message } = r.error;
+            // A whole sentence of ours stands alone. Only the exact text: a runtime's own message keeps what its code means.
+            const bare = code === "conflict" && WHOLE_REFUSALS.has(message);
+            this.notify(bare ? message : `${FAILURE[code] ?? "Failed"}${message ? `: ${message}` : ""}`, "error");
         }
         if (r.ok && r.note) this.notify(r.note);
         return r;

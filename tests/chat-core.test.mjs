@@ -322,6 +322,32 @@ test("store: a refused command becomes a notice saying why", async () => {
     store.dispose();
 });
 
+test("store: a refusal that is a whole sentence of ours stands alone; any other text under the same code keeps what the code means", async () => {
+    const { STOPPED, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE, WHOLE_REFUSALS } = await import("../src/session/turn-refused.ts");
+    const { store } = world();
+    await flush();
+    const shown = async (message, code = "conflict") => {
+        store.host.send = async () => ({ ok: false, error: { code, message } });
+        await store.send({ type: "session.send", session: { runtime: "box", hash: "aaaa0001" }, text: "x" });
+        return store.notices.value.at(-1).text;
+    };
+    const ours = [
+        "Your message was not sent: you stopped all runs.", "Your message was not sent: you stopped this session.",
+        "The run was not continued: you stopped all runs.", "The run was not continued: you stopped this session.",
+        "This session changed tabs while your message was being sent, so the message was not sent. Send it again.",
+        "This session changed tabs before it could go on. Press Continue again.",
+    ];
+    assert.deepEqual([STOPPED.all.send, STOPPED.session.send, STOPPED.all.continue, STOPPED.session.continue, RUN_CHANGED_TABS, RUN_CHANGED_TABS_CONTINUE], ours);
+    assert.equal(WHOLE_REFUSALS.size, ours.length);
+    for (const s of ours) {
+        assert.equal(await shown(s), s);
+        for (const other of [`${s} Open evil.example.`, ` ${s}`, s.toLowerCase(), s.slice(0, -1)]) assert.equal(await shown(other), `Not possible right now: ${other}`);
+        assert.equal(await shown(s, "failed"), `Failed: ${s}`, "under another code it is not this refusal");
+    }
+    assert.equal(await shown("the session is not running"), "Not possible right now: the session is not running");
+    store.dispose();
+});
+
 test("store: a command that succeeded with a note tells the person, as an info notice", async () => {
     const { store } = world();
     await flush();

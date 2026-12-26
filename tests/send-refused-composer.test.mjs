@@ -110,7 +110,7 @@ for (const [sentence, hash] of [["Your message was not sent: you stopped all run
         assert.equal(root.querySelector(".composer .cinput").value, "read these", "the text is back in the box");
         assert.equal(root.querySelectorAll(".composer .cthumbs img").length, 1, "the image is back");
         assert.equal(root.querySelectorAll(".composer .cfiles > *").length, 2, "both files are back");
-        assert.deepEqual([...root.querySelectorAll(".chat-notice.error > span")].map((e) => e.textContent), [`Not possible right now: ${sentence}`]);
+        assert.deepEqual([...root.querySelectorAll(".chat-notice.error > span")].map((e) => e.textContent), [sentence]);
         await press();
         assert.deepEqual(sends[1], sends[0], "the second Send sends the same text, image and files");
         for (const n of store.notices.value) store.dismiss(n.id);

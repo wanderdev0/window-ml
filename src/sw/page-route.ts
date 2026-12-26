@@ -12,6 +12,7 @@
 // and otherwise the message is refused with PAGE_GONE. No record is a mismatch.
 
 import { defineState } from "../state-registry";
+import { STOPPED } from "../session/turn-refused";
 import { originOf } from "../site-access";
 import type { StopReach } from "./sw-runs";
 import { siteDecision } from "./sw-site-access";
@@ -42,13 +43,6 @@ export class RunMoved extends PageGone {
     constructor(message: string = RUN_MOVED) { super(); this.message = message; this.name = "RunMoved"; }
 }
 
-/** The sentence for a message sent from the chat page, which is on no tab of the run's, when the run changed tabs while
- *  the message was on its way. */
-export const RUN_CHANGED_TABS = "This session changed tabs while your message was being sent, so the message was not sent. Send it again.";
-
-/** The same for the chat page's Continue, which carries no message. */
-export const RUN_CHANGED_TABS_CONTINUE = "This session changed tabs before it could go on. Press Continue again.";
-
 /** A person's message refused because the run left its tab while the message was on its way: said as {@link RunMoved}
  *  says it on the tab it was typed on, and as {@link RUN_CHANGED_TABS} on the chat page. */
 export class MovedDuringSend extends RunMoved {
@@ -60,7 +54,7 @@ export class MovedDuringSend extends RunMoved {
 export class SendStopped extends PageGone {
     constructor(reach: StopReach, action: "send" | "continue") {
         super();
-        this.message = `${action === "send" ? "Your message was not sent" : "The run was not continued"}: you stopped ${reach === "all" ? "all runs" : "this session"}.`;
+        this.message = STOPPED[reach][action];
         this.name = "SendStopped";
     }
 }
