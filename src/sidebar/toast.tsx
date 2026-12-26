@@ -1,7 +1,8 @@
 // toast.tsx — the amber warning card that floats over the foot of a view for a few seconds, saying why something the person clicked did not happen.
 //
-// The card is drawn in a `ToastSlot`, a row of no height that each surface puts just above its composer: the card stands
-// on it, over what is above, so nothing in the page moves and the composer is never under it. One note at a time.
+// The card is drawn in a `ToastSlot`, a row of no height that the panel and the overlay put just above their composer:
+// the card stands on it, over what is above, so nothing in the page moves and the composer is never under it, and it
+// keeps clear of an approval card that is waiting. One note at a time.
 
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
@@ -47,22 +48,33 @@ export function Toast({ text, onGone, expires = true }: { text: string; onGone?:
     );
 }
 
+/** An approval card that is waiting: a step's gate, an ask inside a running step, or the task deck's card, with buttons to press. */
+const WAITING_CARD = ".astep-approve:not(.leaving):not(.closing):has(.appr-btn)";
+
 /**
- * Raise the card while it would lie over an approval's buttons: they are at the foot of the transcript, where it stands.
- * @param slot the row the card stands on
+ * Stand the toast where it covers no part of a waiting approval card, so what is being approved can be read: at the foot,
+ * else raised above the card. With no room above it, at the top edge of the transcript, below any button that is there.
+ * @param slot the row the toast stands on, beside the view's `.view`
  */
-function clearOfButtons(slot: HTMLElement): void {
-    const box = slot.querySelector<HTMLElement>(".toast-box"), card = box?.firstElementChild as HTMLElement | null | undefined;
-    if (!box || !card || card.matches(":hover")) return;
-    const foot = slot.getBoundingClientRect().top, tall = card.offsetHeight + 16;
-    const buttons = [...(slot.parentElement?.querySelectorAll(".appr-btn") ?? [])].map((b) => b.getBoundingClientRect()).filter((r) => r.height);
-    let lift = 0;
-    for (;;) {
-        const under = buttons.filter((r) => r.bottom > foot - lift - tall && r.top < foot - lift);
-        if (!under.length) break;
-        lift = foot - Math.min(...under.map((r) => r.top));
+function clearOfApprovals(slot: HTMLElement): void {
+    const box = slot.querySelector<HTMLElement>(".toast-box"), toast = box?.firstElementChild as HTMLElement | null | undefined;
+    const view = slot.parentElement?.querySelector(":scope > .view");
+    if (!box || !toast || !view) return;
+    const foot = slot.getBoundingClientRect().top, tall = toast.offsetHeight + 16, seen = view.getBoundingClientRect();
+    /** What of each element the transcript shows. */
+    const shown = (selector: string) => [...view.querySelectorAll(selector)].map((el) => el.getBoundingClientRect())
+        .map((r) => ({ top: Math.max(r.top, seen.top), bottom: Math.min(r.bottom, seen.bottom) })).filter((r) => r.bottom > r.top);
+    const under = (rects: { top: number; bottom: number }[], top: number) => rects.filter((r) => r.bottom > top && r.top < top + tall);
+    const cards = shown(WAITING_CARD);
+    let top = foot - tall;
+    for (let hit = under(cards, top); hit.length && top > seen.top; hit = under(cards, top)) top = Math.min(...hit.map((r) => r.top)) - tall;
+    if (top < seen.top) {
+        const buttons = shown(".astep-approve:not(.leaving) .appr-btn");
+        top = seen.top;
+        for (let hit = under(buttons, top); hit.length; hit = under(buttons, top)) top = Math.max(...hit.map((r) => r.bottom));
+        top = Math.min(top, foot - tall);   // never over the composer
     }
-    box.style.bottom = `${lift}px`;
+    box.style.bottom = `${foot - tall - top}px`;
 }
 
 /**
@@ -79,13 +91,23 @@ export function ToastSlot() {
     useLayoutEffect(() => {
         const el = slot.current!, around = el.parentElement;
         if (!current || !around) return;
-        const place = () => clearOfButtons(el);
-        place();
+        clearOfApprovals(el);
+        // Not while the pointer is on it: it would move from under the pointer. It is placed again when that leaves.
+        const place = () => { if (!el.querySelector(".toast:hover")) clearOfApprovals(el); };
+        const left = () => clearOfApprovals(el);
+        const toast = el.querySelector(".toast");
+        toast?.addEventListener("pointerleave", left);
         around.addEventListener("scroll", place, true);
         window.addEventListener("resize", place);
+        // A card arrives as new nodes, and then eases to its height.
         const changed = typeof MutationObserver === "undefined" ? null : new MutationObserver(place);
         changed?.observe(around, { childList: true, subtree: true });
-        return () => { around.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); changed?.disconnect(); };
+        const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+        for (const child of around.querySelector(":scope > .view")?.children ?? []) sized?.observe(child);
+        return () => {
+            toast?.removeEventListener("pointerleave", left); around.removeEventListener("scroll", place, true);
+            window.removeEventListener("resize", place); changed?.disconnect(); sized?.disconnect();
+        };
     }, [current?.id]);
     return (
         <div ref={slot} class="toast-slot" role="status">

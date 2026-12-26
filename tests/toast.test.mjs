@@ -105,3 +105,54 @@ test("a slot that unmounts forgets its note, so it does not come back with the n
     render(h(ToastSlot, {}), slot); await redraw(); await redraw();
     assert.deepEqual(texts(), []);
 }));
+
+// --- it stands clear of an approval card that is waiting ---
+
+/** jsdom lays nothing out: an element's box is its `data-rect="top,bottom"`, the slot stands at FOOT, a toast is 60 tall. */
+const FOOT = 600, TALL = 60 + 16;
+function stubBoxes() {
+    const proto = dom.window.HTMLElement.prototype, rect = proto.getBoundingClientRect;
+    const tall = Object.getOwnPropertyDescriptor(proto, "offsetHeight");
+    proto.getBoundingClientRect = function () {
+        const [top, bottom] = this.classList.contains("toast-slot") ? [FOOT, FOOT] : (this.dataset.rect ?? "0,0").split(",").map(Number);
+        return { top, bottom, height: bottom - top, left: 0, right: 390, width: 390, x: 0, y: top };
+    };
+    Object.defineProperty(proto, "offsetHeight", { configurable: true, get() { return this.classList.contains("toast") ? 60 : 0; } });
+    return () => { proto.getBoundingClientRect = rect; Object.defineProperty(proto, "offsetHeight", tall); };
+}
+
+/** A view holding `cards` (a transcript from 0 to FOOT) with the slot after it, a note raised: how far the toast is lifted. */
+async function liftOver(cards) {
+    const restore = stubBoxes(), around = document.createElement("div"), slot = document.createElement("div");
+    around.innerHTML = `<div class="view" data-rect="0,${FOOT}"><div>${cards}</div></div>`;
+    around.appendChild(slot);
+    document.body.appendChild(around);
+    const redraw = () => new Promise((r) => setTimeout(r, 40));
+    try {
+        render(h(ToastSlot, {}), slot);
+        // The slot is read where `around` holds it, as a surface puts it: straight under its view.
+        around.appendChild(slot.firstElementChild);
+        showToast("one");
+        await redraw(); await redraw();
+        return around.querySelector(".toast-box").style.bottom;
+    } finally { hideToast(); await redraw(); render(null, slot); around.remove(); restore(); }
+}
+const card = (rect, button, cls = "") => `<div class="astep-approve${cls}" data-rect="${rect}"><span>What is asked</span>${button ? `<button class="appr-btn" data-rect="${button}"></button>` : ""}</div>`;
+
+for (const [what, cls] of [["a step's card", ""], ["an ask inside a running step", " ask"], ["the task deck's card", " ask task-ask-card"]])
+    test(`over ${what} waiting at the foot, it stands above the whole card, its text included`, async () => {
+        assert.equal(await liftOver(card("450,600", "560,590", cls)), `${FOOT - 450}px`);
+    });
+
+test("with no card waiting it stays at the foot: none at all, one higher up, one with no buttons, one on its way out", async () => {
+    for (const cards of ["", card("100,300", "270,290"), card("450,600", null), card("450,600", "560,590", " ask leaving"), card("450,600", "560,590", " closing")])
+        assert.equal(await liftOver(cards), "0px", cards);
+});
+
+test("with no room above the card it stands at the top edge of the transcript", async () => {
+    assert.equal(await liftOver(card("40,600", "560,590")), `${FOOT - TALL}px`);
+});
+
+test("at the top edge it still leaves a button clear", async () => {
+    assert.equal(await liftOver(card("0,50", "30,50") + card("60,600", "560,590")), `${FOOT - (50 + TALL)}px`);
+});
