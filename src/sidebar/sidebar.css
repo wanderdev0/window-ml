@@ -3482,7 +3482,8 @@ html[data-focus] .action-verb { font-weight: 500; }
     .perm-ctl + .perm-ctl { margin-top: 0; }
     .perm-access { grid-column: 2; }
     .perm-agents { grid-column: 3; }
-    .perm-row select { width: 126px; }
+    /* A dropdown gives up width to its label rather than run out of its column, whose width does not depend on the face. */
+    .perm-row select { width: 126px; flex: 0 1 auto; min-width: 0; }
     .perm-locked { grid-column: 2 / 4; }
     .perm-locked-both { grid-row: 1; }
     .perm-locked-agents { grid-row: 2; }

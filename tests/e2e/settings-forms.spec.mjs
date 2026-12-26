@@ -110,6 +110,22 @@ test("wide: a site is one line with columns shared between rows, and a locked se
     } finally { await ext.close(); }
 });
 
+// A face changes how wide the words are, and these pages are drawn in the system's own: the row is measured again with
+// the labels spread wider than any face draws them.
+test("wide: with wider words the dropdowns stay inside their columns, where the locked sentence ends", async () => {
+    const { ext, page } = await open([], { width: 1100, height: 860 });
+    try {
+        for (const spread of ["0px", "1.5px", "3px"]) {
+            await page.addStyleTag({ content: `.perm-ctl > span { letter-spacing: ${spread} !important; }` });
+            const m = await measure(page);
+            const long = row(m, LONG_ORIGIN), both = row(m, "https://self-one.example"), one = row(m, "https://self-two.example");
+            for (const r of [both, one]) expect(r.locked.right, `${r.origin}, ${spread}: the sentence runs to the revoke`).toBeGreaterThanOrEqual(long.agents.right - 1);
+            expect(long.access.right, `${spread}: Access ends before Agents`).toBeLessThan(long.agents.left);
+            expect(long.agents.right, `${spread}: Agents ends before the revoke`).toBeLessThanOrEqual(long.x.left);
+        }
+    } finally { await ext.close(); }
+});
+
 // --- the filter and its Allow button ---
 
 /** The hint the filter field draws, the face it is drawn in, its room against its width, and where Allow is. */
