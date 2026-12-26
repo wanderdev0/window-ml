@@ -10,7 +10,7 @@ import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before t
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
 const { onDebug } = await import("../src/sidebar/debug-reducer.ts");
-const { sessionMap } = await import("../src/sidebar/store.ts");
+const { sessionMap, rev } = await import("../src/sidebar/store.ts");
 const { canonicalizeText, VOLATILE_FIELDS } = await import("../src/export-schema.ts");
 
 const schema = JSON.parse(readFileSync(new URL("../docs/spec/export.schema.json", import.meta.url), "utf8"));
@@ -100,8 +100,10 @@ test("a note said half an hour after a run or a chat ended leaves both exports' 
         const before = times();
         assert.ok(before.line, `the Markdown export has a "${label}" line`);
         assert.equal(before.lastAt, new Date(base + 2000).toISOString());
+        const drawn = rev.value;
         said(hash);
         assert.equal(sessionMap.get(hash).notes.length, 1, "the note was taken");
+        assert.equal(rev.value, drawn + 1, "an open view is told to draw it");
         assert.deepEqual(times(), before);
     }
 });
