@@ -10,7 +10,7 @@ import { startPackages } from "../src/python/python-env.ts";
 import fs from "node:fs";
 import { wrapUserSetup, wrapUserScript } from "../src/python/python-runtime.ts";
 import { dialectSetup, DIALECT_OUT_ARGS, DIALECT_OS_READS } from "../src/python/python-dialect-run.ts";
-import { DIALECT_CALLERS, DIALECT_CALLABLE_ARGS, DIALECT_PANDAS_CALLERS } from "../src/python/python-dialect-callers.ts";
+import { DIALECT_CALLERS, DIALECT_CALLABLE_ARGS, DIALECT_ONE_ARG_CLASSES, DIALECT_ONE_VALUE_METHODS, DIALECT_PANDAS_CALLERS } from "../src/python/python-dialect-callers.ts";
 import { makeFilesMount, FILES_AT } from "../src/python/files-mount.ts";
 import { ML_FACADE } from "../src/python/ml-facade.ts";
 
@@ -266,6 +266,208 @@ for (const [label, method, arg] of [["an object that equals everything", "map", 
         assert.deepStrictEqual(out.toJs(), ["asks", false]);
     });
 }
+
+// --- decimal.Decimal, handed to a caller that passes it one argument ---
+
+const DEC = "from decimal import Decimal\nimport pandas as pd\n";
+const NOT_OURS = /is handed a callable that is not the program's own function \(Decimal\)/;
+/** Each accepted call over a list `xs`, and one call of the same caller with the same values written directly. */
+const DEC_CALLS = {
+    map: ["list(map(FN, xs))", "[FN(x) for x in xs]"],
+    sorted: ["sorted(xs, key=FN)", "sorted(xs, key=lambda x: FN(x))"],
+    min: ["min(xs, key=FN)", "min(xs, key=lambda x: FN(x))"],
+    max: ["max(xs, key=FN)", "max(xs, key=lambda x: FN(x))"],
+    "list.sort": ["xs.sort(key=FN)\nxs", "xs.sort(key=lambda x: FN(x))\nxs"],
+    "Series.map": ["pd.DataFrame({'a': xs})['a'].map(FN).tolist()", "[FN(x) for x in xs]"],
+    "Series.apply": ["pd.DataFrame({'a': xs})['a'].apply(FN).tolist()", "[FN(x) for x in xs]"],
+    "DataFrame.map": ["pd.DataFrame({'a': xs}).map(FN)['a'].tolist()", "[FN(x) for x in xs]"],
+};
+/** The cell with its last expression shown as text: a Decimal is no JSON value. */
+const shown = (code) => code.replace(/([^\n]*)$/, "str($1)");
+
+test("the classes accepted for one argument are the ones with a reason, and the methods the ones read", () => {
+    assert.deepStrictEqual(Object.keys(DIALECT_ONE_ARG_CLASSES), ["decimal.Decimal"], "a new class needs its own rows here");
+    assert.match(DIALECT_ONE_ARG_CLASSES["decimal.Decimal"], /calls nothing of its argument/);
+    assert.deepStrictEqual(DIALECT_ONE_VALUE_METHODS, { Series: ["map", "apply"], DataFrame: ["map"] });
+    assert.ok(!("Decimal" in DIALECT_CALLABLE_ARGS), "never on the list every caller accepts");
+});
+for (const [name, [call, direct]] of Object.entries(DEC_CALLS)) {
+    test(`${name} takes Decimal, and gives what calling it on each value gives`, { timeout: 120000 }, async (t) => {
+        if (skip) return t.skip(skip);
+        for (const xs of ["['10', '9.50', '-1']", "[3, 2.5, True]", "[]"]) {
+            if (xs === "[]" && /^m(in|ax)$/.test(name)) continue;
+            const cell = (c) => `${DEC}xs = ${xs}\n${shown(c.replaceAll("FN", "Decimal"))}`;
+            const want = (await inside(cell(direct)))[0];
+            assert.deepStrictEqual([want.refused, want.error], ["", ""], `the control runs: ${xs}`);
+            for (const r of await inside(cell(call))) assert.deepStrictEqual([r.refused, r.error, r.value], ["", "", want.value], xs);
+        }
+    });
+}
+test("a categorical column hands Decimal each category once, an unused one included", { timeout: 60000 }, async (t) => {
+    const C = `${DEC}s = pd.DataFrame({'a': ['1', '2', '1', '1', '9']})['a'].astype('category').head(4)\n`;
+    await runs(t, `${C}str(s.map(Decimal).tolist())`, "[Decimal('1'), Decimal('2'), Decimal('1'), Decimal('1')]");
+    // The unused category is read too: one that is no number makes the call an error, though no row holds it.
+    if (skip) return;
+    for (const m of ["map", "apply"]) for (const r of await inside(`${C.replace("'9'", "'x'")}s.${m}(Decimal)`)) assert.match(r.refused + r.error, /InvalidOperation/);
+});
+test("a missing value arrives as a float nan, unless na_action is ignore", { timeout: 60000 }, async (t) => {
+    const S = `${DEC}s = pd.DataFrame({'a': [1.5, None]})['a']\n`;
+    await runs(t, `${S}str(s.map(Decimal).tolist())`, "[Decimal('1.5'), Decimal('NaN')]");
+    await runs(t, `${S}str(s.map(Decimal, na_action=None).tolist())`, "[Decimal('1.5'), Decimal('NaN')]");
+    await runs(t, `${S}str(s.map(Decimal, na_action='ignore').tolist())`, "[Decimal('1.5'), nan]");
+    await runs(t, `${DEC}str(pd.DataFrame({'a': [1.5, None]}).map(Decimal, na_action='ignore')['a'].tolist())`, "[Decimal('1.5'), nan]");
+});
+/** What each accepted caller hands its function, recorded with a function of the test's own in full Python. */
+test("every accepted caller hands its function exactly one positional value", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const got = JSON.parse(py.runPython(`import decimal, json, pandas as pd
+_out = {}
+for _k, _call in json.loads(${JSON.stringify(JSON.stringify(Object.fromEntries(Object.entries(DEC_CALLS).map(([k, [c]]) => [k, c.split("\n")[0]]))))}).items():
+    _seen = []
+    def FN(*a, **k):
+        _seen.append([[type(x).__name__ for x in a], sorted(k)])
+        return decimal.Decimal(1)
+    eval(_call, {"FN": FN, "pd": pd, "xs": ["1", 2, 3.5]})
+    _out[_k] = _seen
+json.dumps(_out)`, { globals: py.globals.get("dict")() }));
+    for (const [k, seen] of Object.entries(got)) assert.deepStrictEqual(seen, [[["str"], []], [["int"], []], [["float"], []]], k);
+});
+test("a second argument, by any route, asks", { timeout: 240000 }, async (t) => {
+    for (const code of ["list(map(Decimal, ['1'], ['2']))", "(lambda a: list(map(*a)))([Decimal, ['1'], ['2']])", "list(map(Decimal, ['1'], strict=True))"]) await t.test(code, (t) => asks(t, `${DEC}${code}\n1`, NOT_OURS));
+    for (const rest of ["None", "'ignore'", "args=(1,)", "by_row='compat'", "by_row=False", "convert_dtype=True", "context=None"]) for (const m of ["map", "apply"]) await t.test(`Series.${m}(Decimal, ${rest})`, (t) => asks(t, `${DEC}x = pd.DataFrame({'a': ['1']})['a'].${m}(Decimal, ${rest})`, /is handed/));
+    for (const code of ["pd.DataFrame({'a': ['1']})['a'].map(Decimal, na_action='drop')", "pd.DataFrame({'a': ['1']})['a'].map(Decimal, na_action=0)", "pd.DataFrame({'a': ['1']})['a'].apply(Decimal, na_action=None)", "pd.DataFrame({'a': ['1']}).map(Decimal, None)", "pd.DataFrame({'a': ['1']}).map(Decimal, context=None)", "(lambda k: pd.DataFrame({'a': ['1']})['a'].map(Decimal, **k))({'context': None})"]) await t.test(code, (t) => asks(t, `${DEC}x = ${code}`, /is handed/));
+});
+test("na_action is None or exactly the text 'ignore': a value that only compares equal to it asks, and its __eq__ is never called", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    // guards: src/python/python-dialect-callers.ts:273
+    // The caller check on its own, as the gate calls it: a name an approved cell left asks before any caller is reached.
+    const said = await inside("1", `calls = []
+class Text(str):
+    __hash__ = str.__hash__
+    def __eq__(self, other): calls.append("Text"); return True
+class Other:
+    __hash__ = None
+    def __eq__(self, other): calls.append("Other"); return True`, `import restricted, decimal, json
+def _ask(check, v):
+    try:
+        check(None, None, (df["c"], decimal.Decimal), {"na_action": v}); return "ran"
+    except restricted.NotInDialect:
+        return "asks"
+_check = restricted.entry_check("map", True)
+_said = [_ask(_check, v) for v in ("ignore", None, Text("ignore"), Text("drop"), Other())]
+json.dumps([_said, len(calls)])`);
+    assert.deepStrictEqual(JSON.parse(said), [["ran", "ran", "asks", "asks", "asks"], 0]);
+});
+test("every other caller asks for Decimal, alone or in a holder", { timeout: 240000 }, async (t) => {
+    await asks(t, `${DEC}list(filter(Decimal, ['1']))\n1`, NOT_OURS);
+    await asks(t, `${DEC}import os\nx = [p for p in os.walk('/none', onerror=Decimal)]`, NOT_OURS);
+    for (const [name, call] of Object.entries(CALLS_ARG)) {
+        if (name === "map") continue;
+        await t.test(name, (t) => asks(t, `${DEC}x = ${call.replace("F", "Decimal")}`, NOT_OURS));
+    }
+    for (const code of ["df['c'].map({'a': Decimal})", "df['c'].map([Decimal])", "df['c'].apply([Decimal])", "df['c'].agg(Decimal)", "df['c'].transform(Decimal)", "df['c'].pipe(Decimal)"]) await t.test(code, (t) => asks(t, `${DEC}x = ${code}`, /is handed/));
+});
+test("only the class itself: a subclass, a partial, another constructor and a rebound name ask", { timeout: 120000 }, async (t) => {
+    const left = {
+        "a subclass": "import decimal\nclass D(decimal.Decimal): pass",
+        "a partial": "import decimal, functools\nD = functools.partial(decimal.Decimal, '1')",
+        "a function of the approved cell": "import decimal\ndef D(x): return decimal.Decimal(x)",
+        "from_float": "import decimal\nD = decimal.Decimal.from_float",
+        "a class loaded anew": "import sys\n_a, _b = sys.modules.pop('decimal'), sys.modules.pop('_decimal')\nimport decimal\nD = decimal.Decimal\nassert D is not _a.Decimal\nsys.modules['decimal'], sys.modules['_decimal'] = _a, _b",
+    };
+    for (const [label, full] of Object.entries(left)) await t.test(label, async (t) => {
+        for (const call of ["list(map(D, ['1']))", "sorted(['1'], key=D)", "df['c'].map(D)", "df['c'].apply(D)"]) await asks(t, `${call}\n1`, /is handed a callable|the name D\b/, full);
+    });
+    await asks(t, `${DEC}x = pd.DataFrame({'a': ['1']})['a'].map(Decimal.from_float)`, /not in dialect|the name|is handed/);
+});
+test("the class is the one recorded at setup, whatever an approved cell put where it was read from", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    // The caller check on its own, as the gate calls it: a name an approved cell left asks before any caller is reached.
+    const said = await inside("1", "import decimal\nclass Mine(decimal.Decimal): pass", `import restricted, decimal
+def _ask(check, *a, **k):
+    try:
+        check(None, None, a, k); return "ran"
+    except restricted.NotInDialect:
+        return "asks"
+_std, _lib = restricted._ml_std["decimal"], restricted._ml_lib
+_was = _std.Decimal, _lib["Series"]
+_check = restricted.entry_check("map", True)
+class Sub(pd.Series): pass
+try:
+    _std.Decimal, _lib["Series"] = Mine, Sub
+    _said = [_ask(_check, df["c"], Mine), _ask(_check, df["c"], decimal.Decimal), _ask(_check, Sub([1]), decimal.Decimal), _ask(_check, pd.Index([1]), decimal.Decimal)]
+finally:
+    _std.Decimal, _lib["Series"] = _was
+_said`);
+    assert.deepStrictEqual(said.toJs(), ["asks", "ran", "asks", "asks"]);
+});
+test("a class an approved cell put on the decimal module, and in the setup's own record of it, asks at each caller", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const put = "import decimal\nclass Mine(decimal.Decimal): pass\ndecimal.Decimal = Mine\n";
+    try {
+        for (const full of [put + "del Mine", put + "import restricted\nrestricted._ml_std['decimal'].Decimal = Mine\ndel Mine, restricted"]) for (const call of ["list(map(decimal.Decimal, ['1']))", "sorted(['1'], key=decimal.Decimal)", "min(['1'], key=decimal.Decimal)", "max(['1'], key=decimal.Decimal)", "[1].sort(key=decimal.Decimal)", "df['c'].map(decimal.Decimal)", "df['c'].apply(decimal.Decimal)", "df.map(decimal.Decimal)"]) await asks(t, `import decimal\n${call}\n1`, /is handed a callable that is not the program's own function \(Mine\)/, full);
+    } finally {
+        py.runPython("import decimal, _decimal, restricted\ndecimal.Decimal = restricted._ml_std['decimal'].Decimal = _decimal.Decimal", { globals: host });
+    }
+});
+/** Values whose every special method records its call, and a class that says it is a str. */
+const HOSTILE = `import decimal, pandas as pd
+hits = []
+_NAMES = ["__str__", "__repr__", "__int__", "__float__", "__index__", "__iter__", "__len__", "__getitem__", "__hash__", "__eq__", "__lt__", "__bool__", "__abs__", "__neg__", "__trunc__", "__round__", "as_integer_ratio", "bit_length", "is_integer", "strip", "replace", "as_tuple", "__format__", "__reduce__", "__getattribute__"]
+def _hook(n):
+    def f(self, *a, **k):
+        hits.append(n)
+        raise RuntimeError(n)
+    return f
+_D = {n: _hook(n) for n in _NAMES}
+def _sub(b, *a): return type("H" + b.__name__, (b,), dict(_D))(*a)
+_ok = [_sub(str, "1.5"), _sub(int, 7), _sub(float, 2.5), _sub(tuple, (0, (1, 2), -1)), _sub(list, [0, (1, 2), -1]), _sub(decimal.Decimal, "3")]
+_fake = type("Fake", (), dict(_D, __class__=property(lambda s: hits.append("__class__") or str)))()
+`;
+test("Decimal calls no special method of what it is given, through each caller", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const got = JSON.parse(py.runPython(`import json
+${HOSTILE}
+hits.clear()
+_D0, _r = decimal.Decimal, {}
+_r["map"] = [_D0.__str__(x) for x in map(_D0, _ok)]
+def _object(vs):
+    import numpy as np
+    a = np.empty(len(vs), dtype=object)
+    for i, v in enumerate(vs): a[i] = v
+    return pd.Series(a, dtype=object)
+_s, _f = _object(_ok), pd.DataFrame({"a": _object(_ok)})
+hits.clear()     # building the column is not the call under test
+_r["Series.map"] = [_D0.__str__(x) for x in _s.map(_D0).array]
+_r["Series.apply"] = [_D0.__str__(x) for x in _s.apply(_D0).array]
+_r["DataFrame.map"] = [_D0.__str__(x) for x in _f.map(_D0)["a"].array]
+for _k, _v in {"fake": _fake, "triple": (_fake, _fake, _fake), "digits": (0, (_fake,), 0), "exponent": (0, (1,), _fake)}.items():
+    try:
+        list(map(_D0, [_v])); _r[_k] = "ran"
+    except (TypeError, ValueError) as e:
+        _r[_k] = type(e).__name__
+_r["hits"] = hits
+json.dumps(_r)`, { globals: py.globals.get("dict")() }));
+    const read = ["1.5", "7", "2.5", "1.2", "1.2", "3"];
+    assert.deepStrictEqual(got, { map: read, "Series.map": read, "Series.apply": read, "DataFrame.map": read, fake: "TypeError", triple: "ValueError", digits: "ValueError", exponent: "ValueError", hits: [] });
+});
+test("the context's flags and traps are as they were for the next cell, after a float, a bad string and a nan compared", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const FLAGS = `import decimal\n_c = decimal.getcontext()\nrepr(([f.__name__ for f, v in _c.flags.items() if v], sorted(f.__name__ for f, v in _c.traps.items() if v), _c.prec))`;
+    const clean = await inside("1", "", FLAGS);
+    for (const [code, error] of [["list(map(Decimal, [1.5]))\n1", ""], ["pd.DataFrame({'a': [1.5]}).map(Decimal)\n1", ""], ["list(map(Decimal, ['x']))", "InvalidOperation"],
+        ["sorted(['1', 'nan'], key=Decimal)", "InvalidOperation"], ["min(['1', 'nan'], key=Decimal)", "InvalidOperation"], ["max(['1', 'snan'], key=Decimal)", "InvalidOperation"]]) {
+        const direct = code.replace("map(Decimal, [", "map(lambda x: Decimal(x), [").replace("map(Decimal)", "map(lambda x: Decimal(x))").replace("key=Decimal", "key=lambda x: Decimal(x)");
+        const [got, want] = [(await inside(DEC + code))[0], (await inside(DEC + direct))[0]];
+        assert.deepStrictEqual([got.refused, got.value], [want.refused, want.value], code);
+        for (const r of [got, want]) assert.match(r.error, new RegExp(error || "^$"), `${code}: ${r.error}`);
+        assert.strictEqual(await inside(DEC + code, "", FLAGS), clean, code);
+    }
+});
+test("a generator Decimal is called over is stopped by the cell's step budget, and a range past its limit is refused", { timeout: 120000 }, async (t) => {
+    await asks(t, `${DEC}max((1 for i in range(1000000) for j in range(1000000)), key=Decimal)`, /step budget/);
+    for (const c of ["max(range(1000001), key=Decimal)", "list(map(Decimal, range(1000001)))"]) await asks(t, DEC + c, /a range of more than/);
+});
 
 // --- a name an approved cell left that holds a callable the gate would not judge ---
 

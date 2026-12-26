@@ -791,8 +791,8 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
-  not tried. `ml.current.env.exec` answers for an exec without `world` under the default; for a page-built run it uses
-  the page's world, so the page never learns the stored default.
+  not tried. `ml.current.env.exec` answers for an exec without `world` under the default. A run a page built has no
+  `ml.current`.
 - The approval card says the world when the call's `world` moves the exec away from where the default would run it
   (`worldCardNote`, the code block's note): "Runs in the page's own world, where the page's scripts can see and change
   it." or "Runs in an isolated world, hidden from the page's scripts." Under an isolated default, a page that steers the
