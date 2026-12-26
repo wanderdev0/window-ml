@@ -634,6 +634,7 @@ async function lateReasons() {
     });
     const written = [...add.matchAll(/error: "([^"]+)"/g)].map((m) => m[1]);
     assert.ok(written.length >= 5, "changeRegistry's own sentences were found");
+    assert.ok(!/error: [`']/.test(add), "a sentence of changeRegistry written any other way is not in this list");
     return [...pairs, ...constants, ...written, registryFailure("add"),
         "The value was not saved. First enter again or remove each secret that cannot be read: OTHER_KEY.",
         "The value was not saved. First enter again or remove OTHER_KEY, and remove each entry that has no name.", null];
