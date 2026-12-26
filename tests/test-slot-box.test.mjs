@@ -407,7 +407,7 @@ test("a routed suite that was still running at the limit ends there: one line, e
     const said = [], slot = TMP(), npm = path.join(TMP(), "npm");
     fs.writeFileSync(npm, "#!/bin/sh\nexit 0\n", { mode: 0o755 });   // a stub, so that a red row starts no suite
     const r = await acquire({ cmd: [npm, "test"], cwd: ROOT, env: { TEST_SLOT_DIR: slot }, log: (x) => said.push(x), out: (x) => said.push(x), deps: {
-        autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, headSha: () => SHA,
+        autoRouteConfigDir: TMP(), autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => SHA,
         attemptBoxJob: async () => ({ ok: false, fallback: false, reason: "still running at this script's limit" }),
     } });
     assert.deepEqual([r.supervised, r.code, r.box], [true, 4, true]);

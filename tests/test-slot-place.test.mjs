@@ -189,7 +189,7 @@ test("a box run that was stopped, or was over too soon to be a suite, is no meas
     const dir = tmpDir(), file = path.join(dir, "box-runs.jsonl");
     for (const flag of ["memoryStopped", "timedOut", "noResult"]) {
         const attemptBoxJob = async () => (flag === "noResult" ? { ok: false, fallback: false, reason: "still running at this script's limit" } : { ok: true, exit: 1, summary: "s", label: "l", rawLogPath: null, [flag]: true });
-        const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), attemptBoxJob } });
+        const r = await routeToBox({ cmd: ["npm", "test"], cwd: ROOT, env: { TEST_SLOT_DIR: dir }, log: () => {}, out: () => {}, deps: { autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => "a".repeat(40), attemptBoxJob } });
         assert.equal(r[flag], true, "routeToBox passes the stop on");
         recordBoxRun(dir, r, 20 * MIN);
     }
@@ -236,7 +236,7 @@ const until = async (what, ok) => { for (let i = 0; i < 500; i++) { if (ok()) re
 const start = (t, dir, deps, log = () => {}) => {
     const ac = new AbortController();
     t.after(() => ac.abort(new Error("the test is over")));
-    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
+    const got = acquire({ cmd: fakeNpm(dir), cwd: ROOT, env: { TEST_SLOT_DIR: dir, TEST_SLOT_POLL_MS: "20", PATH: process.env.PATH }, log, out: () => {}, signal: ac.signal, deps: { autoRouteEnabled: () => true, boxMark: () => "commits", headSha: () => "a".repeat(40), boxReadMs: 30, ...deps } });
     got.catch(() => { /* a failed row never awaits it */ });
     return { got, ac };
 };
