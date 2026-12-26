@@ -172,10 +172,22 @@ test("PY_CANCEL interrupts the cell; a cell that answers in time is not killed a
     await tick();
     assert.equal(Atomics.load(w.flag, 0), 2, "SIGINT written into the cell's worker");
     w.reply({ id: post.id, ok: false, stdout: "", error: "KeyboardInterrupt" });
-    assert.deepEqual(await cancel, { how: "interrupted" });
+    assert.deepStrictEqual(await cancel, { how: "interrupted", kept: "all" });
     assert.equal((await answer).error, "KeyboardInterrupt", "the cell's own answer is the worker's");
     await sleep(PY_INTERRUPT_KILL_MS + 100);
     assert.equal(w.terminated, false);
+});
+
+test("the cancel's answer says which names are left: earlier ones for a cell posted inside that did not finish, all for one that did or that was approved", async () => {
+    const ended = { ok: false, stdout: "", error: "KeyboardInterrupt" }, finished = { ok: true, stdout: "", value: 1 };
+    for (const [extra, result, kept] of [[{ inside: true }, ended, "earlier"], [{ inside: true }, { ok: false, stdout: "", notInDialect: "x" }, "earlier"], [{ inside: true }, finished, "all"], [{}, ended, "all"], [{}, finished, "all"]]) {
+        const { cell, post, w } = await leased({ extra });
+        assert.strictEqual(post.inside === true, extra.inside === true, "control: the worker was posted the cell as asked");
+        const cancel = send({ type: "PY_CANCEL", cell });
+        await tick();
+        w.reply({ id: post.id, ...result });
+        assert.deepStrictEqual(await cancel, { how: "interrupted", kept }, JSON.stringify([extra, result]));
+    }
 });
 
 test("PY_CANCEL kills the sandbox when the interrupt does not land in time, and says killed, with the interpreter never having looked", async () => {
@@ -280,7 +292,7 @@ test("PY_CANCEL before the cell started interrupts it as it starts", async () =>
     await tick();
     assert.equal(Atomics.load(w.flag, 0), 2, "written at the start");
     w.reply({ id: post.id, ok: false, stdout: "", error: "KeyboardInterrupt" });
-    assert.deepEqual(await cancel, { how: "interrupted" });
+    assert.deepStrictEqual(await cancel, { how: "interrupted", kept: "all" });
 });
 
 test("PY_CANCEL of a cell that is not running answers ended; a content script is not answered", async () => {

@@ -711,6 +711,7 @@ const GENRES = {
         "python-read-csv-nomount.test.mjs",
         "python-read-csv-worker.test.mjs",
         "python-run-namespace-py.test.mjs",
+        "python-sleep.test.mjs",
         "python-spend-queue.test.mjs",
         "python-table-charge.test.mjs",
         "python-worker-bridges.test.mjs",
