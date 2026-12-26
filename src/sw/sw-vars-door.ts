@@ -1,15 +1,19 @@
-// sw-vars-door.ts — `ml.vars` for an isolated exec: the calls of one exec, bound by the worker to the run it belongs to.
+// sw-vars-door.ts — `ml.vars` for an `exec`, isolated or read-only: the calls of one script, bound by the worker to the run it belongs to.
 //
-// The exec's channel has no catch-all mask as the ml wire does, so this door is the mask: the forms are read at EACH
+// A read-only script runs in the worker itself, and may be run again from the top after the person approves it. So its
+// changes wait in a buffer (`surveyVars`), kept once it has ended for good and dropped when it goes on or is stopped.
+//
+// The isolated exec's channel has no catch-all mask as the ml wire does, so this door is the mask: the forms are read at EACH
 // call, so a value registered while the exec runs is faked on its next read, and an error crosses scrubbed.
 
 import type { VarsCallName } from "../ml/ml-vars";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import type { IsoAnswer } from "./iso-channel";
 import { WireError, argsMeterOf, meterOf, toWire, wireSize } from "./ml-wire-serve";
+import type { PipeLimits } from "../pointers/text-pipe";
 import { sessionFakeForms } from "./sw-fake-key";
-import { varsAnswer } from "./sw-ml-vars";
-import { forPage } from "./sw-scrub";
+import { VarsBuffer, changesSaid, commitVars, dropVars, varsAnswer } from "./sw-ml-vars";
+import { forModel, forPage } from "./sw-scrub";
 import { varsStore } from "./sw-values";
 
 /**
@@ -31,5 +35,61 @@ export function varsForExec(run: string): ((call: VarsCallName, args: unknown[])
             const error = (await forPage({ error: (e as Error)?.message || String(e) })).error;
             return e instanceof WireError ? { error, code: e.code } : { error };
         }
+    };
+}
+
+/** A read-only script's `ml.vars`, and the end of its buffer. */
+export interface SurveyVars {
+    /** Handed to the dialect as `ml.vars` (policy.ts `mlFacade`): one call, its arguments a plain copy in wire form. */
+    host: (call: VarsCallName, args: unknown[], limits: PipeLimits) => Promise<unknown>;
+    /**
+     * The script ended for good: keep its changes, all of them or none.
+     * @param said say what was kept too, for a result that is not the script's own
+     * @returns a sentence for the model, or "" when there is nothing to say
+     */
+    keep(said?: boolean): Promise<string>;
+    /** The script goes to the person or to the page, or its turn was stopped: forget its changes. */
+    drop(): Promise<void>;
+}
+
+/**
+ * Bind `ml.vars` to one read-only script. Its calls are made one after another, in the order the script made them, so what
+ * two calls it did not await leave does not depend on which finished first.
+ * @param run the run, from the worker's own record of the step
+ * @returns the host function and what ends the buffer, or undefined where the worker has no store
+ */
+export function surveyVars(run: string): SurveyVars | undefined {
+    const store = varsStore();
+    if (!store) return undefined;
+    const buffer = new VarsBuffer();
+    let last: Promise<unknown> = Promise.resolve(), over = false;
+    const formsNow = (): Promise<Awaited<ReturnType<typeof sessionFakeForms>> | null> => sessionFakeForms(run).catch(() => null);
+    return {
+        host: (call, args, limits) => {
+            const answer = last.then(async () => {
+                if (over) throw new WireError("Refused", "ml.vars: the script that made this call has ended. Nothing was read or changed.");
+                try { return await varsAnswer({ store, run, forms: await formsNow(), lang: "js", limits, buffer }, call, args); }
+                catch (e) {
+                    // The dialect's own stops and refusals pass as they are: the script must not catch them.
+                    if (!(e instanceof WireError)) throw e;
+                    throw Object.assign(new Error((await forModel(e.message)).text), { code: e.code });
+                }
+            });
+            last = answer.catch(() => {});
+            return answer;
+        },
+        async keep(said = false) {
+            await last;
+            over = true;
+            if (!buffer.changes.size) return "";
+            const what = changesSaid(buffer, await formsNow());
+            try { await commitVars({ store, run }, buffer); }
+            catch (e) { return `These changes to ml.vars were not kept: ${what}. ${(await forModel(e instanceof Error ? e.message : String(e))).text}`; }
+            return said ? `These changes to ml.vars were kept: ${what}.` : "";
+        },
+        async drop() {
+            over = true;
+            await dropVars({ store, run }, buffer);
+        },
     };
 }

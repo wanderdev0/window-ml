@@ -19,6 +19,8 @@ export const VAR_BYTES = 768 * 1024;
 /** How deep a value may nest. */
 const VAR_DEPTH = 64;
 const PATH_CHARS = 80;
+/** How many characters are copied between two reports to a metered caller. */
+const SPEND_CHARS = 4096;
 
 /** A value that cannot be kept, by what it is and where. */
 const refused = (what: string, path: string): TypeError =>
@@ -29,30 +31,39 @@ const define = (o: Record<string, unknown>, k: string, value: unknown): void => 
 /** The kind of an object by its shape, in any realm: a tag is read, never `instanceof`. */
 const tagOf = (v: object): string => Object.prototype.toString.call(v).slice(8, -1);
 
+/** A String object's text (what `ml.dereference` answers), read from its own slot, or null for any other object. */
+const textOf = (v: object): string | null => { try { return String.prototype.valueOf.call(v); } catch { return null; } };
+
 /**
  * Copy a script's value to wire form. No getter and no `toJSON` of it runs, a hole or `undefined` is refused rather than
  * turned into null, and the walk stops once the text is past {@link VAR_JSON_BYTES}.
+ * A String object is kept as its text, as JSON does.
  * @param value the value
+ * @param spend told of the characters copied, in portions, as they are: a metered caller throws from it to stop the copy
  * @returns the copy: bytes as their tag, anything else JSON data
  * @throws TypeError naming what cannot be kept, or RangeError for a value past its limit
  */
-export function varToWire(value: unknown): unknown {
+export function varToWire(value: unknown, spend?: (chars: number) => void): unknown {
     if (value && typeof value === "object") {
         const tag = tagOf(value);
         if (tag === "Uint8Array" || tag === "ArrayBuffer") {
             const size = (value as Uint8Array | ArrayBuffer).byteLength;
             if (size > VAR_BYTES) throw new RangeError(`ml.vars.set: the value is ${size.toLocaleString("en-US")} bytes, past the ${VAR_BYTES.toLocaleString("en-US")} one such value may have. Nothing was set. Larger bytes go in a file under /files/agent.`);
+            spend?.(size);
             return { $bytes: toB64(tag === "ArrayBuffer" ? new Uint8Array(value as ArrayBuffer) : value as Uint8Array) };
         }
     }
-    let chars = 0;
+    let chars = 0, told = 0;
     const onPath = new Set<object>();
     const copy = (v: unknown, path: string, depth: number): unknown => {
         chars += typeof v === "string" ? v.length + 2 : 1;
         if (chars > VAR_JSON_BYTES) throw new RangeError(`ml.vars.set: the value is past the ${VAR_JSON_BYTES.toLocaleString("en-US")} bytes of JSON one such value may have. Nothing was set.`);
+        if (chars - told >= SPEND_CHARS) { spend?.(chars - told); told = chars; }
         if (v === null || typeof v === "string" || typeof v === "boolean") return v;
         if (typeof v === "number") { if (Number.isFinite(v)) return v; throw refused(String(v), path); }
         if (typeof v !== "object") throw refused(v === undefined ? "undefined" : `a ${typeof v}`, path);
+        const text = textOf(v);
+        if (text !== null) return copy(text, path, depth);
         if (onPath.has(v)) throw refused("a cycle", path);
         if (depth >= VAR_DEPTH) throw refused(`more than ${VAR_DEPTH} levels`, path);
         onPath.add(v);
@@ -77,7 +88,9 @@ export function varToWire(value: unknown): unknown {
         onPath.delete(v);
         return out;
     };
-    return copy(value, "", 0);
+    const out = copy(value, "", 0);
+    spend?.(chars - told);
+    return out;
 }
 
 /**

@@ -54,6 +54,8 @@ Good for:
   dialect BEFORE any call goes to the approval gate and then runs isolated (`script-isolated`), never to the page's world; one that does
   so AFTER a call has started is stopped with a final result and not run again ("ml.sh in the worker's survey", below). Tests: `tests/readonly-sh.test.mjs`, `tests/ml-sh-survey.test.mjs`.
 - Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
+- Reading and changing the run's kept values: `ml.vars.get`, `keys`, `set` and `delete`, in the WORKER's survey only, with every change held
+  back until the script has ended for good ("ml.vars in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -671,7 +673,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current`, `ml.tasks` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks`, `ml.vars` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execIn`), so a survey the
   worker answers never sends its script to the page.
@@ -839,6 +841,27 @@ before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end throu
 
 Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
 `tests/ml-tasks-isolated.test.mjs`.
+
+### ml.vars in a survey
+
+A `set` is an effect, and a script that leaves the dialect is run again from the top once the person approves it, or never. So a survey's
+`set` and `delete` go to a buffer in the worker (`VarsBuffer`, `sw-ml-vars.ts`), made for that one script (`surveyVars`, `sw-vars-door.ts`).
+
+- **Its own reads see the buffer first**, over what the run holds.
+- **Kept** in one transaction when the script has ended for good: it answered, it raised an error of its own, it ran out of steps, or it was
+  stopped after an `ml.sh` call (that result names what was kept). A commit that fails adds a line naming what was not kept.
+- **Dropped** when the script goes to the person or to the page, and when the turn is stopped, so an approved run starts from what the run
+  held before the first try. The dialect's rule that a failed attempt leaves nothing behind holds.
+- **One after another.** The calls are made in the order the script made them, awaited or not, and the end waits for the last.
+- **Admitted by identity** (`onVars`, `VARS_READONLY_METHODS`). The gate that lets a script write only into containers it built is skipped for
+  this one object; `set` and `delete` on anything else still meet it. A method taken off the facade is the inert `METHOD_REF`.
+- **What crosses** is a plain copy of the arguments (`plainCopy`, and `varToWire` for the value: no getter runs, and a function, a cycle or a
+  nesting past 64 levels is refused). What `get` and `keys` answer is a fresh copy, so the script may write to it. Errors are scrubbed and values faked
+  with the forms read at that call.
+- **Halting.** Each call costs `VARS_CALL_STEPS` before it is made, a value is charged as it is copied, parts it shares counted each time, and a
+  read is charged its stored size. A `pipe` meets the limits `ml.pipe` has, a pattern that can backtrack for hours included.
+
+Tests: `tests/ml-vars-readonly.test.mjs`.
 
 ## The policy realm
 
