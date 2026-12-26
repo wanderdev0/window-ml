@@ -293,3 +293,27 @@ test("RED TEAM: trimEmphasis drops a closing run only when the same run stands d
         ["**_https://a.example/x_*", "https://a.example/x_*"],
     ]) assert.deepEqual(shown(line), [want], line);
 });
+
+// --- time on long lines with no whitespace ---
+
+test("RED TEAM: a long line with no whitespace stays linear, whatever it is made of", () => {
+    // A hostile program can print one line of any shape; each of these is scanned once. The bound is ~60x what the
+    // linear scan takes here and ~1/5 of what counting brackets per closer took (9.3 s for the first).
+    const shapes = [
+        ["targets", "[a](https://x.example/1),".repeat(20000), 20000],
+        ["label and target", "[https://x.example/a](https://x.example/a)".repeat(20000), 40000],
+        ["unclosed targets", "](https://x.example/x".repeat(20000), 20000],
+        ["a ]( run after an address", "https://a.example/x" + "](".repeat(20000), 1],
+        ["a long path", "https://a.example/" + "a".repeat(200000), 0],
+        ["closing parentheses after an address", "https://a.example/x(" + ")".repeat(40000), 1],
+        ["closing brackets after an address", "https://a.example/x" + "]".repeat(40000), 1],
+        ["mixed closers after an address", "https://a.example/x(" + ")]}".repeat(20000), 1],
+    ];
+    for (const [name, line, count] of shapes) {
+        const t = performance.now();
+        const found = shown(line);
+        const ms = performance.now() - t;
+        assert.equal(found.length, count, `${name}: the links found`);
+        assert.ok(ms < 1500, `${name}: ${line.length} characters took ${ms.toFixed(0)} ms`);
+    }
+});
