@@ -3422,6 +3422,7 @@ html[data-focus] .action-verb { font-weight: 500; }
 
 /* Permissions tab: the self-approval domain whitelist + the Sheets grant. */
 .perm-add { display: flex; gap: 6px; margin-top: 8px; }
+.perm-add .test-btn { align-self: center; }
 /* The panel's TEXT BOXES outside a `.set-field`: the Permissions tab's add-a-domain input and its filter, and the
    Settings search above the tabs, so all three read as the same kind of box. */
 .set-search { box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border);
