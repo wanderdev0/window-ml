@@ -50,11 +50,17 @@ test("a test parked with test.fixme is named and does not fail the run, unless s
     for (const types of [["skip"], ["fixme", "skip"], []]) assert.match(reportProblem(report(...types)), /^1 test\(s\) skipped[^]*x\.spec\.mjs: parked$/);
 });
 
+test("the parked tests of the listed specs are exactly these: name a new one here, with what it waits for", () => {
+    const parked = hostSpecs().flatMap((f) => [...fs.readFileSync(path.join(ROOT, f), "utf8").matchAll(/\btest(?:\.describe)?\.fixme\((?:\s*(["'`])(.*?)\1)?/g)].map((m) => `${path.basename(f)}: ${(m[2] ?? "").split(" ")[0]}`));
+    // S1 waits for plan (B) of a detached cell's asks, which rewrites it.
+    assert.deepEqual(parked, ["task-ask-policy.spec.mjs: S1"]);
+});
+
 test("the command line: the list, a good and a bad report, no report, and a wrong call", (t) => {
     const dir = folder(t, { "good.json": '{"stats":{"expected":2,"skipped":0}}', "bad.json": '{"stats":{"expected":2,"skipped":1}}' });
     const go = (...args) => { const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" }); return [r.status, r.stdout.trim().split("\n"), r.stderr]; };
     assert.deepEqual(go("list"), [0, hostSpecs(), ""]);
-    assert.equal(go("check", path.join(dir, "good.json"))[0], 0);
+    assert.deepEqual(go("check", path.join(dir, "good.json")).slice(0, 2), [0, ["0 test(s) parked with test.fixme"]]);
     for (const [args, said] of [[["check", path.join(dir, "bad.json")], /1 test\(s\) skipped/], [["check", path.join(dir, "none.json")], /cannot read the report/], [["check"], /usage/], [[], /usage/]]) {
         const [code, , err] = go(...args);
         assert.equal(code, 1); assert.match(err, said);

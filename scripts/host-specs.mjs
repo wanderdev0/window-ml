@@ -54,7 +54,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         try {
             const report = JSON.parse(fs.readFileSync(file, "utf8"));
             problem = reportProblem(report);
-            for (const t of skippedTests(report).parked) console.log(`parked with test.fixme: ${t}`);
+            const { parked } = skippedTests(report);
+            console.log([`${parked.length} test(s) parked with test.fixme`, ...parked.map((t) => `  ${t}`)].join("\n"));
         } catch (e) { problem = `cannot read the report: ${e.message}`; }
     } else problem = "usage: host-specs.mjs list | check <report.json>";
     if (problem) { console.error(`host-specs: ${problem}`); process.exitCode = 1; }
