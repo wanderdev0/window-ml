@@ -8,22 +8,76 @@ import assert from "node:assert/strict";
 import { isoWorld, execIso, answerOf, probeScript, offerInPage, ptCalls, toolMessages, runToEnd, T } from "./redteam-page-tool-harness.mjs";
 import { gen, plain, until, flush, SITE_ORIGIN } from "./offer-tools-harness.mjs";
 import { wireCall } from "./ml-wire-harness.mjs";
-import { pagePromptLine } from "../src/sw/page-tool-text.ts";
+import { pagePromptLine, pageToolLabel } from "../src/sw/page-tool-text.ts";
 import { PAGE_ASK_KIND } from "../src/page-ask.ts";
 
-/** The answers a tool gives, by the `k` it is called with: plain, multi-line with unicode and quotes, an object, and one with a text `content`. */
-const ANSWERS = {
-    plain: "forty-two fares",
-    lines: 'first "quoted" line\nsecond \'line\'\n\ttabbed — ñ 漢字 😀 \\n literal </tool>',
-    object: { total: 42, rows: ["a\nb", 'c "d"'], nested: { ok: true, none: null } },
-    content: { content: 'the "content" text\nalone', total: 42 },
-};
-/** The text the model reads for each of ANSWERS. */
-const TEXTS = { plain: ANSWERS.plain, lines: ANSWERS.lines, object: "[object Object]", content: ANSWERS.content.content };
-const KINDS = Object.keys(ANSWERS);
+/** The sentences a value with no text reads as, spelled here word for word: these rows are what pins them on each route. */
+const NO_VALUE_TEXT = "The tool ran and returned no value.";
+const NOT_WRITABLE_TEXT = "The tool ran. It returned no value that can be written as text or JSON.";
 
-/** A handler body that answers by `args.k` from ANSWERS. */
-const BODY = `return (${JSON.stringify(ANSWERS)})[args.k];`;
+const LINES = 'first "quoted" line\nsecond \'line\'\n\ttabbed — ñ 漢字 😀 \\n literal </tool>';
+
+/** A getter or `toJSON` that throws: what it says must reach no one. */
+const throwing = (member) => `({ ${member}() { throw new Error("page words"); } })`;
+
+/**
+ * What a tool's `run` can return, by the `k` it is called with: the JS source that makes a fresh value in the page's own
+ * realm, and the exact text it reads as. These are the shapes of tests/tool-answer.test.mjs, without its "of another
+ * realm" rows (the page's realm is already another one here), with the Error in ERRORS below and the empty text in EMPTY.
+ */
+const SHAPES = {
+    "text": ['"forty-two"', "forty-two"],
+    "multi-line text": [JSON.stringify(LINES), LINES],
+    "a text content": ['({ content: "forty-two" })', "forty-two"],
+    "a text content beside other keys": [`({ content: 'the "content" text\\nalone', total: 42, rows: ["a"] })`, 'the "content" text\nalone'],
+    "a content that is not text": ["({ content: 42 })", '{"content":42}'],
+    "an object": [`({ total: 42, rows: ["a\\nb", 'c "d"'], nested: { ok: true, none: null } })`, '{"total":42,"rows":["a\\nb","c \\"d\\""],"nested":{"ok":true,"none":null}}'],
+    "an empty object": ["({})", "{}"],
+    "an empty object with no prototype": ["Object.create(null)", "{}"],
+    "an array": ["[[1, 2], [3]]", "[[1,2],[3]]"],
+    "an empty array": ["[]", "[]"],
+    "an instance of a class": ["new (class Fare { constructor() { this.total = 42; } })()", '{"total":42}'],
+    "a date": ["new Date(0)", '"1970-01-01T00:00:00.000Z"'],
+    "keys JSON leaves out": ["({ a: 1, b: undefined, c() {} })", '{"a":1}'],
+    "a number": ["42", "42"],
+    "NaN": ["NaN", "NaN"],
+    "a boolean": ["false", "false"],
+    "null": ["null", "null"],
+    "a BigInt": ["10n", "10"],
+    "a TypeError": ['new TypeError("no fares")', "TypeError: no fares"],
+    "nothing": ["undefined", NO_VALUE_TEXT],
+    "a function": ["() => 1", NOT_WRITABLE_TEXT],
+    "a symbol": ['Symbol("s")', NOT_WRITABLE_TEXT],
+    "a cycle": ["(() => { const o = { a: 1 }; o.self = o; return o; })()", NOT_WRITABLE_TEXT],
+    "an object holding a BigInt": ["({ n: 10n })", NOT_WRITABLE_TEXT],
+    "a getter that throws": [throwing("get total"), NOT_WRITABLE_TEXT],
+    "a content getter that throws": [throwing("get content"), NOT_WRITABLE_TEXT],
+    "a toJSON that throws": [throwing("toJSON"), NOT_WRITABLE_TEXT],
+    "a toJSON that returns nothing": ["({ toJSON() {} })", NOT_WRITABLE_TEXT],
+    "a Map": ['new Map([["a", 1]])', NOT_WRITABLE_TEXT],
+    "a Set": ["new Set([1])", NOT_WRITABLE_TEXT],
+    "an instance with nothing JSON can see": ["new (class Empty {})()", NOT_WRITABLE_TEXT],
+};
+
+/**
+ * A returned Error whose text starts "Error: " reads that way at top level, and from code the call throws with the rest of
+ * it: the same prefix a handler that threw is told by. Laid out as SHAPES is.
+ */
+const ERRORS = {
+    "an Error": ['new Error("no fares")', "Error: no fares"],
+};
+
+/**
+ * An empty text is the one answer the routes read differently: the worker takes a page tool's empty result at top level for
+ * no result at all and says so (sw-run-host.ts), while code gets the empty string. The top-level text is made from the
+ * tool's name.
+ */
+const EMPTY = {
+    "empty text": ['""', (name) => `Error: the page returned nothing for tool "${name}".`],
+};
+
+/** A handler body that makes the value `args.k` names in `shapes`. */
+const bodyOf = (shapes) => `return ({ ${Object.entries(shapes).map(([k, [make]]) => `${JSON.stringify(k)}: () => (${make})`).join(", ")} })[args.k]();`;
 
 /** The source of a page-world exec that offers one tool whose handler logs its call and answers `answer`. */
 const offerFromExec = (name, answer) => `return JSON.stringify(await window.ml.offerTools([window.ml.defineTool({
@@ -93,15 +147,20 @@ test("declining that ask runs no handler", T, async () => {
 
 // --- one answer, the same text on every route ---
 
+// The top-level text of every shape is asserted here, in `pageStartedBaseline`; the tests after it hold the two routes from code to it.
+
 /**
  * A world whose page offers one tool and has already had it called, at top level, by a run the page started itself.
+ * @param shapes what the tool can be asked for (SHAPES, ERRORS or EMPTY)
  * @param script the model's steps after that run's
  * @param opts more for `isoWorld`
- * @returns the world, the tool's name, and `baseline`: the text the model read for each of KINDS
+ * @returns the world, the tool's name, the shapes' names, and `baseline`: the text the model read for each of them
  */
-async function pageStartedBaseline(script, opts = {}) {
+async function pageStartedBaseline(shapes, script, opts = {}) {
+    const kinds = Object.keys(shapes);
+    const BODY = bodyOf(shapes);
     const name = `fares_${gen(6)}`;
-    const top = KINDS.map((k) => ({ name, args: { k } }));
+    const top = kinds.map((k) => ({ name, args: { k } }));
     let w;
     // The harness's relay answers "ok" itself for a call that is not an offered one: hand this tool's to the page.
     const onToolCall = async (tabId, msg) => {
@@ -113,50 +172,106 @@ async function pageStartedBaseline(script, opts = {}) {
     const page = w.join(7);
     assert.deepEqual(await offerInPage(page, [{ name, description: "Reads fares.", parameters: { type: "object", properties: { k: { type: "string" } } }, body: BODY }]), { offered: 1 });
     let settled = false, failed;
-    page.pageRun(`(async () => await window.ml.agent("read the fares", { maxSteps: 8, tools: [window.ml.defineTool({
+    page.pageRun(`(async () => await window.ml.agent("read the fares", { maxSteps: ${kinds.length + 4}, tools: [window.ml.defineTool({
         name: ${JSON.stringify(name)}, description: "Reads fares.", parameters: { type: "object", properties: { k: { type: "string" } } }, capabilities: [],
         run: async (args) => {
             globalThis.__ptCalls.push({ name: ${JSON.stringify(name)}, args: JSON.parse(JSON.stringify(args)) });
             ${BODY}
         },
     })] }))()`).then(() => { settled = true; }, (e) => { failed = e; settled = true; });
-    assert.ok(await until(() => settled, 10000), "the page's own run ended");
+    assert.ok(await until(() => settled, 30000), "the page's own run ended");
     assert.equal(failed, undefined, `the page's own run failed: ${failed?.message}`);
     await flush(12);
     assert.deepEqual(ptCalls(page), top.map((c) => ({ name, args: c.args })), "the page's handler ran for each top-level call");
     const baseline = toolMessages(w);
-    assert.equal(baseline.length, KINDS.length, JSON.stringify(baseline));
+    assert.equal(baseline.length, kinds.length, JSON.stringify(baseline));
     // The baseline is the handler's answer, not a stand-in's.
-    for (const [i, k] of KINDS.entries()) assert.equal(baseline[i], TEXTS[k], `the ${k} answer at top level`);
-    return { w, page, name, baseline };
+    for (const [i, k] of kinds.entries()) {
+        const text = shapes[k][1];
+        assert.equal(baseline[i], typeof text === "function" ? text(name) : text, `${k}, at top level`);
+    }
+    return { w, page, name, kinds, baseline };
 }
 
-test("an isolated exec reads from ml.dynamicTools the text the model reads from a page-started top-level call", T, async () => {
+/**
+ * The page-started run, then a person's run whose one isolated exec calls the tool once for each of `shapes`.
+ * @returns the tool's name, the shapes' names, the baseline, and `got`: each call's `{ ok }` or `{ err, code, message }`
+ */
+async function fromExec(shapes) {
     const step = { name: "exec", args: { js: "", world: "isolated" } };
-    const { w, page, name, baseline } = await pageStartedBaseline([step, null]);
-    step.args.js = probeScript(Object.fromEntries(KINDS.map((k) => [k, `ml.dynamicTools["@page"][${JSON.stringify(name)}]({ k: ${JSON.stringify(k)} })`])));
+    const made = await pageStartedBaseline(shapes, [step, null]);
+    const { w, page, name, kinds } = made;
+    const probe = probeScript(Object.fromEntries(kinds.map((k) => [k, `ml.dynamicTools["@page"][${JSON.stringify(name)}](${JSON.stringify({ k })})`])));
+    // Kept in the isolated world and read from there: the model's copy of an output this long is cut.
+    step.args.js = `(async () => { globalThis.__got = await ${probe}; return "probed"; })()`;
     const run = await runToEnd(w);
     assert.ok(run.ended, "the person's run ended");
-    assert.deepEqual(ptCalls(page).slice(KINDS.length), KINDS.map((k) => ({ name, args: { k } })), "the page's offered handler ran for each call from code");
-    const got = answerOf(toolMessages(w).at(-1));
-    for (const [i, k] of KINDS.entries()) assert.equal(got[k]?.ok, baseline[i], `the ${k} answer differs: ${JSON.stringify(got[k])}`);
-});
+    assert.deepEqual(ptCalls(page).slice(kinds.length), kinds.map((k) => ({ name, args: { k } })), "the page's offered handler ran for each call from code");
+    const kept = [...w.isoContexts.values()].map((c) => c.__got).filter(Boolean);
+    assert.equal(kept.length, 1, `the script kept its answers: ${toolMessages(w).at(-1)}`);
+    return { ...made, got: JSON.parse(kept[0]) };
+}
 
-test("a python_exec cell's dynamicTools call reads the text the model reads from a page-started top-level call", T, async () => {
+/**
+ * The same from a python_exec cell. The sandbox is the mocked offscreen document: while its cell "runs" it calls the
+ * worker as the real one does.
+ * @returns the tool's name, the shapes' names, the baseline, and `got`: the worker's answer to each call
+ */
+async function fromCell(shapes) {
     const answers = [];
     let made;
-    // The sandbox is the mocked offscreen document: while its cell "runs" it calls the worker as the real one does.
     const onPyRun = async (msg) => {
         if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
-        for (const k of KINDS) answers.push(await wireCall(made.w.bg, msg.wire, "dynamicTools", ["@page", made.name, { k }]));
+        for (const k of made.kinds) answers.push(await wireCall(made.w.bg, msg.wire, "dynamicTools", ["@page", made.name, { k }]));
         return { ok: true, value: "cell ran", stdout: "" };
     };
     const step = { name: "python_exec", args: { code: "await ml.dynamicTools['@page']", mode: "full" } };
-    made = await pageStartedBaseline([step, null], { backgroundOpts: { onPyRun } });
-    const { w, name } = made;
+    made = await pageStartedBaseline(shapes, [step, null], { backgroundOpts: { onPyRun } });
+    const { w, page, name, kinds } = made;
     const run = await runToEnd(w);
     assert.ok(run.ended, "the person's run ended");
-    assert.deepEqual(ptCalls(made.page).slice(KINDS.length), KINDS.map((k) => ({ name, args: { k } })), `the page's offered handler ran for each call from the cell: ${JSON.stringify(answers)} ${toolMessages(w).at(-1)}`);
-    assert.equal(answers.length, KINDS.length);
-    for (const [i, k] of KINDS.entries()) assert.equal(answers[i].value, made.baseline[i], `the ${k} answer differs: ${JSON.stringify(answers[i])}`);
+    assert.deepEqual(ptCalls(page).slice(kinds.length), kinds.map((k) => ({ name, args: { k } })), `the page's offered handler ran for each call from the cell: ${JSON.stringify(answers)} ${toolMessages(w).at(-1)}`);
+    assert.equal(answers.length, kinds.length);
+    return { ...made, got: Object.fromEntries(kinds.map((k, i) => [k, answers[i]])) };
+}
+
+test("an isolated exec reads from ml.dynamicTools the text the model reads from a page-started top-level call, for every shape", T, async () => {
+    const { kinds, baseline, got } = await fromExec(SHAPES);
+    for (const [i, k] of kinds.entries()) assert.equal(got[k]?.ok, baseline[i], `${k}, from exec: ${JSON.stringify(got[k])}`);
+});
+
+test("a python_exec cell's dynamicTools call reads the text the model reads from a page-started top-level call, for every shape", T, async () => {
+    const { kinds, baseline, got } = await fromCell(SHAPES);
+    for (const [i, k] of kinds.entries()) assert.equal(got[k]?.value, baseline[i], `${k}, from a cell: ${JSON.stringify(got[k])}`);
+});
+
+// --- a returned Error: its text at top level, a thrown call from code ---
+
+test("a returned Error reads as its text at top level and throws with its message from an isolated exec", T, async () => {
+    const { name, kinds, got } = await fromExec(ERRORS);
+    for (const k of kinds) {
+        assert.equal(got[k]?.ok, undefined, `${k}: the call answered instead of throwing`);
+        assert.equal(got[k]?.err, true, `${k}: ${JSON.stringify(got[k])}`);
+        assert.equal(got[k].message, `ml.dynamicTools: ${pageToolLabel(name)}: no fares`, k);
+    }
+});
+
+test("a returned Error reads as its text at top level and fails a python_exec cell's call with its message", T, async () => {
+    const { name, kinds, got } = await fromCell(ERRORS);
+    for (const k of kinds) {
+        assert.equal(got[k]?.value, undefined, `${k}: the call answered instead of failing`);
+        assert.equal(got[k]?.error?.message ?? got[k]?.error, `ml.dynamicTools: ${pageToolLabel(name)}: no fares`, `${k}: ${JSON.stringify(got[k])}`);
+    }
+});
+
+// --- an empty text: said to be nothing at top level, the empty string from code ---
+
+test("an empty text reads as the no-result error at top level and as the empty string from an isolated exec", T, async () => {
+    const { kinds, got } = await fromExec(EMPTY);
+    for (const k of kinds) assert.equal(got[k]?.ok, "", `${k}, from exec: ${JSON.stringify(got[k])}`);
+});
+
+test("an empty text reads as the no-result error at top level and as the empty string from a python_exec cell", T, async () => {
+    const { kinds, got } = await fromCell(EMPTY);
+    for (const k of kinds) assert.equal(got[k]?.value, "", `${k}, from a cell: ${JSON.stringify(got[k])}`);
 });
