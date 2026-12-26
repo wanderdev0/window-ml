@@ -2859,6 +2859,8 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .fp-body [data-sel] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fp-body [data-sel]:hover { background: var(--panel-2); }
 .fp-body [data-sel]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Just cleared (X or Escape): the row keeps the focus, and its ring would read as still selected until the next key. */
+.fp-body [data-sel][data-quiet]:focus-visible { outline: none; }
 /* A selected row's tint is on the whole row (a list's name cell is a flex box, shorter than its row), and hovering keeps it. */
 .fp-level li[aria-selected="true"] > .fp-row, .fp-level li[aria-selected="true"] > .fp-row-wrap,
 .fp-lrow[aria-selected="true"], .fp-tilewrap[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); }

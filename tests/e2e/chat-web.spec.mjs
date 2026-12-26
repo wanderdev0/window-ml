@@ -7545,6 +7545,85 @@ test("edits row: Cmd or Ctrl-click on a file name opens the files panel at the f
     expect(errors).toEqual([]);
 });
 
+// --- the "go to" mark ends when the person acts, and a cleared selection leaves no row looking selected ---
+
+/** What `name`'s row draws: the fill and the outline of the row, its wrap and its cells. An outline that is not drawn is "none". */
+const rowLook = (page, name) => page.locator(".fp-body [data-sel]", { hasText: name }).evaluate((row) => {
+    const of = (el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.outlineStyle === "none" ? "none" : `${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`]; };
+    return [row, row.parentElement.closest(".fp-row-wrap, .fp-tilewrap") ?? row, ...row.querySelectorAll(":scope > td")].map(of);
+});
+
+for (const mode of ["tree", "list", "grid"]) {
+    test(`files panel, ${mode}: after X, Escape or a click on empty space the file a "go to" marked looks like any other row`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`, ORDINARY_FOLD);
+        await page.evaluate((k) => globalThis.__chatFake.setFiles(k, [{ name: "agent", children: [
+            { name: "other.csv", size: 10, mtimeMs: 1 },
+            { name: "report.csv", size: 24, mtimeMs: 1, preview: { text: "airline,price\nTP,112\n" } },
+        ] }]), POINTERS);
+        const reply = await emitFileReply(page, "Saved [the report](/files/agent/report.csv) for you.");
+        const link = reply.locator("span.md-file");
+        const viewer = page.getByRole("dialog", { name: "File report.csv" });
+        const goTo = async () => {
+            await link.click();
+            await expect(viewer).toContainText("TP");
+            await page.keyboard.press("Escape");
+            await expect(viewer).toHaveCount(0);
+        };
+        await goTo();
+        await page.locator(`[aria-label="${mode[0].toUpperCase()}${mode.slice(1)} view"]`).click();
+        const row = page.locator(".fp-body [data-sel]", { hasText: "report.csv" });
+        const marked = page.locator(".fp-body .fp-target");
+        const bar = page.locator(".fp-selcount");
+        await expect(marked).toHaveCount(1);
+        const plain = async (why) => {
+            await page.mouse.move(0, 0);
+            await expect.poll(async () => JSON.stringify(await rowLook(page, "report.csv")), why).toBe(JSON.stringify(await rowLook(page, "other.csv")));
+        };
+        expect(await rowLook(page, "report.csv"), "positive control: the mark is drawn").not.toEqual(await rowLook(page, "other.csv"));
+
+        // X
+        await row.click();
+        await expect(bar).toHaveText("1 selected");
+        await page.getByRole("button", { name: "Clear selection" }).click();
+        await expect(bar).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await plain("after X");
+
+        // Escape, from the keyboard: the arrows go on from the row, and the next key brings its ring back
+        await row.click();
+        await page.keyboard.press("Escape");
+        await expect(bar).toHaveCount(0);
+        await expect(row).toBeFocused();
+        await plain("after Escape");
+        await page.keyboard.press("a");
+        await expect(row).toHaveCSS("outline-style", "solid");
+        await expect(row).toHaveCSS("outline-width", "2px");
+
+        // Escape with nothing selected, on a row only marked
+        await goTo();
+        await expect(marked).toHaveCount(1);
+        await expect(row).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(marked).toHaveCount(0);
+        await plain("after Escape with nothing selected");
+
+        // a click on the empty space below the files
+        await goTo();
+        await expect(marked).toHaveCount(1);
+        await page.locator(".fp-body [data-sel]", { hasText: "other.csv" }).click();
+        await expect(bar).toHaveText("1 selected");
+        const body = page.locator(".fp-body");
+        const box = await body.boundingBox();
+        await body.click({ position: { x: box.width / 2, y: box.height - 8 } });
+        await expect(bar).toHaveCount(0);
+        await expect(marked).toHaveCount(0);
+        await plain("after a click on empty space");
+
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
 // --- a file link in a model reply opens the files panel at that file (LINKS.md, "Slice 4a") ---
 // The reply is the model's own result on the pointers session; the files are the fake host's `/files/` tree.
 
