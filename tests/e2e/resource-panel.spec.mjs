@@ -3589,8 +3589,6 @@ test("resource panel: a stretch with no split is drawn at its real height, not a
     } finally { await ext.close(); await fake.stop(); }
 });
 
-// SWITCHING A MODEL OFF takes it out of the stack, the totals and every earlier frame — so there is no shape
-// left for the keyboard to point AT, and latching onto it names something that is not drawn.
 test("resource panel: a saved view is drawn when the capacity arrives before the first reading", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     const ext = await launchExtension();
@@ -3615,6 +3613,8 @@ test("resource panel: a saved view is drawn when the capacity arrives before the
     } finally { await ext.close(); await fake.stop(); }
 });
 
+// SWITCHING A MODEL OFF takes it out of the stack, the totals and every earlier frame — so there is no shape
+// left for the keyboard to point AT, and latching onto it names something that is not drawn.
 test("resource panel: a model switched off is skipped by the keys", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     const ext = await launchExtension();
