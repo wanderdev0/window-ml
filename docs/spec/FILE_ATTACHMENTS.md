@@ -1353,7 +1353,10 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
   and 256 KiB of JSON. `next` is an opaque cursor holding the mount's token, the path and the host offset.
 - A cursor is accepted only for the same session, token and path it was given for. Any other cursor is `invalid`,
   as a cursor not of the runtime's form is.
-- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. `kind` is `file` or `dir`. A host
+- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. It is for display: `mtimeNs`, `dev` and
+  `ino` are 64-bit integers, which the host sends as strings of decimal digits, since a JavaScript number rounds them
+  past 2^53. The extension sends them back as they came. A host up to 0.14.0 sends numbers, and
+  answers `ChangedSinceJudged` for a file whose time was rounded. `kind` is `file` or `dir`. A host
   `symlink` or `other` entry is listed as a `file`, with no thumbnail and no preview (below).
 - `readonly` is `true` for every entry, since the panel's mounts are `"ro"`.
 - `hidden` and `hiddenBy` come from the extension's hide list, matched against the real path. The real path is the

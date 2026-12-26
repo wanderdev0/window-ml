@@ -158,7 +158,7 @@ test("a same-tab navigation while the fetch is detached leaves it running: the r
     const all = r.userTexts(n + 2).join("\n");
     assert.match(all, /\[task t[0-9a-f]{6} done after/, "the result arrived");
     assert.doesNotMatch(all, /ran in the page this run left/, "FAILS if the fetch is page-bound: the navigation cancelled it");
-    const row = (await r.bg.send({ type: "TASK_LIST" }, EXT)).data.rows.find((x) => x.kind === "fetch_url");
+    const row = (await r.bg.send({ type: "TASK_LIST" }, EXT)).data.rows.find((x) => x.kind === "fetch");
     assert.equal(row.status, "done");
 });
 

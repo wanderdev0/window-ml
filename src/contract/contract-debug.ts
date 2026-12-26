@@ -691,7 +691,22 @@ export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" 
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }
 
-/** One task's output as the person's detail reads it (TASK_TAIL): `text` is a running task's small tail or an ended
- *  task's stored result, scrubbed as the model reads it; null when there is none, and then `absent` is the executor's own
+/** One task's output as the person's detail reads it (TASK_TAIL): `text` is the last part of a running task's output or an
+ *  ended task's stored result, masked as the model's is; null when there is none, and then `absent` is the executor's own
  *  sentence for that (omitted when the executor has none). Model-written text: drawn as text, never as markup. */
-export interface TaskTailAnswer { status: TaskRow["status"]; text: string | null; absent?: string }
+export interface TaskTailText {
+    status: TaskRow["status"];
+    text: string | null;
+    absent?: string;
+    /** Output before `text` is not in the answer. `text` may be "" with it. */
+    earlier?: true;
+    /** `[offset in UTF-16 units of text, epoch ms]`, ascending: when what follows was printed. Absent: no times. Read them
+     *  through `readMarks` (agent/kept-output.ts). */
+    marks?: [number, number][];
+    /** Only while the task runs. Opaque: compare it for equality and send it back. */
+    rev?: string;
+    same?: undefined;
+}
+
+/** What TASK_TAIL answers: the task's output, or that nothing changed since the revision the asker sent. */
+export type TaskTailAnswer = TaskTailText | { status: TaskRow["status"]; same: true };

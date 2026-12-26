@@ -162,13 +162,13 @@ function wkWorker({ host = fakeNativeHost(), local = {}, fixedRun = false, files
 
 const { proposePolicyTool } = await import("../src/tools/propose-policy-tool.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
-/** What the model reads of the tool: its summary, description and parameters. */
+/** What the tool says of itself: the summary (the step's tooltip), and the description and parameters the model reads. */
 const facing = (t) => JSON.stringify({ summary: t.summary, description: t.description, parameters: t.parameters });
 
 test("without the shell, propose_policy's description and parameters are byte-identical to main's and name no sh", () => {
     for (const t of [proposePolicyTool((d) => d), proposePolicyTool((d) => d, undefined, { shell: false })]) {
-        // main at 1071269d3, hashed before this slice.
-        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "a8421d87d651b3a71cc26ff78e9e62cb31aa2190163746d54e13ad7690f44cbc");
+        // The description and parameters of main at 1071269d3, with the summary of 2026-12-26.
+        assert.equal(createHash("sha256").update(facing(t)).digest("hex"), "3afeab134fdb8b937f4193f4098294c4a1053ae8f3d3c2e803d9933ed498c984");
         assert.ok(!/"sh"|ml\.sh|argv/.test(facing(t)));
     }
 });
@@ -188,9 +188,9 @@ test("with the shell, the consumer enum holds sh, the description its sh clause,
 
 test("the answer to an approved sh rule names ml.sh calls, for each effect", async () => {
     const say = (effect) => proposePolicyTool((d) => d, { check: () => ({ proposals: [{ consumer: "sh", effect, label: "Run git", source: "" }] }), added: (q) => q.label }, { shell: true }).run({});
-    assert.equal(await say("allow"), 'Added for this run: "Run git". Matching ml.sh calls are now run without asking, unless a stricter rule applies to the call.');
-    assert.equal(await say("deny"), 'Added for this run: "Run git". Matching ml.sh calls are now refused without asking.');
-    assert.equal(await say("ask"), 'Added for this run: "Run git". Matching ml.sh calls now always ask the person.');
+    assert.equal(await say("allow"), 'Added for this session: "Run git". Matching ml.sh calls are now run without asking, unless a stricter rule applies to the call.');
+    assert.equal(await say("deny"), 'Added for this session: "Run git". Matching ml.sh calls are now refused without asking.');
+    assert.equal(await say("ask"), 'Added for this session: "Run git". Matching ml.sh calls now always ask the person.');
 });
 
 test("in a run without the shell, an sh proposal is refused with the sentence that names the run's consumers", () => {
@@ -1377,7 +1377,7 @@ test("a rule added between the card and the answer: the count on the card is sta
     for (const q of rules) P.addRunPolicy(run, { ...q, origin: "proposed" });
     assert.deepEqual(P.runPolicies(run).map((p) => p.label), ["Mine", "No tool0"]);
     const tool = proposePolicyTool((d) => d, { check: () => ({ proposals: rules }), added: (q) => P.runPolicies(run).find((r) => r.source === q.source && r.effect === q.effect)?.label }, { shell: true });
-    assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(the run already held the rule "Mine", so "No tool1" was not kept\)/);
+    assert.match(await tool.run({}), /deny "No tool0"; deny "Mine" \(this session already held the rule "Mine", so "No tool1" was not kept\)/);
 });
 
 test("one source proposed with two effects is two rules, and holding one says nothing of the other", async () => {

@@ -5,7 +5,8 @@ description: Run mutation patches on the test box and read the result - which of
 
 # Mutation runs on the box
 
-`docs/dev/mutation.md` has the rules and every outcome. A real run needs the owner's approval.
+`docs/dev/mutation.md` has the rules and every outcome. The owner has allowed real runs for pushed commits of
+public work; a PR marked private stays off the box.
 
 1. Commit and push the code under test, and stand in a clean checkout at that commit.
 2. For each mutant: edit one thing under `src/` or `scripts/`, `git diff --full-index > <scratchpad>/<name>.patch`, restore

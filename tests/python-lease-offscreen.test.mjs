@@ -164,6 +164,19 @@ test("PY_TAIL answers the cell's kept output, bounded, and running:false once it
     assert.equal(await send({ type: "PY_TAIL", cell }, PAGE), undefined, "a content script is not answered");
 });
 
+test("PY_TAIL with `kept` adds the line times, whether the front is gone and how much was printed; without it the answer is the text alone", async () => {
+    const { cell, post, w } = await leased();
+    assert.deepEqual(await send({ type: "PY_TAIL", cell, kept: true }), { running: true, text: "", marks: [], dropped: false, total: 0 }, "nothing printed yet");
+    w.reply({ id: post.id, partial: true, chunk: "a\n", ts: 10 });
+    w.reply({ id: post.id, partial: true, chunk: "b\n", ts: 20 });
+    assert.deepEqual(await send({ type: "PY_TAIL", cell, kept: true }), { running: true, text: "a\nb\n", marks: [[0, 10], [2, 20]], dropped: false, total: 4 });
+    assert.deepEqual(await send({ type: "PY_TAIL", cell }), { running: true, text: "a\nb\n" });
+    w.reply({ id: post.id, partial: true, chunk: "x".repeat(PY_TAIL_RING_CHARS), ts: 30 });
+    const r = await send({ type: "PY_TAIL", cell, kept: true });
+    assert.deepEqual([r.dropped, r.total, r.marks], [true, PY_TAIL_RING_CHARS + 4, [[0, 30]]]);
+    w.reply({ id: post.id, ok: true, stdout: "" });
+});
+
 // --- the cancel ---
 
 test("PY_CANCEL interrupts the cell; a cell that answers in time is not killed and the cancel says interrupted", async () => {

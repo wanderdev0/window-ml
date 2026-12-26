@@ -107,7 +107,7 @@ it was learned by shipping the wrong version first.
 | the Pyodide core built from the restricted-mode fork: the pin, the recipe, `fetch-pyodide`, the release | `docs/dev/pyodide-build.md` (+ the `pyodide-build` skill) |
 | `ml.sh` from the extension's side: the native port to the process host, its Settings, the shell capabilities | `docs/dev/shell.md` (+ `docs/spec/SHELL.md`) |
 | streamed tool output, the output cell, line maps, tracebacks, code-block buttons, retry diffs | `docs/dev/output-and-code.md` |
-| `@tool:` pointers, `dereference`, the pipe dialect, the pointer macro | `docs/dev/pointers.md` (+ `docs/POINTER-IDENTIFIERS.md`) |
+| `@tool:` pointers, `dereference`, the pipe dialect, the pointer macro | `docs/dev/pointers.md` (+ `docs/POINTER-IDENTIFIERS.md`, `docs/spec/SPECIAL_OBJECTS.md`) |
 | the Markdown/PDF export, the JSON export and its schema, which run artifact to reach for | `docs/dev/export.md` |
 | `ml.fetch` Markdown negotiation, protobuf streaming, tables, the live token count, sources/reasoning plumbing | `docs/dev/wire-and-fetch.md` |
 | the housekeeping log (`ml.__housekeeping()`), or anything that evicts, sweeps or restarts on its own | `docs/dev/housekeeping.md` (+ `docs/spec/HOUSEKEEPING_LOG.md`) |

@@ -78,7 +78,17 @@ export const REGISTRY_FORM_MAX = 12 * REGISTRY_MAX_VALUE;
  * @returns W
  */
 function clipW(subs: readonly RegistrySub[], secrets: readonly SecretSub[]): number {
-    return Math.max(REGISTRY_FORM_MAX, margin(subs, secrets)) - 1;
+    return missingFront(subs, secrets) - 1;
+}
+
+/**
+ * How much of a kept output is never shown when its front is gone: the longest any masked value can be now, so what is
+ * left of a value the front was cut in ends inside it.
+ * @param subs the registered forms
+ * @param secrets the config fields' forms
+ */
+export function missingFront(subs: readonly RegistrySub[], secrets: readonly SecretSub[]): number {
+    return Math.max(REGISTRY_FORM_MAX, margin(subs, secrets));
 }
 
 /** What a name looks like: it is written into model-facing text, so it is held to a plain slug. */

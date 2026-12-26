@@ -65,7 +65,7 @@ globalThis.chrome = {
 
 const X = await import("../src/sw/sw-exec-task.ts");
 const { leaseExec, execDetachedText, execCancelText, execCapText, withExecLease, EXEC_EXPECT_IGNORED_NOTE, EXEC_DETACH_DESC, EXEC_EXPECT_PARAM, EXEC_LEASE_MS, EXEC_LEASE_MAX_MS, EXEC_DETACHED_MAX_MS, ExecTail } = X;
-const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, closeTurnTasks, dropAllTaskMemory, detachTask, setTaskTurnHost, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, closeTurnTasks, dropAllTaskMemory, detachTask, setTaskTurnHost, cancelLevelLostTasks, taskOutputOf } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes, runControllers, bgRuns } = await import("../src/sw/sw-runs.ts");
 const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { TURN_STOPPED, dispatchClock, dispatchedAfter, noteDispatch } = await import("../src/sw/sw-call-dispatch.ts");
@@ -210,6 +210,24 @@ test("past its lease it detaches: the answer names the task, the console so far,
     assert.equal(inbox.length, 1);
     assert.match(inbox[0].text, new RegExp(`^\\[task ${r.detached.id} done after \\d+ s: done: 7\\]$`));
     assert.ok(methods().includes("Debugger.disable"), "disarmed when it ended");
+});
+
+test("the person's read of a detached exec answers its console lines with the times they were streamed at, and `same` for the revision sent back", T, async () => {
+    const { runId, tabId } = fresh();
+    const x = leased({ runId, tabId, expectMs: 40, onStream: () => {} });
+    try {
+        await wait(5);
+        x.ctl().stream("line one\n", 111);
+        const r = await x.p;
+        x.ctl().stream("line two\n", 222);
+        const a = await taskOutputOf(runId, r.detached.id);
+        const head = "console (2 lines so far):\n";
+        assert.equal(a.status, "running");
+        assert.equal(a.text, `${head}line one\nline two`);
+        assert.deepEqual(a.marks, [[head.length, 111], [head.length + "line one\n".length, 222]]);
+        assert.equal(typeof a.rev, "string");
+        assert.deepEqual(await taskOutputOf(runId, r.detached.id, a.rev), { status: "running", same: true });
+    } finally { x.settle({ result: "done" }); await wait(30); }
 });
 
 test("a detached exec task ends with the answer (turnBound), the clause the task tool's description gives it", T, async () => {

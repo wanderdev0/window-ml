@@ -2,7 +2,8 @@
 
 A mutation run breaks the code on purpose and asks whether the named tests notice. `scripts/mutate-box.mjs` sends one or
 more patches against a pushed commit to the test box's `mutate` job and prints one line per patch: killed, survived or no
-result. It never runs a mutant on the laptop. A real mutation call needs the owner's approval.
+result. It never runs a mutant on the laptop. The owner has allowed real runs for pushed commits of public work
+(2026-12-26); a PR marked private stays off the box.
 
 The pure rules (patches, ids, reading the log) are in `scripts/mutate-rules.mjs`, the command is `scripts/mutate-box.mjs`,
 the box transport is shared with the test queue (`scripts/test-slot-box.mjs`), and the tests are `tests/mutate-box.test.mjs`.
