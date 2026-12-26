@@ -380,3 +380,42 @@ test("export → PDF: a chat run renders turns, and hostile content can't inject
     assert.ok(!/<img[^>]*onerror/.test(html), "no injected event handler — only the escaped text");
     assert.match(plainText(html), /<img src=x onerror=alert\(2\)>/, "…and the reply still reads verbatim");
 });
+
+// --- export: the source of an unquoted JSX template beside the code that runs ---
+
+test("export: an unquoted JSX template is in the markdown log and the PDF as the model wrote it, under its label", async () => {
+    const w = await loadSidebarWorld();
+    const from = "(d) => <p>\n    <b>{d.title}</b>\n</p>";
+    const text = `return ml.view.compile(${JSON.stringify(from)});`;
+    const start = text.indexOf('"');
+    await w.dispatch(agentStart("exptpl", "compile", "m", 10));
+    await w.dispatch(agentStep("exptpl", 1, { tool: "exec", arguments: { js: `return ml.view.compile(${from});` }, result: "ok",
+        renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+    await w.dispatch(agentResult("exptpl", "done", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const md = await (await captureExport(w)).blob.text();
+    assert.ok(md.includes("**Template, as the model wrote it:**\n\n```jsx\n" + from + "\n```"), md);
+    assert.match(md, /In · raw args/, "the raw args stay");
+    const { html } = await capturePrint(w);
+    assert.match(plainText(html), /Template, as the model wrote it:/);
+    assert.ok(plainText(html).includes(from));
+});
+
+test("export: an answer that embeds the exec's In carries the template's source under its label there too", async () => {
+    const w = await loadSidebarWorld();
+    const from = "(d) => <p>\n    <b>{d.title}</b>\n</p>";
+    const text = `return ml.view.compile(${JSON.stringify(from)});`;
+    const start = text.indexOf('"');
+    await w.dispatch(agentStart("exptplin", "compile", "m", 10));
+    await w.dispatch(agentStep("exptplin", 1, { seq: 1, tool: "exec", token: "cc11dd2", arguments: { js: `return ml.view.compile(${from});` }, result: "ok",
+        renderIn: { type: "code", text, lang: "javascript", format: true, templates: [{ start, end: start + JSON.stringify(from).length, from }] } }));
+    await w.dispatch(agentResult("exptplin", "Here it is:\n\n![the code](@tool:cc11dd2:in)", 1));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+
+    const md = await (await captureExport(w)).blob.text();
+    const source = "**Template, as the model wrote it:**\n\n```jsx\n" + from + "\n```";
+    assert.equal(md.split(source).length - 1, 2, `once at the step, once where the answer embeds it:\n${md}`);
+});
