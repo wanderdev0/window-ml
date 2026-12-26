@@ -489,7 +489,7 @@ export function configureSessionCommands(run: RunDeps): void {
             run.forgetRun(hash);
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
-            await releaseFileKeys(hash, await forgetFileDeletes(hash)).catch(() => { /* released with the session's other values */ });
+            await forgetFileDeletes(hash).then((keys) => releaseFileKeys(hash, keys)).catch(() => { /* an entry that stays is finished at the next worker start */ });
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
             await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
