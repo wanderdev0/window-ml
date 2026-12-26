@@ -637,6 +637,11 @@ not to `v`, and the COMPUTED class says so on the page.
 
 ### Where origin attaches
 
+**Superseded in part by [`SPECIAL_OBJECTS.md`](SPECIAL_OBJECTS.md) (2026-12-26):** the proposal below to mint a pointer at
+every primitive `ml.*` call no longer holds. A call inside a script returns a value and mints nothing; a value becomes
+citable when the cell returns it. That document does not settle how a value made in code then
+carries its origin.
+
 If every tool becomes one function call in a REPL, "the output of exec step N" stops naming an origin, since every step
 is an exec. Origin must attach at the PRIMITIVE call: the `ml.*` function, its arguments and the time, minted by the
 worker when the call crosses to it, not at the tool step.
