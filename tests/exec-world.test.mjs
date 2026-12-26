@@ -484,12 +484,27 @@ test("a survey that names ml.dynamicTools and needs the page before it reaches t
 });
 
 test("a survey that names ml.dynamicTools while the settings cannot be read has no page leg", T, async () => {
-    const unreadable = (bg) => { bg.context.chrome.storage.sync.get = () => Promise.reject(new Error("storage is gone")); };
-    const survey = (js) => worldRun([{ js }], { autoRO: true, config: { functionSurface: true }, onCall: unreadable });
-    const named = await survey("const t = document.title; return t // ml.dynamicTools");
-    assert.equal(named.execMsgs.length, 0, "nothing of it reaches the page");
-    const plain = await survey("return document.title");
-    assert.equal(plain.execMsgs.filter((p) => p.readonlyTry).length, 1, "control: a script that does not name it still has its page leg");
+    // One read of the whole config after the call is refused, each in turn: refusing all of them would close the page leg
+    // for any script, by the later read of the default world.
+    const legs = async (js) => {
+        const out = [];
+        for (let nth = 1; nth <= 20; nth++) {
+            let seen = 0;
+            const onCall = (bg) => {
+                const sync = bg.context.chrome.storage.sync, real = sync.get.bind(sync);
+                sync.get = (keys, ...rest) => keys && typeof keys === "object" && "functionSurface" in keys && ++seen === nth
+                    ? Promise.reject(new Error("storage is gone")) : real(keys, ...rest);
+            };
+            const r = await worldRun([{ js }], { autoRO: true, config: { functionSurface: true }, onCall });
+            if (seen < nth) return out;
+            out.push(r.execMsgs.filter((p) => p.readonlyTry).length);
+        }
+        throw new Error("more reads than this row expects");
+    };
+    const named = await legs("const t = document.title; return t // ml.dynamicTools");
+    assert.ok(named.length > 1, "control: reads were refused");
+    assert.deepEqual(named, named.map(() => 0), "nothing of the survey reaches the page, whichever read is refused");
+    assert.ok((await legs("const t = document.title; return t")).includes(1), "control: a script that does not name it still has its page leg");
 });
 
 test("with the function surface off, a survey naming ml.dynamicTools keeps the page's leg and nobody is asked", T, async () => {
