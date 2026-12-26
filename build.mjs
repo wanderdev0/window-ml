@@ -3,10 +3,11 @@
 // injected main-world script can't be ES modules), and we copy the static assets
 // + manifest alongside. `node build.mjs` for a one-shot; `--watch` to rebuild.
 //
-// The core (injected/content/background/popup) has no runtime deps and compiles
-// to plain JS; the sidebar/ entry may pull in bundled deps (e.g. a highlighter).
+// The core (injected/content/background) has no runtime deps and compiles
+// to plain JS; the sidebar/ and popup entries may pull in bundled deps (e.g. a highlighter).
 import * as esbuild from "esbuild";
 import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, renameSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { generatePreview } from "./tools/preview-annotate.mjs";
 import { generatePreview as generateLegendPreview } from "./tools/preview-legend.mjs";
 import { writeApiDocs } from "./scripts/gen-api-docs.mjs";
@@ -17,6 +18,7 @@ import { writeCoreEnv } from "./scripts/gen-core-env.mjs";
 import { writePkgShipped } from "./scripts/gen-pkg-shipped.mjs";
 import { writePkgCore } from "./scripts/gen-pkg-core.mjs";
 import { buildWeb } from "./scripts/build-web.mjs";
+import { writeSidebarCss } from "./scripts/sidebar-css.mjs";
 
 // output name (dist/<name>.js)  ->  source entry
 const ENTRIES = {
@@ -83,7 +85,7 @@ const ASSETS = [
     ["manifest.json", "manifest.json"],
     ["src/popup.html", "popup.html"],
     ["src/sidebar/sidebar.html", "sidebar.html"],
-    ["src/sidebar/sidebar.css", "sidebar.css"],
+    ["src/sidebar/switch.css", "switch.css"],
     ["src/sidebar/devtools.html", "devtools.html"],
     ["src/sidebar/panel.html", "panel.html"],
     ["src/sidebar/sidepanel.html", "sidepanel.html"],
@@ -169,15 +171,21 @@ DEFINES.__CRASH_ERROR_HINT__ ??= JSON.stringify("off");
 if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERROR_HINT__))
     throw new Error(`__CRASH_ERROR_HINT__ must be "off" or "on", got ${DEFINES.__CRASH_ERROR_HINT__}`);
 
-// Core (injected/content/background/popup/sidebar-shell) is left UNminified so
+// Core (injected/content/background/sidebar-shell) is left UNminified so
 // injected.js stays readable when inspected in devtools. The sidebar app is a
 // compiled Preact bundle (not meant to be read) and pulls in highlight.js, so
 // it's minified — and so is the CodeMirror chunk beside it, which is third-party
 // code nobody reads and triples in size unminified.
 // The chat page is the same kind of thing as the sidebar app — a compiled Preact bundle that renders the shared
 // session views — so it is minified beside it rather than left readable with the worker's own code.
-const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, ...coreEntries } = ENTRIES;
+const { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame, popup, ...coreEntries } = ENTRIES;
 const uiEntries = { "sidebar-app": sidebarApp, "cm-editor": cmEditor, chat: chatPage, "mermaid-frame": mermaidFrame };
+// The popup draws no maths and no code, but the panel's tooltip renders its words through `sidebar/format.ts`, which
+// imports the renderers for both (~400 KB of the popup's ~520). Its bundle gets `popup/no-renderers.ts` in their place.
+const noRenderers = {
+    name: "no-renderers",
+    setup(b) { b.onResolve({ filter: /^(katex$|js-beautify\/|highlight\.js\/)/ }, () => ({ path: resolve("src/popup/no-renderers.ts") })); },
+};
 const base = {
     outdir: BUILD_DIR,
     bundle: true,
@@ -192,6 +200,7 @@ const base = {
 
 function copyAssets() {
     for (const [src, dst] of ASSETS) cpSync(src, `${BUILD_DIR}/${dst}`);
+    writeSidebarCss(`${BUILD_DIR}/sidebar.css`);
 }
 
 // KaTeX web fonts → dist/fonts/. katex.min.css (bundled into sidebar-app as text, injected as a
@@ -288,6 +297,8 @@ if (watch) {
     const copyPlugin = { name: "copy-assets", setup(b) { b.onEnd(() => copyAssets()); } };
     const coreCtx = await esbuild.context({ ...base, entryPoints: coreEntries, plugins: [copyPlugin] });
     const sidebarCtx = await esbuild.context({ ...base, entryPoints: uiEntries, minify: true, plugins: [copyPlugin] });
+    const popupCtx = await esbuild.context({ ...base, entryPoints: { popup }, minify: true, plugins: [noRenderers, copyPlugin] });
+    await popupCtx.watch();
     await coreCtx.watch();
     await sidebarCtx.watch();
     copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
@@ -296,6 +307,7 @@ if (watch) {
     try {
     await esbuild.build({ ...base, entryPoints: coreEntries });
     await esbuild.build({ ...base, entryPoints: uiEntries, minify: true });
+    await esbuild.build({ ...base, entryPoints: { popup }, minify: true, plugins: [noRenderers] });
     // NOTE: the pure modules (locate, readonly-exec, python-runtime, agent-loop, auto-approve,
     // run-delegation, agent-host) used to be bundled here as standalone CJS for the node unit
     // tests. They aren't anymore — those tests `require("../<name>.ts")` directly under the

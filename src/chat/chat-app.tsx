@@ -25,6 +25,7 @@ import { STEP_JUMP_EVENT, STEP_GONE_EVENT } from "../sidebar/transcript/step-scr
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumableHere } from "./grants";
 import { noTabText, mayBringHere } from "./no-tab";
+import { pagePickState } from "./page-pick-state";
 import { ResumeSession, startableOn, type StartKind } from "./new-session";
 import { START_GRACE_MS, StartPage, startFieldShown, useHeldTrue } from "./start-page";
 import { AttentionButton, AttentionPage, useAttention, useOwnCert } from "./attention-page";
@@ -448,6 +449,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
     // A run the worker says has no tab: a banner in the resume bar's place, with "Bring it here" where this device may.
     const noTab = !!summary?.background?.noTab;
     const bringHere = !detached && mayBringHere(rt, sessionKey, summary, store.host.self);
+    const noTabSays = noTabText(summary?.background, { pagePick: pagePickState(rt, sessionKey, summary, store.host.self) !== null });
     // A session whose page went away, opened while the form was up: the form is about THIS session, so it closes.
     // The page chip's attach form (`PagePick`), in the composer's place while it is up; about this session only.
     const [attaching, setAttaching] = useState(false);
@@ -569,13 +571,13 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
                 resuming && bringHere
                     ? <ResumeSession store={store} rt={rt} session={{ runtime: id.runtime, hash: id.hash }} extras={extras}
                         onResumed={() => setResuming(false)} onCancel={() => setResuming(false)} />
-                    : <div class="chat-notab" role="status">
-                        <span class="chat-notab-what">{noTabText(summary?.background, { composer: !!(s && canDrive && !canResume) })}</span>
+                    : noTabSays ? <div class="chat-notab" role="status">
+                        <span class="chat-notab-what">{noTabSays}</span>
                         {/* The button group is a row at the end, so a Stop can sit beside "Bring it here" later. */}
                         <span class="chat-notab-actions">
                             {bringHere ? <button class="chat-resume-go" onClick={() => setResuming(true)}>Bring it here</button> : null}
                         </span>
-                    </div>
+                    </div> : null
             ) : null}
             {native ? null : !noTab && canResume && id && rt ? (
                 resuming
