@@ -258,6 +258,9 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   replaced. With "this tab", so is a row whose page or current page is a URL the switch holds (by hash), whatever tab
   it names. With "all tabs", so is every row, on a tab or not. Nothing stored changes: the index and the saved row keep
   the page, so the run's own judge (`runCovered`, above, rule 2) still reads where the run was.
+- **A page's event that is indexed after its tab was covered names no page.** The worker reads its switch again where it
+  indexes the event and drops it, as the router drops a covered tab's. A run a page started before its tab was covered
+  still starts; its row names no page, and what it does on the tab meets the cover like any run's.
 - **When the cover ends**, every row is sent again naming its page. A page a covered tab moved to while covered was
   never recorded (above), and a row an older version of the extension rewrote stays with no page.
 - **A restarted worker** lists no row naming a page until its start pass has judged the switch over the rows it
