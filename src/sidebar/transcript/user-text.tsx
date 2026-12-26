@@ -15,6 +15,7 @@ import type { AttachedFileInfo, PromptContext } from "../../contract/contract-ru
 import { fileSentTip, fileSummary } from "../../attached-files";
 import { truncate } from "../format";
 import { visibleControlsLine } from "../../agent/security";
+import { VisibleText } from "../visible-text";
 import { deletedLine, slotDeleted } from "../../session/deleted-slot";
 import type { SessionAttachments } from "../../session/session-host";
 import { useJustArrived } from "./history-paint";
@@ -213,7 +214,8 @@ export function ElementPill({ ctx, onRemove }: { ctx: ElementContext; onRemove?:
 /**
  * A FILE ATTACHED TO A MESSAGE, as a chip: its name and a summary ("server.log · text, 412 lines"), then either an
  * info icon whose tip says how it went ("Sent to the model in full."), or, in the composer, a reason it will not be
- * sent (drawn in the warning colour, the file left out of the send) and an × to take it out.
+ * sent (drawn in the warning colour, the file left out of the send) and an × to take it out. A control, direction or
+ * invisible character in the name is shown as a marker, wherever the chip says the name.
  * @param summary the chip's text, name first
  * @param tip what the info icon says; absent in the composer
  * @param refusal why this file is refused, when it is
@@ -225,6 +227,7 @@ export function ElementPill({ ctx, onRemove }: { ctx: ElementContext; onRemove?:
  * @gallery {"summary": "server.log · text, 412 lines", "tip": "Sent to the model in full."}
  * @gallery scanned {"summary": "notes.txt · text, 12 lines", "scan": {"count": 2, "names": ["PLUG_PASSWORD"], "on": false, "onToggle": null}}
  * @gallery scanned-as-is {"summary": "notes.txt · text, 12 lines", "scan": {"count": 1, "names": ["PLUG_PASSWORD"], "on": true, "onToggle": null}, "onRemove": null}
+ * @gallery hidden characters in the name {"summary": "report\u202efdp.exe\u200b · text, 12 lines", "tip": "Sent to the model in full."}
  * @gallery opens {"summary": "server.log · text, 412 lines", "name": "server.log", "tip": "Sent to the model in full."}
  * @param onOpen a sent chip that opens its file: everything but the info icon is then one button, "Open <name>"
  * @param name the file's name, for that button
@@ -236,7 +239,7 @@ export function FilePill({ summary, tip, refusal, onRemove, scan, deleted, onOpe
             {/* The icon and the name are one item, so a long name is cut beside its icon and the line takes the next row. */}
             <span class="file-pill-what">
                 <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
-                <span class="el-pill-txt" {...cursorTipPlain(summary)}>{summary}</span>
+                <span class="el-pill-txt" {...cursorTipPlain(visibleControlsLine(summary))}><VisibleText text={summary} line /></span>
             </span>
             <span class="file-pill-gone">{deleted}</span>
         </span>
@@ -244,14 +247,14 @@ export function FilePill({ summary, tip, refusal, onRemove, scan, deleted, onOpe
     // A refused file shows its reason INSTEAD of its summary: the reason names the file already.
     const what = <>
         <span class="el-pill-ic" aria-hidden="true"><IconFile /></span>
-        <span class="el-pill-txt">{refusal || summary}</span>
+        <span class="el-pill-txt"><VisibleText text={refusal || summary} line /></span>
     </>;
     return (
         <span class={`el-pill file-pill${refusal ? " refused" : ""}${onOpen ? " opens" : ""}`}>
             {onOpen ? <button type="button" class="file-pill-open" aria-label={visibleControlsLine(`Open ${name ?? summary}`)} onClick={(e) => onOpen(e.currentTarget)}>{what}</button> : what}
             {scan && !refusal ? <FileScanButton scan={scan} /> : null}
             {tip ? <span class="file-pill-info" role="img" aria-label={tip} tabIndex={0} {...cursorTipPlain(tip)}><IconInfo /></span> : null}
-            {onRemove ? <button type="button" class="el-pill-x" onClick={onRemove} aria-label={`Remove ${summary.split(" · ")[0]}`} {...cursorTipOn("Remove")}>×</button> : null}
+            {onRemove ? <button type="button" class="el-pill-x" onClick={onRemove} aria-label={visibleControlsLine(`Remove ${summary.split(" · ")[0]}`)} {...cursorTipOn("Remove")}>×</button> : null}
         </span>
     );
 }
