@@ -250,7 +250,8 @@ on real captured output in its PR.
     was stored is scrubbed from what a resumed model is sent, though the stored session still holds it;
   - the utility model's calls ([`forModelMessages`](../../src/sw/sw-scrub.ts), on `utilityCall`): a session's title,
     made from its task, and every `side.call`, in every role, on copies; the call is not sent when the registry cannot
-    be read;
+    be read. A call a run makes to a separate model that reads an image has its text masked the same way, its images go
+    unchanged, and it is not sent when the registry cannot be read;
   - the run log's `key`, which keeps an error's raw text for extension pages: the registry's values are scrubbed from
     it, and the backend's own URL, key and filter stay there as today;
   - what the run keeps beside a tool result (`forStored`, the loop's `scrubStored`): the tool's Out render, which the
@@ -376,32 +377,92 @@ on real captured output in its PR.
   text. `ml_secret_registry` is in no backup, export or archive-folder file (the backup inventory classes it `never`),
   the state inspector shows its names and a count, never a value, and the housekeeping log records a read of the store
   that failed (`secrets`/`registry-unreadable`), with no name and no value.
+- **The values are stored encrypted.** The stored form is `{ v: 2, entries: [{ name, v, purpose, keyId, iv, data }] }`,
+  in the order the entries were added. Each value is one record of the envelope in "Where the value is held", under the
+  purpose `registry`, and bound to its entry's name: a record moved to another name does not open. The names stay
+  readable, because Settings has to say which values to enter again when the key is lost. Every value the registry
+  admits makes a record of the same size, so the store shows how many secrets there are and what they are called, not
+  how long they are. Each entry names its own key and the list names none: after a lost key, entries under the new key
+  stand beside records under the old one.
+- **The key** is made once per browser profile, by the same module and rules as the key there, and unlike it outlives
+  the browser session. It is non-extractable, its write has committed before the first record under it is stored, and no
+  message, log record, export or backup carries it (the backup inventory classes its database `never`). Removing a
+  secret removes its record; the key stays. A stored key of a form this version does not know is deleted, and a new one
+  made, only when a value is to be encrypted and the stored list, an older list under repair included, holds no
+  encrypted record and no entry that cannot be read, since such an entry may be a record under that key. The delete is
+  recorded as `secrets`/`registry-key-replaced`, with nothing of the key. Otherwise the key stays and the value is
+  refused.
+- **What the encryption protects, and what it does not.** Whatever shows the storage area's content (a log, an export, a
+  debug print, a bug that hands the stored list to the wrong reader) shows ciphertext. It does not protect against a
+  program that can read the browser's profile folder: the records and the key are both in it, and Settings says so
+  beside the list. Nor does it protect against code inside the extension, or a reader of the worker's memory, which
+  holds every value to scrub by it.
+- **The upgrade leaves no moment without the scrub.** The older form is the list of `{ name, value }`. The worker (1)
+  reads it and scrubs by it at once, as before; (2) makes or loads the key; (3) encrypts every entry, opens each result
+  and compares it with the value in memory; (4) replaces the list in one write. A failure or a stopped worker before (4)
+  leaves the old list, which is read as before. The upgrade is tried at the worker's start and at the end of every
+  change. Any failure on the way writes nothing to the store and is recorded as `secrets`/`registry-not-encrypted`, with
+  no name and no value. The list is read again just before (4), and one that another writer changed meanwhile is left as
+  it is: the upgrade is then tried again at the next change or at the worker's next start. An old list holding an entry that cannot be read is not upgraded until the person has repaired it, and Settings
+  says that the others are not encrypted yet. The change that repairs the last such entry (its value entered again, or
+  the entry removed) is the upgrade: steps (2) and (3) run on the list as the change leaves it, and the one write of (4)
+  stores the repair and the encrypted list together. That write is the commit point. A worker stopped before it leaves
+  the old list with the entry still unreadable, and the person repairs it again; there is no state in between. The
+  upgrade does not erase the old list's bytes from the storage's files: they can stay there until the browser compacts
+  them.
+- **No new value is ever written in the old form.** When the key cannot be made or loaded, an `add` is refused and
+  nothing is stored, also over an old list; a removal still works, and leaves an old list old. While an old list holds
+  an entry that cannot be read, a new name is refused, and the refusal names what to repair first: such an entry can
+  only be entered again or removed. When others that cannot be read remain after one is entered again, its value is
+  stored as an encrypted record in its place in the old list, and the list stays old until the last one is repaired. The
+  encrypted form never holds a `{ name, value }` entry: one found there cannot be read.
 - **Before the registry is read, no crossing reads it as empty.** The worker starts the read when it starts. A crossing
   that can wait (a tool result, a page-started request, an `ml.sh.read` range) awaits it; one that cannot (a live
   output's delta, the loop's appended lines, the run log's `key`) shows nothing, or a held-back line, until it is done.
   A store that cannot be read fails each waiting crossing closed and is read again by the next one, and a change the
   store reports while the first read is in flight wins over that read.
-- **A stored form the code does not know is never "no secrets".** The one form ever written is a list of
-  `{ name, value }`, both strings, with no further key; an absent key is an empty list. Anything else makes the WHOLE
-  store unreadable (`readStoredRegistry`, [`secret-registry.ts`](../../src/secret-registry.ts)): one entry of another
-  form among good ones too, since what it hides is not known, and an entry with a further key, since a later form may
-  keep `name` and mean something else by the rest. Every crossing then fails closed as above. This holds for the first
-  read and for a change while the worker runs, which makes a store that was read unreadable from that moment. The last
-  good entries stay in memory, for a caller that does not ask. A change back to a good form opens it with no restart.
-  Nothing rewrites the store on its own, and `secrets`/`registry-unreadable` is recorded once per stored content. A
-  build from before this rule (2026-12-24) reads a form it does not know as an empty list and scrubs nothing, so a
-  later form must not be put in front of one.
+- **A stored form the code does not know is never "no secrets".** Three states are known: the encrypted form above; the
+  older list of `{ name, value }`, both strings; and an older list under repair, in which each entry that was entered
+  again is an encrypted record. In that third state the readable `{ name, value }` entries stay plain until the last
+  unreadable entry is repaired, and Settings' line that they are not encrypted yet covers them. A record there follows
+  every rule of a record in the encrypted form: it is bound to its name, cannot be read when it does not open, and is
+  repaired by entering the value again. No entry in any of them has a further key, and an absent store is an empty list.
+  Anything else makes the WHOLE store unreadable (`unreadOf`, [`registry-store.ts`](../../src/sw/registry-store.ts)):
+  one entry of another form among good ones too, since what it hides is not known, and an entry with a further key,
+  since a later form may keep `name` and mean something else by the rest. An entry whose value holds half of a surrogate
+  pair is one too: it has no percent-encoded form, so it cannot be matched in every form a value takes. So is an entry
+  whose name is not one the registry admits, and so is a record that does not open, whether its key is missing, is not
+  given or is another one. Every crossing then fails closed as above. This holds for the first read and for a change
+  while the worker runs, which makes a store that was read unreadable from that moment. The last good entries stay in
+  memory, and the readable entries of the new list join them, for a caller that does not ask. A changed list is
+  decrypted before it is adopted, and until then the entries in memory stay in force. A change back to a good form opens
+  it with no restart. Nothing rewrites the store on its own, and `secrets`/`registry-unreadable` is recorded once per
+  stored content. A build from before this rule (2026-12-24) reads a form it does not know as an empty list and scrubs
+  nothing, so an upgraded profile must not go back to one. A build that has the rule and not the encryption reads the
+  encrypted form as unreadable and fails closed.
 - **Only the person repairs it, in Settings, Secrets.** An extension page's `list` answer carries `unreadable`: the
   names of the entries that cannot be read, given only when they have a registered name's shape, how many have none,
-  and whether the stored thing is not a list at all. No value and no other stored text. `add` and `remove` work on the
-  stored list itself, so the entries they do not name stay as they are; `drop-unreadable` removes the entries with no
-  usable name, or everything when the stored thing is not a list, and an `add` is refused there, since it would
-  delete the rest unasked. Changes run one at a time, each on what storage holds then, so two sent together both land.
+  whether the stored thing is of no known form at all, whether the stored list is encrypted, and why a record does not
+  open: its key is gone, the record is damaged, the browser did not give the key, or a newer version wrote it. No value
+  and no other stored text. With the key gone or the record damaged, each name can be entered again or removed, and the
+  first value entered after a lost key makes a new key. With the key not given, a name can only be removed, and Settings
+  says to restart the browser first, since the values may still be readable. What a newer version wrote can only be
+  removed as a whole. `add` and `remove` work on the stored list itself, so the entries they do not name stay as they
+  are; `drop-unreadable` removes the entries with no usable name, or everything when the stored thing is of no known
+  form, and an `add` is refused there, since it would delete the rest unasked. Changes run one at a time, each on what
+  storage holds then, so two sent together both land. The body of every error and warning on the page is a fixed
+  sentence of ours; its only variable part is the names of the entries that cannot be read, drawn as text. When the
+  browser fails a read or a write, its own message is not shown.
+- **A value is stored only when all its forms can be built.** An `add` whose value holds half of a surrogate pair is
+  refused, on the page and in the worker, before anything is written. A change builds the substitutions of the list it
+  would store before it stores it, so no change leaves a stored entry that the scrub does not match. Chrome's storage
+  keeps U+FFFD in place of such a half, so an entry an older build stored this way reads as an ordinary secret whose
+  value is not the one typed.
 - **Who is told.** A person's refused message names Settings, Secrets. A run the worker built reads, after the
   sentence that replaces every tool result, "The registered secrets could not be read. The person can repair them in
   Settings, Secrets." A run a page built reads the sentence alone, and nothing a page can read changes.
 - **In the clear beside it.** The backend's API key (`chrome.storage.sync`) and the fakes' key (`ml_fake_key`) are
-  stored as they are, like the registry's values.
+  stored as they are. Encrypting the registry changes neither.
 - **The forms matched** for each value: as written, JSON-escaped, percent-encoded, base64 (standard and URL-safe, at
   each of the three byte alignments a value can take inside a longer base64 run) and shell-escaped (single-quoted with
   `'\''`, and backslash-escaped). A registered value's forms include the one with each double quote doubled.
@@ -688,9 +749,13 @@ the bench session.
 
 **Two classes, chosen when a secret is registered** (ruling 93 adds a third, `detail`, in its own section). `mask`, the
 default: recognised and redacted, never usable by the model, stored without its value. `use`: kept as a value, for a
-handle to use without the model reading it. A `mask` secret cannot become `use` without the value being entered again,
-and the Settings page shows a `mask` secret's name only. The registry #1948 built keeps every entry as a value; under
-this ruling those become `mask` entries (below).
+handle to use without the model reading it, encrypted as "The scrub as built" says. A `mask` secret cannot become `use`
+without the value being entered again, and the Settings page shows a `mask` secret's name only. The registry #1948 built
+keeps every entry as a value; under this ruling those become `mask` entries (below).
+
+Ruling 32's hash-only entries are not built: until they are, every entry keeps its value, encrypted. Its plan has to say
+how a crossing that is synchronous today waits for a slow confirm, and what replaces the stand-in values and their
+restoring on a write, which are both derived from the value.
 
 **What a `mask` entry stores**, per form of its value (the forms below): the form's length `L`, a short keyed filter
 hash `F` of its first `k` characters, and a slow confirm hash `C` of the whole form; never the value. The key `K` and a
@@ -741,10 +806,11 @@ MiB of digits, an 8-character alphanumeric value effectively never. A short valu
 the scrub's.
 
 **Upgrade.** On the first start of the version that has the two classes, every entry #1948 wrote as `{ name, value }`
-becomes a `mask` entry: its forms' `(L, F, C)` are derived and the value is deleted, in one write. Until that write
-succeeds the old entries stay and are matched as before, so a failed upgrade never stops the scrub, and it is retried
-at the next start. No entry is `use` after the upgrade, since nothing used values before handles. The row: a fixture of
-what #1948 wrote, read by the new code, still scrubs the value, and the store then holds no value.
+and every entry the encrypted form holds becomes a `mask` entry: its forms' `(L, F, C)` are derived and the value is
+deleted, in one write. Until that write succeeds the old entries stay and are matched as before, so a failed upgrade
+never stops the scrub, and it is retried at the next start. No entry is `use` after the upgrade, since nothing used
+values before handles. The row: a fixture of what #1948 wrote, read by the new code, still scrubs the value, and the
+store then holds no value.
 
 ### Setting up the store is an inbox item (ruling 33)
 
@@ -1043,12 +1109,12 @@ as a key survives that path.
 name, an address, a phone number. The model never sees one. It can fill one into a form by name, and the value is
 blanked in text and in screenshots. Nothing here is built. The kind is `detail`, beside ruling 32's `mask` and `use`.
 
-**Stored as a value.** A `detail` entry keeps its value in `ml_secret_registry`, as a `use` entry does, for two reasons:
-a handle needs the value to fill a field, and the screenshot mask needs it to find rendered text. Hash-only storage
-would buy nothing here. A name or an address is in a dictionary, and ruling 32 states that a weak value is not protected
-from offline guessing by whoever holds the profile. What protects a `detail` is the store's place (local, never synced,
-backed up or exported, "The scrub as built") and not its form. The bounds are the registry's: one of the 64 entries, at
-most 512 characters, a name matching `[A-Z0-9_]{1,40}`. The minimum length differs (below).
+**Stored as a value.** A `detail` entry keeps its value in `ml_secret_registry`, encrypted, as a `use` entry does, for
+two reasons: a handle needs the value to fill a field, and the screenshot mask needs it to find rendered text. Hash-only
+storage would buy nothing here. A name or an address is in a dictionary, and ruling 32 states that a weak value is not
+protected from offline guessing by whoever holds the profile. What protects a `detail` is the store's place (local,
+never synced, backed up or exported, "The scrub as built") and not its form. The bounds are the registry's: one of the
+64 entries, at most 512 characters, a name matching `[A-Z0-9_]{1,40}`. The minimum length differs (below).
 
 **The looser match.** A detail is written by people and pages in many ways, so the exact match misses most of them. The
 rule, applied to the registered value and to the text alike:
@@ -2326,8 +2392,11 @@ writes, reads and removes it.
 **The envelope.** AES-256-GCM through WebCrypto. A record is `{ v, purpose, keyId, iv, data }`:
 
 - `iv` is 96 random bits, new at every write.
-- `data` is the value's UTF-8 bytes behind a two-byte length, padded with zeros to 2,048 bytes, then encrypted. The
-  longest value (512 characters) takes 1,536 bytes, so every record has one size and shows no length.
+- `data` is the value's UTF-16 code units, two bytes each, behind a four-byte length, padded with zeros to a multiple of
+  4,096 bytes, then encrypted. The longest value is 512 code points. A code point is one or two code units, so that is
+  at most 1,024 units, 2,048 bytes at two bytes each, and 2,052 bytes with the length in front. Every record is
+  therefore one block and shows no length.
+- `v` is 1, the first envelope any build wrote. A record whose `v` is anything else is unreadable by its form.
 - The purpose, the version, the session and the entry's name are the additional authenticated data. A record copied to
   another entry, session or purpose does not decrypt.
 - There is no plain form, encoded or not, and no fallback to one. If the key cannot be made or stored, the submit is
@@ -2384,11 +2453,9 @@ inspector lists no value and no record, and neither do the logs, the exports or 
 After a removal the handle still exists and is the same entry, and the property reads as not set. A use of it is refused
 with one sentence, the same for every cause: the value is no longer held, and the person can type it again.
 
-**The Settings store is not changed here.** The values registered in Settings are in `chrome.storage.local`, on disk,
-as they were. The envelope and the key module above are written so that store can take them: `purpose` names the store,
-each purpose has its own key and database record, and `v` and `keyId` let a reader tell an old record from a new one.
-Two things differ there and belong to its own plan: its key must outlive the browser session, and the values already
-stored must be read by the new code and rewritten without a moment in which the scrub has none.
+**The Settings store uses the same envelope and key module**, under its own purpose and its own key ("The scrub as
+built"). Two things differ there. Its key outlives the browser session, so its ciphertext and its key are on disk
+together. And its records are bound to a name with no session, since a registered secret belongs to none.
 
 #### The first PR, and the red-team pass
 
@@ -2413,3 +2480,80 @@ and both exports hold no value and no record; each removal moment in the table, 
 control that shows the record was there; after a browser restart the old encryption key is absent and an entry stored
 before it cannot be opened; the same for the hash key, where an entry from before confirms nothing; a submit made while
 the worker starts waits until the old keys are deleted.
+
+### Reducing what a confirmed guess gives: the options (2026-12-24; nothing built)
+
+"The scrub as built" and ruling 133 state the limit: code or a model that already holds a candidate string learns
+whether it is a registered value, because a registered value comes back as its marker or its fake and any other string
+comes back as sent. It stays a stated limit (Shane, 2026-11-25 and 2026-12-01, and again 2026-12-24, when Shane asked
+for the ways it could be reduced to be written down). This section is that list. None of it is built or measured.
+
+**What the limit is worth to an attacker.** Let the attacker's candidates be ordered by probability and let `q` be the
+number it can test. It finds the value with the total probability of its first `q` candidates: `q / 2^H` for a value
+drawn uniformly from `2^H`. One cell tests a whole list per call, so `q` is bounded only by time and memory; how many
+candidates one cell tests in a second is not measured. A value the attacker can enumerate is found, and a random
+32-character key is not. With one registered value, a call over a list of `D` candidates has `D + 1` outcomes (which
+candidate matched, or none), so it gives at most `log2(D + 1)` bits. A list without the value informs too: it removes
+`D` candidates. Several registered values give more, since the outcome is then which subset matched.
+
+**Why the obvious budgets do not work.**
+
+- *A budget on redactions.* The attacker needs one hit. Every miss also informs it (one candidate fewer), and a miss is
+  an ordinary string coming back as sent, which the worker cannot tell from honest data. A budget that counts hits
+  stops nothing before the success.
+- *A budget on bytes served to code.* It bounds `q` at about one candidate per byte: the matcher has no word boundary
+  and candidates may overlap, so a text of `N` characters holds up to `N − 7` eight-character candidates. Any budget
+  that leaves room for ordinary work (a file of some megabytes) leaves room for millions of candidates, so it protects
+  only values that are safe already.
+- *Refusing instead of faking.* With one candidate per call, a refusal on a match is the same one bit. With a list, a
+  marker or a fake shows which candidate matched and a refusal shows only that one did; halving the list then finds it
+  in about `log2(D)` further calls.
+- *Slowing the check.* Ruling 32's slow confirm is not built. By its own figures ("What it costs, and what a stolen
+  store gives") an honest crossing of `N` characters over `E` forms would pay about `N·E / 2^w` slow confirms at cost
+  `c` each, and a dictionary of `D` candidates would pay about `D / 2^w`. Most misses never reach the slow confirm, so
+  the filter runs at line rate for both. It would move the rate, not the bound, and the rate that keeps a crossing
+  usable keeps a dictionary usable.
+
+**What could reduce it.**
+
+1. *A hit on text the code supplied is an event.* Under ruling 133 code is served fakes, with the exceptions that
+   ruling states: a page-hosted run's pointers, the page's own `window.ml` in a main-world `exec`, columns that are not
+   searched (numbers, decimals, dates, booleans), a value no form matches, and the live page. Outside those, honest
+   code does not hold a registered value. The worker does not know today where a match came from: the scrub receives
+   text and no provenance, and the worker cannot tell a page's own `pythonExec` from a page-built run's python tool
+   (ruling 133). This option needs the worker to carry to each crossing which bytes it served by position from a
+   masked source and which the code or the page sent in. That bookkeeping is the option's cost, and "The scrub as
+   built" calls this detection not designed. With it, a match in sent-in text means the value reached code by another
+   road: a guess, the page's own content, the model's arguments, or one of the exceptions above. The worker could
+   record it and tell the person once ("this run produced the value of NAME; change it if you did not expect that"),
+   and end a page-started call. This prevents nothing about the first hit: the reaction is itself the bit. It makes a
+   silent success visible and names the value to rotate. Its false positives are every exception above (code that
+   holds a real value by one of those roads and prints it) and a page that shows the value legitimately (a token on
+   its own settings page), which is why it would tell and not block for a run the person started.
+2. *Say at registration when a value is guessable.* Settings cannot measure the entropy of one string, but it can
+   refuse or warn on the cheap cases: a value on a common-password list, a value of one character class under some
+   length, a value that is a dictionary word plus digits. This is advice with a floor, as the 8-character floor is
+   today. It could reach the config fields too (the chat server URL, the price service URL, the API key, the model
+   filter), since they are entered in Settings. It does not reach a masked file's leaves, which the person never
+   entered there.
+3. *Do not scrub an echo to its own sender.* Text that goes back to the world that sent it tells that world nothing
+   when it comes back unchanged. If the worker left such an echo alone, that surface would stop being an oracle.
+   Ruling 133 already decides against this for a cell a page started: the worker cannot tell a page's own `pythonExec`
+   from a page-built run's python tool, so exempting rows the page sent would leave e4's row 5 open. The option is
+   therefore limited to surfaces where the worker can identify the sender. The cost there is exact bookkeeping of who
+   sent what: the echo's reader must be the sender and nobody else (not the model, not a stored row, not another
+   page), and a value that code read from a served fake never matches anyway. A model printing candidates and reading
+   its own tool result is not covered, since the result is scrubbed for the model.
+4. *Make a confirmed value worth less.* A credential scoped to one origin and method, or one that expires, loses
+   little when confirmed. This is the handle design of "The idea", not a change to the scrub.
+5. *Keep the gates on sending.* A confirmed value still has to leave: the fetch gate and the sandbox's allowlist stand
+   between a model's or a cell's hit and a third party. They do not stand between a page and its own guess, since the
+   page holds the candidate list already. The other options bear on a page: 1 makes its hit visible, 2 lowers the
+   chance of a guess whoever makes it, 4 lowers what a confirmed value is worth, and 3 applies wherever the page can
+   be identified as the sender.
+
+**Order, if any of it is built.** Option 1 first: it needs no new input from the person and makes a silent hit
+visible, a page's included; its price is the provenance described above. Option 2 second. Option 3 only with a
+red-team pass of its own, since a wrong "same sender" rule would turn a limit into a leak. Each needs its own plan and
+rows; the row that pins the limit today (row 11, the oracle row, of `tests/e2e/redteam-code-reads-fakes.spec.mjs`)
+changes with it.

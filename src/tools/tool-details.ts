@@ -18,7 +18,8 @@ export const PYTHON_FULL = {
         "and in a run's own sandbox an `@file:` pointer or a /files/ path. Call it once per table and join them in " +
         "pandas. A Google Sheet is read FOR you with the person's login (an external Sheet asks once to approve, then " +
         "reads like any table). `raw=True` keeps every cell a string; `delimiter` and `header` override discovery for " +
-        "a CSV. Where it came from is in `df.attrs`.",
+        "a CSV. A JSON list of flat records (`[{\"name\": \"a\", \"n\": 1}, …]`) reads as a table from a URL, a pointer or a file. " +
+        "Where it came from is in `df.attrs`.",
     cast: "Interpret the return as a clickable coordinate: 'pt' (needs [x,y]/{x,y}) or 'box' ([x1,y1,x2,y2]/{left,top,right,bottom}). Compute it in your INPUT IMAGE's pixel space — casting AUTO-projects it to on-screen VIEWPORT coordinates (dpr + crop offset), so the returned @pt/@box is the correct click point, NOT displaced. Omit for a raw text result.",
     verify: "Set it when the result is an IMAGE (a chart, a picture) you want to check before citing: the image is attached for you to see, or described if you cannot see images. Default false: it costs a picture or a model call.",
 };
@@ -211,7 +212,7 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "columns]` and `dtypes: <col> <dtype>, …` in pandas' own names (`int64`, `float64`, `bool`, `str`, `object`) " +
         "under pandas 3's rules: text is `str`, a whole-number column holding one blank is `float64` (NaN forces the " +
         "float), and a Parquet file's dtypes are READ from its schema. 5 rows shown out of `[50,000 rows x 4 columns]` " +
-        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads the already-parsed table from the cache as " +
+        "means 50,000. In `python_exec`, `df = ml.table(\"<the url>\")` reads every row of the fetched table as " +
         "a real DataFrame: no second request; do not `read_csv` the URL (the sandbox has no network). `schema: true` on a " +
         "table returns its shape and dtypes. `pipe` skips the parsed preview and gives the raw lines your scan selected.",
         "`schema: true` on JSON returns a compact TS-like shape (`{ id: number, items: { name: string }[] }`) instead " +

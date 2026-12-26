@@ -22,6 +22,12 @@ Related: [`COMPACTION.md`](COMPACTION.md) (the harness deciding a session is too
 [`POINTER_VALUES.md`](POINTER_VALUES.md) and [`TOOL_TOKENS.md`](TOOL_TOKENS.md) (how a large value is addressed
 instead of copied), [`READONLY_EXEC_SPEC.md`](READONLY_EXEC_SPEC.md) (the dialect this is reached from).
 
+A run a page built has no `ml.current`. Its prompt does not name it, its `agent_api_docs` does not serve it, and a script
+that names it reads one sentence (`noCurrentText`, `src/ml/ml-member-tools.ts`) with no card. A script that reaches it
+under another name reads the same sentence or `undefined`, and may ask first. A hand-over to the worker does not give the
+run one: what decides is who started it (`readsCurrent`, `src/sw/sw-runs.ts`). The page's `selfIntrospection: true`
+changes nothing.
+
 ## What it is for
 
 A model cannot see its own context. It can be told things about it — the orientation lines already report the

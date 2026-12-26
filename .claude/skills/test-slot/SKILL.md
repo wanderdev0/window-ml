@@ -9,7 +9,7 @@ description: The machine-wide queue every local test run goes through (up to thr
 through it: each `scripts/test.mjs` spawn (so `npm test` and the genres), Playwright's main process, and
 `npm run coverage`. Up to 3 runs go at once (`TEST_SLOT_MAX_RUNS` overrides), 13 workers between them (cores − 2). A
 queued run starts when free memory, less the 25% reserve, less what the running runs planned and do not hold yet, leaves
-room for its minimum (2 workers for unit, 1 for e2e) at the run's price, `base + slope × workers` (see State and
+room for its minimum (2 workers for unit, 3 for a full suite, 1 for e2e) at the run's price, `base + slope × workers` (see State and
 sizing); it gets the most workers that room buys, up to its kind's cap. FIFO among the admissible: a job is passed only by one that fits while it does not (a small
 e2e probe past a waiting suite). With nothing running the head always starts, on one worker if that is all there is.
 After a run dies by a signal (no exit code; `lost`, not `done`, when it dies inside its first second) admission starts one
@@ -22,7 +22,7 @@ time then queued twelve sessions' suites behind a single 3-worker run.
 
 ```bash
 node scripts/test-slot.mjs submit [--kind unit|e2e|batch] [--workers N] [--max-time MIN] -- <command…>   # queue a DETACHED job; prints its ticket, returns at once
-node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code
+node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code (124: stopped at its time cap; 3: the run moved to the box, not a failure)
 node scripts/test-slot.mjs status                                   # what runs, what waits, the last finished jobs
 node scripts/test-slot.mjs cancel <ticket>                          # take a queued job out, or stop a running one
 node scripts/test-slot.mjs raise-floor                              # owner only, from a clone at main: write this copy's SCRIPT_VERSION as the queue's floor
@@ -81,6 +81,17 @@ slot ahead of tests). The rule of 2026-11-09:
 - Its price is fitted from the batch footprints only; with none yet it takes the unit price (the defaults when unit is
   unmeasured too). Batch lines never size a test run.
 
+## Short builds and type checks
+
+Five exact commands are classified `short` by their full argv, whatever `--kind` the submitter passed: `npm run build`, `npm run build:all`, `npm run -s build`, `npm run -s build:all` and `npx tsc --noEmit -p .`. No other command enters the class: a chain such as `sh -c "npm run -s build:all && npx tsc --noEmit -p ."` stays a batch job, so submit its build and its type check as separate runs. A test run can never be short, and `--kind short` exits 2. The label cannot be chosen, only matched. The rule of 2026-12-25:
+
+- One worker at a fixed 2 GiB estimate (`SHORT_MEMORY_BYTES`), with no alone-starts exemption: it needs 2 GiB above the reserve even when nothing else runs. The queue history's sampled peaks were 0.95 GB for `npm run build:all` and 1.45 GB for `npx tsc --noEmit -p .`, lower bounds because the 2 s sampler misses the shortest 2-4 s runs; 2 GiB keeps about a third above the highest measured peak until `short-runs.jsonl` has better samples. The estimate is fixed, not fitted from footprints.
+- At most one short job runs at a time. It is judged ahead of every other waiting job, batch jobs included, and may run beside a batch or test job when its 2 GiB fits; it counts toward the 3-run and 13-worker caps. A short job whose estimate does not fit stays queued and later jobs are still judged.
+- It is capped at 2 minutes (`SHORT_CAP_MS`), and `--max-time` may not ask for longer (a submit asking for more exits 2). At the cap the queue stops its recorded process group, the record ends `timedout`, `wait` exits 124 and says it ran past its 2 min cap and is not requeued; nothing requeues it in another class. A shorter `--max-time` is kept. The common memory cap applies too: 8 GB at the fixed estimate ("The memory cap").
+- `--workers` other than 1 is refused; a short job always runs on one worker.
+- It is never routed to the box, even with `auto_route` on: a box build leaves no `dist/` on this laptop.
+- Each finished short job appends one line to `short-runs.jsonl` in the queue folder (`at`, `ticket`, `waitMs`, `durationMs`, `state`, `exit`, `capMs`, `shape`) and never writes `footprints.jsonl`, so short jobs do not price test runs. The wait and run time are what make the class's gain readable after a day.
+
 ## The wall-clock cap
 
 Every job, of every kind, is stopped once it has run past its cap (rule of 2026-11-12). The default cap is the longer of
@@ -91,7 +102,7 @@ exceed it (see `--kind batch` above). `--max-time <minutes>` on `submit` or `run
 longer ask. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached job
 runs its command under a detached supervisor that leads the group (`pgid` = supervisor pid) with stdio and the exit
 status forwarded to the waiting runner. Past the cap, the recorded group gets SIGTERM once, then SIGKILL 30 s later for
-anything still alive; the slot is freed once the group is gone (or the final SIGKILL has been sent). The record ends
+anything still alive; the slot is freed once the group is gone (or the final SIGKILL has been sent). A descendant the job started is snapshotted by pid and start identity when a stop begins and sampled at each memory check, so one that started its own process group or session is stopped by pid too. The record ends
 `timedout` (`wait` exits 124), the log says why, and no footprint is written. The check runs on every read of the queue,
 like reclaiming a dead holder. A running job granted before the cap existed gets the default on the next read. `status`
 shows each running job's cap and marks it SLOW once it has run 3× its kind's usual. Why: on 2026-11-11 a detached loop of
@@ -99,11 +110,42 @@ direct `node --test` runs with `--test-timeout=0` spun in a file's `before()` fo
 5.4 GB plan, so every queued suite waited and every bench sweep found no room. A multi-run repro either declares
 `--max-time` or goes in as one job per run.
 
+## The memory cap
+
+Each job's grant records a memory cap: `min(ceiling, 2 × the price it was admitted at (base + slope × workers) + 4 GB)`,
+where the ceiling is `min(16 GB, two thirds of physical memory)`, read at the queue's start from `os.totalmem()` (a
+24 GB machine gets 16 GB, a 12 GB machine 8 GB), from the same real-footprint figure admission prices and records
+peaks from (`footprint -f bytes` on macOS, which counts compressed and swapped pages; Linux `/proc/<pid>/status`
+RssAnon + RssShmem + VmSwap; RSS only where neither exists). The full unit suite (about 7 GB admitted at 8 workers,
+from recorded peaks) lands on the 16 GB ceiling; a 1 GB + 0.5 GB/worker job at 8 workers gets 14 GB; a run admitted
+at 0.58 GB gets 5.16 GB (rule of 2026-12-25). The queue samples the job's whole process tree with one `footprint` call
+for the tree every 2 s while the tree is under half its cap and grew less than 1 GB since the last sample, otherwise
+every 500 ms (`MEMORY_SAMPLE_FAR_MS`, `MEMORY_SAMPLE_NEAR_MS`, `MEMORY_GROWTH_NEAR`). A reading that fails, or a
+fallback to RSS on a platform where a footprint reader is expected (macOS, Linux), is not stored as the last good
+figure and is counted in the ticket record's `memoryReadFailures`; the interval goes to 500 ms (`MEMORY_SAMPLE_NEAR_MS`)
+and stays there until a reading succeeds, while the last good figure is kept for the growth test. An RSS-only
+platform's reading is not a failed reading. A sample at or over the cap
+sends SIGKILL at once to the whole tracked tree, only the processes the queue started, walked from the job's own pid
+or tracked since it started (never by name or pattern; SIGTERM then SIGKILL 30 s later stays for timeout and cancel
+only). The ticket ends `failed` with exit 137, is never requeued and writes no footprint; the log and stderr carry one
+line naming the ticket, peak and cap: `test-slot: stopped: used <peak>, cap <cap> (<ticket>, memory cap)`. The cap stays
+in force until the tracked tree is gone: during the 30 s stop grace after a cancel, a timeout or the direct child's
+exit, sampling continues and a sample at or over the cap sends SIGKILL at once to the tracked tree; the ticket keeps
+its first cause (cancelled, timed out, or the direct child's exit), adds the memory line and writes no footprint. A
+detached job's own process outlives the stop signal to do this, and records no exit code for a stopped run. The ticket
+record also carries `queuePeakRss`: the sum of all queue trees sampled at that job's peak, with no limit on the sum of
+running jobs in this version (kept so the question can be settled on figures later). Worst case, as an expectation
+rather than a measurement: one job at its cap beside two full suites at their admitted price is about 16 + 7 + 7 = 30
+GB on a 24 GB machine, so the machine swaps for up to one sample interval before the over-cap job is killed, and the
+cap bounds it there. A tree that outlives its job (timeout, cancel or a memory stop) is reaped the same way, by pid
+and start identity, so a grandchild in a process group of its own counts toward the footprint and is stopped, while a
+process the queue did not start is never touched.
+
 Attached runners keep their terminal: while queued, a terminal signal ends the waiting process and its ticket is
 abandoned on the next read; once granted, the waiting parent forwards SIGINT/SIGTERM/SIGHUP to the supervisor's group,
 and the supervisor ends the group if the waiting parent dies (SIGKILL included), detected when the IPC channel to the
 parent closes. A command that exits leaves no child alive in
-its group: the leader of the group stops surviving members before the ticket ends. Only the RECORDED `pgid` is ever
+its group: the leader of the group stops surviving members before the ticket ends. Only the RECORDED `pgid` and the job's own tracked tree are ever
 signalled, never a pattern and never pid 0, 1 or the caller's own group; a reused pid (leader alive at a different start
 identity) is skipped, while a dead leader whose group still has members stops those original members. An ended record is
 never signalled again: the first read that finds its group empty records `groupGoneAt`, and `finish` sets it once the
@@ -125,7 +167,23 @@ A missing floor file means floor 0, silently; an unreadable or malformed one war
 
 The client chooses a run id and sends it with the enqueue request. If the enqueue reply is lost or fails, it asks the box for that id's state: a run it finds is stopped by that id before falling back, and one it does not find is not submitted again. There is no automatic resubmit. If that state query itself cannot reach the box, the run may remain there under the known id until the box's time cap ends it. A run the cap ended is reported as `timeout`, never as a test failure.
 
-The fallback reason is `timeout` for a lost enqueue reply, including when its state query itself times out or cannot reach the box; a failed enqueue reply (non-200 including HTTP 500, malformed JSON, or a 200 reply with another id or no id) keeps `bad reply`. The wait is a counted poll loop, not a wall-clock deadline. A job left queued/running at the poll limit is `frozen`; one interrupted by SIGINT/SIGTERM while a run id is known is stopped by the run id this process enqueued before falling back (SIGINT/SIGTERM exits nonzero without falling back); only that id is ever sent to stop. On any of the fixed failure reasons the command falls back to the laptop queue exactly as `run` without the flag. A failed job whose raw log carries the box runner's cap markers (`exit status 124` and `out of time`) is reported as `timeout`, never as a box result and with no counts printed; no structured cap field is known, so the markers are read from the raw log text. A failed unit job with no cap markers and no parseable counts is `bad reply`, never a test failure or pass; a failed run with parseable counts and no cap markers is a completed box result (exit 1). A completed box job prints one safety-checked summary line labelled `box` with the job and sha (for `unit`: tests, pass, fail and skipped counts), never raw log text; the raw log is written only under the laptop's queue cache (`box-logs/`), mode 0600, for every completed or failed job including cap-ended and unparseable fallbacks. Box results are advisory and never stand in for laptop-queue or CI evidence.
+The fallback reason is `timeout` for a lost enqueue reply, including when its state query itself times out or cannot reach the box; a failed enqueue reply (non-200 including HTTP 500, malformed JSON, or a 200 reply with another id or no id) keeps `bad reply`. The wait is a counted poll loop, not a wall-clock deadline: at most 4 polls in `queued` (1 minute at 15 s) end `frozen`; at most 120 polls in `running` (30 minutes) end `frozen`; three consecutive transport failures (`timeout` or `unreachable`) end the wait with that reason, and a successful poll resets the streak. One interrupted by SIGINT/SIGTERM while a run id is known is stopped by the run id this process enqueued before falling back (SIGINT/SIGTERM exits nonzero without falling back); only that id is ever sent to stop. On any of the fixed failure reasons the command falls back to the laptop queue exactly as `run` without the flag. A failed box job the box stopped for memory or out of time is a completed failed box result (exit 1, no laptop fallback, no resubmit), for every box job kind (`unit`, `build`), classified structured-code first: a structured reply exit code 80 or 124 is a stop; with readable counts (all four unit summary counts) the summary keeps the counts and adds `; stopped: out of memory on the box after the counts` or the matching out-of-time clause (even all-pass counts, still failed at exit 1), and without readable counts it is the fixed line `box <job> <sha>: failed; stopped: out of memory on the box, not a test result` or the matching out-of-time line. With no structured 80/124 and readable counts, the run is a normal box result with its counts and every marker-like phrase in the log is ignored (`stopped: out of memory`, `stopped: out of time`, `exit status 124` and `out of time` included). With no structured reply code, no readable counts and a failed state, a log carrying `stopped: out of memory`, `stopped: out of time`, or `exit status 124` together with `out of time` reports the fixed not-a-test line; no marker is `bad reply` as before (or the normal box result where the job had no count contract). A structured code in the reply is preferred over a log marker, and a result that passed stays passed with its counts even when its log carries any of these markers. Only a transport fault or an unreadable reply falls back, and the client's own wait limit with no answer from the box remains a transport fault that falls back once. The raw log is still saved under `box-logs/` in every case. A unit result counts only when the raw log has the four counts, the exact skipped-title multiset from `scripts/test-slot-box-skips.json`, a `chromium: available` line after `npm ci`, and a fail count matching the terminal state (`succeeded` needs 0, `failed` needs >0); any miss is `bad reply`, stops the client's own run id and falls back. A failed unit job with parseable counts and the expected skip set is a completed box result (exit 1), not retried on the laptop. A completed box job prints one safety-checked summary line labelled `box` with the job and sha (for `unit`: tests, pass, fail and skipped counts), never raw log text; the raw log is written only under the laptop's queue cache (`box-logs/`), mode 0600, for every completed or failed job including cap-ended and unparseable fallbacks. Box results are advisory and never stand in for laptop-queue or CI evidence.
+
+## Automatic box routing
+
+Automatic routing is shipped disabled. A person turns it on by creating one file, `auto_route`, in the fixed config folder `~/.config/test-jobs/`; no argument or environment variable enables it, and automatic routing never reads `TEST_SLOT_BOX_DIR`. With the switch present, the queue script inside every session reads the two config files and calls the box for itself, not only a dedicated CI lane; turning it on therefore covers every session's test runs on the machine. A session whose permission settings refuse the call falls back to the laptop with the fixed line; do not route around a refusal.
+
+Only one command shape may auto-route, and the box receives only the job name and the full checked-out commit sha, never the command text: the full CI unit suite (`node scripts/test.mjs` or `npm test` with no genres, files, shard or name filters, optional `--jobs`). Builds are never auto-routed (`npm run build` and `node build.mjs` stay on the laptop, because a box build leaves no built `dist/` here); only an explicit `run --box build --commit <sha>` may send a build. A lane's local pre-commit unit run and a reviewer's unit run may count a box result; CI, required checks and mutation runs must not use it. A run whose environment carries `LIVE`, `NODE_OPTIONS`, or any `E2E_`, `WML_`, `BENCH_`, `REVIEW_LOAD_` or `OPENWEBUI_` variable stays on the laptop, since a box job named only by job and sha would not be that run. A copy below the queue's `script-version` floor refuses with the version message and exit 2 before reading or writing the queue or contacting the box. Before any request the checkout must be clean at that commit and the commit reachable from a pushed window-ml branch head. With the switch on, an eligible job goes to the box first even when the laptop is free. Before sending the run the client reads the box `tests` queue and takes a slot only when `queuedCount` is 0 and `runningCount < maxConcurrency`; a queued reading beside a free running slot is read once more after 2.5 s, since a just-submitted run is counted as queued for about a second. A full or busy box takes the laptop at once without enqueueing, so a run never waits in the box queue while a laptop slot is free; a queue read that fails or does not answer inside the existing 15 s request timeout prints the fixed fallback line once and takes the laptop. A run that does not qualify never asks the box. Missing config makes zero requests and falls back once. A box result prints its summary and local raw-log path and returns without a laptop ticket; a box failure prints the fixed fallback line once and takes the laptop queue once. SIGINT, SIGTERM or SIGHUP while the box run is awaited stops the client's own run once and exits 130, 143 or 129, as the explicit `--box` path does. `SCRIPT_VERSION` 5 adds box-first routing, 6 adds the memory cap and the box memory/time stop results, 7 adds the short class, and 8 adds the hold and the three-worker rule below. A copy at version 7 ignores both: it can start a held run on the laptop early, or with two workers, but never a second time. The owner raises the floor to 8 after this merges.
+
+**A full suite that waits here is placed again.** Its own process reads the box queue once a minute and compares two estimated finishes: the wait for a slot plus the run itself, and for the box 20 s of set-up and 7.5 s for half a status poll. The run time is the median of the last five records of that handler (25 min on the laptop and 15 min on the box without a record). The laptop wait counts slots in queue order and leaves the memory budget out, so it can be too short. The run moves only for a finish more than 2 min earlier; a tie stays on the laptop.
+
+- The box should finish first and is full: the laptop holds the run (`held for the box`), and other runs may start. Every look judges again, so the laptop takes it back as soon as that is better.
+- The box has a free slot: the ticket ends as `boxed`, then the run is sent. If the box does not take it, it gets its old place in the queue back under a new ticket. `wait` on the `boxed` ticket says that the run left for the box and exits 3, neither a pass nor a failure: the process that started the run reports the result.
+- The box is silent or the switch is off: the hold ends at the next look. A hold that its process does not renew ends after 3 min.
+
+**On the laptop a full suite needs three workers**, alone or not; with two it does not finish inside the runner's 45 min limit. `npm test -- --jobs 2` still gets two. The waiting line names the reason: do not submit again. After 30 min a full suite is not held any more, and no later test or batch job passes it, except when nothing runs and it still does not fit.
+
+Each full suite that waited appends its estimates and the time it took to `placements.jsonl`, and each box run its duration to `box-runs.jsonl`, both in the queue folder; a box run that was stopped, or was over within 2 min, is in neither; neither holds an address or a key.
 
 ## Opt-outs
 
@@ -140,7 +198,7 @@ The fallback reason is `timeout` for a lost enqueue reply, including when its st
 State lives in `~/.cache/window-ml/test-queue/` (`TEST_SLOT_DIR` overrides): `queue.json`, `<ticket>.log` per job,
 `script-version` (the floor), `footprints.jsonl` (each line has `runs`, the most runs that shared the machine with it, and `shape`, the command with the clone's path made
 relative, so `scripts/test.mjs core` is one shape in every clone, and past 200 characters whole arguments ending `…+<n> #<hash>`;
-`class`, read from the whole command at submit; `perWorker` is still written, for comparison).
+`class`, read from the whole command at submit; `perWorker` is still written, for comparison). Short jobs write no footprint; each finished short job appends a line to `short-runs.jsonl` (`at`, `ticket`, `waitMs`, `durationMs`, `state`, `exit`, `capMs`, `shape`).
 
 A finished record and its log are pruned by when they ENDED, never by submit order: the newest `KEEP_DONE` (20) by
 `endedAt`, and nothing that ended within the last hour, whatever the count. Before 2026-12-07 the prune took the oldest

@@ -150,10 +150,11 @@ approved; the read-only realm's members have no Python caller yet.
 | `getModel`, `config`, `models`, `capabilities`, `ps`, `serverTools`, `info`, `schema`, `range`, `dereference` | built | served; reachable only from an approved cell until step 1 below | packages, step 1 |
 | `settings` | built | served to a client bound to a run the worker built; reachable as the row above | packages, step 1 |
 | `sh.run`, `sh.read`, `sh.put` | built | served to an approved client that a running step of its run opened; never inside the dialect | none |
-| `names` | no member (JS has `ml.state`) | NOT built; ruling 99 | packages, step 2 |
+| `tasks.wait`, `tasks.cancel`, `tasks.tail` | built, isolated world and (`tail` only) the worker's read-only survey ([`ONE_EXECUTOR.md`](ONE_EXECUTOR.md)); not in the JS sandbox | built, synchronous, for a cell of a run the worker built; in the dialect `tail` is served, and `wait` and `cancel` ask | none |
+| `names` | no member (JS has `ml.state`) | NOT built; ruling 99; not the store (`ml.vars`, [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md), section 4), which is a separate member | packages, step 2 |
 | `table` | built (#2043) | built, synchronous (2026-11-24; [`ML_TABLE.md`](ML_TABLE.md), "Page callers"); red-team rows: `tests/redteam-python-table.test.mjs`, `tests/redteam-ml-table.test.mjs` | packages, step 3 |
 | `fetch` | built | built for an approved cell of a run the worker built, synchronous (PF-1; [`ML_TABLE.md`](ML_TABLE.md), "The member"); a dialect cell reaches the run's fetch cache only once PF-2 admits it; a page-started cell has none | packages, step 3 |
-| `current` | built | NOT built and not specified; [`ASYNC_CALLS.md`](ASYNC_CALLS.md) records it as open. Its `tasks` are reached today by the `Detached` error on `sh.run` and the `task` tool | no owner; a spec section first |
+| `current` | built | NOT built and not specified; [`ASYNC_CALLS.md`](ASYNC_CALLS.md) records it as open. Its `tasks` are reached today by the `Detached` error on `sh.run`, `ml.tasks` and the `task` tool | no owner; a spec section first |
 | `state` | built (the page heap) | NOT built; [`PYTHON_DIALECT.md`](PYTHON_DIALECT.md) specifies the read, by copy or as a pointer | no owner; after `table` |
 | `queryAll`, `a11y` | built | absent: they read the page, and the worker's realm has no page | not planned |
 | `chat`, `click`, a credentialed or rendered fetch | built, each behind its own gate | absent; each comes with its consent path ("Per-call asking") | not scheduled |

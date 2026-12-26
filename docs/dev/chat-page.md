@@ -565,7 +565,25 @@ are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
 reload. On a phone the `＋` sits at the foot beside send: the choices row has no room for a 40px target.
 
-### The files panel's rename, move and delete
+### The files panel's folders on disk
+
+What a person sees, and where the runtime's token lives, is `docs/spec/FILE_ATTACHMENTS.md`, "The panel shows the
+roots". What to keep when changing it:
+
+- **A root is its NAME everywhere but `src/chat/files-roots.ts`.** `FilesRoots` holds name to token per session, and
+  `ChatStore.askRoot` puts the token in as the command is sent. A component that needs a root takes the name (`mount`).
+- **A root listed again under a new token is another listing.** `onRootRenewed` makes the panel retire its tree
+  (`FilesTree.retire`) and build a new one, then open again the folders that were open and still exist. An answer still
+  on its way to the old tree is dropped, so when the tree's own request finds the renewal, that one folder is sent
+  twice. After three renewals (`RENEWALS_MAX`), each less than a minute after the one before (`RENEWALS_APART_MS`), the
+  panel stops rebuilding; a clean listing does not end the row.
+- **A refused cursor is not a refused token.** Both answer `invalid`; the sentence (`MOUNT_SENTENCE`) tells them apart.
+  A refused cursor lists that folder again from its start, once.
+- **No hiding rule from a root's row.** A rule names a path under `/files/`, so the row's hide and show are off there.
+- **A name from disk goes through `Name`** (visible-text.tsx), and a tip or an accessible name through
+  `visibleControlsLine`.
+
+### The files panel's rename, move, delete and download
 
 `files-actions.tsx` holds what a row offers (`rowActions`, the one place), the commands and the drag; the dialogs and the
 rename field are `files-dialogs.tsx` (the behaviour is `docs/spec/FILE_MANAGE.md`). Commands resolve SHOWN names while a
@@ -573,6 +591,18 @@ row and the move dialog's completion carry STORED ones, so a typed folder goes t
 path is matched the same way by `FilesTree.reveal` (`typed`), while a crumb, Back and a "go to" hold shown paths. A drop reads no path
 from the event: the rows are held by the panel from dragstart, and the event must carry that drag's one-off data type.
 Nothing is updated optimistically: `files-changed` re-lists.
+
+Download is about the file a row DRAWS (`drawnRow`): a handle folder holding one file is that file, though its key is the
+folder's. It saves through `services().saveFile`. The set of files being read is held outside the panel, so a panel that
+is closed and reopened still sends one read a file, and a failure is said only in the panel that asked.
+
+A save in which registered values were replaced (`masked` on the download) leaves a note in the panel of the
+file's session. Its state is outside the panel too, by store and session (`maskedSaves`), so a save that ends after the
+panel closed is still told; `ChatStore.onSessionGone` drops it with a session that is removed (deleted or archived), never
+for one merely missing from a snapshot. The note is a card, `SavedNote`, in a live region that is always mounted
+(`SavedNotes`); it leaves after `SAVED_NOTE_MS` drawn in a
+visible document (not behind another tab of the dock; held under the pointer or focus), collapsing before it is removed;
+refusals, `PanelNote`, do not expire.
 
 ### Attaching files
 

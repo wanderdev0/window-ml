@@ -40,7 +40,8 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 - **A page-started cell reads before it runs.** The page scans the code for `ml.table("<literal>")` (`tableLiterals`,
   `table-literals.ts`), reads each source with `_hoistTable` (`ml-python.ts`), and sends the answers as `hoisted`. A
   computed source is `Absent` there, with a sentence telling the model to write it as a literal.
-- **A page table** is walked page-side (`extractTable`, case-preserving). Col/rowspans or a non-table fall back to
+- **A page table** is walked page-side (`extractTable`, case-preserving), and is handed over whole or refused, as every
+  source is (ML_TABLE.md, "Whole or refused"). Col/rowspans or a non-table fall back to
   `pd.read_html(outerHTML)`. `_resolveTable` throws an actionable page-side message for the cases `read_html` would
   choke on: an empty table (a lazily rendered one), a wrapper with no `<table>` inside, or an unparseable ARIA grid.
 - **An `@tool:` pointer** in a page-built run is resolved by the agent loop from the code's literals
@@ -95,7 +96,8 @@ are pre-loaded) with a df/img snippet. Output (stdout/value/error) is capped by 
 flood context. The code runs in a **sandboxed namespace** (no DOM/fs) under
 `contextlib.redirect_stdout` (byte-exact stdout, newlines intact) with its own try/except
 (traceback captured, partial stdout preserved). For a call with no run, a reset wipes non-`_`
-globals so one call can't leak state into the next (a run's cells instead share a kept namespace); the result is serialized via Python
+globals so one call can't leak state into the next (a run's cells instead share a kept namespace, made with
+`__name__` as `__main__`, so an approved cell's `if __name__ == "__main__":` block runs); the result is serialized via Python
 `json.dumps` (leak-proof — no nested JsProxy) with a numpy-scalar `.item()` coercer. THREE return
 conventions all work (`wrapUserCode` builds `_user`'s body at runtime via `ast`): an explicit
 `return X`, a bare top-level `result = X` (`global result`), AND a bare **trailing expression**
@@ -293,6 +295,18 @@ worker drives with `autoApprovePython` on:
    argument that can write is not listed at all (`UNLISTED` in make-corpus-count.py): `ndarray.any`, `max`, `sum` and
    `mean` are out of the listed kinds, as `round` is, because a checker on a C method does not survive a `*` or `**`
    call, which reaches the gate as the bound builtin rather than the descriptor its tables key on. These calls ask. `tests/python-dialect-out-args.test.mjs` enumerates both.
+   **A builtin that calls its argument takes only the cell's own functions and a fixed list; a refused builtin asks at
+   the name** (`python-dialect-callers.ts`). It covers `map`, `filter`, `sorted`, `min`, `max`
+   and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
+   included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
+   matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
+   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
+   carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
+   calls one, at any depth. A decimal context an earlier cell left asks when it is read. For what an
+   approved cell left, this is a second layer behind the outside mark (below), which tries no later cell of that worker
+   inside. That read uses what a value stores, never a pandas method, which an approved cell can
+   replace. `tests/python-dialect-callers.test.mjs` fails when a manifest gains a name it has not classified.
    **The fork's `load_manifests` admits reading each standard-library name but registers no call**, so `decimal.Decimal`,
    `io.StringIO` or `csv.reader` was refused inside although `manifest-stdlib.json` lists it. `_ml_stdlib` registers
    each listed callable from its row (lifted; fresh when the row returns fresh), its kind's listed methods, and a listed
@@ -778,6 +792,29 @@ that the gate's lifted calls run ungated, and `tests/python-outside-plant.test.m
 | `run` | a cell outside the dialect: approved, the bench's, a page's, an install candidate's | yes (marks) |
 | anything else | a kind or field the table does not know | yes (marks) |
 
+**The mark is the rule; the checks inside the worker are a second layer** for a worker that would run an inside cell
+after an approved one. The product never posts one: the wrapped `postMessage` marks, and `runInWorker` answers.
+
+- **Our own names** (`python-cell-names.ts`). The per-cell setup and wrapper run in the run's namespace, so for the
+  length of an inside cell every name that starts with `_` or is a builtin's is taken out and put back after.
+  `tests/python-cell-names.test.mjs` enumerates what both read from their compiled code. A namespace key that is not
+  plain text asks.
+- **The builtins module and the import steps.** The cell's own frame gets a copy of the builtins made at worker start. Library Python and C
+  read the interpreter's own, so an inside cell asks when that module differs from what it held at worker start: once
+  before the setup, once after it. The same check compares, by identity, the `sys.meta_path` and `sys.path_hooks` lists,
+  the members of `sys.path_hooks`, and `importlib._bootstrap`'s `_find_and_load` and `_handle_fromlist`.
+- **What a leftover name holds** (`_ml_names`) is read from what a value stores, without calling anything of it: exact
+  known types, containers and object arrays to any depth, a function through its defaults, closure, globals and builtins.
+  What it cannot read asks.
+- **The library and standard library classes** those checks compare with are held from the dialect's setup, never looked
+  up again, so a class replaced in its module since is not used.
+- **What these do not cover.** An approved cell is full Python in the same interpreter. Code it arranged to run later by
+  itself is not held by these checks, nor is a change to a part of the interpreter or of a library that they do not
+  compare, the checks' own code included. Such code can run outside the gate and read what later cells set. The mark is
+  what covers it: after an approved cell every later cell asks until the worker is replaced, and the mark belongs to the
+  worker, as everything a cell leaves in memory does. An approved cell can also break its own sandbox, so that every later
+  cell fails with an error; a new worker is whole again. `tests/e2e/python-outside-leftover.spec.mjs` holds both.
+
 ## Installing a package (`python_install`, slices 2 to 4b of docs/plan/repl/PACKAGES_INSTALL.md)
 
 Offered to a run the worker builds (`OFFER_PYTHON_INSTALL`, `sw-run-start.ts`). An install belongs to that run: its
@@ -837,6 +874,27 @@ readonly cells can import it, and nothing else can.
   offscreen document reads the wheels that worker lacks from the mirror (re-hashed) and the worker unpacks them after
   its lockdown, before the cell (`installWheels`). The namespace is kept. A respawned or reaped worker gets them the
   same way. A wheel that fails to unpack fails that cell before it runs, and the next cell tries again.
+
+## `ml.Point` and `ml.Box` (`ml-points.ts`)
+
+What they are and what is minted: `docs/spec/ML_PYTHON.md`. How it is built:
+
+- **The types are built once per interpreter**, in the module `sys.modules["_ml_point_types"]`, and handed to each cell's
+  facade through its codec. The facade itself is rebuilt each cell: a type built with it would stop matching a point an
+  earlier cell kept.
+- **Inside the dialect** each cell's setup admits the two by identity (`admit`): `allow_kind` for their fields and for the
+  facade's two names, `allow_call` for the constructors. The data check (`_ml_not_inert`) admits a value whose type is
+  exactly one of the two and whose every field, read through its slot, is a finite `int` or `float`. Setting a field, the `_image` link, a subclass and the type
+  used as a value or handed to `map` all ask.
+- **The search** (`found`) runs in the wrapper's epilogue, only once a point was ever built in that interpreter. It sends
+  `points` beside the cell's `value`: each one's path in the parsed value, and its numbers.
+- **The tool does not trust it** (`readPoints`): an approved cell can change the types, the search and the report. At most
+  16 entries are read, and each needs numbers in range and those same numbers at its path in the value the model is shown.
+- **Minting stops at the first refusal** (`mintPoints`): the page would refuse the rest for the same reason.
+- **Beside a value JSON cannot carry no token is minted** (`pointsLost`): the worker sends `points` with it all the same,
+  and that a list is there decides one fixed sentence in the result, nothing else.
+- An approved cell that changes the types cannot reach a later unasked one: "The outside mark", above, whose row is "after
+  an outside cell, an inside cell is never posted" in tests/python-outside-mark.test.mjs. The data check is the second layer.
 
 ## `/files` in Python (FILE_ATTACHMENTS.md, "`/files`: the layout, `ml.fs`, Python's mounts and the backup")
 

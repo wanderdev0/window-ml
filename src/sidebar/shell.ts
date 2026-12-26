@@ -12,6 +12,7 @@
 // and we re-send the handshake on it, so a page-load race (our handshake landing before
 // injected's async <script> is listening — which stranded the devtools panel on Ctrl+R)
 // can't leave it un-live.
+import { eventAt, madeByEvent } from "../input-made";
 import { SB_ROOT, SB_HOST, SB_TAB, SB_FRAME, SB_LIGHTBOX, SB_LIGHTBOX_X, SB_HIGHLIGHT, SB_CARD, SB_STYLE, anonymousTag } from "../ids";
 import { cleanImages } from "../contract/contract-run";
 import { cleanFiles, textFiles } from "../attached-files";
@@ -22,10 +23,11 @@ import { resolveContextContainer, domToContext, queryAll, viewportRect, setClose
 import type { ElementContext } from "../contract/contract-run";
 import type { DebugMode } from "../contract/contract-config";
 import { eventSession, pageMayWrite, withoutPageCuts, type WorkerClaim } from "../event-admission";
+import { cardFocusGate } from "./card-focus-gate";
 import { answerShotRects, pageShotGate, clickHideGate, sheetText, fromWorker, HOST_STYLE, type ShotRoots } from "./shell-shot";
 import { setHostHidden } from "../dom/host-hide";
 import { topLayerKeeper, browserTopLayerDoc, browserClock } from "./shell-top-layer";
-import { approvalPayload } from "../approval-key";
+import { approvalKey, approvalPayload } from "../approval-key";
 import { gateOpen, whenOpen, whenEverOpen, whenVisible } from "../page-gate";
 import { markOwnHost } from "../page-gesture";
 import { toPage, onPage, offPage, type ChannelMessage } from "../page-channel";
@@ -362,11 +364,28 @@ let cardManualH: number | null = null;   // transient drag override (discarded w
 let cardManualW: number | null = null;
 let cardProseW: number | null = null;    // the caption pill's measured content width (app-reported), clamped for orbprose
 let cardDrag: { left: number; top: number } | null = null;   // live grab-drag position (px); null when resting
-// The PAGE element that had focus before the card borrowed it for an approval prompt — handed back when the
-// approval resolves (see the __mlSidebarCardFocus / approval handlers). Without this, a HUD-driven run's card
-// keeps focus after you approve, so the agent's next `@focus` type / precheck reads `#ml-sb-card` instead of
-// the canvas/field it was working on (observed: two wasted "isn't a text field or canvas" retries).
-let cardBorrowedFocus: HTMLElement | null = null;
+// The PAGE element that had focus before the card took it — handed back when the approval ends (`giveFocusBack`).
+// Without this, a HUD-driven run's card keeps focus after you approve, so the agent's next `@focus` type / precheck
+// reads `#ml-sb-card` instead of the canvas/field it was working on (observed: two wasted "isn't a text field or
+// canvas" retries). `person`: they went to the card themselves (Steer), the card did not ask for an approval.
+// `of`: the approval that asked last, as the card names it; none after Steer alone.
+let cardBorrowedFocus: { el: HTMLElement; person: boolean; of?: string } | null = null;
+
+/** Whether the card's frame has the page's focus. Asked of the root the frame is in: the document names only its host. */
+const cardHasFocus = (): boolean => !!frame && (frame.getRootNode() as Document | ShadowRoot).activeElement === frame;
+
+/**
+ * The card's approval is over: the focus goes back to the page's element the card took it from, once, and only while
+ * the card still has it. Otherwise the element is forgotten. While the worker types or clicks nothing is focused, since
+ * the keys that are still to come belong to the element that run went to.
+ * @param stay a person is at the card, so their next key is meant for it
+ */
+function giveFocusBack(stay: boolean): void {
+    const was = cardBorrowedFocus;
+    cardBorrowedFocus = null;
+    if (!was || stay || cardFocus.held() || !cardHasFocus()) return;
+    try { was.el.focus(); } catch { /* unfocusable */ }   // one that left the page takes no focus
+}
 // The cursor's live page position + the fraction of the card it grabbed, tracked so a mid-drag SIZE change
 // (the pill collapsing to the orb) keeps that grabbed point under the cursor — instead of pinning the old
 // top-left, which flung the tiny orb to the edge with a gap. Both null when not dragging.
@@ -584,22 +603,22 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
     hideCornerMenu();
     const menu = document.createElement("div");
     menu.id = `${SB_CARD}-menu`;
-    const item = (label: string, onClick: () => void, tick?: boolean, danger?: boolean): HTMLButtonElement => {
+    const item = (label: string, onClick: (made: unknown) => void, tick?: boolean, danger?: boolean): HTMLButtonElement => {
         const b = document.createElement("button");
         if (danger) b.className = "danger";
         const mark = document.createElement("span"); mark.className = "tick"; mark.textContent = tick ? "✓" : "";
         const txt = document.createElement("span"); txt.textContent = label;
         b.append(mark, txt);
-        b.addEventListener("click", () => { onClick(); hideCornerMenu(); });
+        b.addEventListener("click", (e) => { const by = madeByEvent(e); onClick(by && { by, at: eventAt(e) }); hideCornerMenu(); });
         return b;
     };
     // Quiet toggle: flip the working-pill visibility (agentHud) from wherever you right-clicked — off from
     // the running blob, back on from a finished report / approval. A ticked "Show working pill" = progress.
-    menu.append(item("Show working pill", () => chrome.storage.sync.set({ agentHud: agentHud === "quiet" ? "progress" : "quiet" }), agentHud !== "quiet"));
+    menu.append(item("Show working pill", (made) => ifMayDecide(made, () => chrome.storage.sync.set({ agentHud: agentHud === "quiet" ? "progress" : "quiet" })), agentHud !== "quiet"));
     menu.append(Object.assign(document.createElement("div"), { className: "menu-div" }));
     const head = document.createElement("div"); head.className = "menu-head"; head.textContent = "Move card to…"; menu.append(head);
     for (const [val, label] of CARD_CORNERS)
-        menu.append(item(label, () => chrome.storage.sync.set({ cardCorner: val }), cardCorner === val));
+        menu.append(item(label, (made) => ifMayDecide(made, () => chrome.storage.sync.set({ cardCorner: val })), cardCorner === val));
     // Run actions (need the live run's hash from the app): copy the id to resume/append later; cancel it.
     if (hash) {
         const div = document.createElement("div"); div.className = "menu-div"; menu.append(div);
@@ -608,8 +627,8 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
         // mid-run, otherwise has no way to add a message (it's just the wobbling orb).
         if (live) menu.append(item("Steer this run…", () => toApp({ __mlSteerRun: { hash } })));
         menu.append(item("Copy run id", () => { copyText(hash).catch(() => { /* best-effort */ }); }));
-        if (live) menu.append(item("Cancel agent run", () => {
-            try { void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: hash } }).catch(() => {}); } catch { /* context gone */ }
+        if (live) menu.append(item("Cancel agent run", (made) => {
+            try { void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: hash }, made }).catch(() => {}); } catch { /* context gone */ }
         }, false, true));
     }
     // Append FIRST, then measure the REAL size and clamp so it snaps fully into the viewport — a hardcoded
@@ -892,6 +911,9 @@ const pageShotSurface = {
 const shot = pageShotGate(pageShotSurface);
 /** The worker's hide around each trusted click (sw-cdp.ts `cdpClick`), one bounded hold per click. */
 const clickShot = clickHideGate(heldBy);
+/** The worker's hold on the card's own ask for the focus, while it sends a trusted click or type. */
+const cardFocus = cardFocusGate(() => toApp({ __mlCardFocusFree: true }));
+chrome.runtime.onConnect?.addListener((port) => cardFocus.onConnect(port));
 
 function onWindowMessage(e: ChannelMessage): void {
     const d = e.data;
@@ -929,8 +951,9 @@ function onWindowMessage(e: ChannelMessage): void {
 
 /** Sessions the worker has spoken for on this tab, from its own stream: a start (`started`) means it emits the whole
  *  lifecycle itself; any event (`spoken`) that it hosts the run. What the page may add to each is `pageMayWrite`'s.
- *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. */
-const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>() };
+ *  `page` holds the sessions the page wrote to while the worker had not yet spoken for them. `withheld` holds the runs
+ *  whose page the worker says was refused an end: the page tells none of them from then on, the worker all (sw-run-host.ts). */
+const workerSessions = { started: new Set<string>(), spoken: new Set<string>(), page: new Set<string>(), withheld: new Set<string>() };
 
 /**
  * Mark a run as the worker's before its id reaches the page. The messages that hand the page a run's id (the adopt
@@ -975,9 +998,10 @@ function feedDebug(ev: any, fromWorker: boolean): void {
             if (ev.kind === "agent" && workerSessions.page.has(h)) dropPageSession(h);
             workerSessions.spoken.add(h);
             if (ev.kind === "agent") workerSessions.started.add(h);
+            if (ev.workerEnds === true) workerSessions.withheld.add(h);
         }
     } else {
-        if (!pageMayWrite(ev.kind, workerClaim(ev))) return;
+        if (!pageMayWrite(ev.kind, workerClaim(ev), !!h && workerSessions.withheld.has(h))) return;
         if (h) workerSessions.page.add(h);
         ev = withoutPageCuts(ev);
     }
@@ -1027,6 +1051,10 @@ function feedDebug(ev: any, fromWorker: boolean): void {
  *  16), and none of these is read from the window any more. */
 function fromApp(d: any): void {
     if (!d) return;
+    // The worker's mark, back from the app behind everything it had sent (sw/trusted-window.ts).
+    if (typeof d.__mlInputMark === "string") { try { void chrome.runtime.sendMessage({ type: "INPUT_BACK", id: d.__mlInputMark }).catch(() => {}); } catch { /* extension context gone */ } return; }
+    // What made the action, as the app read it off its event. Passed on as it came: the worker judges it.
+    const made = d.made;
     // The iframe app asks to open an image full-window (ClickableImg).
     if (typeof d.__mlLightbox === "string" && frame) { showLightbox(d.__mlLightbox); return; }
     // The iframe app asks to highlight a page element on hover (a rendered element ref). Draw the
@@ -1042,12 +1070,15 @@ function fromApp(d: any): void {
     if (d.__mlSidebarApp === "approval" && frame
         && typeof d.hash === "string" && typeof d.seq === "number") {
         try {
-            void chrome.runtime.sendMessage({ type: "SET_APPROVAL", payload: approvalPayload(d) }).catch(() => {});
+            void chrome.runtime.sendMessage({ type: "SET_APPROVAL", payload: approvalPayload(d), made })
+                .then((r: { refused?: string } | undefined) => { if (r?.refused) toApp({ __mlNotTaken: { hash: d.hash, seq: d.seq, text: r.refused } }); }, () => {});
         } catch { /* extension context gone */ }
-        // The approval is resolved (approve OR deny) — hand focus back to the page element the card borrowed it
-        // from, so the run's next `@focus`/type + its precheck target that element (the canvas/field), not the
-        // card. Runs BEFORE the tool executes (async in the background), so a click that re-focuses wins anyway.
-        if (cardBorrowedFocus) { const el = cardBorrowedFocus; cardBorrowedFocus = null; try { if (el.isConnected) el.focus(); } catch { /* gone/unfocusable */ } }
+        // The approval is answered (approve OR deny): the focus goes back to the page's element at once, before the tool
+        // runs, so the run's next `@focus`/type + its precheck target it (the canvas/field), not the card. Only for the
+        // approval the card asked for last: an answer may wait for Chrome's permission prompt, and the card may show the
+        // next approval by then.
+        const answered = approvalKey(d.hash, d.seq, d.ask);
+        if (cardBorrowedFocus && (cardBorrowedFocus.of ?? answered) === answered) giveFocusBack(false);
         return;
     }
     // A start card's answer (docs/spec/SITE_ACCESS_SLICE3.md 1.1): forwarded as SET_START_APPROVAL only because it came
@@ -1057,8 +1088,8 @@ function fromApp(d: any): void {
         // An ask the worker no longer holds (it restarted, the ask timed out) is shown expired, not left waiting.
         const id = d.requestId as string;
         try {
-            void chrome.runtime.sendMessage({ type: "SET_START_APPROVAL", payload: { requestId: id, decision: d.decision } })
-                .then((r: { data?: boolean } | undefined) => { if (r?.data !== true) toApp({ __mlStartExpired: id }); }, () => toApp({ __mlStartExpired: id }));
+            void chrome.runtime.sendMessage({ type: "SET_START_APPROVAL", payload: { requestId: id, decision: d.decision }, made })
+                .then((r: { data?: boolean; refused?: string } | undefined) => { if (r?.refused) toApp({ __mlNotTaken: { requestId: id, text: r.refused } }); else if (r?.data !== true) toApp({ __mlStartExpired: id }); }, () => toApp({ __mlStartExpired: id }));
         } catch { /* extension context gone */ }
         return;
     }
@@ -1085,7 +1116,7 @@ function fromApp(d: any): void {
         };
         // A run the person started here is kept unless they turned that off; a run started from CODE is not.
         try {
-            void chrome.runtime.sendMessage({ type: "USER_START_RUN", payload, keep: persistUiRuns })
+            void chrome.runtime.sendMessage({ type: "USER_START_RUN", payload, keep: persistUiRuns, made })
                 .then((r: { error?: string } | undefined) => { if (r?.error) { console.warn("window.ml: the run did not start:", r.error); toApp({ __mlStartRefused: r.error }); } })
                 .catch(() => { /* worker gone */ });
         } catch { /* extension context gone */ }
@@ -1107,7 +1138,7 @@ function fromApp(d: any): void {
             const pageFiles = textFiles(files);
             const asIs = cleanAsIs(d.asIs);
             // `asIs` goes to the worker only: the page fallback builds a turn the worker never scrubbed, so it gets no exemption.
-            workerFirst({ ...body, ...(files ? { files } : {}), ...(asIs ? { asIs } : {}), action: "send" }, () => whenOpen(() => toPage({ __mlSessionSend: { ...body, ...(pageFiles ? { files: pageFiles } : {}) } })));
+            workerFirst(made, { ...body, ...(files ? { files } : {}), ...(asIs ? { asIs } : {}), action: "send" }, () => whenOpen(() => toPage({ __mlSessionSend: { ...body, ...(pageFiles ? { files: pageFiles } : {}) } })), d.sent);
         }
         return;
     }
@@ -1116,7 +1147,7 @@ function fromApp(d: any): void {
         // the person picked rides along; anything that is not a number is simply not forwarded, as with startRun.
         const steps = stepBudget(d.maxSteps);
         const body = { hash: d.hash, ...(steps ? { maxSteps: steps } : {}) };
-        workerFirst({ ...body, action: "continue" }, () => whenOpen(() => toPage({ __mlContinueRun: body })));
+        workerFirst(made, { ...body, action: "continue" }, () => whenOpen(() => toPage({ __mlContinueRun: body })));
         return;
     }
     if (d.__mlSidebarApp === "sessionCancel" && frame && typeof d.hash === "string") {
@@ -1124,8 +1155,13 @@ function fromApp(d: any): void {
         // content script (chrome.runtime), so Stop works even if the page-side agentRegistry round-trip
         // (__mlCancelSession → injected) can't resolve the hash (a re-adopt that didn't re-register it). Harmless
         // no-op if it's not a live run. The page message still handles a page-hosted chat/handle session.
-        chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: d.hash } });
-        whenOpen(() => toPage({ __mlCancelSession: { hash: d.hash } }));
+        // The page's part waits for the worker's word, so a Stop the worker does not take stops nothing in the page
+        // either. With no worker to answer there is no trusted input being sent, and the page is told at once.
+        const inPage = (): void => whenOpen(() => toPage({ __mlCancelSession: { hash: d.hash } }));
+        try {
+            void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: d.hash }, made })
+                .then((r: { refused?: string } | undefined) => { if (r?.refused) toApp({ __mlNotTaken: { hash: d.hash, text: r.refused } }); else inPage(); }, inPage);
+        } catch { inPage(); }
         return;
     }
     // The card app posts its AUTHORITATIVE resolved theme (config.theme, auto→OS, resolved inside the
@@ -1226,16 +1262,27 @@ function fromApp(d: any): void {
     // The card app asks us to focus its iframe (an approval appeared) so Enter/Esc work without a click.
     // Moving focus is harmless — the page still can't inject a trusted keypress into this cross-origin
     // extension frame — so the keyboard gate stays unforgeable.
+    // "approval" is the card's own ask, put off while the worker types or clicks; `true` is a person's press (Steer).
     if (d.__mlSidebarCardFocus && frame) {
-        // REMEMBER the page element that had focus before we borrow it for the approval, so the approval
-        // handler can hand it back. Skip the card's own elements (don't "restore" focus to the card) and the
-        // bare body/root (nothing worth restoring). Only capture the first grab of an approval cycle.
-        const active = document.activeElement as HTMLElement | null;
-        if (!cardBorrowedFocus && active && active !== frame && active !== document.body && active !== document.documentElement
-            && !(typeof active.closest === "function" && active.closest("#ml-sb-card"))) {
-            cardBorrowedFocus = active;
+        if (d.__mlSidebarCardFocus === "approval" && cardFocus.putOff()) return;
+        // REMEMBER the page element that has the focus, so that the approval's end can hand it back; the bare body/root
+        // is nothing to hand back to. A card that already has the focus keeps what it took it from.
+        if (!cardHasFocus()) {
+            const active = document.activeElement as HTMLElement | null;
+            cardBorrowedFocus = active && active !== document.body && active !== document.documentElement
+                && !(typeof active.closest === "function" && active.closest("#ml-sb-card"))
+                ? { el: active, person: d.__mlSidebarCardFocus !== "approval" } : null;
         }
+        if (cardBorrowedFocus && typeof d.of === "string") cardBorrowedFocus.of = d.of;
         try { frame.focus(); } catch { /* ignore */ }
+        return;
+    }
+    // The card's approval ended. `own`: it was answered on the card, which it says without waiting for Chrome's permission
+    // prompt; an answer that waits for none has given the focus back already. Any other end is one from elsewhere, or the card went to a run whose approval it does not ask the focus for. `used`: the card saw
+    // a key or the pointer while the approval waited.
+    if (d.__mlSidebarCardDone && frame) {
+        const { own, used } = d.__mlSidebarCardDone;
+        giveFocusBack(own !== true && (used !== false || !!cardBorrowedFocus?.person));
         return;
     }
     // Right-clicked the card/pill → draw the "move to corner" menu here (the iframe would clip it). The
@@ -1512,17 +1559,24 @@ function rightClickedContext(): ElementContext | null {
 // the composer, so the user can START a run from the keyboard OR a right-click. Buffered until the iframe
 // handshakes. Only where the HUD lives (off / devtools-coexist) — overlay has its own surface (a follow-up).
 let composerPendingOpen = false;
+/** Carry out a setting the shell writes itself, once the worker says it may be the person's (`MAY_DECIDE`); with no worker, at once. */
+function ifMayDecide(made: unknown, act: () => void): void {
+    try { void chrome.runtime.sendMessage({ type: "MAY_DECIDE", made }).then((r: { refused?: string } | undefined) => { if (!r?.refused) act(); }, act); } catch { act(); }
+}
+
 /**
  * Offer a session action (a message, or Continue) to the WORKER first: a run it built is driven from there, so the
  * page never carries the person's message. Anything it does not own (a run or chat the page built) falls back to the
  * page, which still drives those. A worker that cannot be reached is treated as "not mine".
+ * @param made what made it, as the app says
  * @param payload the action, as USER_RUN_ACTION carries it
  * @param toPage the page route, taken when the worker declines
+ * @param sent the number the app gave a message, handed back when it is refused so the app puts the text back
  */
-function workerFirst(payload: Record<string, unknown>, toPage: () => void): void {
+function workerFirst(made: unknown, payload: Record<string, unknown>, toPage: () => void, sent?: unknown): void {
     try {
-        void chrome.runtime.sendMessage({ type: "USER_RUN_ACTION", payload })
-            .then((r: { data?: string | null; refused?: string } | undefined) => { if (!r?.data && !r?.refused) toPage(); })
+        void chrome.runtime.sendMessage({ type: "USER_RUN_ACTION", payload, made })
+            .then((r: { data?: string | null; refused?: string } | undefined) => { if (r?.refused) toApp({ __mlNotTaken: { hash: payload.hash, text: r.refused, ...(typeof sent === "number" ? { sent } : {}) } }); if (!r?.data && !r?.refused) toPage(); })
             .catch(toPage);
     } catch { toPage(); }
 }
@@ -1689,6 +1743,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === "CLICK_HIDE" && fromWorker(sender) && typeof msg.id === "string") {
         if (msg.hidden === true) clickShot.hide(msg.id); else clickShot.show(msg.id);
         sendResponse({ ok: true }); return;
+    }
+    // The worker's mark after trusted input: on to the app over its port, and whether there is one to carry it. An app's
+    // answer comes back by `fromApp`; with no port open, nothing the app decided can be on its way.
+    if (msg?.type === "INPUT_MARK" && fromWorker(sender) && typeof msg.id === "string") {
+        if (hostPort) hostPort.postMessage({ __mlInputMark: msg.id });
+        sendResponse({ port: !!hostPort }); return;
     }
     // Where the extension's UI is, for a screenshot the worker takes and masks itself: read only, for the worker only.
     if (msg?.type === "SHOT_RECTS") return answerShotRects(sender, shotRoots, sendResponse, msg);   // true: a begin answers after two frames

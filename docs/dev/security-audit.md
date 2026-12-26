@@ -192,7 +192,7 @@ the worker, and the page answers geometry only):
             put a `:host{…!important}` rule inside one (a stylesheet, an adopted sheet or a CSSOM edit of ours), nor
             reach our nodes or the card's iframe. The page holds no handle on a root by any path (host, global,
             expando, event path, mutation record, focus, selection, hit test, the test hook); the card app's theme post
-            to `window.parent` and the page-started `CDP_SHADOW_RESOLVE` descending into our hosts, both of which
+            to `window.parent` and the page-started `CDP_SHADOW_RESOLVE` (retired since) descending into our hosts, both of which
             bypassed it, are shut, and so are the resolver keyed on a host id the page can rename (17c) and a drag out of
             the lightbox (17d) (site-access.spec.mjs, attack 17; review-look.spec.mjs, "does not get in";
             background.test.js, "never descends into the shell's own host"): #610.

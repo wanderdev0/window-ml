@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -126,8 +127,8 @@ test("the Spec card shows who started the sweep, that the spec changed, and the 
 
 test("a sweep with no record (a page saved before sweeps were logged) has no Spec card", async () => {
     const doc = new JSDOM(await staticPage({ name: "x", dims: [], runs: [], rows: [], jobs: 1, started: 0, finished: 1 }), { runScripts: "dangerously", pretendToBeVisual: true }).window.document;
-    assert.equal(doc.querySelector("#spec"), null);
-    assert.equal(doc.querySelector('a[href="#spec"]'), null);
+    sameNode(doc.querySelector("#spec"), null);
+    sameNode(doc.querySelector('a[href="#spec"]'), null);
 });
 
 // --- a cell run again keeps the run it replaces ---

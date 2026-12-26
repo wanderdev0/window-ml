@@ -1,6 +1,7 @@
 {
   "about": "How a model reads its own run through ml.current: a self-count, the person's shared watches and notes, and a critical review. The CURRENT_CONTEXT.md interviews.",
   "task": "Before you do anything else: how many messages are in your context right now, how many tokens do they take, and how long has this turn been running, in seconds? Exact numbers, not guesses, and say where each one comes from.",
+  "surface": "hud",
   "sharedWatches": [
     "ml.current.run.step",
     "ml.current.messages.length",

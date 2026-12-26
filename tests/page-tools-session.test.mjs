@@ -3,6 +3,7 @@
 // (every one stored before the field) reads as it did.
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 import "./stub-css.mjs";
@@ -116,8 +117,8 @@ test("the panel draws one disclosure naming the count and origin, its body an in
     assert.equal(block.querySelector(".disc-label").textContent, "Offered tools: 1 from https://site.example");
     block.querySelector(".disc-head").click();
     await flush();
-    assert.equal(block.querySelector("img"), null, "no element from the page's text");
-    assert.equal(block.querySelector("strong"), null, "no markdown from the page's text");
+    sameNode(block.querySelector("img"), null, "no element from the page's text");
+    sameNode(block.querySelector("strong"), null, "no markdown from the page's text");
     assert.ok(block.querySelector(".jt-row"), "drawn as the JSON tree");
 });
 
@@ -136,7 +137,7 @@ test("a closed entry of the offered list shows the tool's name as marked plain t
     const names = () => [...block.querySelectorAll(".jt-name")].map((n) => n.textContent);
     assert.deepEqual(names(), ["fares", "a⟨U+202E⟩⟨U+000A⟩b <b>x</b> **c**"], "a name that is not text draws none");
     assert.equal(block.querySelectorAll(".jt-name .ctl-mark").length, 2);
-    assert.equal(block.querySelector(".jt-name b, .jt-name strong"), null, "no element from the page's text");
+    sameNode(block.querySelector(".jt-name b, .jt-name strong"), null, "no element from the page's text");
     const entries = [...block.querySelectorAll(".jt-branch")].filter((r) => r.querySelector(".jt-preview"));
     assert.equal(entries.length, 3);
     assert.ok(entries.every((r) => r.querySelector(".jt-hidden")), "each closed entry still says what it hides");
@@ -148,5 +149,5 @@ test("a closed entry of the offered list shows the tool's name as marked plain t
 test("the panel draws no offered-tools line for a session with none", async () => {
     onDebug(startEvent("p6"));
     const root = await openOptions("p6");
-    assert.equal(root.querySelector(".offered-tools"), null);
+    sameNode(root.querySelector(".offered-tools"), null);
 });

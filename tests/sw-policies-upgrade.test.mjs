@@ -56,6 +56,23 @@ test("an edit of an old record keeps writing the old shape: the same fields, an 
     assert.equal(written.effect, "allow");
 });
 
+// --- a label the new check would refuse, stored by the build before it ---
+
+test("a stored policy whose label holds a direction or invisible character still loads, lists, judges, edits and removes", async () => {
+    const label = "read \u202ea.exa\u200bmple";
+    const before = stored;
+    stored = { ml_policies_global: [{ id: "pol-old-m", scope: "global", consumer: "fetch", effect: "allow", source: '(c) => c.host === "marked.example"', label, origin: "proposed", created: 1760000000005 }] };
+    resetStateRegistry();
+    const R = await import("../src/sw/sw-policies.ts?reload=label");
+    await R.policiesReady;
+    assert.equal(R.policyView().global.find((p) => p.id === "pol-old-m").label, label, "listed with its exact text");
+    assert.equal(R.judgeCall("h-x", "fetch", R.fetchFacts("https://marked.example/")).decision, "allow");
+    assert.equal(R.editPolicy("pol-old-m", { effect: "ask" }).label, label, "an edit of another field keeps the label");
+    assert.equal(R.removePolicy("pol-old-m"), true);
+    assert.equal(R.globalPolicies().some((p) => p.id === "pol-old-m"), false);
+    stored = before;
+});
+
 // --- an ask the new build stores, read by a restart ---
 
 test("an ask the new build stores survives its own reload, global and run", async () => {

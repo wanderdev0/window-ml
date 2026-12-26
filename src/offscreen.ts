@@ -35,7 +35,7 @@ try {
 /** A bench script's result when its Stop had to restart the sandbox: the cost is the point. */
 export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not answer the interrupt, so its variables are gone.";
 
-import { ValueStore } from "./pointers/value-store";
+import { TABLE_NOT_HELD, ValueStore } from "./pointers/value-store";
 import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
@@ -58,6 +58,7 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { THUMB_SIDE, THUMB_SOURCE_MAX, filesThumbServer, type ThumbDrawn } from "./session/files-thumb-serve";
 import { filesPreviewServer } from "./session/files-preview-serve";
+import { createXlsxHost } from "./session/xlsx-host";
 import { filesManageServer } from "./session/files-manage-serve";
 import { filesReadServer } from "./session/files-read-serve";
 import { maskName } from "./secret-mask";
@@ -154,7 +155,13 @@ async function drawSent(msg: { bytes?: unknown; width?: unknown; height?: unknow
 
 // files.preview (files-preview-serve.ts): the start of one file a request, through the model's reader (hide rule and mask),
 // a fresh channel each time, the session the worker's word; nothing is kept once the answer is sent.
-const filesPreview = filesPreviewServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
+// An `.xlsx` is read whole and parsed in its own worker, which holds no registered value; its cells are masked here.
+const xlsxHost = createXlsxHost(() => new Worker(chrome.runtime.getURL("xlsx-worker.js")) as unknown as SlotWorker);   // state: plumbing
+const filesPreview = filesPreviewServer({
+    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    parse: xlsxHost.parse,
+    forms: (session) => filesSource.secretForms(session),
+});
 // files.delete and files.rename (files-manage-serve.ts): the person's own change, one transaction on a fresh channel, the
 // session the worker's word; the names it is told by are masked as a listing masks them.
 const filesManage = filesManageServer({
@@ -163,7 +170,7 @@ const filesManage = filesManageServer({
     onCommit: committed,
 });
 // files.read (files-read-serve.ts): one range of one file for the person's Download, through the model's reader.
-const filesRead = filesReadServer({ open: () => filesReader.openChannel("files", { formsOnce: true }) });
+const filesRead = filesReadServer({ open: (onMasked) => filesReader.openChannel("files", { formsOnce: true, onMasked }) });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
@@ -174,7 +181,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type === "FILES_DELETE") { void filesManage.remove(msg.session, msg.path).then(sendResponse); return true; }
     if (msg?.type === "FILES_RENAME") { void filesManage.rename(msg.session, msg.from, msg.to).then(sendResponse); return true; }
     if (msg?.type === "FILES_READ") { void filesRead.read(msg.session, msg.path, msg.offset, msg.length, msg.version).then(sendResponse); return true; }
-    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max).then(sendResponse); return true; }
+    if (msg?.type === "FILES_PREVIEW") { void filesPreview.preview(msg.session, msg.path, msg.max, msg.sheet).then(sendResponse); return true; }
     return undefined;
 });
 
@@ -319,6 +326,7 @@ async function postWireAnswer(client: string, seq: number, answer: unknown): Pro
         ? await tableAnswerBytes(answer, {
             stored: async (key) => { const { row, blob } = await store().get(key); return { format: row.format, buffer: await blob.arrayBuffer() }; },
             file: (path) => readWholeFile(entry.principal, path, ML_TABLE_FILE_MAX),
+            ...(entry.principal.startsWith("page:") ? { unread: TABLE_NOT_HELD } : {}),
             forms: async () => {
                 const got = await chrome.runtime.sendMessage({ type: "FILES_SECRET_FORMS", session: entry.fakeKey }) as { forms?: FakedForm[] | null } | undefined;
                 if (!Array.isArray(got?.forms)) throw new Error("the secrets could not be read");
@@ -1294,7 +1302,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     const held = !!runPrincipals.get(run)?.size;
     // The count is of the names the run's last cell reported (`runNsVars`); absent when no cell reported any.
     const vars = held ? runNsVars.get(run)?.vars : undefined;
-    sendResponse({ held, ...(vars ? { count: vars.length } : {}) });
+    const own = workers.get(`run:${run}`)?.w;
+    sendResponse({ held, ...(vars ? { count: vars.length } : {}), ...(own && outsideMarks.has(own) ? { marked: true } : {}) });
     return undefined;
 });
 

@@ -1,6 +1,7 @@
 // visible-settings-rows.test.mjs — the Settings rows a person keeps, edits or removes an entry on (a policy, a hiding rule, a program manifest, a Python library, a secret): outside text is drawn with its control and direction characters visible, and the controls still act on the exact entry.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import "./stub-css.mjs";   // settings.tsx reaches the bundled stylesheets
@@ -130,7 +131,7 @@ test("every member of the product's own class, over 140,000 code points, is draw
 test("a manifest's tree shows such a character as a JSON escape, and its open rows still parse to the stored manifest, every key and value", async () => {
     const m = { program: "node", entrypoint: { path: "a\u202eb\u200bc", sha256: "c".repeat(64) }, command: COMMAND };
     const root = await openTree(mount(h(ManifestRow, { entry: manifest({ manifest: m }), onRemove: noop })));
-    assert.equal(root.querySelector(".pol-row pre"), null, "a tree, not a block of text");
+    sameNode(root.querySelector(".pol-row pre"), null, "a tree, not a block of text");
     assert.deepEqual([...root.querySelectorAll(".pol-tree .ctl-mark")].map((x) => x.textContent), ["\\u202e", "\\u200b"]);
     assert.deepEqual(JSON.parse(treeText(root)), m);
 });
@@ -361,4 +362,129 @@ test("a secret whose entry cannot be read is drawn marked, and Remove and Enter 
     sent.length = 0;
     await press(button("Remove"));
     assert.deepEqual(sent.map((m) => m.payload), [{ op: "remove", name }]);
+});
+
+// --- the shared row header: the name on its own line, the chips under it ---
+
+const HEADERS = {
+    policy: [() => h(PolicyRow, { policy: policy(), onEdit: noop, onRemove: noop }), ["allows", "proposed by the model"], ["Edit", "✕"]],
+    "hiding rule": [() => h(FilesRuleRow, { policy: rule(), onRemove: noop }), ["hides", "files", "proposed by the model"], ["✕"]],
+    manifest: [() => h(ManifestRow, { entry: manifest(), onRemove: noop }), ["under the sandbox only", "proposed by the model"], ["✕"]],
+    library: [() => h(LibraryRow, { entry: library(), onRemove: noop }), ["proposed by the model, approved by you"], ["✕"]],
+    secret: [() => h(SecretsSectionBody, { initial: { names: ["TOKEN"], count: 1 } }), [], ["✕"]],
+};
+
+for (const [name, [draw, chips, buttons]] of Object.entries(HEADERS)) test(`${name} row header: the name's line holds only the name and the buttons, and the chips are one line under it`, () => {
+    const head = mount(draw()).querySelector(".row-head");
+    assert.deepEqual([...head.children].map((c) => c.classList.contains("row-name") ? "name" : c.classList.contains("row-actions") ? "actions" : c.className), ["name", "actions"]);
+    assert.deepEqual([...head.querySelectorAll(".row-actions button")].map((b) => b.textContent), buttons);
+    const line = head.nextElementSibling;
+    assert.deepEqual(chips.length ? [...line.children].map((c) => c.textContent) : [], chips);
+    assert.equal(line?.classList.contains("row-chips") ?? false, chips.length > 0);
+});
+
+// --- the warning cards: each title over today's sentence, word for word ---
+
+/** The warning card with this title, or undefined. */
+const card = (root, title) => [...root.querySelectorAll(".warn-card")].find((c) => c.querySelector(".warn-title").textContent === title);
+const bodies = (c) => [...c.querySelectorAll(".warn-body")].map((b) => b.textContent);
+const titles = (root) => [...root.querySelectorAll(".warn-title")].map((t) => t.textContent);
+const button = (root, label) => [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+const SANDBOX_ONLY = "A script is described under the sandbox only, whoever added it: outside it nothing bounds what the script imports.";
+const hints = (root) => [...root.querySelectorAll(".set-hint")].filter((e) => !e.closest(".warn-card")).map((e) => e.textContent);
+const when = () => new Date(1760000000000).toLocaleString().replace(/[\u200e\u200f]/g, "");
+
+test("failed evidence is a red card, \"Problem: evidence failed\", with a script's sandbox sentence inside it", () => {
+    const root = mount(h(ManifestRow, { entry: manifest(), onRemove: noop }));
+    const c = card(root, "Problem: evidence failed");
+    assert.ok(c.classList.contains("warn-card-red"));
+    assert.deepEqual(bodies(c), [`Evidence failed on node gen.mjs: it exited 1 (${when()}).`, SANDBOX_ONLY]);
+    assert.equal(hints(root).some((t) => t.includes("under the sandbox only, whoever")), false);
+});
+
+test("a binary's failed evidence is the same card, without the script's sentence", () => {
+    const root = mount(h(ManifestRow, { entry: binary(), onRemove: noop }));
+    assert.deepEqual(bodies(card(root, "Problem: evidence failed")), [`Evidence failed on node gen.mjs: it exited 1 (${when()}).`]);
+});
+
+test("passed or missing evidence and the sandbox sentence are grey facts, not a card", () => {
+    const none = mount(h(ManifestRow, { entry: manifest({ evidenceFailure: undefined }), onRemove: noop }));
+    sameNode(card(none, "Problem: evidence failed"), undefined);
+    assert.ok(hints(none).includes(`No evidence: no call of it was re-run. ${SANDBOX_ONLY}`));
+    const passed = mount(h(ManifestRow, { entry: binary({ evidenceFailure: undefined, evidence: { calls: 2, at: 1760000000000 } }), onRemove: noop }));
+    assert.equal(passed.querySelectorAll(".warn-card").length, 0);
+    assert.ok(hints(passed).some((t) => t.startsWith("Evidence: 2 calls re-run under the sandbox")));
+});
+
+test("a script without runs-code has an amber card, \"Warning: runs-code is missing\", with the whole warning", async () => {
+    const { SCRIPT_RUNS_CODE_WARNING } = await import("../src/shell/program-manifest.ts");
+    const c = card(mount(h(ManifestRow, { entry: manifest(), onRemove: noop })), "Warning: runs-code is missing");
+    assert.ok(c.classList.contains("warn-card-amber"));
+    assert.deepEqual(bodies(c), [SCRIPT_RUNS_CODE_WARNING]);
+});
+
+test("a broken policy has a red card, \"Problem: this policy is broken\"", () => {
+    const root = mount(h(PolicyRow, { policy: policy(), broken: "no such field", onEdit: noop, onRemove: noop }));
+    const c = card(root, "Problem: this policy is broken");
+    assert.ok(c.classList.contains("warn-card-red"));
+    assert.deepEqual(bodies(c), ["Broken: no such field. It decides nothing until fixed."]);
+    assert.deepEqual(titles(mount(h(PolicyRow, { policy: policy(), onEdit: noop, onRemove: noop }))), []);
+});
+
+for (const [exposes, sentence] of [
+    [["show /w/a", "show /w/b"], "Removing it lets these decide instead: show /w/a; show /w/b. Remove it?"],
+    [[], "Removing it lets the files it hides be read. Remove it?"],
+]) test(`a hiding rule's confirmation is an amber card, "Warning: files may become readable", its buttons inside (${exposes.length} rules exposed)`, async () => {
+    const got = [];
+    const root = mount(h(FilesRuleRow, { policy: rule(), exposes, onRemove: (c) => got.push(c), onCancel: () => got.push("cancel") }));
+    const c = card(root, "Warning: files may become readable");
+    assert.ok(c.classList.contains("warn-card-amber"));
+    assert.deepEqual(bodies(c), [sentence]);
+    await press(button(c, "Remove"));
+    await press(button(c, "Cancel"));
+    assert.deepEqual(got, [true, "cancel"]);
+});
+
+test("the whole secrets list unreadable is an amber card, and removing it all asks in a second one with its buttons inside", async () => {
+    const root = mount(h(SecretsSectionBody, { initial: { names: [], count: 0, unreadable: { names: [], unnamed: 0, whole: true } } }));
+    const c = card(root, "Warning: the list cannot be read");
+    assert.ok(c.classList.contains("warn-card-amber"));
+    assert.deepEqual(bodies(c), ["The stored list of secrets is in a form this version does not know. A newer version may have written it: update the extension to keep them, or remove them all and enter them again."]);
+    await press(button(root, "Remove all"));
+    const ask = card(root, "Warning: this cannot be undone");
+    assert.ok(ask.classList.contains("warn-card-amber"));
+    assert.deepEqual(bodies(ask), ["Remove for good? They cannot be brought back."]);
+    sent.length = 0;
+    await press(button(ask, "Cancel"));
+    sameNode(card(root, "Warning: this cannot be undone"), undefined);
+    assert.deepEqual(sent, []);
+    await press(button(root, "Remove all"));
+    await press(button(card(root, "Warning: this cannot be undone"), "Remove"));
+    assert.deepEqual(sent.map((m) => m.payload), [{ op: "drop-unreadable" }]);
+});
+
+test("one unreadable secret is an amber \"Cannot be read\" chip under its name, not a card", () => {
+    const root = mount(h(SecretsSectionBody, { initial: { names: [], count: 1, unreadable: { names: ["TOKEN"], unnamed: 0, whole: false } } }));
+    const row = root.querySelector(".secrets-bad");
+    assert.equal(row.querySelector(".row-name").textContent, "TOKEN");
+    assert.deepEqual([...row.querySelectorAll(".row-chips > *")].map((e) => [e.textContent, e.classList.contains("row-chip-warn")]), [["Cannot be read", true]]);
+    sameNode(row.querySelector(".warn-card"), null);
+});
+
+// --- the manifest tree: a marked key past the page, and inert ---
+
+test("a large manifest's tree opens to a marked key however deep, past the page", async () => {
+    const m = await bigManifest();
+    m.command.subcommands.api.flags["--cache"].extra = Object.fromEntries([...Array(250)].map((_, i) => [`k${i}`, 1]).concat([["late\u200b", 1]]));
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    assert.equal(root.querySelector(".pol-tree .jt-key .ctl-mark")?.textContent, "\\u200b");
+});
+
+test("a manifest's tree is inert: no hover card on a string with escapes, a cut string says how much is left, a closed object how many entries", async () => {
+    const m = { program: "mytool", version: { range: "*", args: ["a\nb"], pattern: "p".repeat(300) }, command: COMMAND };
+    const root = mount(h(ManifestRow, { entry: binary({ manifest: m }), onRemove: noop }));
+    sameNode(root.querySelector(".pol-tree .hc"), null);
+    assert.ok(treeText(root).includes("… (60 more chars)"), treeText(root));
+    await press([...root.querySelectorAll(".pol-tree .jt-branch")].find((r) => r.textContent.startsWith('"version":')));
+    assert.equal(root.querySelector(".pol-tree .jt-hidden")?.textContent, "3 entries hidden");
 });

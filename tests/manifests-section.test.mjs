@@ -4,6 +4,7 @@
 // The worker's side of `MANIFESTS` is tests/manifests-message.test.mjs.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -81,7 +82,7 @@ test("a proposed entry whose evidence failed, or that has none, says it describe
     const failed = row(host, "man-3");
     assert.ok(failed.querySelector(".pol-effect.pol-deny"));
     assert.match(failed.textContent, /under the sandbox only/);
-    assert.match(failed.querySelector(".set-err").textContent, /Evidence failed on touch b\.txt: it exited 1, not one of 0/);
+    assert.match(failed.querySelector(".pol-broken").textContent, /Evidence failed on touch b\.txt: it exited 1, not one of 0/);
     const none = row(host, "man-4");
     assert.ok(none.querySelector(".pol-effect.pol-ask"));
     assert.match(none.textContent, /No evidence: no call of it was re-run\./);
@@ -125,12 +126,12 @@ test("a script entry whose manifest lacks runs-code shows the warning with its f
     assert.match(warn.textContent, /lacks runs-code/);
     assert.match(warn.textContent, /refused under the sandbox, while the call still reports ok/);
     assert.match(warn.textContent, /Add "runs-code"/);
-    for (const id of ["man-1", "man-2", "man-3"]) assert.equal(row(host, id).querySelector(".man-runs-code-warn"), null, id);
+    for (const id of ["man-1", "man-2", "man-3"]) sameNode(row(host, id).querySelector(".man-runs-code-warn"), null, id);
     const prev = VIEW.workspace[0].manifests[0];
     VIEW.workspace[0].manifests[0] = { ...SCRIPT, manifest: { ...SCRIPT.manifest, command: { ...READER, effects: ["read", "runs-code"] } } };
     try {
         const host2 = await show();
-        assert.equal(row(host2, "man-4").querySelector(".man-runs-code-warn"), null);
+        sameNode(row(host2, "man-4").querySelector(".man-runs-code-warn"), null);
     } finally { VIEW.workspace[0].manifests[0] = prev; }
 });
 
@@ -172,7 +173,7 @@ test("text that is not JSON is refused on the page, the worker's refusal is show
     answer = () => ({ data: { ...VIEW, forced: "/w/proj/bin/mytool is inside the workspace /w/proj, so only that workspace may describe it" } });
     button(host, "Add").click();
     await tick();
-    assert.equal(host.querySelector(".man-err"), null);
+    sameNode(host.querySelector(".man-err"), null);
     assert.match(host.querySelector(".man-note").textContent, /^Stored for its workspace: \/w\/proj\/bin\/mytool is inside the workspace/);
     answer = () => ({ data: VIEW });
 });

@@ -55,7 +55,7 @@ function geometry(g) {
  * `then`: a call that answer makes, with "done" after it.
  */
 async function run({ calls, then, page = () => undefined, readopt = true, onNavigated = async () => {}, onStart = () => {}, tools = ["navigate", "look", "scroll"], local = { ml_site_always: ["https://builder.example", "https://friend.example"] }, session = {}, config = {}, payload = {}, answer = "done", idb, onPyRun, playTables = false, hold }) {
-    const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" };
+    const tab = { id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-1" };
     const driverBodies = [], subs = [], adopts = [];
     let bg, docN = 1;
     const sender = () => ({ tab: { id: 7, url: tab.url }, url: tab.url, origin: new URL(tab.url).origin, frameId: 0, documentId: `doc-${docN}` });
@@ -192,7 +192,7 @@ test("a run handed over mid-turn is stored as the worker's: its in-flight snapsh
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: ["https://builder.example"], "ml_bgrun_page-run": { ...snap, ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
@@ -355,11 +355,15 @@ for (const { path, revoke, local, session, config } of REVOKE_PATHS) {
 }
 
 test("a revoke while the page is running the run's call: the call's answer is taken, and nothing further of the run reaches the page", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const mine = await new ValueStore({ idb, budgetBytes: () => 1e9 }).put(new Blob(["a\n1\n2\n"]), { format: "csv", session: "page:7" });
     let bgRef = null, handedMidCall = null, mark = null, columns = [];
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
-    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: "k", names: ["a"] }, sender)));
+    const askColumns = async () => columns.push(plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key: mine.key, names: ["a"] }, sender)));
     const w = await run({
-        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"],
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
         calls: [{ name: "exec", args: { js: FIRST_EXEC } }, { name: "look", args: { question: QUESTION } }, { name: "exec", args: { js: POINTER_EXEC } }],
         onStart: (bg) => { bgRef = bg; },
         page: async (p) => {
@@ -377,8 +381,8 @@ test("a revoke while the page is running the run's call: the call's answer is ta
     });
     assert.equal(w.driverBodies.length, 4);
     assert.equal(handedMidCall, true, "handed over while the page's call was in flight");
-    assert.doesNotMatch(String(columns[0]?.error), /^Refused/, `positive control: before the revoke the page was not refused: ${JSON.stringify(columns[0])}`);
-    assert.match(String(columns[1]?.error), /^Refused/, `after it, refused: ${JSON.stringify(columns[1])}`);
+    assert.deepEqual(columns[0]?.columns, { a: [1, 2] }, `positive control: before the revoke the page read the table its tab holds: ${JSON.stringify(columns[0])}`);
+    assert.match(String(columns[1]?.error), /^Refused: this page's site may not use window\.ml\./, `after it, refused: ${JSON.stringify(columns[1])}`);
     assert.match(w.results()[0], new RegExp(POINTER_VALUE), "the in-flight call's answer reached the model");
     const got = pageGotAfter(w.bg.tabMessages.slice(mark).map(([, m]) => plain(m)));
     assert.deepEqual(got.calls, [], `no tool call after the in-flight one: ${JSON.stringify(got.calls)}`);
@@ -456,7 +460,7 @@ test("a run handed over at a revoke stays the worker's across an eviction before
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], ...stored, "ml_bgrun_page-run": { ...stored["ml_bgrun_page-run"], ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(30);
@@ -474,7 +478,7 @@ test("a revoke the worker never heard (made while it was evicted) is decided whe
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: ["https://friend.example"], "ml_bgrun_slept-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);
@@ -531,7 +535,7 @@ test("a stale ml_handed_to_worker entry does not take a later page-built run und
     const bg3 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ...mid, "ml_bgrun_page-run": { ...mid["ml_bgrun_page-run"], ts: Date.now() } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "resumed" } }] }),
     });
     await sleep(30);
@@ -550,7 +554,7 @@ test("a page's START_RUN under the id of a run handed to the worker, sent as it 
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_handed-run": snap, ...(extra ?? {}) },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
         // No wait: the page's message is what wakes the worker.
@@ -568,7 +572,7 @@ test("upgrade: storage written before ml_handed_to_worker existed (no key, or a 
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_old-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() }, ...extra },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async () => jsonResponse({ choices: [{ message: { content: "resumed" } }] }),
         });
         await sleep(30);
@@ -703,6 +707,36 @@ test("VALUE_COLUMNS: a value disclosed to an APPROVED page reads back under the 
     assert.equal(no.columns, undefined);
 });
 
+test("VALUE_COLUMNS: while the page is running a worker-hosted run's call, every key the call did not name is answered the same", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const { ValueStore } = await import("../src/pointers/value-store.ts");
+    const idb = new IDBFactory();
+    const body = (n) => new Blob([`a\n${n}\n`]);
+    const tight = new ValueStore({ idb, budgetBytes: () => 6 });
+    const evicted = await tight.put(body(1), { format: "csv", session: "run-elsewhere", source: "https://source.example/evicted.csv" });
+    await tight.put(body(2), { format: "csv", session: "run-elsewhere" });
+    const seed = new ValueStore({ idb, budgetBytes: () => 1e9 });
+    const elsewhere = await seed.put(body(3), { format: "csv", session: "run-elsewhere" });
+    const unnamed = await seed.put(body(4), { format: "csv", session: "page-run" });
+    let bgRef = null;
+    const got = {};
+    await run({
+        payload: { toolTokens: true }, tools: ["exec", "look", "scroll"], idb,
+        calls: [{ name: "exec", args: { js: FIRST_EXEC } }],
+        onStart: (bg) => { bgRef = bg; },
+        page: async (p) => {
+            if (p.name !== "exec") return undefined;
+            const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-1" };
+            for (const [what, key] of Object.entries({ elsewhere: elsewhere.key, unnamed: unnamed.key, unknown: "v00000000000000ff", evicted: evicted.key })) {
+                got[what] = plain(await bgRef.send({ type: "VALUE_COLUMNS", runId: "page-run", key, names: ["a"] }, sender));
+            }
+            return { result: "ok" };
+        },
+    });
+    const same = { error: "Refused: no run on this page holds that stored table. Re-run the step that made it." };
+    assert.deepEqual(got, { elsewhere: same, unnamed: same, unknown: same, evicted: same });
+});
+
 // --- what a run the worker holds sends its page when it ends: the finish, with nothing of the run ---
 
 const SUMMARY = "SUMMARY-SECRET-6060 the total is 42";
@@ -763,7 +797,7 @@ test("a page's START_RUN or RESUME_RUN under the id of a run the worker holds, d
         const bg = loadBackground({
             config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
             siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_held-run": snap, ...(extra ?? {}) },
-            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+            openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
             onFetch: async (call) => { if (call.url.includes("/chat/completions")) tasks.push(JSON.stringify(call.body)); return jsonResponse({ choices: [{ message: { content: "the page took it" } }] }); },
         });
         const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -784,7 +818,7 @@ test("control: an approved page's own START_RUN delivered while the restore is h
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, holdRestore, local: { ml_site_always: [BUILDER_ORIGIN] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async () => jsonResponse({ choices: [{ message: { content: "ran" } }] }),
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -802,7 +836,7 @@ test("HALTING: a page's START_RUN and RESUME_RUN while the run restore never fin
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, holdRestore: new Promise(() => {}), local: { ml_site_always: [BUILDER_ORIGIN] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { if (call.url.includes("/chat/completions")) chats.push(call); return jsonResponse({ choices: [{ message: { content: "ran" } }] }); },
     });
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -841,7 +875,7 @@ test("more than 200 runs handed over at once: every one stays the worker's acros
     const calls = [];
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
-        siteGate: true, local: plain(bg.localStore), openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        siteGate: true, local: plain(bg.localStore), openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-back" }],
         onFetch: async (call) => { calls.push(call.url); return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);
@@ -859,7 +893,7 @@ test("after __mlEvictForTest the hand-overs held in memory are gone, as after an
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, local: { ml_site_always: [BUILDER_ORIGIN], "ml_bgrun_evict-run": { p, tabId: 7, messages: [], version: "9.9.9", ts: Date.now() }, ml_handed_to_worker: ["evict-run"] },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
     });
     await sleep(30);
     const sender = { tab: { id: 7, url: BUILDER }, url: BUILDER, origin: BUILDER_ORIGIN, frameId: 0, documentId: "doc-b" };
@@ -1050,7 +1084,7 @@ async function pageAsks(type, level, session) {
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "text-driver", apiFormat: "openai", debugMode: "off" },
         siteGate: true, session: { ...session, "ml_tasks:kept-run": [UNREAD], ml_sessions_browser_seen: true, ml_browser_token: TOKEN },
         local: { ml_site_schema: 2, ml_site_always: [BUILDER_ORIGIN], ml_site_agents: { [BUILDER_ORIGIN]: level }, "ml_bgrun_kept-run": { p, tabId: 7, messages: [{ role: "user", content: "t" }, { role: "assistant", content: "first" }], version: "9.9.9", ts: Date.now(), browser: TOKEN } },
-        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder" }],
+        openTabs: [{ id: 7, windowId: 3, active: true, url: BUILDER, title: "Builder", documentId: "doc-b" }],
         onFetch: async (call) => { if (!call.url.includes("/chat/completions")) return jsonResponse({}); model++; return jsonResponse({ choices: [{ message: { content: "page took it" } }] }); },
     });
     await sleep(50);

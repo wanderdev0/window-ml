@@ -278,19 +278,50 @@ export function judgeRemovedTestLines(whole, delta) {
     return check("removed test lines", flag ? "flag" : "info", parts.join("; "), items);
 }
 
+/**
+ * GitHub's three comment lists of a PR as one list of posts, oldest first. `byOwner` says whether the author's login is
+ * the repository owner's (the part of `repo` before the `/`, in any case); no login is another account. It
+ * decides whether a post may count as a verdict, a clearance or a reading line, whatever the post's footer says.
+ * `byWorkflow` says the author is the repository's own workflow: the login `github-actions[bot]` with user type `Bot`.
+ * @param {{issue?: object[], inline?: object[], reviews?: object[]}} lists the lists as the REST API returns them
+ * @param {string} repo `owner/name`
+ * @returns {{id: string|number, created_at: string, body?: string, kind: string, login: string, byOwner: boolean, byWorkflow: boolean}[]}
+ */
+export function postsOf({ issue = [], inline = [], reviews = [] }, repo) {
+    const owner = repo.split("/")[0].toLowerCase();
+    const as = (kind) => (c) => {
+        const login = c.user?.login || "";
+        return { id: c.id, created_at: (kind === "review" ? c.submitted_at : c.created_at) || "", body: c.body, kind, login, byOwner: login !== "" && login.toLowerCase() === owner, byWorkflow: login === "github-actions[bot]" && c.user.type === "Bot" };
+    };
+    return [...issue.map(as("issue")), ...inline.map(as("review-comment")), ...reviews.map(as("review"))]
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+/** Whether a post may count as a verdict, a clearance or a reading line. One with no `byOwner` may not. */
+const mayCount = (c) => c.byOwner === true;
+
+/**
+ * Whether a post is from another account, so it is flagged and kept out of `--read`. The repository's own workflow is
+ * not one: its posts are listed and read like the owner's, though they never count (`mayCount`).
+ */
+const isOtherAccount = (c) => !mayCount(c) && c.byWorkflow !== true;
+
+/** What the report puts beside a post from another account, "" for any other post. */
+const otherAccount = (c) => (isOtherAccount(c) ? `by ${c.login || "an unknown account"}, not the repository owner` : "");
+
 // The sha may sit in backticks: the posts written in practice put it there. Both are read from the post's FIRST line
 // only: a later line that quotes or requests the phrase is not a verdict.
 const NAMED = /^Named `?([0-9a-f]{40})`?, no change asked\./;
 const ASKED = /^Reviewed at `?([0-9a-f]{40})`?, change asked\./;
 
 /**
- * Every post whose first line is a verdict, oldest first by created_at.
- * @param {{created_at: string, body?: string}[]} comments
+ * Every post of the repository owner's account whose first line is a verdict, oldest first by created_at.
+ * @param {{created_at: string, body?: string, byOwner?: boolean}[]} comments
  * @returns {{c: object, kind: "named"|"asked", sha: string}[]}
  */
 export function verdictMarks(comments) {
     const marks = [];
-    for (const c of comments) {
+    for (const c of comments.filter(mayCount)) {
         const first = (c.body || "").split("\n")[0].trim();
         const n = NAMED.exec(first), a = ASKED.exec(first);
         if (n) marks.push({ c, kind: "named", sha: n[1] });
@@ -300,10 +331,10 @@ export function verdictMarks(comments) {
 }
 
 /**
- * The verdict among the posts: the LATEST (by created_at) post whose first line names a head or asks for a change. `ok`
- * when it is a "Named" at the current head, or at a commit such that every PR commit after it is a merge of main that is
- * clean or whose hand edits have been `read` (`mergeEditReads`).
- * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR
+ * The verdict among the posts: the LATEST (by created_at) post of the repository owner's account whose first line names a
+ * head or asks for a change. `ok` when it is a "Named" at the current head, or at a commit such that every PR commit after
+ * it is a merge of main that is clean or whose hand edits have been `read` (`mergeEditReads`).
+ * @param {{id: string|number, created_at: string, body?: string, byOwner?: boolean}[]} comments every post on the PR
  * @param {{sha: string, parents: number, clean?: boolean, ofMain?: boolean, read?: boolean}[]} commits the PR's commits
  *   in order; for a merge, `clean` when git made its tree with no conflict and no edit (`mergeEdit`), `ofMain` when its second parent is on main
  *   and `read` when it is not clean and a reviewer's reading line names it
@@ -346,10 +377,17 @@ export function postsAroundNaming(comments, verdictId) {
     return { read, after };
 }
 
-// The line that says a merge's hand edits were read: at the start of its own line, the sha in backticks or not. Only a
-// reviewer session (`work=reviews-<n>` in its agent-post line) may write it: nobody else reads the code.
-const READ_LINE = /^Merge edits read: `?([0-9a-f]{8,40})`?[ \t\r]*$/gm;
+/** The pattern of a line of its own that reads `<label>: <sha>`, the sha (8 to 40 hex characters) in backticks or not. */
+const shaLine = (label) => new RegExp(`^${label}: \`?([0-9a-f]{8,40})\`?[ \\t\\r]*$`, "gm");
+
+// The line that says a merge's hand edits were read. Only a reviewer session (`work=reviews-<n>` in its agent-post line)
+// may write it: nobody else reads the code.
+const READ_LINE = shaLine("Merge edits read");
 const READER_WORK = /^reviews-\d+$/;
+
+// The line that says the coordinator cleared the head's spec hunks or red-team rows, and the one `work` that may write it.
+const CLEARANCE_LINE = shaLine("Coordinator clearance");
+const CLEARANCE_WORK = "repl-specs";
 
 /** The `work` and `session` of a text's agent-post line (the last one that starts a line), each "" when absent. */
 function agentPost(body) {
@@ -379,6 +417,9 @@ function withoutFencesAndComments(body) {
     return kept.join("\n");
 }
 
+/** The shas a post's `shaLine` lines name, outside code fences and HTML comments. */
+const shasNamed = (body, line) => [...withoutFencesAndComments(body).matchAll(line)].map((m) => m[1]);
+
 // A line a reading post may hold beside its reading lines: the agent-post comment, or the visible "Drafted by" line.
 const FOOTER_LINE = /^(?:<!-- agent-post:(?:(?!-->).)*-->|> \*(?:Drafted|Interactively co-authored) by [^*]*\*)\s*$/;
 
@@ -387,21 +428,21 @@ const onlyReads = (body) => body.replace(READ_LINE, "").split("\n").every((l) =>
 
 /**
  * The hand-edited merges of a PR and which post read each. A merge is read only by a `Merge edits read: <sha>` line
- * (8 to 40 hex characters that begin its sha) in a post of a reviewer session other than the one that wrote the PR
- * body, never in a post whose first line asks for a change, and never inside a code fence or an HTML comment. A verdict
- * alone reads nothing.
+ * (8 to 40 hex characters that begin its sha) in a post, from the repository owner's account, of a reviewer
+ * session other than the one that wrote the PR body, never in a post whose first line asks for a change, and never inside
+ * a code fence or an HTML comment. A verdict alone reads nothing.
  * @param {{sha: string, parents: number, clean?: boolean}[]} commits the PR's commits in order
- * @param {{id: string|number, created_at: string, body?: string}[]} comments every post on the PR, oldest first
+ * @param {{id: string|number, created_at: string, body?: string, byOwner?: boolean}[]} comments every post on the PR, oldest first
  * @param {string} [prBody] the PR body, for the session that wrote it
  * @returns {{merges: {sha: string, by: string|number|null}[], readers: Set<string|number>}} each hand-edited merge with
  *   the first post that read it, and the ids of the posts that read one and say nothing else
  */
 export function mergeEditReads(commits, comments, prBody = "") {
     const author = agentPost(prBody).session;
-    const posts = comments.filter((c) => {
+    const posts = comments.filter(mayCount).filter((c) => {
         const p = agentPost(c.body);
         return READER_WORK.test(p.work) && p.session && p.session !== author && !ASKED.test((c.body || "").split("\n")[0].trim());
-    }).map((c) => ({ id: c.id, only: onlyReads(c.body), shas: [...withoutFencesAndComments(c.body).matchAll(READ_LINE)].map((m) => m[1]) }));
+    }).map((c) => ({ id: c.id, only: onlyReads(c.body), shas: shasNamed(c.body, READ_LINE) }));
     const readers = new Set();
     const merges = commits.filter((c) => c.parents >= 2 && c.clean === false).map(({ sha }) => {
         const by = posts.filter((p) => p.shas.some((t) => sha.startsWith(t)));
@@ -412,12 +453,53 @@ export function mergeEditReads(commits, comments, prBody = "") {
 }
 
 /**
+ * The coordinator's clearance posts for the head: a `Coordinator clearance: <sha>` line whose sha begins the head's, in a
+ * post of the coordinator's session from the repository owner's account. It is no verdict on code, so a post that says
+ * `change asked` anywhere (a naming's `no change asked` included) is not one. Other text may stand beside the line.
+ * @param {{id: string|number, body?: string, byOwner?: boolean}[]} comments every post on the PR
+ * @param {string} head the full head sha
+ * @returns {Set<string|number>} the ids of the posts that do not void a naming they come after
+ */
+export function clearancePosts(comments, head) {
+    return new Set(comments.filter(mayCount).filter((c) => agentPost(c.body).work === CLEARANCE_WORK && !/changes?\s+asked/i.test(c.body)
+        && shasNamed(c.body, CLEARANCE_LINE).some((sha) => head.startsWith(sha))).map((c) => c.id));
+}
+
+/**
+ * A workflow run's jobs, for every place that reads them: the run's job list, or, when that read fails (GitHub has
+ * answered 404 for a completed, skipped run), its latest attempt's. Null when both reads fail: the run is not readable,
+ * and a caller must take it for neither green nor red.
+ * @param {string} repo
+ * @param {{id: number, run_attempt?: number}} run
+ * @param {{list: (endpoint: string, key?: string) => any[]}} gh the fetch layer
+ * @returns {{name: string, status: string, conclusion: string|null}[]|null}
+ */
+export function jobsOfRun(repo, run, gh) {
+    const at = `repos/${repo}/actions/runs/${run.id}`;
+    for (const endpoint of [`${at}/jobs`, `${at}/attempts/${run.run_attempt || 1}/jobs`]) {
+        try { return gh.list(endpoint, "jobs"); } catch (e) { if (!(e instanceof ToolError)) throw e; }
+    }
+    return null;
+}
+
+/** The jobs of the head's `tests` and `android-flows` runs, by run id, for `judgeCi`; null for a run that is not readable. */
+export function headJobs(repo, runs, gh) {
+    const jobsByRun = {};
+    for (const r of runs.filter((x) => x.name === "tests" || x.name === "android-flows")) jobsByRun[String(r.id)] = jobsOfRun(repo, r, gh);
+    return jobsByRun;
+}
+
+/** The report's words for a run whose jobs `jobsOfRun` could not read. */
+const notReadable = (id) => `run ${id} is not readable: its jobs could not be read`;
+
+/**
  * The state of one workflow's latest run among `runs`, reading its jobs when the run says queued (the runs list can lag).
  * @returns {{level: "ok"|"flag"|"info", text: string, state: string, notGreen: string[]}}
  */
 function workflowState(name, runs, jobsByRun) {
     const run = runs.filter((r) => r.name === name).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || b.id - a.id)[0];
     if (!run) return { level: "info", text: `no \`${name}\` run for this head yet`, state: "none yet", notGreen: [] };
+    if (jobsByRun[String(run.id)] === null) return { level: "flag", text: `\`${name}\` not readable`, state: "not readable", notGreen: [] };
     const jobs = jobsByRun[String(run.id)] || [];
     if (run.status === "completed") {
         if (run.conclusion === "success") return { level: "ok", text: `\`${name}\` completed with success`, state: "success", notGreen: [] };
@@ -432,9 +514,10 @@ function workflowState(name, runs, jobsByRun) {
 
 /**
  * CI for the head: the `tests` run (and `android-flows` when the label asks for it). A run listed `queued` while its jobs
- * run is in progress. The check carries `state`, the `tests` run's state in a word, for the board.
+ * run is in progress. A run that is not readable flags the check, whichever run it is, so no merge is armed over it, and
+ * gives no failed jobs to compare with main. The check carries `state`, the `tests` run's state in a word, for the board.
  * @param {{id: number, name: string, status: string, conclusion: string|null, run_attempt: number, created_at?: string}[]} runs
- * @param {Record<string, {name: string, status: string, conclusion: string|null}[]>} jobsByRun jobs by run id
+ * @param {Record<string, {name: string, status: string, conclusion: string|null}[]|null>} jobsByRun jobs by run id, null for a run that is not readable
  * @param {string[]} labels the PR's label names
  */
 export function judgeCi(runs, jobsByRun, labels) {
@@ -442,8 +525,9 @@ export function judgeCi(runs, jobsByRun, labels) {
     const parts = [workflowState("tests", runs, jobsByRun)];
     if (labels.includes("run:android-flows")) parts.push(workflowState("android-flows", runs, jobsByRun));
     for (const p of parts) for (const b of p.notGreen) items.push(`  not green: ${b}`);
-    const level = parts.some((p) => p.level === "flag") ? "flag" : parts.some((p) => p.level === "info") ? "info" : "ok";
-    return { ...check("CI", level, parts.map((p) => p.text).join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
+    const unread = runs.filter((r) => jobsByRun[String(r.id)] === null).map((r) => notReadable(r.id));
+    const level = unread.length || parts.some((p) => p.level === "flag") ? "flag" : parts.some((p) => p.level === "info") ? "info" : "ok";
+    return { ...check("CI", level, [...parts.map((p) => p.text), ...unread].join("; "), items), state: parts[0].state, failedJobs: parts[0].failedJobs || [] };
 }
 
 /** A job conclusion on main that is red: a real failure. `cancelled` is not (a fail-fast sibling stops it), nor anything unfinished. */
@@ -455,16 +539,20 @@ const settles = (r) => r.status === "completed" && ["success", "failure", "timed
  * Main's `tests` push runs: the newest (whatever its state) and the newest that completed with success or failure.
  * @param {string} repo
  * @param {{get: (endpoint: string) => any, list: (endpoint: string, key?: string) => any[]}} gh the fetch layer
- * @returns {{newest: {id: number, sha: string, status: string, conclusion: string|null}|null, completed: {id: number, sha: string, conclusion: string}|null}}
+ * @returns {{newest: {id: number, sha: string, status: string, conclusion: string|null, unread?: true}|null, completed: {id: number, sha: string, conclusion: string}|null}}
  */
 export function mainCi(repo, gh) {
-    const pick = (r) => ({ id: r.id, sha: r.head_sha, status: r.status, conclusion: r.conclusion });
+    const pick = (r) => ({ id: r.id, sha: r.head_sha, status: r.status, conclusion: r.conclusion, run_attempt: r.run_attempt });
     const newestFirst = (a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id;
     const runs = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests").sort(newestFirst);
     let done = runs.find(settles);
     if (!done) done = (gh.get(`repos/${repo}/actions/runs?branch=main&event=push&status=completed&per_page=100`).workflow_runs || []).filter((r) => r.name === "tests" && settles(r)).sort(newestFirst)[0];
     const newest = runs[0] ? pick(runs[0]) : null;
-    if (newest && newest.status === "queued" && gh.list(`repos/${repo}/actions/runs/${newest.id}/jobs`, "jobs").some((j) => j.status === "in_progress" || j.status === "completed")) newest.status = "in_progress";
+    if (newest && newest.status === "queued") {
+        const jobs = jobsOfRun(repo, newest, gh);
+        if (!jobs) newest.unread = true;
+        else if (jobs.some((j) => j.status === "in_progress" || j.status === "completed")) newest.status = "in_progress";
+    }
     return { newest, completed: done ? pick(done) : null };
 }
 
@@ -475,7 +563,8 @@ export function mainCi(repo, gh) {
  * settled as also red: main may have fixed it before the PR branched.
  * @param {string[]} failed the PR's failed job names
  * @param {{newest: object|null, completed: {sha: string}|null}} main from `mainCi`
- * @param {{name: string, conclusion: string|null}[]} mainJobs the jobs of `main.completed`
+ * @param {{name: string, conclusion: string|null}[]|null} mainJobs the jobs of `main.completed`; null when that run
+ *   is not readable, which settles nothing about any job
  * @param {{sha: string, atOrAfter: boolean}|{unread: true}|null} [base] the PR's merge base with main and whether
  *   `main.completed.sha` is at or after it (`mergeBaseOf`); `unread` when the compare read failed, which is said and
  *   otherwise treated as absent; absent, no such statement is made
@@ -485,6 +574,8 @@ export function compareWithMain(failed, main, mainJobs, base = null) {
     const at = main.completed.sha.slice(0, 8);
     const items = [];
     if (main.newest && main.newest.status !== "completed") items.push(`main's newest runs are still ${main.newest.status === "queued" ? "queued" : "in progress"}; newest completed is ${at}`);
+    if (main.newest && main.newest.unread) items.push(`main's newest ${notReadable(main.newest.id)}`);
+    if (!mainJobs) return check("CI vs main", "info", `main's newest completed ${notReadable(main.completed.id)}; whether any failed job is red on main too is unknown`, items);
     if (base && base.unread) items.push(`this PR's merge base with main could not be read: whether main's run ${at} is at or after it is unknown`);
     const before = base && !base.unread && !base.atOrAfter;
     if (before) items.push(`main's newest completed run ${at} is not at or after this PR's merge base ${base.sha.slice(0, 8)}: a failure there may have been fixed before the PR branched`);
@@ -535,7 +626,8 @@ export function mainBoard(repo, gh, now = Date.now()) {
 
 /**
  * The line a merge is armed with, or why it cannot be. Its `--read` is the `read` list of the `posts after the naming`
- * check: the posts up to and including the naming, never one after it.
+ * check: the owner's and the repository workflow's posts up to and including the naming, and of those after it only reading posts and clearances of the
+ * head. A post from another account is never in it and does not withhold the line: a person adds its id by hand.
  * @param {{name: string, level: string, read?: (string|number)[]}[]} checks every check
  * @param {{pr: number, session?: string}} o
  */
@@ -605,6 +697,7 @@ export const FLAG_DESTINATIONS = {
     "test hooks": { to: "coordinator" },
     "hand-merge files": { to: "coordinator" },
     "posts after the naming": { to: "coordinator" },
+    "post from another account": { to: "desk" },
     "closing keywords": { to: "lane" },
     "footer": { to: "lane" },
     // not OPEN is the coordinator's, DIRTY the desk's, a missing topic label the lane's; with several the first wins.
@@ -715,7 +808,7 @@ export function formatBoardRow(row) {
 
 /** The board's last lines, from `mainBoard`: main's newest commit and `tests` runs, then the PRs merged in the last 24 hours. */
 export function formatMainLine(m) {
-    const newest = m.newest ? `newest tests ${m.newest.sha.slice(0, 8)} ${m.newest.status}${m.newest.conclusion ? "/" + m.newest.conclusion : ""}` : "no `tests` push run found";
+    const newest = m.newest ? `newest tests ${m.newest.sha.slice(0, 8)} ${m.newest.status}${m.newest.conclusion ? "/" + m.newest.conclusion : ""}${m.newest.unread ? ` (${notReadable(m.newest.id)})` : ""}` : "no `tests` push run found";
     const done = m.completed ? `newest completed tests ${m.completed.sha.slice(0, 8)} ${m.completed.conclusion}` : "no completed `tests` run";
     const out = [`main  commit ${m.head.sha8} ${m.head.subject}  ${newest}  ${done}`, `merged in the last 24 h: ${m.merged.length}`];
     for (const p of m.merged) out.push(`  #${p.number}  ${p.sha8}  ${p.title}`);
@@ -774,7 +867,8 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     // the `commits` check flags for hand-edited merges only, so with each one read it has nothing left to hold
     checks.push(...gitInfo.commitChecks.map((c) => (c.name === "commits" && c.level === "flag" && merges.length && !unread.length ? { ...c, level: "info" } : c)));
 
-    checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${firstLine(c.body)}`)));
+    checks.push(check("comments", "info", `${comments.length} post(s)`, comments.map((c) => `${c.id}  ${c.created_at}  ${c.kind}  ${isOtherAccount(c) ? `${otherAccount(c)}  ` : ""}${firstLine(c.body)}`)));
+    for (const c of comments.filter(isOtherAccount)) checks.push(check("post from another account", "flag", `${c.id} ${otherAccount(c)}; someone must read it, then add ${c.id} to \`--read\` by hand`));
     if (merges.length) {
         checks.push({ ...check("merge edits unread", unread.length ? "flag" : "ok",
             unread.length ? `${unread.map((u) => `${u.sha.slice(0, 8)} (${u.files.join(", ")})`).join("; ")}; a reviewer reads them and writes on its own line ${unread.map((u) => `\`Merge edits read: ${u.sha}\``).join(" and ")}`
@@ -783,10 +877,14 @@ export function buildChecks(pr, commits, files, comments, ci, gitInfo) {
     const v = resolveVerdict(comments, list.map((c) => ({ ...c, read: merges.some((m) => m.sha === c.sha && m.read) })), pr.headRefOid);
     checks.push({ ...check("verdict", v.level, v.detail), state: v.state, atHead: v.atHead });
     if (v.state === "named") {
-        const around = postsAroundNaming(comments, v.id);
-        // a post of reading lines alone is what clears a hand-edited merge, so it is not one to name again over
-        const after = around.after.filter((id) => !edits.readers.has(id));
-        const read = [...around.read, ...around.after.filter((id) => edits.readers.has(id))];
+        // a post from another account has its own flag above and is never in `read`
+        const around = postsAroundNaming(comments.filter((c) => !isOtherAccount(c)), v.id);
+        // a post of reading lines alone is what clears a hand-edited merge, and the coordinator's clearance of this head
+        // asks nothing of the code: neither is one to name again over
+        const cleared = clearancePosts(comments, pr.headRefOid);
+        const settled = (id) => edits.readers.has(id) || cleared.has(id);
+        const after = around.after.filter((id) => !settled(id));
+        const read = [...around.read, ...around.after.filter(settled)];
         checks.push({ ...check("posts after the naming", after.length ? "flag" : "ok", after.length ? "the naming did not see these: read them, then name again" : "none", after.map((id) => `post after the naming: ${id}`)), read });
     } else checks.push({ ...check("posts after the naming", "info", "no naming"), read: [] });
     checks.push(ci);
@@ -845,7 +943,7 @@ export function mergeEdit(sha, cwd = ROOT) {
 export function ciVsMain(repo, failed, gh = GH, memo = {}, head = "") {
     if (!memo.main) {
         const main = mainCi(repo, gh);
-        memo.main = { main, jobs: main.completed ? gh.list(`repos/${repo}/actions/runs/${main.completed.id}/jobs`, "jobs") : [] };
+        memo.main = { main, jobs: main.completed ? jobsOfRun(repo, main.completed, gh) : [] };
     }
     const done = memo.main.main.completed;
     let base = null;
@@ -861,14 +959,13 @@ function intake(n, repo, session, gh = GH, memo = {}) {
     const head = pr.headRefOid;
     const files = ghList(`repos/${repo}/pulls/${n}/files`);
     const commits = ghList(`repos/${repo}/pulls/${n}/commits`).map((c) => ({ sha: c.sha, parents: c.parents.length, message: c.commit.message, subject: c.commit.message.split("\n")[0] }));
-    const comments = [
-        ...ghList(`repos/${repo}/issues/${n}/comments`).map((c) => ({ id: c.id, created_at: c.created_at, body: c.body, kind: "issue" })),
-        ...ghList(`repos/${repo}/pulls/${n}/comments`).map((c) => ({ id: c.id, created_at: c.created_at, body: c.body, kind: "review-comment" })),
-        ...ghList(`repos/${repo}/pulls/${n}/reviews`).map((c) => ({ id: c.id, created_at: c.submitted_at || "", body: c.body, kind: "review" })),
-    ].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const comments = postsOf({
+        issue: ghList(`repos/${repo}/issues/${n}/comments`),
+        inline: ghList(`repos/${repo}/pulls/${n}/comments`),
+        reviews: ghList(`repos/${repo}/pulls/${n}/reviews`),
+    }, repo);
     const runs = ghList(`repos/${repo}/actions/runs?head_sha=${head}`, "workflow_runs");
-    const jobsByRun = {};
-    for (const r of runs.filter((x) => x.name === "tests" || x.name === "android-flows")) jobsByRun[String(r.id)] = ghList(`repos/${repo}/actions/runs/${r.id}/jobs`, "jobs");
+    const jobsByRun = headJobs(repo, runs, gh);
     const ci = judgeCi(runs.map((r) => ({ id: r.id, name: r.name, status: r.status, conclusion: r.conclusion, run_attempt: r.run_attempt, created_at: r.created_at })), jobsByRun, pr.labels.map((l) => l.name));
 
     const headRef = `refs/pr-intake/${n}`, baseRef = `refs/pr-intake/base-${n}`;

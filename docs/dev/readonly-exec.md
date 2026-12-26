@@ -53,6 +53,7 @@ Good for:
   ANSWERED in the worker (`readonly-worker` / `no-page-reads`, no approval of the script, each call still judged); one that reaches past the
   dialect BEFORE any call goes to the approval gate and then runs isolated (`script-isolated`), never to the page's world; one that does
   so AFTER a call has started is stopped with a final result and not run again ("ml.sh in the worker's survey", below). Tests: `tests/readonly-sh.test.mjs`, `tests/ml-sh-survey.test.mjs`.
+- Reading a detached task's output so far: `ml.tasks.tail(id, { lines? })`, in the WORKER's survey only ("ml.tasks.tail in a survey", below).
 - Walking a nested structure recursively, to a bounded depth.
 
 Not for, and falls back to approval: anything with an effect (a click, typing, a fetch of a new URL, changing the
@@ -293,16 +294,45 @@ of who gets interrupted.
 The curated facades are exempt, and must be: on `ml`, a missing name is a deliberate withholding — the real
 `window.ml` has `setModel` and `chat` — so absence there escalates rather than being reported as a typo.
 
-**Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new`
-instances, and the fresh arrays and objects allowlisted methods return (`.map`, `.filter`, `Object.entries`,
-`JSON.parse`). Only those can be written: `o[k] = v` needs an owned plain object or array, and the mutators
-(`push`, `sort`, `add`, `set`, `delete`, …) need an owned receiver. A container reached by reading a page value is
-never owned, so page state cannot be written. Marking method results as owned cannot launder a page container,
-because no allowlisted method returns one; they all build new ones. `Object.assign` is the one allowed static that
-WRITES an argument, so its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being
-iterated). Until 2026-10-15 it did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and
-an auto-approved survey could assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and
-`Array`, which outlive the survey and which every later guard calls. Found by the red-team pass on the policy realm.
+**Ownership: what may be changed.** The `owned` set holds the containers the script created: literals, `new` instances,
+and what an admitted method BUILT (`.map`, `.filter`, `Object.entries`, `JSON.parse`). Only those can be written:
+`o[k] = v` needs an owned plain object or array, and the mutators (`push`, `sort`, `add`, `set`, `delete`, …) need an
+owned receiver. **A result is marked the script's own only when the call is listed as one that builds a new container**
+(`BUILDS` in `result-marks.ts`); every other call hands back something that already existed, or a primitive
+(`KEEPS_MARK`, with the reason per name), and its result keeps the mark it had. So `rows.at(0).seen = 1` runs unasked
+when `rows[0]` is the script's own literal and asks when it is not. Only the outer container is marked: an object inside
+`JSON.parse`'s result asks, by `[0]` and by `.at(0)` alike. A listed builder whose result can be chosen by a callback,
+of the script or of the page, is not a builder for that call: `JSON.parse` with a reviver returns whatever the reviver
+did. Nor is one that hands back an argument: `new Object(o)` is `o` itself when `o` is an object. A test walks every
+admitted method, `ml` member, constructor and bare root and fails for one in neither table or in both; at run time a
+name in neither is not marked, so a write to its result asks (`tests/readonly-owned-result.test.mjs`). The limit: a page
+that replaced a listed method on its own object (`list.slice = () => other`, or a regex's own `Symbol.matchAll`) chooses
+what the call returns, and that object is marked. `Object.assign` is the one allowed static that WRITES an argument, so
+its target meets the same rule as `o[k] = v` (owned, a plain object or array, not being iterated). Until 2026-10-15 it
+did not: the method gate is scoped by RECEIVER (`Object`), never looked at the target, and an auto-approved survey could
+assign into `document.body` (`innerHTML`) or into the host's own `Math`, `JSON` and `Array`, which outlive the survey
+and which every later guard calls. Found by the red-team pass on the policy realm.
+
+**What a call writes besides a container.** Two values change by being USED, so the same rule covers them: a script that
+was not asked about uses only its own. A regex with the `g` or `y` flag keeps its place in `lastIndex`: as the receiver
+of `test`/`exec`, or as the pattern of `match`, `replace` or `replaceAll`, one the script did not build asks. As the
+pattern of `matchAll`, `split` or `search` it is free, because the first two work on a copy and `search` puts `lastIndex`
+back. A literal and `new RegExp(re)` are the script's, and a regex with neither flag writes nothing and is free. The
+flags are read by the intrinsic accessors, never the object's own. An iterator is used up by walking it: a spread,
+`for…of`, destructuring, `Object.fromEntries`, `Promise.all` and `Promise.allSettled` ask for one the script did not make
+(`Array.from` and the collection constructors take none at all), and a call that hands back an iterator it did not build
+returns it as it is, never walked. An array, a Set, a Map, a string or a DOM list starts an iterator of its own at each
+walk and stays free. The remaining admitted methods write nothing but an `owned` receiver, and `Object.assign` its
+target: a test calls each admitted method on and with a page's array, Map, Set, Date, regex, iterator and object and
+compares them after (`tests/readonly-owned-result.test.mjs`). Two limits. Any regex use, the script's own included,
+updates the legacy statics (`RegExp.$1`, `RegExp.lastMatch`) of the realm the interpreter runs in. Awaiting a page's
+promise, or calling `then` on it, marks it handled, so a later rejection of it raises no `unhandledrejection` event.
+
+**A list handed to `ml.table` is read unasked only when it is the script's own all through.** `ownRecords` asks it of
+the list, of each record and of each object held in a record, before the preflight walks the arguments and before
+`ml.table` looks at the source. One part the script did not build is `Denied`, so the person is asked and none of that
+part's properties is read. A copy of an outside list (`slice`, `map((x) => x)`, `concat`) is the script's list over
+records that are not, so it asks too. `docs/spec/ML_TABLE.md`, "A JSON list of records".
 
 **The `ml` facade.** A null-prototype object holding only `ML_READONLY_METHODS` (`getModel`, `config`, `models`,
 `capabilities`, `ps`, `serverTools`, `queryAll`, `range`, `a11y`, `dereference`, `info`, `schema`, `settings`) bound
@@ -498,7 +528,7 @@ writes it, nothing reads it back, and a test runs the same script with and witho
   cell's own count. A host call's row is charged from its preflight to its result's copy; a callback it runs switches
   back to the cell's own count for as long as the callback runs, so `map` is charged the same whatever its callback
   does. So `own` plus every row's `charged` is the step meter's count, and `cell-facts.test.mjs` asserts it.
-- **`ml` members are counted on the wire too** (`ml.sh` members as `sh.<name>`), the same names the Python wire counts.
+- **`ml` members are counted on the wire too** (`ml.sh` members as `sh.<name>`, `ml.tasks.tail` as `tasks.tail`), the same names the Python wire counts.
 - **The step meter at the end** (`steps: { used, budget }`) is written in `evalReadonly`'s `finally`, so a refused or
   thrown survey has it too.
 - **A refusal says what it refused as fields, never as text**: `NotInDialect` and `Denied` take `{ name, budget }`
@@ -637,7 +667,7 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   a survey needing both the page and the run's pointers goes to the approval gate. Each decision is an execution-log
   record, subsystem `routing`: `readonly-worker` (`no-page-reads`, `out-of-dialect`, `world-isolated` for a
   survey whose exec would run isolated, by its `world` or the default world, or `script-isolated` for one whose
-  SCRIPT names `ml.current` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
+  SCRIPT names `ml.current`, `ml.tasks` or a pointer, or names `ml.sh` and reaches past the worker's dialect before any call (`surveyMayEnterPage`);
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execCodeIn`), so a survey the
   worker answers never sends its script to the page.
@@ -786,6 +816,25 @@ harmless, `npm test` or `git commit` is not). So:
 
 Tests: `tests/sw-survey-sh.test.mjs` (every exit, a denied call then a page read, counted before the answer, Stop mid-call, the
 before-any-call order), `tests/ml-sh-survey.test.mjs` (the rule end to end through the real run path), `tests/readonly-sh.test.mjs` and `tests/redteam-readonly-sh.test.mjs` (the facade and the evaluator rule).
+
+### ml.tasks.tail in a survey
+
+`tail` reads what a task of this run has printed, and nothing else: it claims no result, marks nothing read and ends nothing
+(`tailTask`, `sw-tasks.ts`), so a script that falls out of the dialect after one can be run again from the top, unlike one that called `ml.sh`.
+
+- **`wait` and `cancel` ask.** A `wait` claims a result, so a script that ran twice would find it taken; a `cancel` ends a task. The
+  facade (`mlFacade`) carries both as names that refuse, so taking one off it first (`const { wait } = ml.tasks`) is put to the person like
+  a direct call, and never reads as a member that does not exist. The gate is by identity (`onTasks`, `TASKS_READONLY_METHODS`).
+- **The number of reads is bounded.** Each may ask the process host, whose time no step counts, so one costs `TASK_TAIL_STEPS` before it is made:
+  `STEP_BUDGET / TASK_TAIL_STEPS` of them spend the whole budget, and the script stops there with the budget's error. In a read-only Python cell the wire charges the same
+  (`tasksMember`, `sw-ml-wire.ts`), with `OverBudget`. An approved cell or exec does not pay it.
+- **What crosses** is a plain copy of the arguments in, and a scrubbed, faked answer out (`surveyTail`, `fakedMember`), scoped to the run by the
+  worker. The answer is not the script's own, so a write to it asks.
+- **Python** admits `tail` alone on the facade's class (`_ml_table_inside`, `python-runtime.ts`). It runs lifted, so it takes a `str` and an `int` by
+  exact type before anything else, and no method of an object the cell made is run there.
+
+Tests: `tests/ml-tasks-readonly.test.mjs`, `tests/ml-tasks-readonly-python.test.mjs`, and the read-only rows of `tests/ml-tasks-wire.test.mjs` and
+`tests/ml-tasks-isolated.test.mjs`.
 
 ## The policy realm
 

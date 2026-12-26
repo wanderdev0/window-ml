@@ -15,9 +15,10 @@
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
 import { benchVarsScript } from "./bench-vars";
-import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, PY_STARTUP_PREPARE, pyodideLoadOptions, pinEnvironment } from "./python-env";
+import { startPackages, PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
-import { wrapUserSetup, wrapUserScript, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, cancelPath, type PyCompletion } from "./python-runtime";
+import { cellParts, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, type PyCompletion } from "./python-runtime";
+import { cellNames, runNames, ODD_BUILTIN, ODD_KEY, type CellNames } from "./python-cell-names";
 import { dialectSetup, libraryLoad, libraryShape, listingSteps, type DialectLibrary } from "./python-dialect-run";
 import { lockdownReadonly } from "./lockdown";
 import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
@@ -84,7 +85,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -122,6 +123,7 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
 }
 
 let pyodideReady: Promise<any> | null = null;
+let names: CellNames | null = null;   // state: plumbing — takes our names out of a namespace for an inside cell; built at boot
 let interpreter: any = null;   // state: plumbing — the started interpreter, for the kernel-death probe; dies with the worker
 let fatalCause: string | null = null;   // state: plumbing — what Pyodide's own fatal-error handler caught; dies with the worker
 // Whether the runtime has finished starting. A run that finds it false WAITED for the start, and that wait is
@@ -174,17 +176,19 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
             py.globals.delete("_ml_files_install");
             filesWords = (on: boolean) => { try { sw(on); } catch { /* the opens stay as they were */ } };
         }
-        await py.loadPackage(PY_PACKAGE_LOADS);
-        // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
-        // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
-        // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
-        if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
-        // The installed packages move to `/shared/packages` before anything imports from them, so every module names
-        // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
-        packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
         // Before ANY run and before the lockdown: a package that needs the `js` bridge to import (pyarrow's
         // timezone helper) is imported here, where the bridge exists. See python-env.ts `prepare`.
-        if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+        await startPackages(py, async () => {
+            // Lazy tooling (jedi) loads BEFORE the lockdown too: `complete()` calls `py.loadPackage(PY_LAZY_LOADS)`
+            // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
+            // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
+            if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+            // The installed packages move to `/shared/packages` before anything imports from them, so every module names
+            // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
+            packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
+        });
+        // Before any cell can run, and before the lockdown: it keeps the builtins as they are now.
+        names = cellNames(py);
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -254,7 +258,7 @@ const runs = new Map<string, { ns: any; id: string }>();   // state: python.run-
 function runNamespace(py: any, runId: string): { ns: any; id: string } {
     let entry = runs.get(runId);
     if (!entry) {
-        entry = { ns: py.globals.get("dict")(), id: `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` };
+        entry = { ns: runNames(py), id: `run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` };
         runs.set(runId, entry);
     }
     return entry;
@@ -271,6 +275,17 @@ function deleteRunNamespace(runId: string): void {
 let dialectReady: Promise<string> | null = null;
 
 /**
+ * Run a script of ours in a new dict: `__main__` is one an approved cell can write.
+ * @param py the interpreter
+ * @param script the Python to run
+ * @returns the script's value
+ */
+async function ownRun(py: any, script: string): Promise<unknown> {
+    const own = py.toPy({});
+    try { return await py.runPythonAsync(script, { globals: own }); } finally { own.destroy(); }
+}
+
+/**
  * Whether this interpreter can run a cell inside the dialect, loading the fork's allow tables on the first call.
  * @param py the interpreter
  * @returns "" when it can, else the reason (a stock or old core, or a load that failed), so the cell asks
@@ -279,7 +294,7 @@ function dialectReason(py: any): Promise<string> {
     // The loader redirects first, in a dict of their own: the setup registers the `pd.read_csv` a cell will reach, and
     // a worker's first inside cell can come before any prelude has installed them.
     const loaders = () => py.runPythonAsync("import pandas as pd\nfrom PIL import Image\n" + LOADERS_INSTALL, { globals: py.globals.get("dict")() });
-    return dialectReady ??= Promise.resolve().then(loaders).then(() => py.runPythonAsync(dialectSetup(DIALECT_FILES)))
+    return dialectReady ??= Promise.resolve().then(loaders).then(() => ownRun(py, dialectSetup(DIALECT_FILES)))
         .then((r: unknown) => String(r ?? ""), (e: any) => `the dialect's manifests could not be loaded (${String((e && e.message) || e).split("\n").filter(Boolean).pop()})`);
 }
 
@@ -306,7 +321,7 @@ async function library(op: "shape" | "load", lib: DialectLibrary): Promise<{ why
     if (unready) return { why: unready };
     const text = op === "shape" ? libraryShape(lib.name, lib.source, DIALECT_NODES, libraryReserved(py))
         : libraryLoad([lib], DIALECT_NODES, libraryReserved(py));
-    const out = JSON.parse(String(await py.runPythonAsync(text)));
+    const out = JSON.parse(String(await ownRun(py, text)));
     return op === "shape" ? out : out[0];
 }
 
@@ -321,11 +336,13 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     const boot = wasLive ? null : Date.now() - w0;
     // INSIDE THE DIALECT (docs/spec/PYTHON_DIALECT.md, "Membership replaces `mode`"): an interpreter that cannot judge
     // membership runs nothing unasked; the cell is reported outside and goes to the person.
+    // First of all: the setup, a library and the cell all reach Python that reads the interpreter's own builtins.
+    if (inside && names!.changed()) return { ok: false, stdout: "", notInDialect: ODD_BUILTIN };
     const unready = inside ? await dialectReason(py) : "";
     if (unready) return { ok: false, stdout: "", notInDialect: unready };
     // The person's approved libraries, each loaded once per pin: one this load refuses is simply not importable, so a
     // cell that imports it is outside the dialect and asks.
-    if (inside && libraries.length) await py.runPythonAsync(libraryLoad(libraries, DIALECT_NODES, libraryReserved(py)));
+    if (inside && libraries.length) await ownRun(py, libraryLoad(libraries, DIALECT_NODES, libraryReserved(py)));
     const prewarm = prewarmUnused ? (wasLive ? "warm" : "starting") : undefined;
     prewarmUnused = false;
     // `started` / `t0` fire when the USER'S CELL is about to run — after the namespace, the injected inputs,
@@ -354,26 +371,32 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
     // The names a table answer's bytes were bound under (`bindTableBytes`), dropped after the cell if the frame builder
     // did not take them (a cell that ended between the answer and the build).
     const tableBufs: string[] = [];
-    if (!kept || keptRun) {
-        // Python None/str, never a JS null: `set` of a null lands as `JsNull`, a JsProxy in the namespace. ROOT C: a run's
-        // kept dict gets the injected image and the harness assigned WITHOUT wiping the run's other bindings; the
-        // wrapper's `"run"` prelude decodes `img` only when one is present.
-        injectInputs(ns, image, harness);
-    } else {
-        // A kept-state bench run still needs the harness module in its namespace — the wrapper looks it up there.
-        // Only the harness: `injectInputs` would also set INJECTED_IMAGE_B64 as
-        // undefined (→ Python None) in the bench namespace, and `benchVars()` would list them as kept.
-        if (harness !== undefined) ns.set("_ml_harness", harness);
-    }
-    // THE `ml` WIRE TRANSPORT: a leading-underscore global the wrapper folds into `_ml_make` and drops.
-    // The worker never sees the client handle (the offscreen document stamps it); this only posts
-    // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
-    if (wire) ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
-    // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
-    // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy
-    // of one is a JS `Function` constructor to a hostile cell. Cleared in finally.
-    if (onStdout) py.setStdout(stdoutWriter(onStdout));
+    // An inside cell's setup and script read none of our names as an earlier cell left them: taken out here, before the host
+    // binds its own, and put back right after the script, or in the `finally` when it never ran.
+    let was: any = inside ? names!.aside(ns) : null;
+    if (inside && !was) { endInterrupt(); return timed({ ok: false, stdout: "", notInDialect: ODD_KEY }); }
+    let at = ns;   // where the script's results are read
+    const putBack = () => { if (!was) return; const w = was; was = null; at = names!.back(ns, w); w.destroy(); };
     try {
+        if (!kept || keptRun) {
+            // Python None/str, never a JS null: `set` of a null lands as `JsNull`, a JsProxy in the namespace. ROOT C: a run's
+            // kept dict gets the injected image and the harness assigned WITHOUT wiping the run's other bindings; the
+            // wrapper's `"run"` prelude decodes `img` only when one is present.
+            injectInputs(ns, image, harness);
+        } else {
+            // A kept-state bench run still needs the harness module in its namespace — the wrapper looks it up there.
+            // Only the harness: `injectInputs` would also set INJECTED_IMAGE_B64 as
+            // undefined (→ Python None) in the bench namespace, and `benchVars()` would list them as kept.
+            if (harness !== undefined) ns.set("_ml_harness", harness);
+        }
+        // THE `ml` WIRE TRANSPORT: a leading-underscore global the wrapper folds into `_ml_make` and drops.
+        // The worker never sees the client handle (the offscreen document stamps it); this only posts
+        // `{ seq, call, args }` and resolves when the answer comes back (LANE_1_PR2_DESIGN.md).
+        if (wire) ns.set("_ml_send", makeWireSend(msgId, (buffer, name) => { bindTableBytes(py, ns, buffer, name); tableBufs.push(name); }));
+        // LIVE stdout tee (opt-in streaming): Pyodide's JS-side setStdout wraps the interpreter's real stdout,
+        // which the prelude's _MlTee writes through to. No callback object lands in the namespace — a JsProxy
+        // of one is a JS `Function` constructor to a hostile cell. Cleared in finally.
+        if (onStdout) py.setStdout(stdoutWriter(onStdout));
         // SETUP first: harness refs, RESET (per-run isolation) + PRELUDE (preloaded vars) + net policy + the
         // `ml` facade → `python-runtime.ts`. Not the user's cell, so it is not what the 15s covers.
         // The readonly worker's `hardened` flag is the wrapper's netPolicy belt — the lockdown already
@@ -381,7 +404,10 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // `persist` is true for ANY kept namespace (bench or ROOT C's per-run dict): no RESET, and the
         // wrapper's async `await _user()` drives `await ml.*` cells.
         const keep = bench ? true : keptRun ? "run" : false;
-        await py.runPythonAsync(wrapUserSetup(hardened, keep), { globals: ns });
+        const { setup, script, path } = cellParts(code, { hardened, keep, nodes: inside ? DIALECT_NODES : null, harness });
+        await py.runPythonAsync(setup, { globals: ns });
+        // Again, last before the script: the setup, or a library's load, can run what an approved cell left (a __del__).
+        if (inside && names!.changed()) return timed({ ok: false, stdout: "", notInDialect: ODD_BUILTIN });
         // THE USER'S CELL IS ABOUT TO RUN. Said out loud so the offscreen watchdog swaps the generous START
         // bound for the script's own 15s at the only moment that 15s is meant to measure.
         onStarted?.();
@@ -390,8 +416,6 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // Reads back _stdout/_err/_json_result.
         // THE CANCEL: in a locked-down worker the closure the lockdown built runs the script and then the cancel, as one
         // coroutine (`hostRunScript`), even when the script threw. Its spend posts the `spending` mark.
-        const path = cancelPath(harness, hardened);
-        const script = wrapUserScript(code, keep, inside ? { nodes: DIALECT_NODES } : null, path);
         // The JavaScript-bridge lift is this cell's alone: on for its script, off before anything else runs.
         const lift = bridges && READONLY && !inside ? bridgeLift : null;
         spendingFor = msgId;
@@ -401,43 +425,47 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
                 cancelled = await hostRunScript(harness, script, ns);
                 if (cancelled.error) throw new Error(cancelled.error);
             } else await py.runPythonAsync(script, { globals: ns });
-        } finally { lift?.(false); spendingFor = 0; }
+        } finally { lift?.(false); spendingFor = 0; putBack(); }
         // A refused inside run: its output and value are discarded (only the full-path run's result is the cell's), and the
         // namespace is as it was. The host asks the person, saying where the cell left the dialect.
-        const refused = inside ? ns.get("_ml_not_in_dialect") : undefined;
+        const refused = inside ? at.get("_ml_not_in_dialect") : undefined;
         if (refused) return timed({ ok: false, stdout: "", notInDialect: String(refused) });
-        const stdout = String(ns.get("_stdout") ?? "") + (cancelled?.out ?? "");
+        const stdout = String(at.get("_stdout") ?? "") + (cancelled?.out ?? "");
         // Characters printed past the ceiling and not kept (python-runtime.ts _MlTee); rides every result below.
-        const dropped = Number(ns.get("_ml_stdout_dropped") ?? 0) || 0;
+        const dropped = Number(at.get("_ml_stdout_dropped") ?? 0) || 0;
         const over = dropped ? { stdoutDropped: dropped } : {};
         // A refusal from the cancel (a task that would not stop) refuses the result, as the wrapper's own did.
-        const err = cancelled?.refusal ? `${String(ns.get("_err") ?? "")}${cancelled.refusal}` : ns.get("_err");
+        const err = cancelled?.refusal ? `${String(at.get("_err") ?? "")}${cancelled.refusal}` : at.get("_err");
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
         const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
         if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
-        const tableJson = ns.get("_json_table");
+        const tableJson = at.get("_json_table");
         let table: RunResult["table"];
         if (typeof tableJson === "string") { try { table = JSON.parse(tableJson); } catch { /* keep text */ } }
         // The whole returned frame as Arrow IPC, when it is larger than its preview: copied out of Pyodide once and
         // transferred to the offscreen document, which stores it. Never from the bench, whose results nothing points at.
-        const ipc = bench ? undefined : takeIpc(ns);
-        const jsonResult = ns.get("_json_result");
+        const ipc = bench ? undefined : takeIpc(at);
+        const jsonResult = at.get("_json_result");
         // Auto-render hint from the return TYPE ('latex' for a sympy expr; 'img' folded into a data: value; 'figure' for
         // matplotlib figures the cell left open, drawn as that value).
-        const renderHint = ns.get("_json_render");
+        const renderHint = at.get("_json_render");
         const render = renderHint === "latex" || renderHint === "img" || renderHint === "figure" ? renderHint : undefined;
+        // The ml.Point and ml.Box values the cell returned, for the tool that mints them; it checks them again (ml-points.ts).
+        // Sent on both paths: beside a value that is not JSON none is minted, and the tool says so.
+        const jsonPoints = at.get("_json_points");
+        let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
-            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...keptResult });
+            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
         // Fallback for a non-JSON-serializable return (rare — models return images via
         // to_base64): convert via toJs, then destroy the proxy so it can't leak.
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.
@@ -446,6 +474,8 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         return timed({ ok: false, stdout: cancelled?.out ?? "", error: String((e && e.message) || e) + (cancelled?.refusal ? `\n${cancelled.refusal}` : ""), ...keptCatch });
     } finally {
         endInterrupt();
+        putBack();
+        if (at !== ns) at.destroy();
         if (!kept) injectInputs(ns, null, harness);
         if (wire) { try { ns.delete("_ml_send"); } catch { /* the wrapper dropped it */ } }
         if (onStdout) { try { py.setStdout({}); } catch { /* ignore */ } }
@@ -453,7 +483,6 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         try { ns.delete("_ipc_result"); } catch { /* not set */ }
         // The loaders' namespace pointer is per cell: a stale one must not keep a released run's dict reachable.
         try { py.globals.set("_ml_load_ns", undefined); } catch { /* the interpreter is gone */ }
-        if (inside) for (const name of ["_ml_not_in_dialect", "_ml_inside_run", "_ml_trailing_return"]) { try { ns.delete(name); } catch { /* not set */ } }
         // A `python_exec` leaves its injected screenshot in main until the NEXT run's reset — and main is where the
         // loader redirect lives, reading `img` at call time. So a bench script's `Image.open("x")` could have been
         // handed the model's last image. Clear it now instead.

@@ -39,6 +39,7 @@ import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
 import { surveyWhere } from "../tools/exec-trace";
+import { fetchFieldHint } from "../ml/fetch-field-hint";
 import type { StoredReadPlan } from "../table/table-plan";
 
 /** The delegated vision-sub-call tokens `fn` spent, as a DELTA around the page-side meter (bus.ts). The
@@ -68,6 +69,7 @@ export interface PageRun {
     model?: string | null;         // the run's driver model, for the tools' ToolContext (background-delegated path)
     driverSees?: boolean;          // does the driver see natively (native vs delegated look/locate feedback)
     visionModel?: string | null;   // the resolved vision reader — both carried onto the delegated ToolContext
+    byWorker?: boolean;            // the worker drives the run; otherwise a page built it, and it has no `ml.current`
     geo?: PageGeometry;            // the run's page geometry, answering the worker's vision host (made on first use)
 }
 
@@ -95,8 +97,8 @@ defineState({
 /** Register an agent run's live toolset page-side (called by ml.agent's START_RUN shim). `model`/`driverSees`/
  *  `visionModel` feed the ToolContext a delegated tool's run(args, ctx) receives (the page loop builds its own
  *  ctx directly, from the SAME values) — so a background-hosted locate reads the same vision facts. */
-export function registerRun(runId: string, tools: MlTool[], model: string | null = null, driverSees = false, visionModel: string | null = null): PageRun {
-    const run: PageRun = { byName: Object.fromEntries(tools.map(t => [t.name, t])), model, driverSees, visionModel };
+export function registerRun(runId: string, tools: MlTool[], model: string | null = null, driverSees = false, visionModel: string | null = null, byWorker = false): PageRun {
+    const run: PageRun = { byName: Object.fromEntries(tools.map(t => [t.name, t])), model, driverSees, visionModel, byWorker };
     runs.set(runId, run);
     return run;
 }
@@ -186,7 +188,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             if (r.kind === "table" && typeof r.src === "string") {
                 const ml = window.ml as unknown as import("../contract").MlApi;
                 const t = pageTable(ml, r.src, r.raw === true);
-                return { result: "", pageRead: { table: { label: (t.source as { label?: string }).label ?? r.src, data: t.data, ...(t.truncated ? { truncated: true as const } : {}) } } };
+                return { result: "", pageRead: { table: { label: (t.source as { label?: string }).label ?? r.src, data: t.data } } };
             }
             if (r.kind === "document") {
                 const doctype = document.doctype ? `<!DOCTYPE ${document.doctype.name}>\n` : "";
@@ -318,7 +320,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             const { code } = expandPointers((args as { js: string }).js);
             const ro = await withRunDeref(() => { throw new Denied("a survey that reads both the page and the run's pointers needs approval"); }, () => evalReadonly(code, document,
                 typeof window !== "undefined" ? window.ml : null, makeAnswerFacade(set, elLine), { checkpoint: () => set.checkpoint(),
-                hidden: hiddenMlMembers((n) => n in run.byName),
+                hidden: hiddenMlMembers((n) => n in run.byName, run.byWorker),
                 // Each line as it prints, stamped here (the executor) like an approved exec's. A refused try's lines
                 // are discarded by the loop, which owns the stream.
                 onLog: opts.onStream ? (line) => opts.onStream!(line + "\n", Date.now()) : undefined, signal: stop.signal }));
@@ -330,7 +332,7 @@ async function runDelegatedToolIn(runId: string, name: string, args: Record<stri
             // Same split as the page path, through the same predicate: the dialect refusing escalates, the
             // script throwing is reported. `readonly: true` is what says "this was answered without a gate".
             if (readonlyRefused(e)) return { result: "", readonly: false };
-            const { at, where } = surveyWhere(e);
+            const { at, where } = surveyWhere(e, fetchFieldHint(errText(e), (args as { js: string }).js));
             const msg = `Error: ${errText(e)}${where}`;
             const { in: renderIn } = descriptorFor(tool, { result: msg }, args);
             return { result: msg, renderIn, renderOut: { type: "exec-out" as const, error: `${errText(e)}${where}`, ...(at ? { errorLine: at } : {}) }, readonly: true };

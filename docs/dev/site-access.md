@@ -51,7 +51,7 @@ resumed history crosses `forModel` once before its first model call (a session s
 `tests/error-scrub.test.mjs` walks every page-started type under each backend failure.
 
 **A registered secret reaches no script and no model** (SECRET_HANDLES.md, "The scrub as built"). The person's
-registry (`ml_secret_registry` in local storage, `src/sw/sw-secret-registry.ts`, edited in Settings, Secrets, through the
+registry (`ml_secret_registry` in local storage, each value encrypted, `src/sw/sw-secret-registry.ts`, edited in Settings, Secrets, through the
 extension-only `SECRET_REGISTRY` message) rides the same `forModel`, which adds `[REDACTED:<NAME>]` and a count line;
 the matching is `src/secret-registry.ts`. The other crossings: an `ml.sh` head and `ml.sh.read` range where they enter
 the script (`sw-shell-call.ts`: a cut head holds back a tail that begins a value, a read is widened by the longest
@@ -196,6 +196,50 @@ re-approving the site leaves the run the worker's, and the page's `RESUME_RUN` f
 awaits `hydrationDone` and asks `isWorkerRun` again before it takes a page's `START_RUN` or `RESUME_RUN`, so a message
 that wakes the worker is judged against the restored runs, not the empty maps the router saw. The wait is bounded
 (`RESTORE_WAIT_MS`) and closed: past it the page is refused (`RESTORE_PENDING`), never judged against empty maps.
+
+### Asked again at the answer
+
+The gates a page-started message's type passed on arrival are asked again, from the same `sender`, when its answer
+leaves and at each stream frame (`sw-answer-gate.ts`). A page that now fails gets that gate's fixed refusal and
+nothing of the answer.
+
+- **Every type.** The router wraps every answer to a page, so a type added to `HANDLE_MAP` is covered without more
+  work. It asks `pageRefusal`: the site's approval, and privacy mode's cover of the tab.
+- **A turn of a run** (`START_RUN`, `RESUME_RUN`). It also asks the agent level (`agentRefusal`), whether the run is
+  still this site's (`pageMayClaim`), and whether the tab still holds the same document, not only the same tab. The
+  last two answer `WORKER_RUN_REFUSED`. A tab the browser reports no document for is gone, and is not judged by its
+  document: Chrome answers only the document that asked. A run handed to the worker answers its own fixed text (`HANDED_ANSWER`), which
+  carries nothing of the run.
+- **A steer of a running run** (`INJECT_MESSAGE`). It also asks the agent level and the document, as a turn does, and
+  not `pageMayClaim`: a steer naming another site's run is answered `{ data: false }`, as one naming no run is, and a
+  refusal would tell the two apart. A steer the run took before the change stays in the run.
+- **Streams.** `PYTHON_STREAM`, `SERVER_TOOL_STREAM` and the `LLM_STREAM` port ask at every frame. Frames go in order,
+  and the answer waits for them. The first two are sent by tab, to the one document that asked (`toAsker`): a document
+  the tab loads later gets no frame, on the same site too, and a sender the browser names no document for gets none.
+  A question costs one read of `storage.local` and one of `storage.session`; privacy mode is read from memory.
+
+What it does not do: work already done is not undone, only its answer is withheld. What becomes of work still going on:
+
+| Work | When its page is refused |
+| --- | --- |
+| A model stream (the `LLM_STREAM` port) | stopped, and the port is told the refusal once |
+| A Python cell, a server's tool, any other one-shot request | runs to its end, unheard |
+| A run's turn, the agent level lost | cancelled |
+| A run's turn, the tab covered by privacy mode | goes on under privacy mode's own gates, and its end is kept for the person |
+
+The turn itself stays the person's: its history is stored, the run's next turn continues it, and our surfaces show how
+it really ended. The page normally announces that end, so the worker does it when the page is refused. The event
+carries `withheld`, the text the page got. From then on the worker tells every end of that run and a page's is refused
+(`pageMayAdd` in the worker, `workerSessions.withheld` in the page's shell, which reads it off `workerEnds` on each
+start and end the worker writes of the run, so a shell loaded later has it too), in its later turns too: an end names no
+turn, so one for a later turn could pass for the refused one's. The record outlives an eviction (`run.endWithheld`), and
+while it cannot be read every page's end is refused. What else the page may write is judged as before. The limit: when a
+later start of that run is refused before the worker hosts it, no turn opens on our surfaces and they show no error; the
+page's script gets it.
+
+Two rules go with it. A page's next turn starts its step and seq numbers after every step the run has taken, whatever
+bases the page sends, since a page answered an error never advanced its own. And a tool call sent to the page of a
+site's run reads the agent level at the send, not only when the lists' storage event is heard.
 
 ## The lists
 
@@ -566,9 +610,114 @@ around the one call and never on the tab, so a page cannot read the sheet with t
 out-of-dialect code itself while it runs. Live stdout goes straight to the call's output.
 
 `describeElement` stays a page tool, but its one privileged step does not: a `>>>` path into a SEALED shadow root of a
-run the worker drives comes back as `cdpShadowResolve` instead of the page sending `CDP_SHADOW_RESOLVE`, and the
-worker resolves the MODEL's selector through the debugger (when the CDP setting is on) and writes the result
-(`sealedDescribe`, tools.ts). The page's echo of a selector is never resolved.
+run the worker drives comes back as `cdpShadowResolve`, and the worker resolves the MODEL's selector through the
+debugger (when the CDP setting is on) and writes the result (`sealedDescribe`, tools.ts).
+
+**Who resolves into a sealed root.** Only a run the worker drives reaches into a sealed (closed or declarative) shadow
+root through the debugger, and with the model's own selector and index: `describeElement`, `click` and `type` alike. A
+page has no message for it, and the three tools in a run a page built, or called by the page itself, answer that the
+root cannot be entered (`sealedRefused`, builtin-tools.ts), in the same words whether or not anything is there. A closed
+root the page's own script attached is read without the debugger, by the page's tools, as before. A page script loaded
+before an update may still send the retired request: the content script answers it with an error (`RETIRED_REQUESTS`,
+page-relay.ts). `tests/sealed-root-reach.test.mjs`.
+
+**Which debugger action a reply may ask for.** A page's tool reply can ask the worker for a debugger action only where the
+call it answers takes one (`misplacedAsk`, `src/sw/reply-asks.ts`), in every kind of run. It is decided from the tool the
+model called and the model's own arguments:
+
+| Field | Taken as the answer to |
+| --- | --- |
+| `cdpClick` | `click`, with both coordinates finite |
+| `cdpShadowClick` | `click` whose selector is a `>>>` path, in a run the worker drives |
+| `cdpShadowResolve` | `describeElement` whose selector is a `>>>` path, in a run the worker drives |
+| `cdpType` | `type`: with a selector for a `>>>` path (a run the worker drives), with a point for any selector but `@focus` or an empty one, with neither for those two |
+| `cdpExec` | `exec`; what runs is the call's own `js` |
+
+A reply with any other field, or one that is no object, is not used at all: the model gets an error, and no debugger action
+runs. A site's own tool takes none of the five. `tests/reply-asks.test.mjs` runs every declared tool against every field.
+
+**Where a trusted click or type lands.** A reply that asks for one says that it is needed, never where. The worker finds
+the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trusted-click.ts`):
+
+- **An `@pt`** is the point the worker itself sent with the mint question, kept per run with its tab and document
+  (`src/sw/run-points.ts`, `run.points`). A token the page already answered once is refused at the mint. A token the
+  worker holds no point for, or one of another document, sends nothing. The points go with the worker's memory, so after
+  a restart the model locates again. A run a page built clicks and types at no `@pt` through the debugger.
+- **A canvas** named by a selector is found, measured and hit-tested in one synchronous call in a world of the worker's
+  own (`src/sw/trusted-aim.ts`), with the extension's UI hidden and right before the press. It must be the topmost element
+  at its centre. The selector is plain CSS with `>>>` hops through open shadow roots and same-origin frames. After the
+  click the same point is asked about again, and the result says so when the canvas is no longer topmost there.
+- **Typing** reads which frame holds the focus before every character, and stops at one of another origin. The one
+  exception is the frame under the `@pt` the call clicked. A frame of the page's own origin reads as the page.
+- **The extension's own UI** is never the target: a click at a point of it, and a character while it holds the focus, are
+  not sent. It is told by the id of its host or, since the page can rename that, by the stylesheet inside its closed root.
+- **An approval card that appears while a run types or clicks** leaves the focus where it is. The card of a person's run
+  asks for the focus, so that Enter answers it, and that ask is not made by a person's press. Before the first event of
+  a call the worker opens a port to the tab's shell (`src/sw/card-focus-hold.ts`), and while it is open the shell does
+  not follow the ask (`src/sidebar/card-focus-gate.ts`). When it closes, after the last event or with the worker, the
+  card is told that it may ask, and does if its approval still waits. The hold is no permission: typing stops when the
+  extension's own UI holds the focus, held or not, and a person's own press in the card or its menus moves the focus as
+  always. A shell that does not answer within `CLICK_HIDE_ACK_MS` does not stop the call: it goes on under the check of
+  the focus alone, so a card that takes the focus stops the typing. The run's log then has `input` `card-focus-hold`,
+  with `no-shell` for a tab that has none and `no-answer` for one that was late. The shell takes the port from the
+  worker only (`fromWorker`), and nothing about a hold is sent to the page.
+- **The focus a card took goes back once**, when the approval it was taken for ends (`giveFocusBack`,
+  `src/sidebar/shell.ts`), and only while the card still has it. After the card's own answer that is all: the card
+  says that it was its own, over the app's private port, without waiting for Chrome's permission prompt. When the
+  approval ended another way (answered in the panel, the chat page or on a phone, or the run was stopped), it goes back
+  only if the card saw no key and no pointer event while the approval waited, since a person at the card means their next
+  key for it. While a run types or clicks in the tab nothing is focused. In every other case the page's element is
+  forgotten, so no later approval gives the focus to it. Going on the card from one approval to another that waits too
+  ends neither: the element is kept, and a person who was at the card still is. A first key pressed just after an answer
+  from elsewhere reaches the page.
+- **A key on the card answers the approval that is shown**: its run, its step, and the ask inside the step when that is
+  what waits.
+- **A canvas in a closed shadow root** is not clicked or typed into by selector: the call says so, and names `locate` and
+  the `@pt` it returns when the run has it. A run saved before this rule reads the same line when it resumes.
+- **A `type` at an `@pt`** clicks the point first, which gives the field there the focus.
+
+**What the extension's own UI in the tab may decide while trusted input is sent.** Trusted input answers nothing in the
+extension's own UI. While the worker sends keys to a tab, a decision made there by a key is refused, and while it sends a
+click, one made by the pointer. A decision that does not say how it was made is refused for as long as the worker
+remembers any trusted input in that tab, not only while it is sent. The other kind stays the person's, so a Stop by the
+mouse ends a run that is typing. `src/sw/trusted-window.ts`:
+
+- The worker decides at its door, before any handler, and per command on the sessions port. It refuses by default: a type
+  or a command passes only when `READS` or `COMMAND_READS` (`src/trusted-window-rules.ts`) names it as deciding nothing.
+  A new message of our UI therefore says how it was made (`saysMade`, `withMade` in `src/sidebar/made.ts`, `sendDecision` in `src/sidebar/send-decision.ts`) or is added
+  there. What a page sends on its own is judged by the origin gate and not here.
+- The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
+  and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
+  sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.
+  There is no time limit: a route that does not answer keeps the window open, and each refusal sends the mark again. The
+  person is then told that the tab has not confirmed, and to use the other kind of input or reload the tab; the run's log
+  names the route (`input` `mark-unanswered`).
+- The time of its event is read for a decision that arrives later, only to refuse it: inside a stretch of that kind of
+  input it is not taken. While input is sent or a mark is out the time is not read, so no time lets a decision through.
+- The worker forgets a tab's input when the tab is closed, when the browser gives it a new id (`chrome.tabs.onReplaced`), or
+  when the worker itself stops, which after about 30 idle seconds is the usual end. A reload of the tab does not make it
+  forget. Until then a decision with no known origin is taken from outside the tab: the chat page answers the run's card,
+  takes a message, and draws the same `Settings` component, so every setting is there. A start card is answered in a new tab.
+- A completion in the bench's editor is refused like a decision, since one asked of a kept namespace runs what its objects
+  define (a property, `__getattr__`), which can change them. In the sidebar inside a tab with remembered input it is
+  refused with no message, and the editor falls back to its static list. The way out is the bench on the chat page; what is
+  lost is suggestions only.
+- A page that frames `sidebar.html` itself decides nothing: the app mounts only once the shell has handed it a port, and
+  the shell hands one only to the frame it made (`awaitHost`, `src/sidebar/parent-channel.ts`; row 16d of
+  `tests/e2e/site-access.spec.mjs`, and `tests/e2e/trusted-window.spec.mjs`).
+- What our UI writes itself (a setting, a permission, the backup's key, the archive folder) it writes only after the worker has said yes (`MAY_DECIDE`), and the
+  shell takes the page's route only after the worker took the message. With no worker to answer, no input is being sent,
+  and both go ahead.
+- A refused answer leaves its card open and says so, and a refused message goes back into its box.
+- Two limits. Whether a key of a read's payload acts is judged by the person who names it: the tests
+  (`tests/trusted-window-reads.test.mjs`) see that every key a handler reads is named, and not that it was named rightly.
+  And if the computer's clock is set between an event and an answer that is sent late, the check of the time can miss it.
+  The rule of the marks does not depend on the clock.
+
+Limits: a page can change its layout between the hit test and the press, and move the focus between the read and the key,
+since each is a separate debugger command. In that gap a frame of the page's own can get at most one key, and a card of
+the extension's is covered by the window above. An `@pt` over a frame of another origin is clicked as before, and the approval
+card shows the token without naming that frame's origin. `tests/trusted-target.test.mjs`, `tests/e2e/trusted-aim.spec.mjs`.
 
 `agent_api_docs` runs there too (`apiDocsTool` in `src/tools/api-docs-tool.ts`, given a `DocsSource`): the worker reads
 the live shortcut (`invocationInfo`, `sw-invocation.ts`) and the config itself, so the page sends neither
@@ -598,13 +747,13 @@ sent no answer content at `finish`, and answers none.
 rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs`, `tests/exec-world.test.mjs`):
 
 - A plain script on an approved page: the page's main world, full parity.
-- A script naming `ml.current`, `ml.sh`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
-  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.fs` and `ml.view`,
+- A script naming `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
+  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`,
   which the isolated world also binds only when it was read off the script), or any script on a page that is
   not approved: an
   isolated world (`runIsolatedExec`, `src/sw/sw-isolated-exec.ts`). That is `chrome.userScripts.execute` in the run's
   world `wml-<runId>` when the person has allowed user scripts, else a CDP isolated world when the CDP setting is on.
-- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.fs` and `ml.view`; a pointer script on an approved
+- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`; a pointer script on an approved
   page runs in the main world with a note (owner's decision), unless it also names `ml.sh`, which outranks the pointer
   (reason `sh`), so a script reaching the process host never runs where the page's scripts could read its output or
   make its calls (docs/spec/SHELL.md, "The routing rule this adds").
@@ -615,6 +764,11 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   else. The worker resolves the handle by exact id only (`heldValues`, `sw-view-compile.ts`; never a label or a tool
   alias), fakes the value as a pointer read is faked (ruling 133) before level 2 lists any key, cuts each listed key at
   `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`.
+- `ml.tasks` (`docs/spec/ASYNC_CALLS.md` "(b)") has its own reason, `tasks`, and no page-callable surface. Its calls ride
+  the isolated exec's channel (`iso-channel.ts`, op `tasks`, on the pointer reads' budget) as an id and one option; the
+  run and the waiting cell are the worker's own (`sw-ml-tasks.ts`). An answer crosses faked and an error passes through
+  `forPage`. A wait is charged to the exec's lease, so past it the exec detaches and waits on as a task. The call's
+  signal (`ExecLeaseCtl.signal`) ends it when the exec ends, when a Stop reaches it attached, and when its task's end begins.
 - The call's `world` (owner's decisions, 2026-10-14): `"isolated"` runs isolated or is refused, never downgraded to the
   main world; `"page"` runs in the main world, and is REFUSED wherever the rules above isolate (a pointer, `ml.current`,
   an unapproved page), with a sentence saying why and to omit `world`. A malformed value is refused.
@@ -631,14 +785,14 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `tasks`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
-  not tried. `ml.current.env.exec` answers for an exec without `world` under the default; for a page-built run it uses
-  the page's world, so the page never learns the stored default.
+  not tried. `ml.current.env.exec` answers for an exec without `world` under the default. A run a page built has no
+  `ml.current`.
 - The approval card says the world when the call's `world` moves the exec away from where the default would run it
   (`worldCardNote`, the code block's note): "Runs in the page's own world, where the page's scripts can see and change
   it." or "Runs in an isolated world, hidden from the page's scripts." Under an isolated default, a page that steers the

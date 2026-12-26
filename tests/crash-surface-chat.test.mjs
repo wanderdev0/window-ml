@@ -3,6 +3,7 @@
 // Reload only where this browser's worker holds the tab. The panels' half is tests/crash-surface-panel.test.mjs.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sameNode } from "./same-node.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -93,7 +94,7 @@ test("the chat page draws the chat line and Reload page under a crashed row of t
     assert.ok(note);
     assert.equal(note.querySelector(".arun-cut").textContent, N.CHAT_CRASH_LINE);
     assert.equal(note.querySelector("button")?.textContent, N.CRASH_RELOAD);
-    assert.equal(note.querySelector(".arun-note"), null, "the card's Move session hint is the panels' way on, not the chat page's");
+    sameNode(note.querySelector(".arun-note"), null, "the card's Move session hint is the panels' way on, not the chat page's");
     assert.ok(!note.textContent.includes(N.CRASH_LINE), "the chat page does not speak as the tab");
 });
 
@@ -101,28 +102,28 @@ test("a hub-hosted page (the phone, the web build) draws the line with no Reload
     mountChat(storeWith([[KEY, { crashed: true }]]));
     const note = root().querySelector("[data-crash]");
     assert.equal(note.querySelector(".arun-cut").textContent, N.CHAT_CRASH_LINE);
-    assert.equal(note.querySelector("button"), null);
+    sameNode(note.querySelector("button"), null);
 });
 
 test("the extension's chat page draws no Reload for a hub runtime's crashed row, nor for a tab row of a runtime not this browser's", () => {
     mountChat(storeWith([[KEY, { crashed: true }]]), extReadings());
     assert.ok(root().querySelector("[data-crash]"));
-    assert.equal(root().querySelector("[data-crash] button"), null);
+    sameNode(root().querySelector("[data-crash] button"), null);
     services.installServices(HS.hostServices(storeWith([["other-rt:cr1", { crashed: { tabId: 4 } }]]), {}, extReadings()));
     render(null, root());
     render(h(N.CrashedTurnEnd, { s: { hash: "other-rt:cr1" } }), root());
     assert.ok(root().querySelector("[data-crash]"));
-    assert.equal(root().querySelector("[data-crash] button"), null);
+    sameNode(root().querySelector("[data-crash] button"), null);
 });
 
 test("the line comes and goes with the row's crashed field", async () => {
     const store = storeWith([[KEY, {}]]);
     mountChat(store, extReadings());
-    assert.equal(root().querySelector("[data-crash]"), null);
+    sameNode(root().querySelector("[data-crash]"), null);
     store.index.value = new Map([[KEY, { crashed: { tabId: 4 } }]]); await tick();
     assert.ok(root().querySelector("[data-crash]"), "drawn when the row gains it");
     store.index.value = new Map([[KEY, {}]]); await tick();
-    assert.equal(root().querySelector("[data-crash]"), null, "gone when the row clears");
+    sameNode(root().querySelector("[data-crash]"), null, "gone when the row clears");
 });
 
 test("the chat page's Reload sends RELOAD_CRASHED for that one session's bare hash, and shows the worker's error as text", async () => {
@@ -136,7 +137,7 @@ test("the chat page's Reload sends RELOAD_CRASHED for that one session's bare ha
     assert.equal(btn().disabled, true);
     answer({ error: "No tab <b>x</b>" }); await tick();
     assert.equal(root().querySelector(".arun-crash-err").textContent, "No tab <b>x</b>");
-    assert.equal(root().querySelector(".arun-crash-err b"), null);
+    sameNode(root().querySelector(".arun-crash-err b"), null);
     globalThis.chrome.runtime.sendMessage = (_m, cb) => cb?.({ error: "no worker in this test" });
 });
 
@@ -147,7 +148,7 @@ test("an old stored row (written before `crashed` existed) draws no line on the 
     const OLD_ROW = { id: { runtime: "browser-1", hash: "cr1" }, kind: "agent", title: "Summarise this page", status: "done", saved: true, page: { url: "https://site.example/", tabId: 4 }, updatedAt: 1765000000000 };
     for (const readings of [extReadings(), {}]) {
         mountChat(storeWith([[KEY, OLD_ROW]]), readings);
-        assert.equal(root().querySelector("[data-crash]"), null);
+        sameNode(root().querySelector("[data-crash]"), null);
     }
 });
 
@@ -155,5 +156,5 @@ test("a panel's services (no crashOffer) keep the panel path: nothing without th
     services.installServices(ext);
     render(null, root());
     render(h(N.CrashedTurnEnd, { s: { hash: "cr9" } }), root());
-    assert.equal(root().querySelector("[data-crash]"), null);
+    sameNode(root().querySelector("[data-crash]"), null);
 });

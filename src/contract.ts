@@ -145,6 +145,26 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** `ml.tasks`: this run's detached calls, from its own code (MlApi `tasks`). `id` is the task's, from `e.task` of a
+ *  `Detached` error or a row of `ml.current.tasks`. */
+export interface MlTasks {
+    /** Wait for a task to end, and get its result: `text`, and `value`, a `@tool:` pointer to the whole when it was stored.
+     *  Any end is an answer (`status` `done`, `failed`, `cancelled` or `orphaned`), not a throw. Past `timeoutMs` it throws
+     *  `StillRunning` with `e.task`; the task runs on. A result your code waited for is not delivered again as a
+     *  `[task <id> …]` message, unless the cell fails, is stopped or is lost.
+     * @param id the task
+     * @param opts `timeoutMs`: the longest wait (default: until the task ends) */
+    wait(id: string, opts?: { timeoutMs?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string; value?: string }>;
+    /** End a task. `cancelled` is true only when this call ended it and whatever ran it confirmed that.
+     * @param id the task */
+    cancel(id: string): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; cancelled: boolean }>;
+    /** A running task's last lines of output (`text` null: its output cannot be read while it runs; "": nothing printed
+     *  yet), or an ended one's text.
+     * @param id the task
+     * @param opts `lines`: how many (default 20, at most 200) */
+    tail(id: string, opts?: { lines?: number }): Promise<{ id: string; status: import("./sw/sw-tasks").TaskStatus; text: string | null; queuedBehind?: string }>;
+}
+
 /** The full `window.ml` surface — the fixed signature every caller (page
  *  scripts, userscripts, the devtools console) type-checks against, and the
  *  contract the object literal in injected.ts is verified against on build.
@@ -178,6 +198,12 @@ export interface MlApi {
      *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
      *  the same files at `/files`. */
     readonly fs?: MlFs;
+    /** Wait for, cancel or read the output of THIS RUN's detached calls: `const r = await ml.tasks.wait(e.task)`.
+     *  Present only inside an `exec` or Python cell of a run the extension hosts, for that run's own tasks; a page's
+     *  `window.ml` has none. The list of tasks is `ml.current.tasks`. In Python the calls are not awaited:
+     *  `r = ml.tasks.wait(id, timeoutMs=5000)`. In a run with no tab, JavaScript has only
+     *  `tail`, in a read-only script; `wait` and `cancel` are Python's or the `task` tool's there. */
+    readonly tasks?: MlTasks;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from
      *  `exec` (no approval — curating your own answer is a safe operation). Keep it MINIMAL and matched to the
@@ -269,10 +295,12 @@ export interface MlApi {
     pythonExec(code: string, opts?: { image?: string | Element | null; margin?: number; keep?: boolean; onStdout?: (chunk: string, ts?: number) => void }): Promise<{ ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; render?: "latex" | "img" | "figure"; inputImage?: string; inputTables?: TablePreview[]; imageBox?: ShotBox; resultTable?: { columns: string[]; rows: (string | number | null)[][] }; bootMs?: number; runMs?: number }>;
     /** Read a whole table you own: a CSS selector or `"current"` (a page table, or the Google Sheet you are on), an
      *  http(s) URL this page already fetched (read from the fetch cache, never fetched), a fetch result (by its URL),
-     *  a Google Sheets URL, `"@tool:<id>"`, or a table value. `raw` keeps every cell a string; `delimiter` and
+     *  a Google Sheets URL, `"@tool:<id>"`, a table value, or a list of flat records (`[{ name, n }, …]`; a fetched
+     *  JSON body or a pointer holding one reads the same way). `raw` keeps every cell a string; `delimiter` and
      *  `header` override discovery for a CSV or a Sheet. Nothing is copied: a pointer's or a fetched URL's table is
      *  read-only, and `.copy()` gives one you can edit; a page table, a Sheet or a parse with options is yours to edit. A
-     *  second read never returns an edit. In a read-only survey a Sheet, or a URL not yet fetched, needs approval. */
+     *  second read never returns an edit. In a read-only survey a Sheet, a URL not yet fetched, or a list the
+     *  script did not build needs approval. */
     table(src: string | Element | FetchResult | Table | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<Table>;
     /** Resolve `src` once for the read-only dialect: `asks` (null, or why reading it needs the person) and `read`,
      *  which reads exactly the source `asks` judged, so a source the page shapes cannot change between the two. */
@@ -448,8 +476,8 @@ export interface MlApi {
     _imageToDataUrl(image: string | HTMLImageElement): Promise<string>;
     _fetchImageBase64(url: string): Promise<string>;
     _stitchFullPage(capture: () => Promise<string>): Promise<string>;
-    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][]; truncated?: true } | { kind: "html"; html: string };
-    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; truncated?: true; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
+    _resolveTable(target: string | Element, raw?: boolean): { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
+    _hoistTable(src: string | Element | TableValue, opts?: { raw?: boolean; delimiter?: string; header?: boolean }): Promise<{ source: TableSource; preview?: (string | number | boolean | null)[][]; rowCount?: number; data: { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string } | { kind: "value"; key: string; label: string; columns: string[]; delimiter?: string; headerless?: boolean } }>;
     _resolveVisionModel(agentModel: string | null, vision: boolean | string | null): Promise<string | null>;
     _modelSees(model: string | null): Promise<boolean>;
     _modelVision(model: string | null): Promise<import("./image-gate").VisionAnswer>;

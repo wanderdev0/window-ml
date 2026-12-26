@@ -269,8 +269,17 @@ export function postKey(id) {
 }
 
 /**
- * The posts a merge still has to wait for: everything that is not the conflicts workflow's notice (`<!-- pr-conflicts -->`, about CI, which the run settles), and not one `--read`
- * named as read and asking nothing further. A post answers to its numeric id and its GraphQL node id alike. Returns
+ * Whether the repository's own workflow posted this: the login `github-actions[bot]` AND the user type `Bot`, as REST
+ * returns them. A post whose author or type cannot be read is not the workflow's. The same test as `byWorkflow` in
+ * `postsOf` (scripts/pr-intake.mjs): change both together.
+ */
+const byWorkflow = (x) => x.user?.login === "github-actions[bot]" && x.user.type === "Bot";
+
+/**
+ * The posts a merge still has to wait for: everything that is not the conflicts workflow's notice, and not one `--read`
+ * named as read and asking nothing further. The notice (about CI, which the run settles) is a post that carries
+ * `<!-- pr-conflicts -->` AND was posted by the repository's own workflow ({@link byWorkflow}); the marker from any
+ * other author, or from one that cannot be read, is a post like any other. A post answers to its numeric id and its GraphQL node id alike. Returns
  * `{ kind, id, author, preview, own, at }` for each, in review, comment, inline order (`at` is when GitHub says it was
  * created, a review's `submitted_at` or a comment's `created_at`). Pure, so the rule is testable. The tool
  * never parses a body to decide whether it asks: only `--read` does that, and only for what it names. `own` says the
@@ -286,7 +295,7 @@ export function pickUnread({ reviews = [], comments = [], inline = [] }, { sessi
     const take = (kind, xs, who) => {
         for (const x of xs) {
             const body = String(x.body ?? "");
-            if (body.includes("<!-- pr-conflicts -->")) continue;
+            if (body.includes("<!-- pr-conflicts -->") && byWorkflow(x)) continue;
             const keys = new Set([x.id, x.node_id].filter((v) => v != null).flatMap((v) => [String(v), postKey(v)]));
             if ([...keys].some((k) => said.has(k))) continue;
             out.push({

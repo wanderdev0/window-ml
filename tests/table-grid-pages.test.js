@@ -3,6 +3,7 @@
 
 const { test, after } = require("node:test");
 const assert = require("node:assert");
+const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
 const { agentStart, agentStep, agentResult, hoverTip } = require("./sidebar-helpers");
 
@@ -66,8 +67,8 @@ test("pages: 200 rows draw no control, 201 draw one", async () => {
     const a = await loadSidebarWorld();
     await openTableStep(a, "pg200", table(200));
     assert.equal(a.shadow.querySelectorAll(".r-df-table tbody tr").length, 200);
-    assert.equal($(a, ".r-df-pages"), null);
-    assert.equal($(a, ".r-py-more"), null);
+    sameNodeLoose($(a, ".r-df-pages"), null);
+    sameNodeLoose($(a, ".r-py-more"), null);
 
     const b = await loadSidebarWorld();
     await openTableStep(b, "pg201", table(201));
@@ -86,7 +87,7 @@ test("pages: first, middle and last page, their gutter indexes, and each turn sc
     assert.equal(prevBtn(w).disabled, true);
     assert.equal(nextBtn(w).disabled, false);
     assert.equal(gutter(w)[0], 0);
-    assert.equal($(w, ".r-py-more"), null, "the control replaces the 'more rows' line");
+    sameNodeLoose($(w, ".r-py-more"), null, "the control replaces the 'more rows' line");
     const scroller = $(w, ".r-df-scroll");
     Object.defineProperty(scroller, "scrollTop", { value: 90, writable: true, configurable: true });
     await press(w, nextBtn(w));
@@ -407,6 +408,13 @@ test("pages: a Python input's label counts the source's rows where the count is 
     const w = await loadSidebarWorld();
     await openPyInput(w, "pgpyn", 200, { rowCount: 50_000 });
     assert.equal($(w, ".r-py-shape").textContent, "(50,000 × 2)");
+});
+
+test("pages: a session stored when a page table was cut at 5,000 rows draws as it was recorded", async () => {
+    const w = await loadSidebarWorld();
+    await openPyInput(w, "pgpyold", 5000);
+    assert.equal($(w, ".r-py-shape").textContent, "(5,000 × 2)");
+    assert.equal(range(w), "1-200 of 5,000");
 });
 
 test("pages: a whole Python input draws no such line, and a truncated claim that is not `true` is not believed", async () => {

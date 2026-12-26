@@ -661,6 +661,8 @@ always coarse; the background-hosted loop calls `focusLineFor` directly. Both re
   ("Detached while handling command.") while the script runs on in the page. So an exec that began within 20 s of an
   earlier CDP op answered "failed" at ~20 s and kept running (`tests/e2e/cdp-exec-hold.spec.mjs`). The hold is
   bounded: the main-world fallback (`cdpEval`) is awaited at most `CDP_EXEC_CAP_MS` (120 s), and says the call is no
-  longer awaited, never that it stopped; an isolated world (`runInCdpWorld`) ends with the run, a Stop, a navigation or
-  the tab's closing, which all detach. Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
+  longer awaited, never that it stopped; the hold of an isolated world (`runInCdpWorld`) ends with the run, a Stop, a
+  navigation or the tab's closing, which all detach. The run's Stop sends nothing to the page for an attached exec, so its
+  script may run on: the model reads that the result was not waited for and that the call may not have stopped
+  (`STOPPED_RUNNING`, agent-loop.ts). Each hold is a TOKEN in the tab's set, never a count: `releaseDebugger` drops
   the set, so an exec on the old attachment that settles late cannot release a hold taken on the next one.

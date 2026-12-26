@@ -227,7 +227,8 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
      archive, and a page-bound one on a page change (rule 4a, unchanged). `settle` no longer calls `endTasks`, and it
      keeps the run's inbox while a task of the run is pending. An `ml.sh` call's owner is the run, so its lease
      outlives the turn and ends with the run. A detached cell keeps the kernel locked until it ends, so the next
-     turn's `python_exec` is refused with `pyKernelBusy` while it runs, as within a turn.
+     turn's `python_exec` waits behind it while it runs, and one after that is refused (`pyQueueFull`), as within a
+     turn ("The cell queue").
    - **The cap.** BUILT (slice B). `PY_DETACHED_MAX_MS` was 5 min, set by the service worker's eviction
      (`docs/dev/async-calls.md`: a pending reply keeps the worker alive only to about 345 s), not by the work. With the
      durable path below, a detached task is bounded by its own deadline under one cap, the `detachedTaskMaxMin` setting
@@ -705,6 +706,21 @@ The build starts after this section and #2082 merge.
   after 12 s: the person stopped it from the task list]", or "[task t3 orphaned after 12 s: the person stopped it from
   the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
   person stopped it from the task list".
+
+  A stop that ended the Python sandbox also says what is left of the run's names (RULED 2026-12-25), at every site that
+  reports one:
+
+  | The stopped cell | The clause |
+  | --- | --- |
+  | the stop ended the sandbox | `this run's names are lost.` |
+
+  | Where the model reads it | The text |
+  | --- | --- |
+  | the person's Stop: the inbox item, or an await's answer | `the person stopped it from the task list; <clause>` |
+  | the site lost the agent level | `this site may no longer start agents; <clause>` |
+
+  A queued cell that had not started has no clause, nor has a cancel its executor did not confirm, a stop whose interrupt
+  landed and left the sandbox running, or a task that is not Python.
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
@@ -753,10 +769,10 @@ One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task th
 starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
 next turn. It is built with the task list's Stop (ruling b).
 
-A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
-cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
-has no task until mode 1 on a fetch is built, and will be turn-bound then. (Read from main by the async lane, not
-pinned by a test.)
+A turn-bound task still ends with the turn, as it does today: a detached `exec` (`sw-exec-task.ts`) and a detached
+`fetch_url` (`sw-fetch-task.ts`), whose executors are marked turn-bound, are cancelled by `endTurnTasks`. From the Stop
+on, before that cancel, an `exec` sends no script it had not sent, and each call its script makes is refused
+(`stopped`, `leaseExec`); a `fetch_url` is aborted, so it sends no request it had not sent (`leaseFetch`).
 
 ### Hold: Pause and Resume
 
@@ -1200,28 +1216,90 @@ the coordinator first:
    - A `python_exec` sent while a cell runs or is detached waits for the kernel.
    - Its lease and its start bound start when the kernel frees.
    - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
-   - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+   - One cell waits per run; a further one is refused at once. A waiting cell was written before the model saw the running
+     cell's result, and a second would also be written before the first one's.
+   - The call is judged first, with its card in the turn. It then waits attached for up to `PY_LEASE_MS` and runs attached
+     when the kernel frees in that time. Past it, the call answers with a task id and the cell starts detached.
+   - How the running cell ended decides: `done`, and `cancelled` with its names kept, start the waiting one. A failure, or
+     names that were lost, end it `failed`, "Not run".
+   - An approved cell may start between turns. The longest time between an approval and the start is the running cell's
+     cap plus the wait's few steps: `detachedTaskMaxMin`, 60 min at most (Shane, 2026-12-22).
+   - At its start, before anything is sent: a run privacy mode covers is not run; a cell no one approved (a setting or a
+     policy let it run with no card) is not run when it needs an approval now. The policy itself is not read again: a
+     cell that only a policy let run outside the dialect, on a site that does not approve its own actions, is not run
+     once it has become a task. A cancel or a lost agent level is read in the step that sends it.
+   - An approval given by the external channel (`__mlApprovals`) is kept across the wait as a person's is, and stands in
+     for no person's click: what only a person may grant stays refused.
+   - An inside try that would wait in a sandbox already marked by an outside cell asks the person before the wait. One
+     found outside the dialect after its wait ends "Not run" and raises no card.
+   - A worker restart ends a waiting cell `failed`, "Not run": its approval was in memory and is not stored.
+   - A cell's approval is the cell's own. It covers exactly what its card showed (that code, those Sheets), and it ends
+     when the cell ends, is cancelled, or its turn's Stop reaches it. No other cell of the run is judged on it. The
+     level, policy and privacy checks are still repeated at the cell's start.
+   - The wait has no limit of its own. Past `PY_LEASE_MS` it goes on as a task, until the running cell ends or one of the
+     endings below; the running cell's own cap bounds it.
+   - What the model reads. `<reason>` stands in `Not run: <reason>. Nothing of it ran; send it again if you still need
+     it.`, which ends a waiting task as `failed`, and is the call's error when the cell still waited attached:
+
+     | Case | Text |
+     | --- | --- |
+     | Queued as a task | `Queued: python_exec is task <id>, waiting for task <front> to end. Nothing of it has run. It starts on its own when <front> is done or cancelled, with the names <front> leaves; if <front> fails, it is not run.` |
+     | A further cell, one already waiting | `busy: task <front> is running in this run's Python and task <id> is queued behind it; await or cancel one first (the task tool).`; while that one still waits attached, `another cell` in place of `task <id>` |
+     | The running cell failed | `<reason>`: `task <front> failed` |
+     | It was cancelled and its names were lost | `<reason>`: `task <front> was cancelled and this run's names were lost with it` |
+     | It ended in a way that is not known | `<reason>`: `how task <front> ended is not known` |
+     | The waiting cell needed no approval when queued, and needs one at its start (a setting, a policy or the site's trust let it run) | `<reason>`: `it needed no approval when it was queued, and now needs the person's approval` |
+     | Its approval does not cover its code when it is sent (another cell's approval, or none) | `<reason>` starts `Refused: Python outside the read-only dialect needs approval on this page.` |
+     | It is found outside the dialect after the wait | `<reason>`: `it is outside the read-only dialect (<what>), so it needs the person's approval` |
+     | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
+     | Privacy mode covers the run at its start | `Not run: ` and privacy mode's own refusal |
+     | The model cancels it while it waits | `it had not started; nothing of it ran.` (`cancelled`) |
+     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`); once it has started, a stop that ended the sandbox adds `; this run's names are lost.` (ruling (b)) |
+     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`); once it has started, a stop that ended the sandbox reads `this site may no longer start agents; this run's names are lost.` (ruling (b)) |
+     | Its turn is stopped while it waits attached | `not run: its turn was stopped` |
+
+     None of these raises a card. An approval that ended, or that belongs to another cell, has no text of its own: the
+     same code sent again is a new call, judged and asked about as any other. Nor has an approval by the external
+     channel: a call it cannot stand in for reads the refusal it reads with no approval.
    - The queue does not take "no cell is running" to mean the kernel is idle: under item 3 a cell's Tasks run on after it.
-2. **Call handles** (form C below).
-   - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the
-     one refusal.
-   - An explicit start-and-leave form replaces the `expectMs: 1` trick.
+2. **Call handles** (form C below). Stage 1 of [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md).
+   - `ml.tasks.wait`, `ml.tasks.cancel` and `ml.tasks.tail`, the same in JavaScript and Python, scoped to the run. A
+     foreign or unknown id reads the one refusal. `fn-surface` builds them, and the `task` tool acts on the same rows.
+     The member is `wait` because `await` is a reserved word in Python; the `task` tool's op stays `await`.
+     `wait(id, { timeoutMs? })` answers `{ id, status, text: string, value? }`, `cancel(id)` answers
+     `{ id, status, cancelled }`, and `tail(id, { lines? })` answers `{ id, status, text: string | null, queuedBehind? }`:
+     `text` is null exactly where the `task` tool's tail says the output is absent, and "" when nothing was printed.
+   - A wait that cannot end is refused at the call: on itself, in a cycle, or on a cell queued behind the caller.
+   - A result claimed by a cell that ends `done` does not go to the inbox: the cell's own result names it, in a last
+     line `collected task <id>: <status>`, with `, @tool:<pointer>` after it when the whole result was stored. A claim
+     whose cell ends any other way is dropped, and the result goes to the inbox.
+   - An `exec` or `fetch_url` task ends with its turn, and a cell that outlives the turn reads it as cancelled.
+   - A form that starts a process without waiting and returns its handle replaces the `expectMs: 1` trick. The async
+     lane builds it.
    - Then a lease and an abort for `ml.fetch` from code, on top of the fetch plumbing of mode 1 on `fetch_url`.
    - This reverses the choice recorded at the top of `src/tools/task-tool.ts`, that the actions on a task are a tool
      and never methods.
-   - The members are the same in JavaScript and Python. They are new members, so they get a red-team pass by a
-     session, with its rows live before the merge. `fn-surface` builds none of this, and uses them.
+   - New members get a red-team pass by a session, with its rows live before the merge.
 3. **Background Python tasks** (form T below).
    - Direction changed 2026-12-23, the plan for it PENDING: the asyncio Tasks an APPROVED cell leaves pending run on
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
      task registered explicitly.)
    - The CELL is the task, and every asyncio Task started in it, or by one of those, is its child. One row, the cell's,
-     however many children; it ends when the last child has. Children get no rows of their own.
+     however many children; it ends when the last child has. An asyncio child gets no row of its own; an `ml.sh` process keeps the row
+     it has today, child or not.
    - Cancelling the cell cancels it and all its children, whether or not its own code has returned.
-   - An `ml.sh` task is NOT a child: it is a process with a row of its own and belongs to the RUN, as today, so a cell can
-     start a build and return, and cancelling the cell leaves the build running.
+   - An `ml.sh` process a cell started IS its child (Shane, 2026-12-24, reversing the rule of 2026-12-23): cancelling
+     the cell ends it, so a script that polls or loops over `ml.sh` stops whole. The rarer case is asked for: a
+     process started explicitly as background belongs to the RUN, has a row of its own, and its card says it outlives
+     the cell; cancelling the cell leaves it running. NOT built: today every `ml.sh` task belongs to the run. The
+     plan states the explicit form and the upgrade for a task started by the old build. It also settles a turn that
+     ends NORMALLY under a detached script: proposed, the script ends and its `ml.sh` processes pass to the run with
+     their rows, as today, since nobody cancelled anything; only a cancel of the cell ends them. And mode 1: an
+     `ml.sh` call that passes its lease hands the script `Detached` while the turn goes on; whether that process
+     stays the cell's child or passes to the run then, and what a Stop of the turn does to an ordinary process, are
+     the plan's to state.
    - The same parent and child rule holds for an `exec` script in JavaScript: cancelling the script ends what it left
-     pending, `ml.sh` excepted. How far a cancel reaches depends on the engine:
+     pending, an `ml.sh` process included unless it was started explicitly as background. How far a cancel reaches depends on the engine:
      - With no page (QuickJS, `docs/spec/JS_SANDBOX.md`): everything. Each cell has a runtime of its own, so disposing it
        ends the script and every promise. The last child has ended when the runtime's job queue is empty and no wire call
        of the cell is open. To build: the runtime is kept while children are pending, not disposed when the script
@@ -1249,11 +1327,19 @@ other way. What follows is the analysis the decision was made on.
 
 
 Shane's reading of the plan: a cell may leave asyncio work running in the background, and the model may queue a new
-cell meanwhile. Today neither happens:
+cell meanwhile. When this was written neither happened (the cell queue has since changed the second):
 - The sandbox cancels every task a cell left pending, inside the cell's own time and under a 1 s budget, and a task
   that will not stop refuses the cell's result. This is guarantee (5) of `docs/dev/python-sandbox.md`: nothing a cell
   scheduled runs after its result is returned.
-- A `python_exec` sent while a cell is detached is refused with `pyKernelBusy`, not queued.
+- A `python_exec` sent while a cell is detached was refused with `pyKernelBusy`, not queued. Since the cell queue, one
+  waits.
+
+**How long work can last.** A cell, a subscription or an `ml.sh` call lives in window.ml, with or
+without a time limit: a cell ends with its sandbox or its page, and the host kills its processes when the browser exits.
+`nohup`, `setsid` and `&` do not change that, since the host also kills what left the call's process group
+([`SHELL.md`](SHELL.md), "Every process has an owner, and a memory bound"). A job that must outlast window.ml is handed
+to the machine's own service manager and is not tracked by window.ml
+([`LONG-RUNNING-JOBS.md`](../LONG-RUNNING-JOBS.md)).
 
 Interleaving at each `await` on one loop and one namespace is not counted against any form below. It is the ordinary
 cooperative model, and JavaScript has it too.
@@ -1267,7 +1353,7 @@ was not read.
   - A `python_exec` sent while a cell runs or is detached waits for the kernel. Its start bound and its lease start
     when the kernel frees.
   - While it waits, the model is told "queued behind task <id>". A Stop or a `task cancel` takes it out of the queue.
-  - `pyKernelBusy` remains only for a full queue (placeholder: one waiting cell).
+  - A full queue refuses (`pyQueueFull`; one waiting cell).
   - This is the resource rule of "Concurrent rounds" applied across turns.
 - **C: the CALL outlives the cell, the coroutine does not** (the coordinator's form).
   - A cell starts an `ml` wire call without awaiting it and gets a handle: a task-table row the worker holds. The cell
@@ -2116,9 +2202,9 @@ What this buys, and why it is a ruling rather than a convenience:
 
 - **Mode 2's predicate is free.** Watches already evaluate a read-only expression over `ml.current`; "when task 7 is
   done" is `ml.current.tasks` in that evaluator, no second one.
-- **The actions stay tool calls.** `await`, `cancel`, `tail` and `join` are effects on the handle, so they are tools
-  with the handle's sender checks (rule 5), never methods on the facade: `ml.current` has no effects, and a row's
-  `id` is what the model passes to them.
+- **The actions are not on `ml.current`.** `await`, `cancel` and `tail` act on a task, so they are the `task` tool and
+  the `ml.tasks` members, with the handle's sender checks (rule 5): `ml.current` has no effects, and a row's `id` is
+  what is passed to them.
 - **The inbox pull sits beside it** (recommended, not yet Shane's word): rule 7's "pull is a read of the inbox as a
   `TableLike`" is `ml.current.inbox`, the events collected and not yet injected, so a muted policy is read from the
   same place.

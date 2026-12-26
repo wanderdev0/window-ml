@@ -53,7 +53,7 @@ const LISTS = () => ({ ml_site_schema: 2, ml_site_always: [ORIGIN], ml_site_agen
  * @param o `person`: the person started it (no start approval); `hold`: keep the turn live until `releaseTurn()`;
  *   `everyCell`: later python cells start and stay open as the first does (`releaseFirst` lets only the first one answer); `host`: the process host in place of the plain fake; `clock` ({@link stepClock}): the worker's time, moved by the row; `attached`: return as soon as the cell runs, its turn waiting on it; `stopped()`: `wireRun`'s; `dropBefore`: drop the agent level before the cell starts (so before its detach); `dropOnMove`: drop it as the first task ask appears (the detach's move of a step ask); `early`: URLs the cell fetches before its lease detaches (each raises a step ask that moves to the task);
  *   `first` the model's calls before the cell; `later` after it; `idb`: keep the session so a second worker can read it;
- *   `beforeModel(n, bg, first)`; `holdGates`; `config`; `local`; `script`: the model's calls in place of the python cell's, with `onDebuggerCommand` (an exec the debugger holds)
+ *   `inside`: the sandbox runs its cells inside the dialect (a function: `wireRun`'s `cellsInside`); `beforeModel(n, bg, first)`; `holdGates`; `config`; `local`; `script`: the model's calls in place of the python cell's, with `onDebuggerCommand` (an exec the debugger holds)
  * @returns the run, the first cell's wire, `release` for the cell, `releaseTurn`, and every event its tab was sent
  */
 async function levelRun(o = {}) {
@@ -82,7 +82,7 @@ async function levelRun(o = {}) {
         await held;
     }, {
         stopped: () => startedLate || dropped || (!!o.attached && !!first) || !!o.stopped?.(),
-        calls, openTabs: o.tabs ?? [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
+        calls, ...(o.inside ? { cellsInside: o.inside } : {}), openTabs: o.tabs ?? [SITE], ...(o.holdGates ? { holdGates: o.holdGates } : {}),
         ...(o.person ? {} : { approveRun: approval() }),
         local: { ...LISTS(), ...(o.local ?? {}) },
         ...(o.idb ? { idb: o.idb, keep: true } : {}),
@@ -542,6 +542,77 @@ for (const back of [false, true]) {
     });
 }
 
+// The same for a cell the sandbox runs INSIDE the read-only dialect: it is tried before the gate, with no card.
+const INSIDE = (ms) => ({ name: "python_exec", args: { code: "await long_job()", expect_ms: ms } });
+for (const queued of [false, true]) {
+    test(`the level lost: a cell inside the dialect, of the person's later turn, ${queued ? "queues behind the cancelled one and is not stopped" : "detaches and keeps running"}, and its row names its step`, T, async () => {
+        const script = [INSIDE(30)], clock = stepClock();
+        const run = await levelRun({ script, everyCell: true, clock, inside: true });
+        try {
+            await until(() => !run.turnLive());
+            const firstId = (await pyRow(run)).id;
+            assert.equal(run.bg.pyInsideRuns.filter((m) => m.code !== "pass").length, 1, "control: it ran inside");
+            assert.equal(run.bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "control: no cell ran outside");
+            clock.step();
+            await dropLevel(run.bg);
+            await until(async () => (await pyRow(run)).status === "cancelled");
+            if (!queued) run.releaseFirst();   // the interrupted cell answers, which frees the run's Python
+            await sleep(100);
+            clock.step();
+            script.push(INSIDE(30), INSIDE(30));
+            // A cell waits 15 s for the run's Python before it is a task: that one timer is cut short.
+            const real = run.bg.context.setTimeout;
+            run.bg.context.setTimeout = (f, ms, ...a) => real(f, ms === 15_000 ? 100 : ms, ...a);
+            await followUp(run);
+            const second = async () => (await rowsOf(run)).find((x) => x.kind === "python" && x.id !== firstId);
+            await until(second);
+            await sleep(200);
+            const row = await second();
+            assert.equal(row.status, "running", JSON.stringify(row));
+            assert.equal(row.queuedBehind, queued ? firstId : undefined, "control: queued or not");
+            assert.equal(cancelsSent(run), 1, "only the first cell was cancelled");
+            const seqs = run.events.filter((e) => e.kind === "agent-step" && e.tool === "python_exec").map((e) => e.seq);
+            assert.equal(row.owner.step, seqs.at(-1), "the step it was detached from");
+            assert.ok(row.owner.step > seqs[0], "control: not the first turn's step");
+        } finally { await end(run); }
+    });
+}
+
+test("the level lost while a cell inside the dialect is attached: it is interrupted and leaves no task", T, async () => {
+    const run = await levelRun({ dropBefore: true, inside: true });
+    try {
+        await until(() => cancelsSent(run) > 0);
+        await sleep(200);   // past the lease: nothing detaches
+        assert.equal(run.bg.pyInsideRuns.filter((m) => m.code !== "pass").length, 1, "control: it ran inside");
+        run.release();
+        await until(() => !run.turnLive());
+        await sleep(100);
+        assert.equal((await rowsOf(run)).length, 0, "no task row");
+    } finally { await end(run); }
+});
+
+test("a loss that lands before a cell inside the dialect is handed on: the cell is not sent and leaves no task", T, async () => {
+    let fired = false, resumed = false;
+    const run = await levelRun({
+        stopped: () => resumed,
+        // The first cell waits for the sandbox to say it can judge the dialect: the loss lands in that wait.
+        inside: async (bg) => {
+            fired = true;
+            await dropLevel(bg);
+            await until(() => !bg.context.__mlRunStateForTest().controllers.length);
+            resumed = true;
+        },
+    });
+    try {
+        assert.ok(fired && resumed, "control: the loss landed there, and the held probe went on");
+        await sleep(200);
+        assert.equal(run.bg.pyInsideRuns.filter((m) => m.code === "pass").length, 1, "control: the cell was being tried inside");
+        assert.equal(run.bg.pyInsideRuns.filter((m) => m.code !== "pass").length, 0, "no cell was sent");
+        assert.equal(run.bg.pyRuns.filter((m) => m.type === "PY_RUN").length, 0, "none ran outside either");
+        assert.equal((await rowsOf(run)).length, 0, "no task");
+    } finally { await end(run); }
+});
+
 test("a loss that lands while the turn's call waits to be dispatched: the call neither runs nor becomes a task", T, async () => {
     let fired = false, resumed = false;
     const run = await levelRun({
@@ -617,60 +688,137 @@ test("Stop between a python_exec call's dispatch and its send: no PY_RUN is sent
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
+/** A wait of at most `n` turns of the event loop, which throws with `why`. */
+const bounded = (p, why, n = 2000) => Promise.race([p, (async () => { for (let i = 0; i < n; i++) await sleep(1); throw new Error(why); })()]);
+
 /**
- * A run whose model makes one exec call, held at the last command before its script (the isolated world's making), with a
- * Stop placed there or none. The call stays under a lease that does not run out here, and the hold ends in the step the
- * Stop's abort lands, so no timer decides the order.
- * @param stops whether the Stop is sent
- * @returns the run, with `seen`: the scripts sent, how many had been sent when the abort landed, and whether the hold was reached
+ * A run whose model makes one exec call, held at the last command before its script (the isolated world's making). No timer
+ * decides an order: the lease's own timer is taken out of the worker and fired by the row.
+ * @param order `attached`, the lease never runs out; `task`, it runs out at the hold and the hold goes on once the tab's
+ *   debugger is armed, which the detach does; `late`, it runs out after `act` and before the hold ends
+ * @param stop when the Stop is sent: a count of microtasks after the hold ends, `held` (inside the hold, which ends once its abort landed),
+ *   `sent` (in the step the script is sent), or null for none
+ * @param act what the row does inside the hold, given `{ bg, hash }`
+ * @param answer what the script's evaluate answers (default nothing)
+ * @returns the run, with `seen`: the scripts sent, how many had been sent when the Stop's abort landed (null: none did)
  */
-async function heldExec(stops) {
+async function heldExec(order, stop = null, act, answer) {
+    const LEASE = 7_777;
     const seen = { scripts: [], atAbort: null, held: false };
     const abort = AbortController.prototype.abort;
-    let bg, hash, landed, go;
+    let bg, hash, landed, go, armed, lease, clock, realNow, realTimeout;
     const abortLands = new Promise((r) => { landed = r; });
+    const arm = new Promise((r) => { armed = r; });
+    let ended;
+    const holdEnds = new Promise((r) => { ended = r; });
+    // The exec takes its binding away as the last thing it does, whether or not it sent a script: from then on it sends none.
+    let left; const over = new Promise((r) => { left = r; });
     // The model's next answer, which would end the turn, waits until the Stop has landed or the script was sent.
     const placed = new Promise((r) => { go = r; });
-    const stop = () => {
+    const send = () => {
         AbortController.prototype.abort = function (...a) { abort.apply(this, a); if (seen.atAbort === null) { seen.atAbort = seen.scripts.length; landed(); go(); } };
         void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { ...EXT });
     };
+    const runOut = () => { assert.ok(lease, "the lease set its timer"); const now = realNow; clock.now = () => now() + LEASE; const f = lease; lease = undefined; f(); };
     try {
         const run = await wireRun(async () => {}, {
             stopped: () => seen.atAbort !== null,
-            calls: [{ name: "exec", args: { js: "return await ml.sh.run([\"ls\"])" } }],
+            calls: [{ name: "exec", args: { js: "return await ml.sh.run([\"ls\"])", expect_ms: LEASE } }],
             openTabs: [SITE], local: LISTS(), configExtra: { ...ON, autoApproveReadonly: false }, bodies: { [OTHER]: "{}" },
             onEvent: (e) => { hash ??= e?.id; },
-            beforeModel: async (n, b) => { bg ??= b; if (n > 0) await placed; },
+            beforeModel: async (n, b) => {
+                if (!bg) {
+                    bg = b;
+                    clock = vm.runInContext("Date", b.context); realNow = clock.now; realTimeout = b.context.setTimeout;
+                    b.context.setTimeout = (f, ms, ...a) => { if (ms > LEASE - 200 && ms <= LEASE) { lease = f; return 0; } return realTimeout(f, ms, ...a); };
+                }
+                if (n > 0) await placed;
+            },
             onDebuggerCommand: (method, params) => {
-                if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("__mlIsoStarted")) { seen.scripts.push(params); go(); return undefined; }
+                if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("__mlIsoStarted")) { seen.scripts.push(params); if (stop === "sent") send(); else if (stop === null) go(); return answer; }
                 if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+                if (method === "Debugger.setBreakpointsActive") armed();
+                if (method === "Runtime.removeBinding" && seen.held && String(params?.name).startsWith("__mlIso")) left();
                 if (method !== "Page.createIsolatedWorld") return undefined;
-                seen.held = true;
-                if (stops) stop();
-                return (stops ? abortLands : Promise.resolve()).then(() => ({ executionContextId: 11 }));
+                return (async () => {
+                    seen.held = true;
+                    if (order === "task") { runOut(); await bounded(arm, "the call never became a task"); }
+                    if (stop === "held") { send(); await bounded(abortLands, "the Stop's abort never landed"); }
+                    await act?.({ bg, hash });
+                    if (order === "late") { runOut(); for (let i = 0; i < 50; i++) await sleep(0); }
+                    if (typeof stop === "number") void (async () => { for (let i = 0; i < stop; i++) await Promise.resolve(); send(); })();
+                    ended();
+                    return { executionContextId: 11 };
+                })();
             },
         });
         assert.ok(seen.held, "the call never reached the making of its isolated world");
-        if (stops) await abortLands;
-        await sleep(300);
+        if (stop !== null) await bounded(abortLands, "the Stop's abort never landed");
+        else await bounded(act ? holdEnds : placed, act ? "the hold never ended" : "the script was never sent");
+        go();
+        await bounded(over, "the exec call never ended");
+        await sleep(100);   // what its end sets off: the task's row, and a send to the page if there were one
         return Object.assign(run, { seen });
-    } finally { AbortController.prototype.abort = abort; }
+    } finally { AbortController.prototype.abort = abort; if (bg) { clock.now = realNow; bg.context.setTimeout = realTimeout; } }
+}
+const execToPage = (run) => run.bg.tabMessages.filter((a) => a[1]?.type === "RUN_TOOL_IN_PAGE" && a[1].payload?.name === "exec" && !a[1].payload.precheck && !a[1].payload.renderOnly && !a[1].payload.geometry).length;
+const execRow = async (run) => (await rowsOf(run)).find((x) => x.kind === "exec");
+
+for (const order of ["attached", "task"]) {
+    const what = order === "task" ? "the call a task by then" : "the call still attached";
+    for (const stop of ["held", 0, 1, 2, 4, 8]) test(`Stop between an exec call's dispatch and its script, ${what}: nothing is sent to the tab (${stop === "held" ? "inside the hold" : `${stop} microtasks on`})`, T, async () => {
+        const run = await heldExec(order, stop);
+        try {
+            assert.equal(run.seen.atAbort, 0, "control: the Stop landed before any script");
+            assert.equal(run.seen.scripts.length, 0, "the script was not evaluated");
+            assert.equal(execToPage(run), 0, "nor sent to the page");
+            if (order === "attached") await noTask(run);
+            else {
+                assert.ok(await execRow(run), "control: the call was a task");
+                await bounded(until(async () => (await execRow(run)).status !== "running"), "the stopped task never ended");
+                assert.equal((await execRow(run)).status, "cancelled", "and its row says it was stopped");
+            }
+        } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+    });
+
+    test(`control: with no Stop, the held exec call's script is sent once, ${what}`, T, async () => {
+        const run = await heldExec(order);
+        try { assert.equal(run.seen.scripts.length, 1); assert.equal(!!(await execRow(run)), order === "task"); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+    });
+
+    test(`a Stop in the step an exec call's script is sent takes nothing back and sends nothing twice, ${what}`, T, async () => {
+        const run = await heldExec(order, "sent");
+        try { assert.equal(run.seen.atAbort, 1); assert.equal(run.seen.scripts.length, 1); assert.equal(execToPage(run), 0); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+    });
 }
 
-test("Stop between an exec call's dispatch and its script: nothing is sent to the tab", T, async () => {
-    const run = await heldExec(true);
+test("a script that returned in the step the Stop of its turn landed is recorded done, not cancelled", T, async () => {
+    const run = await heldExec("task", "sent", undefined, { result: { value: { __mlWrapped: true, v: "the answer", logs: [] } } });
     try {
-        assert.equal(run.seen.atAbort, 0, "control: the Stop landed before any script");
-        assert.equal(run.seen.scripts.length, 0, "the script was not evaluated");
-        assert.equal(run.bg.tabMessages.filter((a) => a[1]?.type === "RUN_TOOL_IN_PAGE" && a[1].payload?.name === "exec" && !a[1].payload.precheck && !a[1].payload.renderOnly && !a[1].payload.geometry).length, 0, "nor sent to the page");
-        await noTask(run);
+        await bounded(until(async () => (await execRow(run)).status !== "running"), "the task never ended");
+        assert.equal(run.seen.atAbort, 1);
+        assert.equal((await execRow(run)).status, "done");
     } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
-test("control: with no Stop, the held exec call's script is sent once", T, async () => {
-    const run = await heldExec(false);
-    try { assert.equal(run.seen.scripts.length, 1); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+test("a Stop before an exec call's lease runs out: the lease makes no task of it and its script is not sent", T, async () => {
+    const run = await heldExec("late", "held");
+    try { assert.equal(run.seen.atAbort, 0); assert.equal(run.seen.scripts.length, 0); assert.equal(execToPage(run), 0); await noTask(run); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("control: with no Stop, that lease running out makes it a task and its script is sent once", T, async () => {
+    const run = await heldExec("late");
+    try { assert.equal(run.seen.scripts.length, 1); assert.ok(await execRow(run)); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
+});
+
+test("an exec task the person cancels before its script is sent sends none, with no Stop of its turn", T, async () => {
+    const run = await heldExec("task", null, async ({ bg, hash }) => {
+        const row = async () => (await bg.send({ type: "TASK_LIST" }, { ...EXT })).data.rows.find((x) => x.owner.run === hash && x.kind === "exec");
+        await bounded(until(async () => !!(await row())), "the call never became a task");
+        await bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id: (await row()).id } }, { ...EXT });
+        await bounded(until(async () => (await row()).status !== "running"), "the cancelled task never ended");
+    });
+    try { assert.equal(run.seen.atAbort, null, "control: no Stop"); assert.equal(run.seen.scripts.length, 0); assert.equal(execToPage(run), 0); } finally { await run.bg.context.__mlCancelAllRunsForTest(); }
 });
 
 test("Stop between an exec call's dispatch and its lease, while its route is decided: nothing is sent to the tab", T, async () => {

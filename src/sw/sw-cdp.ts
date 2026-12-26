@@ -4,7 +4,6 @@
 // background.ts verbatim; it owns its own attach lifecycle and shares no state with the rest of the worker.
 // Gated at the call sites behind the `cdp` setting (on by default) + the `debugger` permission (checked here).
 import { clipOut } from "../dom/dom";
-import { isOwnUiId } from "../ids";
 import { OUTPUT_CEILING, ceilingNote, clampedNote, pageWorldResult, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
 import { noteRunMechanic } from "./sw-runs";
@@ -14,6 +13,8 @@ import { topFrame } from "./top-frame";
 import { refuseIfStopped, TURN_STOPPED, type StopCheck } from "./sw-call-dispatch";
 import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
 import type { RedactionCut } from "../secret-registry";
+import { openInput } from "./trusted-window";
+import { aimWorld, focusAt, ownUiHost, ownUiRoot, type AimSend, type FocusAt } from "./trusted-aim";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
  *  Chrome forbids `debugger` as a runtime-optional grant (`permissions.request` rejects it: "Only permissions
@@ -169,23 +170,39 @@ const INPUT_CUT = "stopped part way: its turn was stopped";
  * @param method the `Input.*` command
  * @param plan the events, each release after its press
  * @param stopped the check of the turn the input belongs to; null for one no turn made
+ * @param mayPress asked before each press made with nothing held (each character); a sentence it returns ends the plan and is the answer
  * @returns undefined when the whole plan was sent, else why it was not
  */
-async function dispatchInput(target: chrome.debugger.Debuggee, method: string, plan: readonly Record<string, unknown>[], stopped: StopCheck | null): Promise<string | undefined> {
+async function dispatchInput(target: chrome.debugger.Debuggee, method: string, plan: readonly Record<string, unknown>[], stopped: StopCheck | null, mayPress?: () => Promise<string | undefined>): Promise<string | undefined> {
     const held = new Set<string>();
     let sent = 0, cut = false;
-    for (const params of plan) {
+    // From before the first event until our own UI in the tab has handled the last, a decision made there by this kind of
+    // input is not the person's (trusted-window.ts).
+    const close = openInput(target.tabId!, method === "Input.dispatchKeyEvent" ? "key" : "pointer");
+    try { for (const params of plan) {
         const what = `${params.code ?? ""} ${params.key ?? params.button ?? ""}`;
         if (params.type === "keyUp" || params.type === "mouseReleased") { if (!held.delete(what)) continue; }
         else {
+            if (mayPress && !held.size && !cut) { const no = await mayPress(); if (no) return no; }
             if (cut ||= stopped?.() === true) continue;
             if (params.type !== "mouseMoved") held.add(what);
         }
         sent++;
         await chrome.debugger.sendCommand(target, method, params);
-    }
+    } } finally { close(); }
     return cut ? (sent ? INPUT_CUT : TURN_STOPPED) : undefined;
 }
+
+/** The tab's CDP commands for one call of a turn: each is refused once the turn is stopped, but the letting go of a node. */
+const checkedSend = (target: chrome.debugger.Debuggee, stopped: StopCheck | null): AimSend => async <T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method !== "Runtime.releaseObject") refuseIfStopped(stopped);
+    return chrome.debugger.sendCommand(target, method, params) as Promise<T>;
+};
+
+/** What a trusted click that landed answers: where, and what its aim read there. */
+export interface Clicked { ok: true; x: number; y: number }
+/** Finds where a click goes, asked with the extension's UI hidden and right before the dispatch: a point, or why nothing is sent. */
+export type ClickAim = (send: AimSend) => Promise<{ x: number; y: number } | { error: string }>;
 
 /** Click at a VIEWPORT coordinate via CDP — the ONLY way to reach a "reserved" surface (a cross-origin
  *  iframe, or a declarative/native closed shadow root): the BROWSER hit-tests the point, so the click
@@ -195,7 +212,23 @@ async function dispatchInput(target: chrome.debugger.Debuggee, method: string, p
  *  clicks, so the flash marks the risk), sends the W3C move→press→release sequence ({@link cdpClickPlan}:
  *  `force`/pressure, `pointerType`, `button`/`buttons` per stage), and ALWAYS detaches. `stopped` is the check of the
  *  turn the click belongs to (null: no turn made it), see {@link dispatchInput}. See docs/spec/CDP_CLICK.md. */
-export async function cdpClick(tabId: number, x: number, y: number, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+export const cdpClick = (tabId: number, x: number, y: number, stopped: StopCheck | null): Promise<Clicked | { error: string; needsPermission?: true }> =>
+    cdpClickAimed(tabId, async (send) => {
+        const world = await aimWorld(send);
+        const under = world === null ? null : await focusAt(send, world, { x, y });
+        return !under ? { error: AIM_UNREAD } : under.own ? { error: OWN_UI_POINT } : { x, y };
+    }, stopped);
+
+/**
+ * {@link cdpClick} at a point found at the last moment, so nothing awaited (the attach, the hide) comes between the
+ * finding and the dispatch.
+ * @param tabId the tab
+ * @param aim where the click goes
+ * @param stopped the check of the turn the click belongs to
+ * @param after asked once the click was sent, with the UI still hidden; what it throws is dropped
+ * @returns where it landed, or why it was not sent
+ */
+export async function cdpClickAimed(tabId: number, aim: ClickAim, stopped: StopCheck | null, after?: (send: AimSend) => Promise<void>): Promise<Clicked | { error: string; needsPermission?: true }> {
     if (stopped?.()) return { error: TURN_STOPPED };
     const at = await ensureDebuggerAttached(tabId, stopped);   // reuses a live attachment; attaches once per run (see the lifecycle above)
     // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
@@ -215,9 +248,15 @@ export async function cdpClick(tabId: number, x: number, y: number, stopped: Sto
         return { error: `The page did not let the extension hide its own UI within ${CLICK_HIDE_ACK_MS} ms, so the click was not sent: it could have landed on the extension's sidebar instead of the page.` };
     }
     try {
-        const cut = await dispatchInput(target, "Input.dispatchMouseEvent", cdpClickPlan(x, y), stopped);
-        return cut ? { error: cut } : { ok: true };
+        const send = checkedSend(target, stopped);
+        const p = await aim(send);
+        if ("error" in p) return { error: p.error };
+        const cut = await dispatchInput(target, "Input.dispatchMouseEvent", cdpClickPlan(p.x, p.y), stopped);
+        if (cut) return { error: cut };
+        await after?.(send).catch(() => { /* the click landed; what it changed could not be read */ });
+        return { ok: true, x: p.x, y: p.y };
     } catch (e) {
+        if (stopped?.()) return { error: TURN_STOPPED };
         return { error: `The CDP click failed (${(e as Error)?.message || e}).` };
     } finally {
         if (hide === "hidden") void setClickHide(tabId, false, id);
@@ -477,12 +516,6 @@ const CDP_SHADOW_DESC_FN = `function () {
     return { line: tag + id + cls + (own ? (' "' + own + '"') : ''), cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2), w: Math.round(r.width), h: Math.round(r.height) };
 }`;
 
-/** Does a CDP node's flat `[name, value, …]` attribute list carry an id of the shell's own UI ({@link isOwnUiId})? */
-const ownUiHost = (attrs: string[] | undefined): boolean => {
-    for (let i = 0; attrs && i + 1 < attrs.length; i += 2) if (attrs[i] === "id" && isOwnUiId(attrs[i + 1])) return true;
-    return false;
-};
-
 /** Resolve a `>>>` selector across ALL shadow boundaries — OPEN, closed-programmatic, AND the declarative/native
  *  CLOSED roots the page's own JS (and our attachShadow capture) can NOT enter — using the CDP DOM domain, which
  *  pierces every boundary. This is the ONE thing page-world JS structurally can't do, and it's used ONLY when
@@ -492,7 +525,7 @@ const ownUiHost = (attrs: string[] | undefined): boolean => {
  *  Each final match is resolved to a live JS handle (resolveNode) and callFunctionOn runs the describe fn ON it —
  *  so we get the element's real describe line + viewport centre for a coordinate click. Read-only: it never
  *  mutates; clicking is a SEPARATE cdpClick the caller makes with the returned centre. It never descends into the
- *  shell's own roots: a page sends this message, and our closed roots are not the page's to read. A root is the shell's
+ *  shell's own roots: its answer can reach a page's document through a click or a typed key, and they are no run's to read. A root is the shell's
  *  when its host has an own-UI id (`isOwnUiId`) or, since the page can rename the host, when a child of the root has one
  *  (the shell's stylesheet, `SB_STYLE`). The describe function runs in the page's main world, so a match inside our root
  *  would hand the page the node itself through any builtin it patched. `stopped` is the check of the turn the resolve
@@ -502,17 +535,7 @@ export async function cdpShadowResolve(tabId: number, selector: string, stopped:
     const at = await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
-    const send = async <T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> => {
-        if (method !== "Runtime.releaseObject") refuseIfStopped(stopped);   // letting go of a node is never held back
-        return chrome.debugger.sendCommand(target, method, params) as Promise<T>;
-    };
-    /** Is the shadow root `srId` one of the shell's? A child carries an own-UI id. Unreadable counts as ours: skipped. */
-    const ownUiRoot = async (srId: number): Promise<boolean> => {
-        try {
-            const r = await send<{ node?: { children?: { attributes?: string[] }[] } }>("DOM.describeNode", { nodeId: srId, depth: 1 });
-            return (r?.node?.children || []).some((c) => ownUiHost(c.attributes));
-        } catch { return true; }
-    };
+    const send = checkedSend(target, stopped);
     try {
         // getDocument (depth 0 — cheap) establishes the root node; querySelectorAll then resolves server-side
         // against the LIVE DOM (not the returned tree), so depth 0 is enough and we avoid shipping a huge tree.
@@ -533,7 +556,7 @@ export async function cdpShadowResolve(tabId: number, selector: string, stopped:
                 for (const hostId of nodeIds) {
                     let node: { attributes?: string[]; shadowRoots?: { nodeId?: number; backendNodeId?: number }[] } | undefined;
                     try { ({ node } = await send<{ node?: typeof node }>("DOM.describeNode", { nodeId: hostId, depth: 0, pierce: true })); } catch { continue; }
-                    // Never into the shell's own hosts: their roots are closed to the page, and this message is page-started.
+                    // Never into the shell's own hosts: no selector, a run's included, reads the shell's roots.
                     if (ownUiHost(node?.attributes)) continue;
                     for (const sr of node?.shadowRoots || []) {
                         let srId = sr.nodeId;
@@ -542,7 +565,7 @@ export async function cdpShadowResolve(tabId: number, selector: string, stopped:
                         }
                         // The host's id is the page's to change or remove, so the root is told by what is INSIDE it: the
                         // shell's stylesheet (SB_STYLE), which the page can neither add to a root nor take out of ours.
-                        if (srId && !(await ownUiRoot(srId))) next.push(srId);
+                        if (srId && !(await ownUiRoot(send, { nodeId: srId }))) next.push(srId);
                     }
                 }
             }
@@ -576,20 +599,48 @@ export async function cdpShadowResolve(tabId: number, selector: string, stopped:
     }
 }
 
+/** What a trusted click says when the page could not be read where it would land. */
+export const AIM_UNREAD = "The page could not be read to find the target, so nothing was sent.";
+/** What a trusted click says when the point is the extension's own UI. */
+export const OWN_UI_POINT = "That point is not in the page, so nothing was sent.";
+
+/** What the model is told when typing is not sent, or stops, over where the focus is (null: it could not be read). */
+const focusRefused = (at: FocusAt | null, sent: number, points: boolean): string => {
+    const after = `after ${sent} character${sent === 1 ? "" : "s"}, so typing stopped there.`;
+    if (!at) return sent ? `Where the focus is could not be read ${after}` : "Where the focus is could not be read, so nothing was typed.";
+    if (at.own) return sent ? `The focus left the page ${after}` : "The focus is not in the page, so nothing was typed.";
+    return sent ? `The focus moved into a frame of another origin ${after}`
+        : `The focus is inside a frame of another origin, so nothing was typed. ${points ? "Use locate, then type at the @pt it returns." : "Use a selector."}`;
+};
+
+/** What a trusted type may do: the frame of another origin the call itself clicked (null: none), and whether its run can be told to locate and use an `@pt`. */
+export interface TypeInto { frame: number | null; points: boolean }
+
 /** Type `text` into the tab's CURRENT focus via CDP `Input.dispatchKeyEvent` — REAL (isTrusted) key events a
  *  canvas / WebGL / remote-desktop surface actually honours (synthetic KeyboardEvents don't fire their input
  *  paths / are dropped on `isTrusted`). The sequence is {@link cdpTypePlan}: per character a keyDown (carrying
  *  `text`, so the character is produced) + keyUp, each with `key`/`code`/`keyCode`/`which` cross-mapped from the
  *  keyboard code table and the Shift hold around a shifted character; `submit` presses Enter after. The caller
  *  establishes focus first (a CDP click at an @pt, a resolved sealed field, or the ambient focus). Reuses the
- *  run's live attachment. `stopped` is the check of the turn the typing belongs to, see {@link dispatchInput}. */
-export async function cdpKeyType(tabId: number, text: string, submit: boolean, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
+ *  run's live attachment. Before each character it reads where the keyboard goes, and stops when that is the
+ *  extension's own UI, or a frame of another origin other than the one the call clicked (`into`). `stopped` is the check of the turn the
+ *  typing belongs to, see {@link dispatchInput}. */
+export async function cdpKeyType(tabId: number, text: string, submit: boolean, into: TypeInto, stopped: StopCheck | null): Promise<{ ok: true } | { error: string; needsPermission?: true }> {
     if (stopped?.()) return { error: TURN_STOPPED };
     const at = await ensureDebuggerAttached(tabId, stopped);
     if ("error" in at) return { error: at.error, ...(at.needsPermission ? { needsPermission: true } : {}) };
     const target: chrome.debugger.Debuggee = { tabId };
     try {
-        const cut = await dispatchInput(target, "Input.dispatchKeyEvent", cdpTypePlan(text, submit), stopped);
+        const send = checkedSend(target, stopped);
+        const world = await aimWorld(send);
+        let sent = 0;
+        const mayPress = async (): Promise<string | undefined> => {
+            const f = world === null ? null : await focusAt(send, world).catch(() => null);
+            if (stopped?.()) return sent ? INPUT_CUT : TURN_STOPPED;
+            if (f && !f.own && (f.frame === null || f.frame === into.frame)) { sent++; return undefined; }
+            return focusRefused(f, sent, into.points);
+        };
+        const cut = await dispatchInput(target, "Input.dispatchKeyEvent", cdpTypePlan(text, submit), stopped, mayPress);
         return cut ? { error: cut } : { ok: true };
     } catch (e) {
         return { error: `the CDP type failed (${(e as Error)?.message || e}).` };
