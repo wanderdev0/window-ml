@@ -125,22 +125,31 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 .vram-reading { display: contents; }
 /* The view picker, "Free VRAM" and the cog. In the panel they wrap as one. */
 .vram-controls { display: contents; }
-/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. A line is broken by what the
-   reading needs at its narrowest (basis 0, held at min-content), and it then grows back to its words ahead of the
-   spacer. Where the stamp does not fit beside the figure it goes under it, within the row's height (the negative
-   margin takes the two lines' extra), so a stamp that appears mid-drag does not move what is below. */
+/* Where the window chip goes. In the panel its room is held while there is no chip. */
+.vram-zoomslot { display: contents; }
+/* Only where the header sits in the panel itself: a dock's tab bar holds it to one line. The header is laid out the
+   same live and scrubbed back, so nothing below it moves mid-drag: the room of what a scrub adds is always held. The
+   time's is an unseen copy of it, the chip's is its slot, and the reading is as high as two lines in either state.
+   A line is broken by what the reading needs at its narrowest (basis 0, held at min-content), and it then grows back
+   to its words ahead of the spacer. Where the time does not fit after the figure and its "in use" it goes under. */
 .vram > .vram-headbox > .vram-head { flex-wrap: wrap; }
-.vram > .vram-headbox .vram-reading { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px;
-    flex: 1000 1 0px; min-width: min-content; max-width: max-content; margin-block: -3px; }
-.vram > .vram-headbox .vram-reading > .vram-total { flex: 1 1 0px; max-width: max-content; }
+.vram > .vram-headbox .vram-reading { display: flex; flex-wrap: wrap; align-content: center; align-items: center;
+    column-gap: 10px; flex: 1000 1 0px; min-width: min-content; max-width: max-content;
+    min-height: 2.76em; margin-block: -3px; }
+.vram > .vram-headbox .vram-reading:not(:has(> .vram-at))::after { content: "at 00:00:00"; visibility: hidden;
+    font-size: 0.92em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vram > .vram-headbox .vram-reading > .vram-total { flex: 0 1 auto; }
 .vram > .vram-headbox .vram-reading > .vram-at { margin-left: 0; }
 .vram > .vram-headbox > .vram-head > .rc-scope { flex-shrink: 0; }
+/* The slot is as wide as the chip's longest label, a range as long as the history ("44m 59s"), and the chip fills it. */
+.vram > .vram-headbox .vram-zoomslot { display: flex; flex: 0 0 auto; width: 5.4em; margin-right: 6px; }
+.vram > .vram-headbox .vram-zoomslot > .vram-zoom { flex: 1; margin-right: 0; padding-inline: 2px; white-space: nowrap; }
 /* The picker's left space is carried by what precedes the group, so a group that wraps starts at the figure's edge.
    On one line the spacer absorbs the difference. */
 .vram > .vram-headbox .vram-controls { display: flex; align-items: center; gap: 4px; }
 .vram > .vram-headbox .vram-controls > .rc-preset { margin-left: 0; }
 .vram > .vram-headbox .rc-scope:has(+ .vram-controls) { margin-right: 8px; }
-.vram > .vram-headbox .vram-zoom:has(+ .vram-controls) { margin-right: 14px; }
+.vram > .vram-headbox .vram-zoomslot:has(+ .vram-controls) { margin-right: 14px; }
 /* "in use" wraps onto a second line when it does not fit beside the figure, and the box is one line tall, so it is not
    drawn there. It stays in the text a screen reader reads. */
 .vram-head .vram-total { display: flex; flex-wrap: wrap; align-content: flex-start; height: 1lh; min-width: min-content;
@@ -4323,7 +4332,8 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 
 /* A fixed slot, so "playing" and "paused" are the same width and the button does not move under the cursor
    at the moment the view leaves or rejoins live. */
-.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; }
+/* Out of the line's height: ▶ and ⏸ come from different fonts, and the taller one moved the strip on a scrub. */
+.rc-live-icon { display: inline-block; width: 1em; margin-right: 4px; text-align: center; line-height: 0; }
 
 /* The session a block belongs to, in the all-sessions view. Monospace because it is an id you might match
    against the header's hash, not a word. */

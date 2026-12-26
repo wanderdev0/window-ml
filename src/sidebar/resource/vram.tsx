@@ -552,7 +552,7 @@ export function VramPanel() {
                     and the difference between them is what the ✕ restores: a pin drops back to the rolling
                     window, a resize goes back to the width the picker names. The label is formatted by the
                     same `zoomSpan` either way, so the two cannot read as different kinds of thing. */}
-                <WindowChip />
+                <span class="vram-zoomslot"><WindowChip /></span>
                 {/* BEFORE the view picker: what the panel is ABOUT comes before how it is drawn. Not gated on
                     capacity like the picker is — scoping still governs the lane and the model list on a box
                     that answers no /api/info, and hiding the switch there would leave a scoped panel with no

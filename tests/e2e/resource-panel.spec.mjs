@@ -5285,3 +5285,139 @@ for (const [figures, held, shown, cardBytes, model] of [
         } finally { await ext.close(); await fake.stop(); }
     });
 }
+
+// --- the header keeps its height between live and scrubbed back ---
+
+/** The widths the header is compared at: a phone's, the overlay's default either side, and a desktop's. */
+const HEIGHT_WIDTHS = [360, 380, 390, 410, 430, 445, 460, 480, 520, 600, 1100];
+
+/** The header's height and the scrub strip's top within the panel, and where the figure, the stamp and the controls
+ *  are: `gap` is the space after the figure's last drawn word when the stamp shares its line, `null` otherwise, and
+ *  `indent` how far in from the figure's edge a second line of controls starts. */
+const headerShape = (scope) => scope.evaluate((card) => {
+    const panel = card.querySelector(".vram"), head = panel.querySelector(".vram-head");
+    const strip = panel.querySelector(".rc-scrub-track");
+    const total = head.querySelector(".vram-total"), at = head.querySelector(".vram-at");
+    const t = total.getBoundingClientRect();
+    let gap = null;
+    if (at) {
+        const a = at.getBoundingClientRect();
+        if (Math.abs((a.top + a.bottom) - (t.top + t.bottom)) < 6) {
+            let right = t.left;
+            const words = document.createTreeWalker(total, NodeFilter.SHOW_TEXT);
+            for (let n = words.nextNode(); n; n = words.nextNode()) {
+                if (n.parentElement.closest(".tt-pop")) continue;
+                const range = document.createRange();
+                range.selectNodeContents(n);
+                const r = range.getBoundingClientRect();
+                if (r.top < t.bottom - 1) right = Math.max(right, r.right);
+            }
+            gap = Math.round(a.left - right);
+        }
+    }
+    // The controls that are on a line below the figure's; the leftmost of them is where that line starts.
+    const below = [...head.querySelectorAll(".rc-scope, .rc-preset")].map((e) => e.getBoundingClientRect()).filter((r) => r.top > t.bottom);
+    return {
+        head: Math.round(head.getBoundingClientRect().height * 2) / 2,
+        strip: strip ? Math.round((strip.getBoundingClientRect().top - panel.getBoundingClientRect().top) * 2) / 2 : null,
+        gap,
+        indent: below.length ? Math.round(Math.min(...below.map((r) => r.left)) - t.left) : 0,
+    };
+});
+
+for (const [figures, held, cardBytes, model] of [
+    ["short", 18 * GiB, IDLE + GiB, "gemma4:31b"],
+    ["long", 188 * GiB, 192 * GiB, "hf.co/unsloth/Qwen3-235B-A22B-Thinking-2507-GGUF:UD-Q4_K_XL"],
+]) {
+    test(`resource panel: with ${figures} figures, the session information's header is as high scrubbed back as live`, async () => {
+        const fake = await startFakeLlm({ model: "fake-model" });
+        const ext = await launchExtension();
+        try {
+            const capacity = box(cardBytes - held, IDLE);
+            for (const gpu of capacity.compute.supported_gpus) gpu.total_memory = gpu.physical_memory = cardBytes;
+            fake.setCapacity(capacity);
+            fake.setResident([resident(model, held, 0)]);
+            const { chat, dialog } = await openSessionResources(fake, ext);
+            await expect(dialog.locator(".rc-scrub-track")).toBeVisible({ timeout: 40000 });
+            const settle = () => chat.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const sweep = async () => {
+                const shapes = {};
+                for (const width of HEIGHT_WIDTHS) {
+                    await chat.setViewportSize({ width, height: 850 });
+                    await settle();
+                    shapes[width] = await headerShape(dialog);
+                    expect(await cutIn(dialog, ".vram-head"), `cut at ${width}`).toEqual([]);
+                }
+                return shapes;
+            };
+            const heights = (shapes) => Object.fromEntries(Object.entries(shapes).map(([w, s]) => [w, [s.head, s.strip]]));
+            const live = await sweep();
+            await chat.setViewportSize({ width: 1100, height: 850 });
+            await expect.poll(async () => {
+                const strip = await dialog.locator(".rc-scrub-track").boundingBox();
+                const win = await dialog.locator(".rc-scrub-win").boundingBox();
+                const y = strip.y + strip.height / 2;
+                await chat.mouse.move(win.x + win.width / 2, y);
+                await chat.mouse.down();
+                await chat.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+                await chat.mouse.up();
+                return dialog.locator(".vram-at").count();
+            }, { timeout: 40000 }).toBe(1);
+            const back = await sweep();
+            expect(heights(back)).toEqual(heights(live));
+            for (const [width, shape] of Object.entries(back)) {
+                if (shape.gap !== null) expect(shape.gap, `space before the time at ${width}`).toBeLessThan(12);
+                expect(shape.indent, `the second line's indent at ${width}`).toBeLessThan(2);
+            }
+            // The longest range the history can hold takes the same room.
+            await dialog.locator(".vram-zoom").evaluate((chip) => { chip.firstChild.textContent = "44m 59s ✕"; });
+            expect(heights(await sweep())).toEqual(heights(live));
+        } finally { await ext.close(); await fake.stop(); }
+    });
+}
+
+test("resource panel: the overlay's header is as high scrubbed back as live, at its default width and at 600 px", async () => {
+    const fake = await startFakeLlm({ model: "fake-model" });
+    const ext = await launchExtension();
+    try {
+        await configureExtension(ext.sw, {
+            chatUrl: `${fake.url}/api/chat/completions`, apiKey: "", apiFormat: "openai",
+            model: "fake-model", debugMode: "overlay",
+        });
+        fake.setCapacity(box(IDLE - 18 * GiB, IDLE));
+        fake.setResident([resident("gemma4:31b", 18 * GiB, 0)]);
+        await seedStacked(ext);
+        const { page, frame } = await openPanel(fake, ext);
+        await expect(frame.locator(".rc-scrub-track")).toBeVisible({ timeout: 40000 });
+        const sweep = async () => {
+            const shapes = {};
+            for (const width of [460, 600]) {
+                await inShell(page, (roots, px) => { roots.sidebar.getElementById("ml-sb-host").style.width = px; }, `${width}px`);
+                await expect.poll(() => frame.evaluate(() => window.innerWidth), { message: `${width}` }).toBeLessThan(width + 1);
+                await expect.poll(() => frame.evaluate(() => window.innerWidth)).toBeGreaterThan(width - 60);
+                await frame.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+                shapes[width] = await headerShape(frame.locator("body"));
+                expect(await cutIn(frame.locator("body"), ".vram-head"), `cut at ${width}`).toEqual([]);
+            }
+            return shapes;
+        };
+        const heights = (shapes) => Object.values(shapes).map((s) => [s.head, s.strip]);
+        const live = await sweep();
+        await inShell(page, (roots) => { roots.sidebar.getElementById("ml-sb-host").style.width = "460px"; });
+        await expect.poll(async () => {
+            const strip = await frame.locator(".rc-scrub-track").boundingBox();
+            const win = await frame.locator(".rc-scrub-win").boundingBox();
+            const y = strip.y + strip.height / 2;
+            await page.mouse.move(win.x + win.width / 2, y);
+            await page.mouse.down();
+            await page.mouse.move(strip.x + strip.width * 0.25, y, { steps: 5 });
+            await page.mouse.up();
+            return frame.locator(".vram-at").count();
+        }, { timeout: 40000 }).toBe(1);
+        const back = await sweep();
+        expect(heights(back)).toEqual(heights(live));
+        for (const [width, shape] of Object.entries(back)) if (shape.gap !== null) expect(shape.gap, `space before the time at ${width}`).toBeLessThan(12);
+        // One row at the default width, live and scrubbed.
+        expect([live[460].head, back[460].head].every((h) => h < 40), `two rows: ${JSON.stringify([live[460], back[460]])}`).toBe(true);
+    } finally { await ext.close(); await fake.stop(); }
+});
