@@ -1,0 +1,121 @@
+// The uncommitted change the box client may send (scripts/box-patch.mjs), over throwaway git repositories.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CHANGE_MAX_BYTES, CHANGE_MAX_FILES, changePathRefusal, uncommittedChange } from "../scripts/box-patch.mjs";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+/** A repository with a few committed files; `put` writes one in its tree, `change` reads the change against its commit. */
+function repo(t) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "box-patch-test-"));
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true }); fs.writeFileSync(path.join(cwd, file), text); };
+    git(cwd, "init", "-q", "-b", "main");
+    git(cwd, "config", "user.email", "test@example.invalid");
+    git(cwd, "config", "user.name", "Test");
+    put("src/a.ts", "one\ntwo\n");
+    put("src/b.ts", "b\n");
+    put("package.json", "{}\n");
+    put(".gitignore", "ignored/\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "first");
+    const commit = git(cwd, "rev-parse", "HEAD").trim();
+    return { cwd, put, commit, change: (o = {}) => uncommittedChange({ cwd, commit, ...o }) };
+}
+/** The repository's files after the diff is applied to a fresh checkout of the commit. */
+function applied(r, patch) {
+    const at = path.join(r.cwd, "..", `${path.basename(r.cwd)}-fresh`);
+    try {
+        git(r.cwd, "worktree", "add", "-q", "--detach", at, r.commit);
+        execFileSync("git", ["apply", "--index", "-"], { cwd: at, input: patch, stdio: ["pipe", "ignore", "ignore"] });
+        return Object.fromEntries(git(at, "ls-files").split("\n").filter(Boolean).map((f) => [f, fs.readFileSync(path.join(at, f), "utf8")]));
+    } finally { fs.rmSync(at, { recursive: true, force: true }); git(r.cwd, "worktree", "prune"); }
+}
+
+// --- what is sent ---
+
+test("staged and unstaged edits and commits after the base go as one diff that rebuilds the tree, with its hash", (t) => {
+    const r = repo(t);
+    r.put("src/b.ts", "committed later\n");
+    git(r.cwd, "commit", "-q", "-am", "second");
+    r.put("src/a.ts", "one\nstaged\n");
+    git(r.cwd, "add", "src/a.ts");
+    r.put("src/a.ts", "one\nstaged\nunstaged\n");
+    const c = r.change();
+    assert.deepEqual(c.files, ["src/a.ts", "src/b.ts"]);
+    assert.equal(c.sha256, createHash("sha256").update(c.patch).digest("hex"));
+    const after = applied(r, c.patch);
+    assert.equal(after["src/a.ts"], "one\nstaged\nunstaged\n");
+    assert.equal(after["src/b.ts"], "committed later\n");
+});
+
+test("new files are listed and refused without the flag, go with it, and the checkout's own index stays as it was", (t) => {
+    const r = repo(t);
+    r.put("tests/new.test.mjs", "new\n");
+    r.put("tests/empty.txt", "");
+    r.put("ignored/secret.txt", "never\n");
+    const before = git(r.cwd, "status", "--porcelain");
+    const no = r.change();
+    assert.match(no.refused, /^2 untracked file\(s\) are not sent without --with-untracked: "tests\/empty\.txt", "tests\/new\.test\.mjs"$/);
+    const yes = r.change({ withUntracked: true });
+    assert.deepEqual(yes.files, ["tests/empty.txt", "tests/new.test.mjs"]);
+    assert.doesNotMatch(yes.patch.toString(), /never|ignored/);
+    assert.equal(applied(r, yes.patch)["tests/new.test.mjs"], "new\n");
+    assert.equal(git(r.cwd, "status", "--porcelain"), before);
+});
+
+test("a person's git settings do not change the diff's form", (t) => {
+    const r = repo(t);
+    r.put("src/a.ts", "one\nedited\n");
+    const plain = r.change().patch.toString();
+    for (const [k, v] of [["diff.noprefix", "true"], ["diff.mnemonicPrefix", "true"], ["color.diff", "always"], ["diff.renames", "copies"], ["diff.context", "0"], ["diff.external", "false"], ["diff.relative", "true"]]) git(r.cwd, "config", k, v);
+    assert.equal(r.change().patch.toString(), plain);
+    assert.equal(uncommittedChange({ cwd: path.join(r.cwd, "src"), commit: r.commit }).patch.toString(), plain, "from a folder inside the checkout");
+    assert.match(plain, /^diff --git a\/src\/a\.ts b\/src\/a\.ts\nindex [0-9a-f]{40}\.\.[0-9a-f]{40} 100644\n/);
+});
+
+// --- what is refused ---
+
+test("a private name, a dependency file and a name the box does not take are refused by path, in any folder and case", () => {
+    for (const p of [".env", ".env.local", ".env.example", "mobile/.env", ".env.d/x", "certs/a.pem", "A.PEM", "id_rsa", "keys/id_ed25519.pub", "tmp/notes.md", "docs/tmp/x.md", "scratchpad/a.mjs", "a/Scratchpad/b"]) assert.equal(changePathRefusal(p), "a private name", p);
+    for (const p of ["package.json", "package-lock.json", ".npmrc"]) assert.match(changePathRefusal(p), /dependencies/, p);
+    for (const p of ["a b.ts", "a\nb", "é.ts", "", "/etc/passwd", "../x", "a/../b", "a//b", "a;b", "./a"]) assert.match(changePathRefusal(p), /does not take/, JSON.stringify(p));
+    for (const p of ["src/a.ts", "mobile/package.json", "src/environment.ts", "tests/template.test.mjs", "src/tmpl/a.ts", ".claude/skills/a/SKILL.md", "src/grid_id.ts"]) assert.equal(changePathRefusal(p), null, p);
+});
+
+test("a change of any other shape is refused and the file is named", (t) => {
+    for (const [make, why] of [
+        [(r) => fs.rmSync(path.join(r.cwd, "src/b.ts")), /"src\/b\.ts": deleted files/],
+        [(r) => git(r.cwd, "mv", "src/b.ts", "src/c.ts"), /"src\/b\.ts": deleted files/],
+        [(r) => fs.chmodSync(path.join(r.cwd, "src/b.ts"), 0o755), /"src\/b\.ts": its type or mode changed/],
+        [(r) => { fs.rmSync(path.join(r.cwd, "src/b.ts")); fs.symlinkSync("a.ts", path.join(r.cwd, "src/b.ts")); }, /"src\/b\.ts": not a regular file/],
+        [(r) => fs.symlinkSync("/etc/passwd", path.join(r.cwd, "src/link")), /"src\/link": not a regular file/],
+        [(r) => r.put("src/b.ts", "a\0b"), /"src\/b\.ts": a binary file/],
+        [(r) => r.put("package.json", "{\"a\":1}\n"), /"package\.json": the box installs/],
+        [(r) => r.put(".env", "KEY=1\n"), /"\.env": a private name/],
+        [(r) => { r.put("tmp/x.md", "x\n"); git(r.cwd, "add", "-f", "tmp/x.md"); }, /"tmp\/x\.md": a private name/],
+        [(r) => { for (let i = 0; i <= CHANGE_MAX_FILES; i++) r.put(`src/n${i}.ts`, "x\n"); }, /31 files changed; the limit is 30/],
+        [(r) => r.put("src/a.ts", `${"x".repeat(CHANGE_MAX_BYTES)}\n`), /the diff is \d+ bytes; the limit is 65536/],
+        [() => {}, /no uncommitted change/],
+    ]) {
+        const r = repo(t);
+        make(r);
+        const c = r.change({ withUntracked: true });
+        assert.match(c.refused ?? "", why);
+        assert.equal(c.patch, undefined);
+    }
+});
+
+test("a commit git does not know, or a folder that is no checkout, is refused", (t) => {
+    const r = repo(t);
+    r.put("src/a.ts", "x\n");
+    assert.match(uncommittedChange({ cwd: r.cwd, commit: "0".repeat(40) }).refused, /could not make the diff/);
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), "box-patch-none-"));
+    t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+    assert.match(uncommittedChange({ cwd: bare, commit: r.commit }).refused, /could not make the diff/);
+});

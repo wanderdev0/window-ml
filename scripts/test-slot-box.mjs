@@ -21,7 +21,7 @@ export const boxJobName = (job, shard = null) => (shard == null ? job : `${job} 
 export const BOX_REASONS = ["unreachable", "timeout", "unauthorized", "frozen", "bad reply", "unknown state"];
 
 /** Why a job that never falls back to the laptop (a browser shard, a part of the unit suite) gave no result, beside BOX_REASONS. */
-export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts"];
+export const NO_RESULT_REASONS = ["busy", "refused by the box", "stopped on the box", "no test counts", "the change was refused by the box", "the box did not say it applied the change"];
 
 /** The status labels the box may return; any other shape or value reads as "unknown". */
 export const BOX_STATES = ["queued", "running", "succeeded", "failed", "aborted"];
@@ -260,11 +260,12 @@ export function defaultIsAncestor(cwd, sha, headSha) {
  * Why an explicit box request is refused locally, or `{ ok: true, sha }`: the job is named, `e2e` and no other job
  * names a shard, the sha is full, the tree
  * is clean, the checkout's HEAD is that commit, the origin is window-ml's GitHub remote and the commit is reachable
- * from one of that remote's pushed branch heads (`unpushed` marks a refusal for that last reason). Every dependency is injectable so tests never touch the network or
+ * from one of that remote's pushed branch heads. With `change` (a part and its uncommitted change) the tree may be dirty
+ * and the commit may be an ancestor of HEAD, since everything after it goes as the diff (`unpushed` marks a refusal for that last reason). Every dependency is injectable so tests never touch the network or
  * the user's config.
  */
 export function boxRefusal({
-    job, sha, shard = null, cwd = process.cwd(),
+    job, sha, shard = null, change = false, cwd = process.cwd(),
     cleanTree = defaultCleanTree,
     headSha = defaultHeadSha,
     remoteUrl = defaultRemoteUrl,
@@ -276,8 +277,11 @@ export function boxRefusal({
     if (job !== "e2e" && shard != null) return { refused: "--shard is for --box e2e only" };
     const full = fullSha(sha);
     if (!full) return { refused: "commit must be a full 40-character sha" };
-    if (!cleanTree(cwd)) return { refused: "working tree is dirty or not a git checkout" };
-    if (fullSha(headSha(cwd)) !== full) return { refused: "commit must equal the checked-out HEAD" };
+    if (change && job !== "part") return { refused: "--with-changes is for --box part only" };
+    if (!change && !cleanTree(cwd)) return { refused: "working tree is dirty or not a git checkout" };
+    const head = fullSha(headSha(cwd));
+    if (!change && head !== full) return { refused: "commit must equal the checked-out HEAD" };
+    if (change && (!head || (head !== full && isAncestor(cwd, full, head) !== true))) return { refused: "commit must be the checked-out HEAD or an ancestor of it" };
     if (!isWindowMlRemote(remoteUrl(cwd))) return { refused: "only window-ml's GitHub remote is supported" };
     const heads = remoteHeads(cwd);
     if (!Array.isArray(heads) || !heads.length) return { refused: "cannot read pushed branch heads from the GitHub remote", unpushed: true };
@@ -655,14 +659,14 @@ export async function runBoxJob({
  * (the caller's abort signal fired while a run was known and was stopped, or before one existed), or `{ ok: false,
  * fallback: true, reason }` (the box could not deliver a result; the caller runs the laptop queue exactly as today).
  * `e2e` also takes a `shard` and sends it beside the commit; `part` takes `only`, checked names from {@link partOnly}, and
- * is sent only when its queue has a free slot. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent. Neither is routed automatically, and a `reason` of theirs is no result.
+ * is sent only when its queue has a free slot, with the uncommitted `change` of box-patch.mjs when one is given. `shardRoom` ({@link browserShardFits}) is asked before a shard is sent. Neither is routed automatically, and a `reason` of theirs is no result.
  * With `requireFreeSlot` (automatic routing), it first reads the box `tests` queue and returns `{ ok: false, fallback: false, busy: true }`
  * without enqueueing when no slot is free; that check and every failure keep the existing fallback rules. The raw log
  * is written only to `logDir`; only the safe summary line is returned. Waits are counted polls, not a wall-clock
  * deadline; a job left queued/running at the poll limit is stopped by its own id before falling back.
  */
 export async function attemptBoxJob({
-    job, sha, shard = null, only = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
+    job, sha, shard = null, only = null, change = null, cwd = process.cwd(), configDir = boxConfigDir(), logDir = boxLogDir(),
     // 35 min for e2e: past the box's own 30 min limit, so a run over it comes back as the box's time stop.
     // A part: usually 30 to 45 s, ended by the box at 10 min, so it is asked every 5 s for at most 15 min, 1 min of it queued.
     pollMs = job === "part" ? 5_000 : 15_000, maxPolls = job === "part" ? 180 : job === "e2e" ? 140 : 120, maxQueuedPolls = job === "part" ? 12 : 4,
@@ -671,7 +675,7 @@ export async function attemptBoxJob({
     cleanTree, headSha, remoteUrl, remoteHeads, isAncestor, makeRunId = boxRunId,
     expectedSkipTitles = undefined, requireFreeSlot = false, shardRoom = null, queueRecheckMs = 2_500,
 } = {}) {
-    const check = boxRefusal({ job, sha, shard, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
+    const check = boxRefusal({ job, sha, shard, change: change != null, cwd, cleanTree, headSha, remoteUrl, remoteHeads, isAncestor });
     if (check.refused) return { refused: check.refused };
     if ((job === "part") !== (typeof only === "string" && only !== "")) return { refused: "test files or genres are for --box part, which needs them" };
     if (signal?.aborted) return { cancelled: true };
@@ -698,12 +702,13 @@ export async function attemptBoxJob({
         if (!slot.free) return { ok: false, fallback: false, busy: true, reason: "busy" };
     }
     const run = await runBoxJob({
-        cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
+        cfg, job, params: { commit: full, ...(shard == null ? {} : { shard }), ...(job === "part" ? { only } : {}), ...(change ? { patch: change.patch.toString("base64"), patchSha256: change.sha256 } : {}) }, pollMs, maxPolls, maxQueuedPolls, maxTransportFailures, requestTimeoutMs, fetchImpl, sleep, signal, makeRunId,
     });
     if (run.cancelled) return { cancelled: true };
     if (!run.ok) return { ok: false, fallback: true, reason: job === "part" && run.enqueueStatus === 400 ? "refused by the box" : run.reason };
     const { state, reply: lastReply, logText, abandon } = run;
-    const name = boxJobName(job, shard);
+    // A result with a change says nothing about the commit alone, so its name carries the change's hash.
+    const name = change ? `${job} with uncommitted change ${change.sha256.slice(0, 12)} on` : boxJobName(job, shard);
     let rawLogPath;
     try {
         rawLogPath = writeRawLog(logDir, job, full, logText);
@@ -751,6 +756,8 @@ export async function attemptBoxJob({
         const none = (reason) => ({ ok: false, fallback: false, reason, rawLogPath });
         if (state === "aborted") return none("stopped on the box");
         if (state === "failed" && !c && [2, 77].includes(code)) return none("refused by the box");
+        if (state === "failed" && !c && code === 81) return none("the change was refused by the box");
+        if (change && !logText.split(/\r?\n/).includes(`PATCH ${change.sha256} applied`)) return none("the box did not say it applied the change");
         if (!c || !c.tests || (state === "succeeded") !== (c.fail === 0)) return none("no test counts");
     }
     if (job === "e2e" && state === "succeeded") {
@@ -758,6 +765,6 @@ export async function attemptBoxJob({
         const c = parseBrowserCounts(logText);
         if (!c || !c.passed || c.failed || c["did not run"]) return { ok: false, fallback: true, reason: "bad reply" };
     }
-    const summary = formatBoxSummary({ job, shard, sha: full, state, logText: logText });
+    const summary = change ? formatBoxSummary({ job, sha: full, state, logText }).replace(boxLabel(job, full), boxLabel(name, full)) : formatBoxSummary({ job, shard, sha: full, state, logText: logText });
     return { ok: true, state, exit: state === "succeeded" ? 0 : 1, summary, rawLogPath, label: boxLabel(name, full) };
 }
