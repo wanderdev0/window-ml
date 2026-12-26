@@ -277,7 +277,9 @@ test("a run sends one job with the exact patches and prints one line per mutant,
         assert.deepEqual([box.requests[0].url, box.requests[1].url], ["/queues/mutate", "/dags/mutate/enqueue"]);
         assert.deepEqual(JSON.parse(sent.params), { commit: r.commit, files: "tests/a.test.mjs", patches: [p1, p2].map((p) => fs.readFileSync(p).toString("base64")).join(" "), seconds: 30 });
         const printed = [...got.out, ...got.err].join("\n");
-        for (const secret of [KEY, String(box.port), "secret title", "+ONE"]) assert.ok(!printed.includes(secret), `printed ${secret}`);
+        for (const secret of [KEY, "127.0.0.1", "secret title", "+ONE"]) assert.ok(!printed.includes(secret), `printed ${secret}`);
+        // The port as a number of its own: the hashes and the record's name can hold its digits by chance.
+        assert.doesNotMatch(printed, new RegExp(`(?<![0-9a-f])${box.port}(?![0-9a-f])`));
         const files = fs.readdirSync(got.logDir);
         assert.deepEqual(files.map((f) => path.extname(f)).sort(), [".json", ".log"]);
         for (const f of files) assert.equal(fs.statSync(path.join(got.logDir, f)).mode & 0o777, 0o600, f);

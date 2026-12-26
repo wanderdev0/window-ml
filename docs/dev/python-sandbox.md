@@ -300,7 +300,12 @@ worker drives with `autoApprovePython` on:
    and `list.sort` (`DIALECT_CALLERS`), the pandas methods that call an argument (`DIALECT_PANDAS_CALLERS`, classes
    included) and `os.walk`'s `onerror`. The fixed list is `DIALECT_CALLABLE_ARGS`,
    matched by identity, each entry with its reason; a function an approved cell wrote, a bound method and a partial are
-   not on it. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
+   not on it. **`decimal.Decimal` is accepted where the caller hands it exactly one argument** (`DIALECT_ONE_ARG_CLASSES`):
+   `map` with one iterable, `key=`, and `Series.map`, `Series.apply` and `DataFrame.map` with nothing else but `map`'s
+   `na_action=` (`DIALECT_ONE_VALUE_METHODS`). pandas 3.0.2 gives it one value per call: each element, or each category of
+   a categorical column, used or not; never the Series. A second argument would be a decimal context, so any other
+   argument asks, and so does every other caller (`filter`, `agg`, `groupby`, a list or a dict holding it). The class is
+   matched by identity with the one recorded at setup; a subclass and a class from a module loaded anew ask. Before the cell starts, `_ml_names` reads its compiled code and asks for a refused builtin it names (a name
    the cell certainly bound first is its own), for `.sort` read as a value or called with `*` or `**` (the bound method
    carries no check), and for a name an earlier cell left that holds a C method, an unadmitted builtin or an iterator that
    calls one, at any depth. A decimal context an earlier cell left asks when it is read. For what an
@@ -874,6 +879,27 @@ readonly cells can import it, and nothing else can.
   offscreen document reads the wheels that worker lacks from the mirror (re-hashed) and the worker unpacks them after
   its lockdown, before the cell (`installWheels`). The namespace is kept. A respawned or reaped worker gets them the
   same way. A wheel that fails to unpack fails that cell before it runs, and the next cell tries again.
+
+## `ml.Point` and `ml.Box` (`ml-points.ts`)
+
+What they are and what is minted: `docs/spec/ML_PYTHON.md`. How it is built:
+
+- **The types are built once per interpreter**, in the module `sys.modules["_ml_point_types"]`, and handed to each cell's
+  facade through its codec. The facade itself is rebuilt each cell: a type built with it would stop matching a point an
+  earlier cell kept.
+- **Inside the dialect** each cell's setup admits the two by identity (`admit`): `allow_kind` for their fields and for the
+  facade's two names, `allow_call` for the constructors. The data check (`_ml_not_inert`) admits a value whose type is
+  exactly one of the two and whose every field, read through its slot, is a finite `int` or `float`. Setting a field, the `_image` link, a subclass and the type
+  used as a value or handed to `map` all ask.
+- **The search** (`found`) runs in the wrapper's epilogue, only once a point was ever built in that interpreter. It sends
+  `points` beside the cell's `value`: each one's path in the parsed value, and its numbers.
+- **The tool does not trust it** (`readPoints`): an approved cell can change the types, the search and the report. At most
+  16 entries are read, and each needs numbers in range and those same numbers at its path in the value the model is shown.
+- **Minting stops at the first refusal** (`mintPoints`): the page would refuse the rest for the same reason.
+- **Beside a value JSON cannot carry no token is minted** (`pointsLost`): the worker sends `points` with it all the same,
+  and that a list is there decides one fixed sentence in the result, nothing else.
+- An approved cell that changes the types cannot reach a later unasked one: "The outside mark", above, whose row is "after
+  an outside cell, an inside cell is never posted" in tests/python-outside-mark.test.mjs. The data check is the second layer.
 
 ## `/files` in Python (FILE_ATTACHMENTS.md, "`/files`: the layout, `ml.fs`, Python's mounts and the backup")
 

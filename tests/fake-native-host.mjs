@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
  *   (default `"seatbelt"`); `landlockAbi`: the `hello.sandbox.landlockAbi` value (a number on Linux, `null` on
  *   macOS); absent = pre-K3 (the key is not sent); `facts(args)`: the spawn answer for a call (default: the argv
  *   resolved under /usr/bin, everything in the root); `done(id, spawnArgs)`: the done event (default exit 0 with
- *   "out\n"); `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code for the
+ *   "out\n"), sent `doneDelayMs` after the start when given; `refuse`: { call: code } answers that call with an error; `startError(id, n)`: an error code for the
  *   n-th `start` (0-based), as `PinChanged` when a hashed script changed since its spawn; `fs`: the files in the roots, by
  *   absolute path to its sha256, which a path fact's `exists` and `sha256` read (absent: every path exists); a test's
  *   `done` changes it to make a call write; `peek`: true puts `peek: true` in hello (host 0.7.0+); `peekAnswer(args)`:
@@ -96,9 +96,11 @@ export function fakeNativeHost(opts = {}) {
                     const d = opts.done?.(args.id, spawned?.args) ?? { out: "out\n", err: "", code: 0 };
                     const ptr = (text) => { const p = `out:${held.size + 1}`; held.set(p, Buffer.from(text)); return { ptr: p, size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex"), truncated: false }; };
                     const oom = d.killed === "oom";
-                    return reply({ event: "done", id: args.id, code: oom ? null : d.code, signal: oom ? "SIGKILL" : null, ok: !oom && d.code === 0, timedOut: false, cancelled: false, durationMs: 3,
+                    const done = { event: "done", id: args.id, code: oom ? null : d.code, signal: oom ? "SIGKILL" : null, ok: !oom && d.code === 0, timedOut: false, cancelled: false, durationMs: 3,
                         stdout: ptr(d.out), stderr: ptr(d.err), ...(d.peakFootprint !== undefined ? { killed: d.killed ?? null, peakFootprint: d.peakFootprint, memoryBound: d.memoryBound } : {}), ...(d.cpuMs !== undefined ? { cpuMs: d.cpuMs } : {}), ...(d.envelope !== undefined ? { envelope: d.envelope } : {}),
-                        ...(d.protectedChanged !== undefined ? { protectedChanged: d.protectedChanged } : {}), ...(d.protectedChangedTruncated ? { protectedChangedTruncated: true } : {}) });
+                        ...(d.protectedChanged !== undefined ? { protectedChanged: d.protectedChanged } : {}), ...(d.protectedChangedTruncated ? { protectedChangedTruncated: true } : {}) };
+                    if (opts.doneDelayMs) { setTimeout(() => reply(done), opts.doneDelayMs); return; }
+                    return reply(done);
                 }
                 if (call === "read") {
                     const b = held.get(args.ptr);

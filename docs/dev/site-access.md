@@ -197,6 +197,50 @@ awaits `hydrationDone` and asks `isWorkerRun` again before it takes a page's `ST
 that wakes the worker is judged against the restored runs, not the empty maps the router saw. The wait is bounded
 (`RESTORE_WAIT_MS`) and closed: past it the page is refused (`RESTORE_PENDING`), never judged against empty maps.
 
+### Asked again at the answer
+
+The gates a page-started message's type passed on arrival are asked again, from the same `sender`, when its answer
+leaves and at each stream frame (`sw-answer-gate.ts`). A page that now fails gets that gate's fixed refusal and
+nothing of the answer.
+
+- **Every type.** The router wraps every answer to a page, so a type added to `HANDLE_MAP` is covered without more
+  work. It asks `pageRefusal`: the site's approval, and privacy mode's cover of the tab.
+- **A turn of a run** (`START_RUN`, `RESUME_RUN`). It also asks the agent level (`agentRefusal`), whether the run is
+  still this site's (`pageMayClaim`), and whether the tab still holds the same document, not only the same tab. The
+  last two answer `WORKER_RUN_REFUSED`. A tab the browser reports no document for is gone, and is not judged by its
+  document: Chrome answers only the document that asked. A run handed to the worker answers its own fixed text (`HANDED_ANSWER`), which
+  carries nothing of the run.
+- **A steer of a running run** (`INJECT_MESSAGE`). It also asks the agent level and the document, as a turn does, and
+  not `pageMayClaim`: a steer naming another site's run is answered `{ data: false }`, as one naming no run is, and a
+  refusal would tell the two apart. A steer the run took before the change stays in the run.
+- **Streams.** `PYTHON_STREAM`, `SERVER_TOOL_STREAM` and the `LLM_STREAM` port ask at every frame. Frames go in order,
+  and the answer waits for them. The first two are sent by tab, to the one document that asked (`toAsker`): a document
+  the tab loads later gets no frame, on the same site too, and a sender the browser names no document for gets none.
+  A question costs one read of `storage.local` and one of `storage.session`; privacy mode is read from memory.
+
+What it does not do: work already done is not undone, only its answer is withheld. What becomes of work still going on:
+
+| Work | When its page is refused |
+| --- | --- |
+| A model stream (the `LLM_STREAM` port) | stopped, and the port is told the refusal once |
+| A Python cell, a server's tool, any other one-shot request | runs to its end, unheard |
+| A run's turn, the agent level lost | cancelled |
+| A run's turn, the tab covered by privacy mode | goes on under privacy mode's own gates, and its end is kept for the person |
+
+The turn itself stays the person's: its history is stored, the run's next turn continues it, and our surfaces show how
+it really ended. The page normally announces that end, so the worker does it when the page is refused. The event
+carries `withheld`, the text the page got. From then on the worker tells every end of that run and a page's is refused
+(`pageMayAdd` in the worker, `workerSessions.withheld` in the page's shell, which reads it off `workerEnds` on each
+start and end the worker writes of the run, so a shell loaded later has it too), in its later turns too: an end names no
+turn, so one for a later turn could pass for the refused one's. The record outlives an eviction (`run.endWithheld`), and
+while it cannot be read every page's end is refused. What else the page may write is judged as before. The limit: when a
+later start of that run is refused before the worker hosts it, no turn opens on our surfaces and they show no error; the
+page's script gets it.
+
+Two rules go with it. A page's next turn starts its step and seq numbers after every step the run has taken, whatever
+bases the page sends, since a page answered an error never advanced its own. And a tool call sent to the page of a
+site's run reads the agent level at the send, not only when the lists' storage event is heard.
+
 ## The lists
 
 `site-access.ts` is pure: `originOf`, `grantableOrigin`, `levelsFor`, `applyEdit`, `migrateSiteLists`, `originFromInput`,
@@ -617,6 +661,17 @@ the place from the call's own selector and index (`clickOwnTarget`, `src/sw/trus
   the focus alone, so a card that takes the focus stops the typing. The run's log then has `input` `card-focus-hold`,
   with `no-shell` for a tab that has none and `no-answer` for one that was late. The shell takes the port from the
   worker only (`fromWorker`), and nothing about a hold is sent to the page.
+- **The focus a card took goes back once**, when the approval it was taken for ends (`giveFocusBack`,
+  `src/sidebar/shell.ts`), and only while the card still has it. After the card's own answer that is all: the card
+  says that it was its own, over the app's private port, without waiting for Chrome's permission prompt. When the
+  approval ended another way (answered in the panel, the chat page or on a phone, or the run was stopped), it goes back
+  only if the card saw no key and no pointer event while the approval waited, since a person at the card means their next
+  key for it. While a run types or clicks in the tab nothing is focused. In every other case the page's element is
+  forgotten, so no later approval gives the focus to it. Going on the card from one approval to another that waits too
+  ends neither: the element is kept, and a person who was at the card still is. A first key pressed just after an answer
+  from elsewhere reaches the page.
+- **A key on the card answers the approval that is shown**: its run, its step, and the ask inside the step when that is
+  what waits.
 - **A canvas in a closed shadow root** is not clicked or typed into by selector: the call says so, and names `locate` and
   the `@pt` it returns when the run has it. A run saved before this rule reads the same line when it resumes.
 - **A `type` at an `@pt`** clicks the point first, which gives the field there the focus.
@@ -692,13 +747,13 @@ sent no answer content at `finish`, and answers none.
 rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs`, `tests/exec-world.test.mjs`):
 
 - A plain script on an approved page: the page's main world, full parity.
-- A script naming `ml.current`, `ml.sh`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
-  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.fs` and `ml.view`,
+- A script naming `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view` or a pointer (read lexically by `execNames`; a miss fails
+  closed, since an unnamed read is not sent and the main world has none of `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`,
   which the isolated world also binds only when it was read off the script), or any script on a page that is
   not approved: an
   isolated world (`runIsolatedExec`, `src/sw/sw-isolated-exec.ts`). That is `chrome.userScripts.execute` in the run's
   world `wml-<runId>` when the person has allowed user scripts, else a CDP isolated world when the CDP setting is on.
-- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.fs` and `ml.view`; a pointer script on an approved
+- Neither available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view`; a pointer script on an approved
   page runs in the main world with a note (owner's decision), unless it also names `ml.sh`, which outranks the pointer
   (reason `sh`), so a script reaching the process host never runs where the page's scripts could read its output or
   make its calls (docs/spec/SHELL.md, "The routing rule this adds").
@@ -709,6 +764,11 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   else. The worker resolves the handle by exact id only (`heldValues`, `sw-view-compile.ts`; never a label or a tool
   alias), fakes the value as a pointer read is faked (ruling 133) before level 2 lists any key, cuts each listed key at
   `VIEW_MAX_KEY_CHARS`, and passes a thrown error through `forPage`.
+- `ml.tasks` (`docs/spec/ASYNC_CALLS.md` "(b)") has its own reason, `tasks`, and no page-callable surface. Its calls ride
+  the isolated exec's channel (`iso-channel.ts`, op `tasks`, on the pointer reads' budget) as an id and one option; the
+  run and the waiting cell are the worker's own (`sw-ml-tasks.ts`). An answer crosses faked and an error passes through
+  `forPage`. A wait is charged to the exec's lease, so past it the exec detaches and waits on as a task. The call's
+  signal (`ExecLeaseCtl.signal`) ends it when the exec ends, when a Stop reaches it attached, and when its task's end begins.
 - The call's `world` (owner's decisions, 2026-10-14): `"isolated"` runs isolated or is refused, never downgraded to the
   main world; `"page"` runs in the main world, and is REFUSED wherever the rules above isolate (a pointer, `ml.current`,
   an unapproved page), with a sentence saying why and to omit `world`. A malformed value is refused.
@@ -725,14 +785,14 @@ rule is pure, and its tests enumerate every input (`tests/isolated-exec.test.mjs
   the tab (`withoutWorld`), exec's In is drawn in the worker, and its precheck runs there too (it used to be sent to the
   page, script and all; a `js` that is no string is refused there). A read-only survey whose exec would run isolated
   (asked, or by the default) skips the page's leg: it is answered in the worker or goes to the gate. So does one whose
-  SCRIPT names `ml.sh`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
+  SCRIPT names `ml.sh`, `ml.tasks`, `ml.fs`, `ml.view`, `ml.current` or a pointer, on any setting (`surveyMayEnterPage`): the page leg is decided on
   the script alone, and only a `plain` reason keeps it. Each reason in `EXEC_REASONS` is either read off the script
-  (`sh`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
+  (`sh`, `tasks`, `fs`, `view`, `current`, `pointer`: no page leg) or derived from the page or the call (`unapproved-page`, `requested`,
   `default`: never the script's, so the person's own run on an unapproved page keeps its survey); a new reason fails
   the classification row in `tests/exec-world.test.mjs` until it is placed. A page-built run
   refuses `"isolated"` in the worker's precheck, at the call, and on the page (`pageWorldRefusal`), and its survey is
-  not tried. `ml.current.env.exec` answers for an exec without `world` under the default; for a page-built run it uses
-  the page's world, so the page never learns the stored default.
+  not tried. `ml.current.env.exec` answers for an exec without `world` under the default. A run a page built has no
+  `ml.current`.
 - The approval card says the world when the call's `world` moves the exec away from where the default would run it
   (`worldCardNote`, the code block's note): "Runs in the page's own world, where the page's scripts can see and change
   it." or "Runs in an isolated world, hidden from the page's scripts." Under an isolated default, a page that steers the

@@ -1339,6 +1339,21 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 .astep-head:hover .tri { color: var(--fg); }
 .astep-head .dot { flex: 0 0 auto; }
 .astep-head .tt { flex: 0 0 auto; }   /* the badge/dot tooltip wrappers must not shrink (they'd clip under the preview) */
+/* A dot that opens the Tasks tab: a button AFTER the head (a button cannot hold one), drawn back up over the space the
+   head keeps for it. Pulled up from below, not placed from the step's top: a floated step counter pushes the head down
+   on a narrow page. `.tri` is given its width so both know where the space is. */
+.astep.tool > .dot-btn { position: relative; width: .67em; height: calc(1lh + 6px); margin: calc(-1lh - 6px) 0 0 18px; padding: 0; border: 0; background: none; font: inherit; justify-content: center; align-items: center; cursor: pointer; display: flex; }
+.astep.tool > .dot-btn::before { content: ""; position: absolute; inset: 0 -5px; }
+.astep.tool > .dot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.astep.tool > .astep-head:has(+ .dot-btn) > .tri { flex: 0 0 12px; }
+/* A folded run whose call still runs in the background: the step's own dot, out of the row's flow, over the slot the
+   hidden chevron keeps. Not left of the row: in the panel that is off the frame. The chat page's calm row has no slot
+   and a margin instead (chat.css). */
+.astreak-head { position: relative; }
+.astreak-head > .astreak-run { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); display: flex; }
+.astreak-head:has(> .astreak-run) > .tri { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .astreak-run .dot.pending, .dot-btn .dot.pending { animation: none; } }
+.astep-head > .dot-space { width: .67em; flex: 0 0 auto; }
 /* Mid-run steer "seen" indicator — did the letterboxed message reach the agent yet? A small badge beside
    the "you" label: WAIT = a pulsing amber dot (queued, not picked up); ON = a green check (drained → seen). */
 .steer-seen { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 15px; height: 15px; border-radius: 50%; }
@@ -4423,6 +4438,10 @@ pre.code.dlines > code.hljs { display: block; }
 /* A collapsed running step's elapsed time. Dimmer than the word beside it: "running" is the fact, the
    number is the detail you look at only when it starts feeling long. */
 .astep-elapsed { font-variant-numeric: tabular-nums; opacity: 0.75; }
+/* A collapsed running step's time outside its preview: the reading view's, which hides the preview, and a preview that
+   is showing output. */
+.astep-time { display: none; color: var(--fg-faint); white-space: nowrap; flex: 0 0 auto; }
+.astep-time.always, html[data-focus] .astep-time { display: inline; }
 
 /* --- the Python bench, docked as a bottom drawer -------------------------------------------------
    A SIBLING of the scroll container, not content inside it, so the transcript keeps its own scroll

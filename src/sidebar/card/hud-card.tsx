@@ -38,6 +38,7 @@ import { toHost } from "../parent-channel";
 import { imagesRefusal, promptLine } from "../../contract/contract-run";
 import { TaskMark } from "./task-mark";
 import { cardContentHeight, watchCardContent } from "./card-fit";
+import { approvalKey } from "../../approval-key";
 import { isRefusedPkgCard } from "./pkg-card-view";
 import { filesRuleAnswers } from "./files-rule-card-view";
 import { withMade } from "../made";
@@ -407,6 +408,27 @@ export function CardApp() {
     // expanded card at the STALE height (the previous run's, or the 200px default) → it opened 2-3× too tall
     // then snapped down — the "elastic jump". Height-then-state removes the overshoot.
     useEffect(() => { toHost({ __mlSidebarCard: state }); }, [state]);
+    // When the approval is over, however it ended, the shell may hand the focus back to the page. Not to a person who is
+    // at the card: a key or the pointer in it since the approval appeared says that one is. Going from one approval to
+    // another that waits too ends neither: the card says nothing, and the person is still at it.
+    // An answer given here is said to be the card's own: the message that carries it may wait for Chrome's permission prompt
+    // first (`decideGate`).
+    const shown = run && pendingStep && gateKey ? { hash: run.hash, seq: pendingStep.seq!, ask: pendingAsk?.id, person: !!run.person } : null;
+    const shownKey = shown ? `${gateKey}:${shown.ask ?? ""}:${shown.person}` : "";
+    const atCard = useRef({ was: null as typeof shown, used: false });
+    useEffect(() => {
+        const at = atCard.current, was = at.was;
+        at.was = shown;
+        const step = was && cardRuns().find(r => r.hash === was.hash)?.steps?.find(st => st.seq === was.seq);
+        const waits = !!was && !!step && isPendingGate(was.hash, step) && (step.awaitingApproval ? undefined : pendingAskOf(was.hash, step)?.id) === was.ask;
+        const own = !!was && decidedSteps.has(was.ask === undefined ? stepKey(was.hash, was.seq) : askKey(was.hash, was.seq, was.ask));
+        if (was && (was.person || own) && !(shown?.person && waits)) { toHost({ __mlSidebarCardDone: { used: at.used, own } }); at.used = false; }
+        if (!shown?.person) return;
+        const signs = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
+        const seen = () => { at.used = true; };
+        for (const t of signs) window.addEventListener(t, seen, { capture: true, passive: true });
+        return () => { for (const t of signs) window.removeEventListener(t, seen, { capture: true }); };
+    }, [shownKey]);
     // Keyboard: Enter presses the focused button, or approves with none focused; Esc denies — but ONLY from a real keydown INSIDE this trusted iframe (a
     // page-side global hotkey routed in would reopen the forgery hole, so we deliberately don't do that).
     // We ask the shell to focus the card frame when an approval appears, so the keys work without a click.
@@ -417,7 +439,7 @@ export function CardApp() {
         const canKeep = hasPersistGrants(pendingStep.grants);
         // Not for a run a SITE started (Q15): the page decides when its gates appear, and could raise one as the person
         // presses Enter in its own form. Its gates take a click, or Enter with focus already in the card.
-        if (run.person) toHost({ __mlSidebarCardFocus: "approval" });
+        if (run.person) toHost({ __mlSidebarCardFocus: "approval", of: approvalKey(h, seq, pendingAsk?.id) });
         const decideKey = (ok: boolean, persist = false) => {
             if (ok && !pendingAsk && unseenRules(stepKey(h, seq), pendingStep.renderIn)) return;
             if (pendingAsk) { decidedSteps.add(askKey(h, seq, pendingAsk.id)); sendApproval(h, seq, ok, false, undefined, pendingAsk.id); rev.value++; return; }
@@ -442,7 +464,8 @@ export function CardApp() {
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
         // `cardFocusFree`: the shell put an ask off while the agent typed, and it may be made again.
-    }, [pending, pendingStep?.seq, pendingAsk?.id, saying, cardFocusFree.value]);
+        // The run's hash too: two runs can wait at the same step number, and a key answers the one that is shown.
+    }, [run?.hash, pending, pendingStep?.seq, pendingAsk?.id, saying, cardFocusFree.value]);
 
     if (composing) return <ComposerCard />;   // the blob reshapes into the task input (container morphs shell-side)
     // Backend GONE: a run that's still "starting"/"working" against a dead box would otherwise hang on the

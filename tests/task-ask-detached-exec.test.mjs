@@ -90,6 +90,8 @@ async function isolatedRun({ host = fakeNativeHost(), expectMs = 30 } = {}) {
         /** The script's call into the worker over the world's binding, as its own post does. */
         post: (req) => bg.emitDebuggerEvent({ tabId: 7 }, "Runtime.bindingCalled", { name: "__mlIsoStream", executionContextId: CTX, payload: JSON.stringify({ nonce, ask: 1, req }) }),
         answer: (key, decision) => { const [runId, rest] = key.split(/:(.*)/s); const [seq, ask] = rest.split("#"); void bg.send({ type: "SET_APPROVAL", payload: { runId, seq: Number(seq), ask, decision } }); },
+        /** Settle the held script's own evaluate with `value`, the turn still open. */
+        settle: (value) => { for (const res of releases.splice(0)) res(value); },
         release: async () => { openTurn(); for (const res of releases) res(undefined); await bg.context.__mlCancelAllRunsForTest(); },
     };
 }
@@ -131,6 +133,19 @@ test("the same ml.sh call made BEFORE the exec detaches asks on the step, and ra
         await r.answer(key, false);
         assert.ok(await until(() => r.answers.length > 0), "the world was answered");
         assert.deepEqual(r.taskEvents, [], "still no task ask");
+    } finally { await r.release(); }
+});
+
+// --- how a detached exec's task ends ---
+
+test("a detached exec that throws ends its task as failed", T, async () => {
+    const r = await isolatedRun();
+    try {
+        assert.ok(await until(() => r.held()), "the script was handed to its world");
+        assert.ok(await until(async () => (await r.rows()).some((x) => x.kind === "exec")), "the exec detached");
+        r.settle({ result: { type: "object", subtype: "error" }, exceptionDetails: { text: "Uncaught", exception: { description: "Error: boom" } } });
+        assert.ok(await until(async () => (await r.rows()).some((x) => x.kind === "exec" && x.status !== "running")), "the task ended");
+        assert.equal((await r.rows()).find((x) => x.kind === "exec").status, "failed");
     } finally { await r.release(); }
 });
 
