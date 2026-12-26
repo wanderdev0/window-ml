@@ -48,7 +48,7 @@ function AccessList({ rows }: { rows: PolicyRow[] }) {
             {[...own, ...of("global")].map((r) => <AccessRow key={rowKey(r)} row={r} />)}
             {builtin.length
                 ? <Disclosure label="Built-in policies" note={String(builtin.length)}>
-                    <p class="set-hint">Always on. Your own policies come first.</p>
+                    <p class="set-hint">These decide only where no policy above matches.</p>
                     <div class="sum-access-list">{builtin.map((r) => <AccessRow key={rowKey(r)} row={r} />)}</div>
                 </Disclosure>
                 : <p class="sum-empty">Built-in policies still apply.</p>}

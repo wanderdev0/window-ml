@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { pretendToBeVisual: true, url: "https://chat.test/" });
-for (const k of ["window", "document", "navigator", "Node", "Element", "HTMLElement", "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle", "localStorage", "matchMedia", "ResizeObserver"]) {
+for (const k of ["window", "document", "navigator", "Node", "Element", "HTMLElement", "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle", "localStorage", "matchMedia", "ResizeObserver", "ShadowRoot"]) {
     const v = k === "window" ? dom.window : dom.window[k];
     if (v !== undefined) Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
 }
@@ -17,11 +17,12 @@ const require = createRequire(import.meta.url);
 const { h, render } = require("preact");
 const { act } = require("preact/test-utils");
 await import("../src/chat/session-list.tsx");   // first, as a page loads it (an import cycle, see session-summary.test.mjs)
-const { SessionSummaryPage, openSessionPolicy, summaryFor, summaryPolicy, summaryTab } = await import("../src/chat/session-summary.tsx");
+const { SessionSummaryDialog, SessionSummaryPage, openSessionPolicy, summaryFor, summaryPolicy, summaryTab } = await import("../src/chat/session-summary.tsx");
 const { addressWrite, formatRoute, parseRoute } = await import("../src/chat/route.ts");
 const { parseViewAddress } = await import("../src/link-address.ts");
 const { hostServices } = await import("../src/chat/host-services.ts");
 const { installServices } = await import("../src/sidebar/services.ts");
+const { signal } = require("@preact/signals");
 const { loadBackground } = require("./helpers");
 
 const root = document.getElementById("root");
@@ -154,6 +155,48 @@ test("the tab offers no removal, whatever a row's `removal` says", async () => {
     await w.asks[0].answer([policy("p1"), { ...policy("g", "global"), removal: { class: "widens", exposes: ["builtin"], reach: "all" } }]);
     assert.deepEqual([...root.querySelectorAll(".sum-access button")].filter((b) => /remove|delete|edit/i.test(b.textContent + (b.getAttribute("aria-label") ?? ""))).length, 0);
     assert.deepEqual(drawn(), ["p1", "g"]);
+});
+
+// --- the built-in ones decide only where no policy above matches ---
+
+test("a person's allow and a person's show, listed above the built-in ones, each decide a call the built-in would have decided otherwise", async () => {
+    globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () => {} } } };
+    try {
+        const P = await import("../src/sw/sw-policies.ts");
+        const { resolveHidden } = await import("../src/files-hide.ts");
+        await P.policiesReady;
+        const call = P.fetchFacts("https://x.example/"), env = "/files/agent/.env";
+        assert.equal(P.judgeCall("h", "fetch", call).decision, undefined, "control: the built-in one leaves it to the person");
+        assert.equal(resolveHidden(env, P.filesHideEntries("h")).hidden, true, "control: the built-in one hides it");
+        const allow = P.addRunPolicy("h", { consumer: "fetch", effect: "allow", source: '(c) => c.host === "x.example"', label: "mine", origin: "person" });
+        const show = P.addRunPolicy("h", { consumer: "files", effect: "show", source: env, label: "show .env", origin: "person" });
+        const w = byHand();
+        draw("h");
+        await w.asks[0].answer(P.sessionPolicies("h").rows);
+        assert.deepEqual([...root.querySelectorAll(".sum-access > .pol-row")].map((e) => e.dataset.policyId), [allow.id, show.id]);
+        act(() => [...root.querySelectorAll(".sum-access button")].find((b) => b.textContent.startsWith("Built-in policies")).click());
+        assert.ok(root.querySelector(".sum-access .set-hint").textContent === "These decide only where no policy above matches.");
+        assert.ok(drawn().includes("default:dotenv"), "the built-in one it beats is among those below the sentence");
+        const judged = P.judgeCall("h", "fetch", call), held = resolveHidden(env, P.filesHideEntries("h"));
+        assert.deepEqual([judged.decision, judged.by.id, held.hidden, held.by], ["allow", allow.id, false, show.id]);
+    } finally { delete globalThis.chrome; }
+});
+
+// --- the window opens for a session in the list, whenever it comes ---
+
+test("an address's session that has not arrived opens nothing and keeps its place; it opens on arrival, and closes when it leaves", () => {
+    installServices({});
+    const store = { index: signal(new Map()), runtimes: signal([RT]), host: { isLocal: () => true }, isLocal: () => true, runtime: () => RT };
+    const title = () => root.querySelector(".sum-title")?.textContent ?? document.querySelector(".sum-title")?.textContent ?? null;
+    openSessionPolicy("local:late", "p1");
+    act(() => render(h(SessionSummaryDialog, { store }), root));
+    act(() => { store.index.value = new Map([["local:other", session("other")]]); });
+    // A session privacy mode covers is this case for good: its row is withheld, so it never arrives.
+    assert.deepEqual([title(), summaryFor.value], [null, "local:late"]);
+    act(() => { store.index.value = new Map([["local:late", { ...session("late"), title: "Late one" }]]); });
+    assert.equal(title(), "Late one");
+    act(() => { store.index.value = new Map(); });
+    assert.deepEqual([title(), summaryFor.value, summaryPolicy.value], [null, null, null], "covered or deleted while open");
 });
 
 // --- the worker's signal ---

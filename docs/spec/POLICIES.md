@@ -427,6 +427,7 @@ session summary's Access tab (`SESSION_SUMMARY.md`); this section is the worker'
   for its own runtime's sessions, the sidebar and the DevTools panel. The web build and the phone app have no such service.
 - **The change signal is empty.** After any policy change the worker sends `POLICIES_CHANGED` with `runtime.sendMessage`, which
   reaches extension pages and no tab. It names no session and no policy; an open tab reads again and drops an answer a newer read overtook.
+- **`overrides`, `overriddenBy` and `wins` stay on the row and the tab does not draw them** (`SESSION_SUMMARY.md`, "What a row shows").
 - **Left for a remote route, NOT built:** a `SessionHost` member for the read and `removePolicy(key, id, confirm?)`, and a
   SessionFeed event `policies-changed {hash}`. The session contract holds none of them today, so no hub client gets a policy.
 - **What the renderer decides and what the worker does.** The row carries `removal.class` and `removal.exposes`, so the page shows
