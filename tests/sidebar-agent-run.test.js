@@ -326,6 +326,24 @@ test("a failed run (sidebar) offers Retry, which resumes the same run", async ()
     assert.equal(msg.hash, "rt1");
 });
 
+test("a run held because the secrets could not be read shows its sentence as text, and the control the sentence names is the one beside it, in the transcript and on the card", async () => {
+    const { STEP_HELD, STEP_HELD_UNREAD } = await import("../src/sw/sw-scrub.ts");
+    for (const card of [false, true]) for (const [i, said] of [STEP_HELD, STEP_HELD_UNREAD].entries()) {
+        const at = `${card ? "card" : "transcript"} ${i}`, id = `held${i}`;
+        const w = await loadSidebarWorld();
+        if (card) await w.raw({ __mlSidebarSurface: "card" });
+        await w.dispatch(agentStart(id, "a task", "m", 20));
+        await w.dispatch({ ...agentResult(id, "", 1, false), error: said });
+        if (!card) w.shadow.querySelector(".row").click();
+        await w.tick();
+        const btns = [...w.shadow.querySelectorAll(".continue-run")];
+        assert.equal(btns.length, 1, at);
+        const named = said.match(/\bpress (\w+)/i)?.[1];
+        assert.equal(btns[0].textContent.trim(), named, at);
+        assert.ok([...w.shadow.querySelectorAll("*")].some((e) => !e.children.length && e.textContent === said), `${at}: the whole sentence is on screen, as text`);
+    }
+});
+
 test("a finished or cancelled run offers no Retry", async () => {
     // Retry is for a run that FAILED. A clean finish has nothing to redo, and a cancel was deliberate — offering
     // to re-run what the user just stopped would be the button arguing with them.

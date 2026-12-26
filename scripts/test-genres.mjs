@@ -141,6 +141,8 @@ const GENRES = {
         about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
         files: [
             "code-reads-fakes.test.mjs",
+            "live-history-mask-run.test.mjs",
+            "live-history-mask.test.mjs",
             "registry-encryption.test.mjs",
             "registry-unreadable-run.test.mjs",
             "registry-unreadable.test.mjs",
