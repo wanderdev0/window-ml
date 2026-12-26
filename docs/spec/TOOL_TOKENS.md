@@ -35,10 +35,10 @@ deterministic output instead of hallucinated re-typing.
   "unresolved" chip) instead of silently resolving to the wrong step.
 - A token addresses a step's render **slot** (colon), with an optional **format** piped after it (`|`):
   `@tool:<id>[:in|:out][ | <format>]`
-  - `@tool:35bf1f` — the **output** (default, = `:out`).
-  - `@tool:35bf1f:out` — `renderOut` (else the raw result text).
-  - `@tool:35bf1f:in` — `renderIn` (else the raw args).
-  - `@tool:35bf1f:out | latex` — pipe the value through a **format override**: interpret it as
+  - `@tool:35bf1f0` — the **output** (default, = `:out`).
+  - `@tool:35bf1f0:out` — `renderOut` (else the raw result text).
+  - `@tool:35bf1f0:in` — `renderIn` (else the raw args).
+  - `@tool:35bf1f0:out | latex` — pipe the value through a **format override**: interpret it as
     **LaTeX** and render as math. The `|` reads like a filter pipe (Jinja/shell), which models know;
     whitespace around it is optional (`…:out|latex` ≡ `…:out | latex`). Format is extensible (default
     = the descriptor's natural render); an unknown format falls back to the natural render. Shipped:
@@ -106,7 +106,7 @@ receives gains a terse trailing line, e.g.:
 ```
 …tool result text…
 
-[output token: @tool:35bf1f — reference it in your final answer with a markdown link]
+[output token: @tool:35bf1f0 — reference it in your final answer with a markdown link]
 ```
 
 - New `AgentOptions.toolTokens?: boolean` (default **false**). A **HUD-started run turns it on
@@ -125,11 +125,11 @@ The model uses an ordinary markdown link whose URL is the token:
 ```
 I ran your query in `exec`:
 
-[the query](@tool:35bf1f:in)
+[the query](@tool:35bf1f0:in)
 
 and it returned:
 
-[the result](@tool:35bf1f:out)
+[the result](@tool:35bf1f0:out)
 ```
 
 - **Real markdown link syntax** (`[label](url)`) — NOT the inverted `(label)[url]`, which fights the
@@ -138,7 +138,7 @@ and it returned:
   one whose descriptor is block-level (table/image/code), renders as a block; a link to a small
   scalar mid-sentence can render inline. The surrounding prose is the label; the label text is
   shown as the block's caption/alt where a surface wants one.
-- Default `:out` so `[result](@tool:35bf1f)` is the common short form.
+- Default `:out` so `[result](@tool:35bf1f0)` is the common short form.
 
 ## Resolution & rendering (reuse everything)
 
@@ -184,7 +184,7 @@ what the user actually asked for** — not a dump of everything touched. Today `
 *accumulates* DOM elements, so a model that calls it a few times can't walk anything back. It becomes
 a small **curated, ordered set** the model manages:
 
-- **Items** are heterogeneous: a **tool token** (`@tool:35bf1f:out` — a table, an image, a value), a
+- **Items** are heterogeneous: a **tool token** (`@tool:35bf1f0:out` — a table, an image, a value), a
   **DOM element** ref (the existing live-node → HUD highlight), or a short **text/markdown** snippet.
 - **Operations** — the model can *manage*, not just append: **add** (default), **remove/pop** by
   index or item, **clear**, and **reorder**. So it can add a candidate, then drop it if a later step
@@ -195,12 +195,12 @@ a small **curated, ordered set** the model manages:
      Python-ism with no clean JS form here, and — decisively — a function's `.length` is its *arity*,
      which would collide with the wanted `.length` = item-count. So it's a plain collection:
      ```js
-     ml.answer.add("Total: 42")          // text item
-     ml.answer.add("@tool:35bf1f:out")   // a tool output — the @tool: prefix ⇒ token (cf. @pt:/@box:)
-     ml.answer.add(el)                   // a live element (ml.queryAll) → HUD highlight
-     ml.answer.remove(0)                 // by index, or remove("@tool:35bf1f")
+     ml.answer.add("Total: 42")           // text item
+     ml.answer.add("@tool:35bf1f0:out")   // a tool output — the @tool: prefix ⇒ token (cf. @pt:/@box:)
+     ml.answer.add(el)                    // a live element (ml.queryAll) → HUD highlight
+     ml.answer.remove(0)                  // by index, or remove("@tool:35bf1f0")
      ml.answer.clear();  ml.answer.length
-     ml.answer                           // dumps the set for inspection
+     ml.answer                            // dumps the set for inspection
      ```
      Each item is added as a **primitive** (text / `@tool:` token string / Element); inspecting the set
      yields lightweight indexed records — `{ i, kind: "text"|"token"|"element", preview }` — so the

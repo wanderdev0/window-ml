@@ -17,12 +17,12 @@ import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk, TaskStopAnswer } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun, type ReleaseReason } from "./sw-runs";
 import { dispatchClock, dispatchedAfter, dropAllDispatches, dropDispatches } from "./sw-call-dispatch";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
-import { forModel, forPage } from "./sw-scrub";
+import { forModel, forRunError } from "./sw-scrub";
 import { personRead, type KeptRead, type PersonRead } from "./task-person-read";
 import { carryCuts, REGISTRY_NAME, scrubRegistry, shiftCuts, type RedactionCut } from "../secret-registry";
 import { registryIsReady, registrySubsNow } from "./sw-secret-registry";
@@ -423,7 +423,7 @@ async function turnPolicy(): Promise<{ notifyOnly: boolean; max: number }> {
 async function startTurnFor(runId: string, t: Task): Promise<void> {
     const host = turnHost;
     if (!host) return;
-    const why = (reason: string, level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
+    const why = (reason: "page-run" | "busy" | "no-tab" | "own-page" | "notify-only" | "chain-cap" | "empty-inbox" | "start-refused", level: "warn" | undefined = undefined): void => { recordRunLog(runId, { ...(level ? { level } : {}), subsystem: "task", kind: "not-started", reason, detail: { id: t.id } }); };
     // The awaits come first: the settings, the chain count and whether the run's tab is still there.
     const stored0 = bgRuns.get(runId);
     const [policy, used, tab] = await Promise.all([
@@ -631,7 +631,7 @@ export const SUMMARY_MAX = 120;
 export async function summaryText(raw: string): Promise<string> {
     const one = raw.replace(/\s+/g, " ").trim();
     if (!one) return "";
-    const line = await forPage((await forModel(one)).text);
+    const line = await forRunError((await forModel(one)).text);
     return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line;
 }
 
@@ -808,7 +808,7 @@ function persist(runId: string): void {
     const rows: unknown[] = [...mine.values()].map(rowOf);
     const left = unmerged.get(runId);
     for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
-    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
+    const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e) } });
     const generation = (persists.get(runId) ?? 0) + 1;
     persists.set(runId, generation);
     const write = (rs: unknown[]): Promise<void> => { try { return Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rs })); } catch (e) { return Promise.reject(e); } };
@@ -929,7 +929,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
-            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none") } });
             changed = true;
             continue;
         }
@@ -963,7 +963,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             continue;
         }
         changed = true;
-        const orphan = (why: string, text: string) => {
+        const orphan = (why: "worker-restart" | "past-cap", text: string) => {
             mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
@@ -1149,7 +1149,7 @@ export function taskDrained(runId: string, id: string, text: string): boolean {
  * @param reason what ended them, for the run log: "session-release" (the default), "archived" or "deleted"
  * @param opts `keepUndelivered`: keep the ended rows no turn has read (the release); archive and delete keep nothing
  */
-export async function endTasks(runId: string, reason = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
+export async function endTasks(runId: string, reason: "session-release" | `released:${ReleaseReason}` | "deleted" | "archived" = "session-release", opts: { keepUndelivered?: boolean } = {}): Promise<void> {
     sinks.delete(runId);
     levelLost.delete(runId);
     dropDispatches(runId);
@@ -1528,7 +1528,7 @@ function stopClaimed(runId: string, t: Task, why: StopWhy = PERSON_STOP): Promis
 }
 
 /** Why a claimed task was stopped: what the model reads when the cancel is confirmed, when it is not, and the run log's reason. */
-interface StopWhy { text: string; unconfirmed: string; reason: string }
+interface StopWhy { text: string; unconfirmed: string; reason: "person" | "level-lost" }
 
 /** The person's Stop from the task list. */
 const PERSON_STOP: StopWhy = { text: PERSON_STOPPED, unconfirmed: PERSON_STOPPED_UNCONFIRMED, reason: "person" };

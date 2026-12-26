@@ -1,11 +1,14 @@
 // background-helpers.mjs — what the background-task specs share: a worker-built run on a tab with every card approved
-// and the real Tasks page beside it, the worker's task list as that page reads it, and reading the fake model's requests.
+// and the real Tasks page beside it, the worker's task list as that page reads it, reading the fake model's requests, and a
+// marked ml.sh job.
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary } from "./native-host.mjs";
+import { killMarked, markedProcesses, newMarker, shellsOf } from "./marked-process.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
 export const HAS_PYODIDE = fs.existsSync(fileURLToPath(new URL("../../dist/pyodide/pyodide.mjs", import.meta.url)));
@@ -86,5 +89,22 @@ export const sent = (fake, i) => JSON.stringify(fake.calls()[i]?.messages ?? [])
 /** The task id a detached or queued answer named, newest first. */
 export const taskId = (body) => [...toolText(body).matchAll(/task (t[0-9a-f]{6})\b/g)].at(-1)?.[1];
 
-/** Whether the operating system still has a process `pid`. Signal 0 sends nothing. */
-export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { if (e.code === "ESRCH") return false; throw e; } };
+/**
+ * A `job.sh` in the workspace `ws` that says it started and then prints for two minutes, and how to see its processes
+ * from outside the sandbox: `argv` carries a marker of this job's own.
+ * @param {string} ws the workspace folder
+ */
+export function markedJob(ws) {
+    const marker = newMarker();
+    fs.writeFileSync(path.join(ws, "job.sh"), 'echo started > started.txt\ni=0\nwhile [ $i -lt 600 ]; do i=$((i+1)); echo "line $i"; sleep 0.2; done\n');
+    /** Every process carrying the marker, wrappers included. */
+    const processes = () => markedProcesses(marker);
+    return {
+        argv: ["bash", "job.sh", marker],
+        processes,
+        /** The script has begun and the shell running it is up: a wrapper alone does not count. */
+        running: () => fs.existsSync(path.join(ws, "started.txt")) && shellsOf(processes(), "job.sh", marker).length > 0,
+        /** For a row that failed and left it running. */
+        kill: () => killMarked(marker),
+    };
+}

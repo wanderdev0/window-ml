@@ -5,6 +5,7 @@
 //
 // Rendered by capability and grant, never by "it is local": a runtime this device may only watch gets no composer, an
 // offline one says when it was last seen, and one speaking an unknown contract version is listed but not opened.
+import { answerWaits } from "../sidebar/transcript/answer-hold";
 import { signal } from "@preact/signals";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
@@ -347,7 +348,7 @@ export function SessionPane({ store, sessionKey, layout, extras, native, onGate,
         if (!el || !inner || typeof ResizeObserver === "undefined") return;
         // A small growth (a streamed line, a message arriving) is followed by a short glide, a large one by a jump
         // (pin-glide.ts says why). The reader scrolling away stops a glide where it is.
-        const pin = pinGlide(el);
+        const pin = pinGlide(el, { still: () => answerWaits(el) });
         glide.current = pin;
         // A GROWTH just after a TAP that does not keep the follow (onScroll, below) leaves the bottom HERE, before the
         // follow moves: a jump lands exactly on the bottom, where onScroll re-sticks, and carried a tapped step's head off
