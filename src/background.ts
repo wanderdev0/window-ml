@@ -29,7 +29,7 @@ import { workerRaster } from "./raster";
 import { holdCardFocus } from "./sw/card-focus-hold";   // our card leaves the keyboard alone while a trusted click is sent
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
-import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
+import { coveredNow, placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -453,6 +453,9 @@ function indexPageEvent(ev: unknown, claim: WorkerClaim, sender: chrome.runtime.
     if ("refused" in g) return;
     void inTabOrder(tabId, async () => {
         const { event, rawHash } = await mapPageEvent(ev, g.origin, (h) => sessionServer.index.get(h)?.origin === g.origin);
+        // A covered tab's event is dropped here as the router drops it (PRIVACY_MODE.md, "Session rows"). Read after the
+        // key, this answers for the wait in the tab's order too; the one in the router, for the site's decision.
+        if (coveredNow(tabId)) return;
         // Read again after the digest: the worker may have taken the hash since the event was relayed (the page's
         // START_RUN registered its run meanwhile). A run it holds for THIS origin gets the event, bounded as the relay
         // bounds one; another origin's run under the same raw hash does not, and the event stays in this origin's namespace.
@@ -502,7 +505,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "ML_DEBUG_EVENT") {
         const tabId = sender.tab?.id;
         if (tabId != null) onceEndsKnown(() => {
-            if (!pageMayAdd(message.event)) return;
+            if (coveredNow(tabId) || !pageMayAdd(message.event)) return;
             const claim = workerClaimOf(message.event), ev = withoutPageWhy(message.event);
             relayDebugEvent(tabId, pageWriter(sender.origin), ev);
             indexPageEvent(ev, claim, sender);
@@ -513,8 +516,9 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // otherwise never leave the page, and off mode with `listPageSessions`). Bound to the sending tab: the index
     // refuses a page writing into a session another tab owns.
     if (message.type === "ML_SESSION_EVENT") {
-        if (sender.tab?.id != null) onceEndsKnown(() => {
-            if (pageMayAdd(message.event)) indexPageEvent(withoutPageWhy(message.event), workerClaimOf(message.event), sender);
+        const tabId = sender.tab?.id;
+        if (tabId != null) onceEndsKnown(() => {
+            if (!coveredNow(tabId) && pageMayAdd(message.event)) indexPageEvent(withoutPageWhy(message.event), workerClaimOf(message.event), sender);
         });
         return;
     }
