@@ -29,6 +29,7 @@ import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
+import { pythonTable, type PythonTable, type PythonTableCut } from "../table/table-fit";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
 // in this file goes through `post`, never `self.postMessage` — which is gone once `lockdownReadonly` runs
@@ -86,7 +87,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 // two never have to be inferred from one another.
 // `prewarm` is on the first run after a pre-warm started the runtime: whether that run found it `warm` or still
 // `starting`.
-type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
+type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: PythonTable; tableCuts?: PythonTableCut[]; render?: "latex" | "img" | "figure"; points?: unknown; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
 type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
@@ -446,10 +447,12 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = at.get("_json_table");
         let table: RunResult["table"];
-        if (typeof tableJson === "string") { try { table = JSON.parse(tableJson); } catch { /* keep text */ } }
+        const tableCuts: PythonTableCut[] = [];
+        if (typeof tableJson === "string") { try { table = pythonTable(JSON.parse(tableJson), (c) => tableCuts.push(c)); } catch { /* keep text */ } }
         // The whole returned frame as Arrow IPC, when it is larger than its preview: copied out of Pyodide once and
         // transferred to the offscreen document, which stores it. Never from the bench, whose results nothing points at.
-        const ipc = bench ? undefined : takeIpc(at);
+        // With no table there is no pointer to read it by, so it is dropped with the table.
+        const whole = bench ? undefined : takeIpc(at), ipc = table ? whole : undefined;
         const jsonResult = at.get("_json_result");
         // Auto-render hint from the return TYPE ('latex' for a sympy expr; 'img' folded into a data: value; 'figure' for
         // matplotlib figures the cell left open, drawn as that value).
@@ -461,14 +464,14 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         let points: unknown; if (typeof jsonPoints === "string") { try { points = JSON.parse(jsonPoints); } catch { /* none */ } }
         if (typeof jsonResult === "string") {
             let value: unknown; try { value = JSON.parse(jsonResult); } catch { value = jsonResult; }
-            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
+            return timed({ ok: true, value, stdout, ...over, ...(table ? { table } : {}), ...(tableCuts.length ? { tableCuts } : {}), ...(ipc ? { ipc } : {}), ...(render ? { render } : {}), ...(points ? { points } : {}), ...keptResult });
         }
         // Fallback for a return json cannot write (a cycle, say): convert via toJs, then destroy the proxy so it can't
         // leak. The table goes with it, as above: a stored whole whose table is left out has no pointer to read it.
         const r = ns.get("result");
         const value = r && r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
         if (r && r.destroy) r.destroy();
-        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(table ? { table } : {}), ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
+        return timed({ ok: true, value: sanitize(value), stdout, ...over, ...(table ? { table } : {}), ...(tableCuts.length ? { tableCuts } : {}), ...(ipc ? { ipc } : {}), ...(points ? { points } : {}), ...keptResult });
     } catch (e: any) {
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.
