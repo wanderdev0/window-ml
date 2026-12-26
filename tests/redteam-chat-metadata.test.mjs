@@ -473,14 +473,14 @@ test("10. run.backend holds only the label, never a URL, host, port, key or mode
 
 // --- 11. usage: counts and model names only; unknown is null ---
 
-test("11. usage holds counts and model names only, and an unknown figure is null, never 0, including tokensPerSec and vision", async () => {
+test("11. usage holds counts and model names only, and an unknown figure is null, never 0, including tokensPerSec and subcalls", async () => {
     // (a) in a live run: counts and the overhead estimate, no text, address or secret; unreported usage is null
     const { results } = await runOn("readonly", [survey("return JSON.stringify(ml.current.usage)")], { fetches: [], configExtra: secretConfig });
     const u = jsonOf(results[0]);
     assert.equal(u.calls, 1);
     for (const k of ["contextTokens", "inTokens", "outTokens", "tokensPerSec", "rateBasis"]) assert.equal(u[k], null, `a server that reported nothing gave ${k}=${u[k]}`);
     assert.ok(u.estimatedSystemTokens > 0 && u.estimatedToolTokens > 0, "the host's overhead estimate is there");
-    assert.equal("vision" in u, false, "no vision call: the block is absent");
+    assert.equal("subcalls" in u, false, "no sub-call: the block is absent");
     for (const [k, v] of Object.entries(u)) if (k !== "calls") assert.ok(v === null || v > 0, `${k}=${v}: an unknown figure was 0`);
     assertNone(valueOf(results[0]), ["probe", "http", "/api/", BACKEND_HOST, "SECRET-REG", API_KEY, MODEL_FILTER.slice(0, 10)], "usage carried text, an address or a secret");
     // (b) direct: every unknown is null, wherever it is
