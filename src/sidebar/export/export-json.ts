@@ -453,6 +453,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string, dele
                 at: iso(r.ts) || new Date(0).toISOString(), afterMs: r.afterMs, dropped: [...r.dropped],
                 kept: r.kept?.length ? [...r.kept] : undefined,
                 python: r.python ? pythonResumeText(r.python) : undefined,
+                tabMoved: r.tabMoved || undefined,
             }))
             : undefined,
         notes: s.notes?.length

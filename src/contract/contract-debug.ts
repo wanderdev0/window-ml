@@ -539,6 +539,8 @@ export interface DebugSessionResumed extends DebugBase {
     /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
      *  `python_exec`, or the event was written by older code: never "nothing kept". */
     python?: SessionResumedPython;
+    /** Resumed with no tab because the tab it ran on, still open, shows another page. That page is never named. */
+    tabMoved?: true;
 }
 
 /**
@@ -550,6 +552,14 @@ export type SessionResumedPython =
     | { kept: { count?: number } }
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
     | { gone: true };
+
+/**
+ * What the divider and the exports say of a resume with NO tab, and why when it was not that the tab closed.
+ * @param r the resume
+ * @returns the line, naming no page
+ */
+export const noTabResumeText = (r: { tabMoved?: boolean }): string =>
+    r.tabMoved ? "resumed with no tab: its tab is now on another page" : "resumed with no tab";
 
 /** The event stream injected.js emits over window.postMessage for the sidebar.
  *

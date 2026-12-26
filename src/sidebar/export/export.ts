@@ -22,6 +22,7 @@ import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, offeredToolsOf, serializeSessionJson } from "./export-json";
 import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
+import { noTabResumeText } from "../../contract/contract-debug";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -481,7 +482,7 @@ function writeAgent(s: Session, d: Sink): void {
         // what the panel puts in a tooltip is written out here.
         if ("resume" in x) {
             const r = x.resume;
-            d.divider(`${r.url ? `resumed on ${r.url}` : "resumed with no tab"}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
+            d.divider(`${r.url ? `resumed on ${r.url}` : noTabResumeText(r)}${r.fromUrl ? ` (was ${r.fromUrl})` : ""} · after ${fmtDur(r.afterMs)}`);
             d.note(`did not survive the resume: ${r.dropped.join("; ")}`);
             if (r.kept?.length) d.note(`kept across the resume: ${r.kept.join("; ")}`);
             if (r.python) d.note(pythonResumeText(r.python));

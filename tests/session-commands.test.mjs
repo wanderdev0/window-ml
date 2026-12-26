@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler, imageSize, dataUrlBytes, MAX_PINNED, SIDE_CALL_MAX_TOKENS } from "../src/session/session-commands.ts";
 import { SESSION_CONTRACT_VERSION } from "../src/session/session-host.ts";
+import { PAGE_KEY_PREFIX } from "../src/session/page-session-key.ts";
 
 const TAB = 7;
 const ev = (hash, kind, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
@@ -1437,4 +1438,50 @@ test("ADVERSARIAL: a reference is put back by its type: a PDF only for applicati
     assert.deepEqual([code(both), both.error.message], ["invalid", "paper.pdf: a file is sent inline or named by its sha256, not both"], "a hash beside inline bytes is neither shape");
     const odd = await w.run({ type: "chat.start", runtime: "local", text: "x", files: [{ ...PDF_REF, sha256: 5 }] });
     assert.equal(code(odd), "invalid");
+});
+
+// --- a session restored from disk whose row still names an open tab ---
+
+/** A row as `restore` leaves it after an eviction: the tab it names is open, and nothing binds the session to it. */
+const restoredOn = (w, hash, over = {}) => w.index.restore([{ count: 1, summary: { id: { runtime: "local", hash }, kind: "agent", status: "done", saved: true, task: "t", lastTs: 1, page: { url: "https://ran.example/a", tabId: TAB }, ...over } }]);
+const ranTab = (url = "https://ran.example/b") => ({ tabId: TAB, url, title: "R", active: true, windowId: 1 });
+
+test("a page's own restored session is relayed to the tab its row names, and never placed there or held with no tab", async () => {
+    const relayed = [];
+    const w = world({
+        getTab: async () => ranTab(), documentOf: async () => "d1",
+        toPage: async (tabId, action, body) => { relayed.push([tabId, action, body.hash]); return "turn"; },
+        adoptSession: async () => { throw new Error("placed"); }, resumeDetached: async () => { throw new Error("held"); },
+    });
+    const hash = `${PAGE_KEY_PREFIX}${"a".repeat(24)}`;
+    assert.equal(restoredOn(w, hash).length, 1, "the row is restored");
+    const r = await w.run({ type: "session.send", session: { runtime: "local", hash }, text: "x" });
+    assert.deepEqual(r, { ok: true, data: { mode: "turn" } });
+    assert.deepEqual(relayed, [[TAB, "send", hash]]);
+});
+
+test("a restored session with no kept history says so, never that its open tab is closed", async () => {
+    const w = world({ getTab: async () => ranTab(), history: async () => null });
+    restoredOn(w, "feed0001");
+    const r = await w.run({ type: "session.send", session: { runtime: "local", hash: "feed0001" }, text: "x" });
+    assert.deepEqual(r.error, { code: "not-found", message: "this browser kept no history for that session" });
+});
+
+test("a screenshot of a restored session's tab is dropped when the tab navigated while it was taken, and given when it did not", async () => {
+    let doc = "d1";
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => doc, captureTab: async () => { if (move) doc = "d2"; return png(10, 10); } });
+    let move = false;
+    restoredOn(w, "feed0002");
+    const shot = () => w.run({ type: "tab.screenshot", runtime: "local", target: { session: { runtime: "local", hash: "feed0002" } } });
+    assert.equal((await shot()).ok, true, "control: the same document");
+    move = true;
+    assert.deepEqual((await shot()).error, { code: "unavailable", message: "the tab this session ran on is now on another page" });
+});
+
+test("a highlight on a restored session's tab goes to the document that was checked", async () => {
+    const sent = [];
+    const w = world({ getTab: async () => ranTab(), documentOf: async () => "d1", highlight: (...a) => { sent.push(a); } });
+    restoredOn(w, "feed0003");
+    assert.equal((await w.run({ type: "page.highlight", session: { runtime: "local", hash: "feed0003" }, ref: { selector: "h1" } })).ok, true);
+    assert.deepEqual(sent, [[TAB, { selector: "h1" }, "d1"]]);
 });
