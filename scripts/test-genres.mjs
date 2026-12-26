@@ -154,6 +154,7 @@ const GENRES = {
             "secret-scan-reference.test.mjs",
             "secret-scrub-crossings.test.mjs",
             "secret-vault.test.mjs",
+            "served-table.test.mjs",
             "served-text-worlds.test.mjs",
             "served-text.test.mjs",
         ],

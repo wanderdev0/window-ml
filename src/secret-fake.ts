@@ -1,6 +1,6 @@
 // secret-fake.ts — the per-session fake that stands in for a secret in `/files` bytes, and the splice that puts the real bytes back when a fake or a marker is written to the file that holds them (rulings 100 and 101, SECRET_HANDLES.md).
 
-import { API_KEY_SLUG, githubTokenSpans, type SecretField } from "./secret-scrub";
+import { API_KEY_SLUG, GITHUB_TOKEN_FRONT, githubTokenSpans, type SecretField } from "./secret-scrub";
 import { valueForms } from "./secret-registry";
 import { byteString, foldAscii } from "./secret-mask";
 import { bytesToB64 } from "./contract/bytes-b64";
@@ -222,7 +222,7 @@ export function fakeSecretText(text: string, forms: readonly FakedForm[]): strin
     return fakeSecretBytes(bytes, forms) ? new TextDecoder().decode(bytes) : text;
 }
 
-const BACKSLASH = 0x5c;
+const BACKSLASH = 0x5c, QUOTE = 0x22;
 /** The byte each one-letter JSON escape stands for, by its letter's byte. */
 const SHORT_ESCAPES = new Map([..."\"\\/bfnrt"].map((c, i) => [c.charCodeAt(0), "\"\\/\b\f\n\r\t".charCodeAt(i)]));
 
@@ -275,8 +275,24 @@ function readEscapes(raw: Uint8Array): EscapesRead | null {
     return { bytes: read.subarray(0, at + raw.length - from), escapes };
 }
 
-/** A byte dropped from a masked text: one UTF-8 never holds. */
-const DROPPED = 0xff;
+/** Each doubled double quote in `raw` read as one, left to right, as a delimited file's quoted cell writes it; null when there is none. */
+function readQuotes(raw: Uint8Array): EscapesRead | null {
+    const read = new Uint8Array(raw.length), escapes: number[] = [];
+    let from = 0, at = 0;
+    for (let i = raw.indexOf(QUOTE); i >= 0; i = raw.indexOf(QUOTE, i)) {
+        if (raw[i + 1] !== QUOTE) { i++; continue; }
+        read.set(raw.subarray(from, i + 1), at);
+        at += i + 1 - from;
+        escapes.push(i, at - 1, 2, 1);
+        from = i += 2;
+    }
+    if (!escapes.length) return null;
+    read.set(raw.subarray(from), at);
+    return { bytes: read.subarray(0, at + raw.length - from), escapes };
+}
+
+/** What a masked byte is: covered by a match, or covered and left out of the text. */
+const HIT = 1, DROPPED = 2;
 
 /** How many bytes {@link fakeServedText} reads below a text before it stops reading escapes: eight times the text and 16 MB. */
 const servedBudget = (length: number): number => 8 * length + 16_000_000;
@@ -296,27 +312,65 @@ const servedBudget = (length: number): number => 8 * length + 16_000_000;
  * length before the first unread escape to the end of the text, every byte becomes `*`, so such a text may not parse.
  * @param text the text
  * @param forms the session's forms with their fakes
+ * @param cut whether the text was cut at its end, so that the start of a registered value there, at any level, is masked too
  * @returns the text, unchanged when nothing matched; it can be shorter, and has no line break the text had not
  */
-export function fakeServedText(text: string, forms: readonly FakedForm[]): string {
+export function fakeServedText(text: string, forms: readonly FakedForm[], cut = false): string {
     if (!text.includes("\\")) return fakeSecretText(text, forms);
+    const out = fakeServedBytes(utf8.encode(text), forms, { cut });
+    return out ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(out) : text;
+}
+
+/** What ends a text that was cut inside an escape or a character: an unfinished escape, half a surrogate pair, U+FFFD. */
+const CUT_ESCAPE = /(?:\\ud[89ab][0-9a-f]{2})?(?:\\(?:u[0-9a-f]{0,3})?)?$|\u00ef\u00bf\u00bd$/i;
+
+/** Where the start of a form, or of a GitHub token, stands at the end of a cut text; -1 when none does. */
+function openAt(s: string, forms: readonly { find: string; ci?: boolean }[]): number {
+    const whole = s.slice(0, CUT_ESCAPE.exec(s)?.index ?? s.length), front = GITHUB_TOKEN_FRONT.exec(whole);
+    let first = front ? front.index : -1;
+    for (const f of forms) {
+        const find = f.ci ? foldAscii(f.find) : f.find;
+        for (const text of new Set([whole, s])) {
+            const end = f.ci ? foldAscii(text.slice(-find.length)) : text.slice(-find.length);
+            for (let n = Math.min(find.length - 1, end.length); n > 0; n--) {
+                if (!end.endsWith(find.slice(0, n))) continue;
+                if (first < 0 || text.length - n < first) first = text.length - n;
+                break;
+            }
+        }
+    }
+    return first;
+}
+
+/**
+ * {@link fakeServedText} over the text's bytes, for a text that stays bytes (a stored table's).
+ * @param text the bytes, left as they are
+ * @param forms the session's forms with their fakes
+ * @param how `cut`: as there; `quotes`: the text is a delimited file's, whose quoted cells double each double quote
+ * @returns the masked bytes, which can be fewer, or null when nothing matched
+ */
+export function fakeServedBytes(text: Uint8Array, forms: readonly FakedForm[], how: { cut?: boolean; quotes?: boolean } = {}): Uint8Array | null {
     const levels: { raw: Uint8Array; read: EscapesRead | null }[] = [];
-    for (let raw: Uint8Array | undefined = utf8.encode(text), left = servedBudget(raw.length); raw;) {
+    const doubled = how.quotes ? readQuotes(text) : null;
+    if (doubled) levels.push({ raw: text, read: doubled });
+    for (let raw: Uint8Array | undefined = doubled?.bytes ?? text, left = servedBudget(raw.length); raw;) {
         const read = readEscapes(raw);
         levels.push({ raw, read });
         left -= raw.length;
         raw = read && left > 0 ? read.bytes : undefined;
     }
     let unread = levels.at(-1)!.read !== null;   // the budget ended before the escapes did
+    const finds = how.cut ? forms.map((f) => ({ find: byteString(utf8.encode(f.find)), ci: f.ci })) : [];
     // From the last copy back to the text: `below` is the masked copy, and which of its bytes a match covers.
     let below: { bytes: Uint8Array; hit: Uint8Array } | null = null;
     for (let level = levels.pop(); level; level = levels.pop(), unread = false) {
         const { raw, read } = level;
         const s = byteString(raw), escapes = read?.escapes ?? [];
         const matches = classify(findMatches(s, forms)), tokens = githubTokenSpans(s);
-        if (!below && !matches.length && !tokens.length && !unread) continue;
+        const open = how.cut ? openAt(s, finds) : -1;
+        if (!below && !matches.length && !tokens.length && !unread && open < 0) continue;
         const bytes = raw.slice(), hit = new Uint8Array(raw.length);
-        const star = (from: number, to: number): void => { for (let i = from; i < to; i++) if (!hit[i]) { bytes[i] = STAR; hit[i] = 1; } };
+        const star = (from: number, to: number): void => { for (let i = from; i < to; i++) if (!hit[i]) { bytes[i] = STAR; hit[i] = HIT; } };
         // A value can start as far before the first unread escape as the longest form, and end anywhere after it.
         if (unread) star(Math.max(0, escapes[0] - forms.reduce((n, f) => Math.max(n, utf8.encode(f.find).length), 0)), raw.length);
         if (below) {
@@ -329,29 +383,31 @@ export function fakeServedText(text: string, forms: readonly FakedForm[]): strin
                 if (last) break;
                 from = start + escapes[e + 2];
                 at = readAt + escapes[e + 3];
-                if (below.hit.subarray(readAt, at).includes(1)) {
-                    bytes.fill(DROPPED, start, from).set(below.bytes.subarray(readAt, at), start);
-                    hit.fill(1, start, from);
+                if (below.hit.subarray(readAt, at).some(Boolean)) {
+                    bytes.set(below.bytes.subarray(readAt, at), start);
+                    hit.fill(DROPPED, start, from);
+                    for (let i = readAt; i < at; i++) hit[start + i - readAt] = below.hit[i] || HIT;
                 }
             }
         }
         // A match the copies below already cover, in part or whole, keeps what they wrote; what they left of it is masked.
         for (const m of matches) {
-            const fake = m.occurrence && !hit.subarray(m.at, m.end).includes(1) ? forms[m.form].fake : undefined;
-            if (fake?.length === m.end - m.at) { bytes.set(utf8.encode(fake), m.at); hit.fill(1, m.at, m.end); } else star(m.at, m.end);
+            const fake = m.occurrence && !hit.subarray(m.at, m.end).some(Boolean) ? forms[m.form].fake : undefined;
+            if (fake?.length === m.end - m.at) { bytes.set(utf8.encode(fake), m.at); hit.fill(HIT, m.at, m.end); } else star(m.at, m.end);
         }
         for (const [from, to] of tokens) star(from, to);
+        if (open >= 0) star(open, raw.length);
         for (let e = 0; e < escapes.length; e += 4) {
             const from = escapes[e], to = from + escapes[e + 2];
             for (let i = from; i < to; i++) if (hit[i]) { star(from, to); break; }
         }
         below = { bytes, hit };
     }
-    if (!below) return text;
-    const out = below.bytes;
+    if (!below) return null;
+    const { bytes: out, hit } = below;
     let n = 0;
-    for (const b of out) if (b !== DROPPED) out[n++] = b;
-    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(out.subarray(0, n));
+    for (let i = 0; i < out.length; i++) if (hit[i] !== DROPPED) out[n++] = out[i];
+    return out.subarray(0, n);
 }
 
 /** What {@link fakeStrings} joins its strings on, when no form contains it. */

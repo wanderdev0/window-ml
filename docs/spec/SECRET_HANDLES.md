@@ -1964,7 +1964,7 @@ of 300,000) is faked like the preview.
 Three helpers apply it. `fakeStrings` fakes many strings in one call. `fakeValue` fakes a value's strings, an object's
 keys included, and its bytes value by value; with `wire`, it reads ML_WIRE form (`{ $bytes }`, the `{ "$": … }` wrap).
 `fakeToken` fakes a pointer's value (`worker-readonly-ml.ts`), all but its image, which is pixels.
-JSON text served to code is masked per string literal. BUILT.
+JSON text served to code is masked per string literal, in a stored table's cell and a workbook preview's too. BUILT.
 
 **Who is served, and through what.**
 
@@ -2004,10 +2004,14 @@ behind those places.
 6. *The offscreen document's table read* (`table-answer.ts`, `tableAnswerBytes`, the `value` branch, through
    `table-fake.ts` `fakeStoredTable`). The forms come from `FILES_SECRET_FORMS` under the client's key. The store keeps
    what the server sent: delimited text, Arrow (file or stream) or Parquet.
-   - *Delimited text* is faked in place with `fakeSecretBytes`.
+   - *Delimited text* is masked as served text (`fakeServedBytes`), a doubled double quote read as one: in place when it
+     holds no backslash, else in a copy.
    - *Arrow* is faked in place. apache-arrow's IPC reader hands out views onto the bytes it was given, and every fake
      has its value's byte length (a fake is drawn at the form's UTF-8 length, and a match that is not an occurrence
-     becomes as many `*` bytes), so each value is overwritten where it lies and no offset moves. A match never spans two
+     becomes as many `*` bytes), so each value is overwritten where it lies. A text cell is masked as served text, so one
+     holding JSON escapes can become shorter: the cells after it move down, the column's offsets with them, and the bytes
+     left at its end are zeroed. Offsets the reader copied out of the table, as they were not aligned in it, cannot be
+     moved, and such a column refuses the read when a cell becomes shorter. A match never spans two
      cells: text values are joined by NUL with no form holding NUL, and bytes are faked value by value, so a value split
      across two adjacent cells is not faked in either, which is the stated limit below, and no cell is changed by a
      match in its neighbour. Every column is decided by its Arrow TYPE (`table-fake.ts` `ARROW`), each type in exactly
@@ -2033,8 +2037,8 @@ behind those places.
 
 *Joining.* `fakeStrings` and the Arrow values are faked in one call over their text joined by U+0000, then split. A
 registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form contains
-U+0000, and the split's count is checked. If either check fails, each string is faked alone. Arrow values are copied
-back by their offsets, not by a split, so a value holding a NUL byte keeps its place.
+U+0000, and the split's count is checked. If either check fails, each string is faked alone, and so is each
+Arrow value, so one holding a NUL byte is still masked and keeps it.
 
 *Binary cells.* An Arrow Binary column, and a Parquet `BYTE_ARRAY` column with no string annotation (read as bytes,
 `utf8: false`), are faked value by value with `fakeSecretBytes`. Bytes cannot be joined, since any byte may occur.

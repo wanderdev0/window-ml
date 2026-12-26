@@ -1,12 +1,13 @@
 // table-fake.ts — a stored table's bytes made ready for a Python cell with each registered value replaced by the session's fake (ruling 133, "Where the mask sits", 6).
 
 // The offscreen document reads a stored table's bytes from the store and hands them to the cell, which reads them with
-// pyarrow or pandas. A fake keeps its value's byte length, so the bytes are faked where they lie, never rebuilt, except
+// pyarrow or pandas. A cell's text is masked as served text is (`fakeServedText`): JSON text in it per string literal. The
+// bytes are faked where they lie, never rebuilt, with an Arrow column's offsets moved when a masked text is shorter; except
 // for a Parquet table that holds a value: its pages may be compressed, so it is decoded and handed over as Arrow IPC.
 // Faking inside the cell's interpreter is not an option: an approved cell runs any Python and could replace the masker
 // first. Each decoder is imported when a table is read, so the offscreen bundle loads neither until then.
 
-import { fakeSecretBytes, fakeSecretText, fakeStrings, type FakedForm } from "../secret-fake";
+import { fakeSecretBytes, fakeServedBytes, fakeServedText, fakeStrings, type FakedForm } from "../secret-fake";
 
 /** A table that holds a registered value in a place a fake cannot be put: the column, and why. */
 export class TableNotFaked extends Error {
@@ -33,43 +34,68 @@ const ARROW = {
 
 /**
  * Fake the values of a variable-width column in place: each value's bytes, `offsets[i]` to `offsets[i + 1]`. Text is
- * faked over the values joined by NUL bytes, in one call, unless a form holds NUL; bytes value by value, since any
- * byte may occur in them (ruling 133, "Binary cells"). A fake keeps its value's length, so no offset moves.
+ * masked as served text over the values joined by NUL bytes, in one call, unless a form or a value holds NUL; bytes value by
+ * value, since any byte may occur in them (ruling 133, "Binary cells"). A masked text can be shorter than it was: the
+ * values after it then move down, their offsets with them, and what is left at the end is zeroed.
  * @param values the column's value bytes, changed in place
- * @param offsets the value offsets
+ * @param offsets the value offsets, changed in place when a value becomes shorter
  * @param from the first value's index
  * @param to one past the last value's index
  * @param forms the session's forms with their fakes
  * @param text whether the values are text
- * @returns how many matches were faked
+ * @param fixed what refuses the read when a value becomes shorter and the offsets cannot be changed; absent, they can
  */
-export function fakeSpans(values: Uint8Array, offsets: ArrayLike<number | bigint>, from: number, to: number, forms: readonly FakedForm[], text: boolean): number {
+export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | bigint }, from: number, to: number, forms: readonly FakedForm[], text: boolean, fixed?: () => Error): void {
     const at = (i: number) => Number(offsets[i]);
-    if (to <= from) return 0;
-    if (!text || forms.some((f) => f.find.includes("\u0000"))) {
-        let n = 0;
-        for (let i = from; i < to; i++) n += fakeSecretBytes(values.subarray(at(i), at(i + 1)), forms);
-        return n;
+    if (to <= from) return;
+    if (!text) {
+        for (let i = from; i < to; i++) fakeSecretBytes(values.subarray(at(i), at(i + 1)), forms);
+        return;
     }
-    const base = at(from), count = to - from;
-    const joined = new Uint8Array(at(to) - base + count - 1);
+    const base = at(from), end = at(to), count = to - from;
+    const parts = servedParts(values, at, from, to, forms) ?? Array.from({ length: count }, (_, k) => {
+        const value = values.subarray(at(from + k), at(from + k + 1));
+        return fakeServedBytes(value, forms) ?? value;
+    });
+    if (!parts.length) return;
+    const moves = parts.some((p, k) => p.length !== at(from + k + 1) - at(from + k));
+    if (moves && fixed) throw fixed();
+    // Left to right and never past where the value was, so no part still to be written is overwritten.
+    let w = base;
+    for (let k = 0; k < count; k++) {
+        values.set(parts[k], w);
+        w += parts[k].length;
+        if (moves) offsets[from + k + 1] = typeof offsets[from] === "bigint" ? BigInt(w) : w;
+    }
+    values.fill(0, w, end);
+}
+
+/** The values of a text column masked in one call: each value's masked bytes, none when no value changed, or null when
+ *  the values must be masked one by one, as a form or a value holds the NUL they are joined by. */
+function servedParts(values: Uint8Array, at: (i: number) => number, from: number, to: number, forms: readonly FakedForm[]): Uint8Array[] | null {
+    if (forms.some((f) => f.find.includes("\u0000"))) return null;
+    const count = to - from, joined = new Uint8Array(at(to) - at(from) + count - 1);
     for (let i = from, w = 0; i < to; i++) {
         joined.set(values.subarray(at(i), at(i + 1)), w);
         w += at(i + 1) - at(i) + 1;
     }
-    const n = fakeSecretBytes(joined, forms);
-    if (!n) return 0;
-    for (let i = from, w = 0; i < to; i++) {
-        const len = at(i + 1) - at(i);
-        values.set(joined.subarray(w, w + len), at(i));
-        w += len + 1;
+    const masked = fakeServedBytes(joined, forms);
+    if (!masked) return [];
+    const parts: Uint8Array[] = [];
+    for (let start = 0; start <= masked.length;) {
+        const nul = masked.indexOf(0, start), stop = nul < 0 ? masked.length : nul;
+        parts.push(masked.subarray(start, stop));
+        start = stop + 1;
     }
-    return n;
+    return parts.length === count ? parts : null;
 }
 
-/** Whether faking changes any of `strings`. */
+/** Texts masked as served text, in one call. */
+const servedStrings = (strings: readonly string[], forms: readonly FakedForm[]): string[] => fakeStrings(strings, forms, fakeServedText);
+
+/** Whether masking changes any of `strings`. */
 const anyFaked = (strings: readonly string[], forms: readonly FakedForm[]): boolean => {
-    const out = fakeStrings(strings, forms);
+    const out = servedStrings(strings, forms);
     return out.some((s, i) => s !== strings[i]);
 };
 
@@ -77,7 +103,7 @@ const anyFaked = (strings: readonly string[], forms: readonly FakedForm[]): bool
 interface ArrowData {
     type: { typeId: number; byteWidth?: number; toString(): string };
     offset: number; length: number;
-    values?: Uint8Array; valueOffsets?: ArrayLike<number | bigint>;
+    values?: Uint8Array; valueOffsets?: Int32Array | BigInt64Array;
     children?: ArrowData[];
     dictionary?: { data: ArrowData[] };
 }
@@ -94,7 +120,7 @@ interface ArrowField { name: string; metadata?: Map<string, string>; type: { chi
  * @throws {TableNotFaked} naming the first such name, or saying the metadata holds one
  */
 function refuseHeldNames(names: readonly string[], metadata: readonly string[], forms: readonly FakedForm[]): void {
-    const faked = fakeStrings(names, forms);
+    const faked = servedStrings(names, forms);
     const named = names.findIndex((n, i) => faked[i] !== n);
     if (named >= 0) throw new TableNotFaked(JSON.stringify(faked[named]), "named with a registered value");
     if (anyFaked(metadata, forms)) throw new TableNotFaked("metadata", "a schema's or a field's metadata holding a registered value");
@@ -102,7 +128,7 @@ function refuseHeldNames(names: readonly string[], metadata: readonly string[], 
 
 /**
  * Fake an Arrow IPC table (file or stream) in place. Every column is decided by its TYPE ({@link ARROW}): text and
- * bytes are faked where they lie, nested ones included; a view type that holds a value, a column of a type in no list,
+ * bytes are faked where they lie, nested ones included, and a text column's offsets move when a value becomes shorter; a view type that holds a value, a column of a type in no list,
  * and a column whose values the reader did not read where they lie (a compressed body) refuse the read, as does a
  * column name or a metadata string that holds a value. Numbers, decimals, dates and booleans are not searched.
  * @param buffer the IPC bytes, changed in place
@@ -129,7 +155,9 @@ export async function fakeArrow(buffer: ArrayBuffer, forms: readonly FakedForm[]
             // A fixed-size binary has no offsets: value i is the `byteWidth` bytes at i × `byteWidth`.
             const width = d.type.byteWidth ?? 0;
             const offsets = id === 15 ? Float64Array.from({ length: d.offset + d.length + 1 }, (_, i) => i * width) : d.valueOffsets;
-            if (offsets) fakeSpans(d.values, offsets, d.offset, d.offset + d.length, forms, ARROW.text.has(id));
+            // Offsets the reader copied out of the table (they were not aligned in it) cannot be moved in it.
+            const copied = offsets && offsets.buffer !== buffer ? () => new TableNotFaked(column, `${d.type} with offsets that are not aligned`) : undefined;
+            if (offsets) fakeSpans(d.values, offsets as { [i: number]: number | bigint }, d.offset, d.offset + d.length, forms, ARROW.text.has(id), copied);
         } else if (ARROW.views.has(id)) {
             const got = [...makeVector(d as never)].map((v) => v == null ? "" : typeof v === "string" ? v : new TextDecoder().decode(v as Uint8Array));
             if (anyFaked(got, forms)) throw new TableNotFaked(column, String(d.type));
@@ -203,7 +231,7 @@ export async function fakeParquet(buffer: ArrayBuffer, forms: readonly FakedForm
         if (c.kind === "binary") return cells.some((v) => v instanceof Uint8Array && fakeSecretBytes(v.slice(), forms) > 0);
         // A column with no Arrow form here, read as text: a value in it refuses the read below.
         const text = JSON.stringify(cells, (_k, v) => typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? new TextDecoder().decode(v) : v);
-        return fakeSecretText(text, forms) !== text;
+        return fakeServedText(text, forms) !== text;
     };
     if (!texty.some(holds)) return { format: "parquet", buffer };
     const odd = columns.find((c) => c.kind === null) as (ParquetColumn & { kind: null }) | undefined;
@@ -231,7 +259,7 @@ async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows
         let type: InstanceType<typeof A.DataType>, data: unknown;
         if (c.kind === "utf8" || c.kind === "binary") {
             const parts = c.kind === "utf8"
-                ? fakeStrings(cells.map((v) => typeof v === "string" ? v : ""), forms).map((s) => enc.encode(s))
+                ? servedStrings(cells.map((v) => typeof v === "string" ? v : ""), forms).map((s) => enc.encode(s))
                 : cells.map((v) => { const b = v instanceof Uint8Array ? v.slice() : new Uint8Array(0); fakeSecretBytes(b, forms); return b; });
             const offsets = new Int32Array(n + 1);
             parts.forEach((p, i) => { offsets[i + 1] = offsets[i] + p.length; });
@@ -260,8 +288,16 @@ async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
+/** Delimited text masked as served text, a doubled double quote read as one: in place when it holds no backslash. */
+function fakeDelimited(buffer: ArrayBuffer, forms: readonly FakedForm[]): ArrayBuffer {
+    const bytes = new Uint8Array(buffer);
+    if (!bytes.includes(0x5c)) { fakeSecretBytes(bytes, forms); return buffer; }
+    const masked = fakeServedBytes(bytes, forms, { quotes: true });
+    return masked ? masked.slice().buffer : buffer;
+}
+
 /**
- * A stored table's bytes made ready for a cell, faked (ruling 133): delimited text in place, Arrow in place, Parquet
+ * A stored table's bytes made ready for a cell, faked (ruling 133): delimited text in place or in a copy, Arrow in place, Parquet
  * as it is or as Arrow (see {@link fakeParquet}). Any other format passes as it is: the cell refuses to read it.
  * @param format the stored row's format
  * @param buffer its bytes, which may be changed in place
@@ -270,7 +306,7 @@ async function arrowStreamOf(columns: (ParquetColumn & { kind: string })[], rows
  * @throws {TableNotFaked} when a value cannot be faked where it is
  */
 export async function fakeStoredTable(format: string, buffer: ArrayBuffer, forms: readonly FakedForm[]): Promise<{ format: string; buffer: ArrayBuffer }> {
-    if (format === "csv" || format === "tsv") { fakeSecretBytes(new Uint8Array(buffer), forms); return { format, buffer }; }
+    if (format === "csv" || format === "tsv") return { format, buffer: fakeDelimited(buffer, forms) };
     if (format === "arrow-file" || format === "arrow-stream") { await fakeArrow(buffer, forms); return { format, buffer }; }
     if (format === "parquet") return fakeParquet(buffer, forms);
     return { format, buffer };
