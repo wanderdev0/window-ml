@@ -8500,7 +8500,7 @@ test("a call the approval card opened, and the person only answered, still folds
     await run.call(1, { pending: true, awaitingApproval: true, result: undefined, toolMs: undefined });
     const step = page.locator('.astep.tool[data-astep-seq="1"]');
     await expect(step).toHaveClass(/\bopen\b/);
-    await page.locator(".astep-approve .appr-btn.yes:not(.remember)").click();
+    await pressOpen(page.locator(".astep-approve .appr-btn.yes:not(.remember)"));
     await expect.poll(() => commands(page)).toContainEqual({ type: "approval.answer", session: { runtime: "laptop", hash: "f01d0001" }, seq: 1, decision: "approve" });
     await run.call(1, { approval: "approved" });
     await run.call(2);
