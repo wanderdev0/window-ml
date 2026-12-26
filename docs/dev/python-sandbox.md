@@ -75,8 +75,9 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 (named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
 0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
 would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
-is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs (`_ml_default`,
-python-runtime.ts). A frame's own index is still dropped, from the preview and the stored whole alike.
+is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
+is still dropped, from the preview and the stored whole alike.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
