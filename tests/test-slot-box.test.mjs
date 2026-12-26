@@ -2272,3 +2272,120 @@ test("a signal during a box attempt that then falls back returns cancelled with 
     assert.equal(fs.existsSync(path.join(queueDir, "queue.json")), false, "no laptop queue ticket is written");
     assert.equal(process.listenerCount("SIGINT"), beforeSIGINT.size);
 });
+
+// --- one browser shard (`--box e2e --shard k`): what is sent, what is printed, and no laptop fallback ---
+
+const BROWSER_LOG = "  ✓    1 tests/e2e/a.spec.mjs:3:1 › SECRET-TITLE (1.0s)\n\n  1 failed\n  2 flaky\n  3 skipped\n  \x1b[32m225 passed\x1b[39m (6.2m)\n";
+/** A box that answers one run with `state` and `log`, and records what it was sent. */
+const oneRunBox = (state, log = BROWSER_LOG, reply = {}) => fakeBox((r, res) => {
+    if (r.path.endsWith("/enqueue")) replyRunId(r, res);
+    else if (r.path.endsWith("/log/download")) res.end(log);
+    else res.end(JSON.stringify({ dagRunDetails: { statusLabel: state, ...reply } }));
+});
+
+test("a browser shard sends the commit and the shard and nothing else, under the job's own name", async () => {
+    const box = await oneRunBox("succeeded");
+    try {
+        const r = await attempt(box, { job: "e2e", shard: "2" });
+        assert.equal(r.exit, 0);
+        assert.equal(r.summary, `box e2e 2/4 ${SHA}: succeeded; passed 225, failed 1, flaky 2, skipped 3, did not run 0`);
+        const [enq] = box.requests;
+        assert.equal(enq.path, "/dags/e2e/enqueue");
+        const body = JSON.parse(enq.body);
+        assert.deepEqual(Object.keys(body).sort(), ["dagRunId", "params"]);
+        assert.deepEqual(JSON.parse(body.params), { commit: SHA, shard: "2" });
+        assert.ok(box.requests.at(-1).path.endsWith("/steps/e2e/log/download"));
+        assert.ok(!r.summary.includes("SECRET-TITLE"), "no log text in the printed line");
+    } finally { await box.close(); }
+});
+
+test("the unit and build jobs still send the commit alone", async () => {
+    for (const job of ["unit", "build"]) {
+        const box = await oneRunBox("succeeded", "ℹ tests 1\nℹ pass 1\nℹ fail 0\nℹ skipped 0\n");
+        try {
+            await attempt(box, { job });
+            assert.deepEqual(JSON.parse(JSON.parse(box.requests[0].body).params), { commit: SHA }, job);
+        } finally { await box.close(); }
+    }
+});
+
+test("a browser shard is refused without a shard from 1 to 4, and another job is refused with one, before any request", async () => {
+    const box = await fakeBox();
+    try {
+        for (const shard of [null, undefined, "", "0", "5", "1/4", " 1", "1 ", "01", "1;ls", 1, ["1"]]) {
+            const r = await attempt(box, { job: "e2e", shard });
+            assert.match(r.refused ?? "", /^e2e needs --shard, one of: 1, 2, 3, 4$/, JSON.stringify(shard));
+        }
+        for (const job of ["unit", "build"]) {
+            assert.match((await attempt(box, { job, shard: "1" })).refused ?? "", /--shard is for --box e2e only/, job);
+        }
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("a failed browser shard keeps its counts, a stopped one is named a stop, and a log without counts says so", async () => {
+    const step = (code) => ({ nodes: [{ statusLabel: "failed", error: `exit status ${code}` }] });
+    const cases = [
+        [BROWSER_LOG, step(1), "failed; passed 225, failed 1, flaky 2, skipped 3, did not run 0"],
+        ["npm error\n", step(1), "failed; test counts not found in log"],
+        ["", step(124), "failed; stopped: out of time on the box, not a test result"],
+        ["", step(80), "failed; stopped: out of memory on the box, not a test result"],
+    ];
+    for (const [log, reply, want] of cases) {
+        const box = await oneRunBox("failed", log, reply);
+        try {
+            const r = await attempt(box, { job: "e2e", shard: "4" });
+            assert.equal(r.exit, 1, want);
+            assert.equal(r.summary, `box e2e 4/4 ${SHA}: ${want}`);
+        } finally { await box.close(); }
+    }
+});
+
+test("no browser command is ever routed to the box by itself", () => {
+    for (const cmd of [["npm", "run", "test:e2e"], ["npx", "playwright", "test"], ["node", "scripts/e2e-shards.mjs", "list", "1/4"]]) {
+        for (const kind of ["unit", "e2e", "batch"]) assert.equal(boxJobFor({ cmd, kind }), null, `${kind}: ${cmd.join(" ")}`);
+    }
+});
+
+test("the CLI refuses a browser shard it cannot validate, or one with a command, before any request", async () => {
+    const box = await fakeBox();
+    const dir = configFor(box.base);
+    try {
+        const cases = [
+            [["run", "--box", "e2e", "--commit", SHA], /e2e needs --shard/],
+            [["run", "--box", "e2e", "--shard", "9", "--commit", SHA], /e2e needs --shard/],
+            [["run", "--box", "e2e", "--shard", "1"], /given together/],
+            [["run", "--box", "e2e", "--shard", "1", "--commit", SHA, "--", "npm", "run", "test:e2e"], /takes no command/],
+            [["run", "--box", "e2e", "--shard", "1", "--commit", SHA, "--"], /takes no command/],
+            [["run", "--box", "unit", "--shard", "1", "--commit", SHA, "--", process.execPath, "-e", ""], /for --box e2e only/],
+            [["run", "--shard", "1", "--", process.execPath, "-e", ""], /given together/],
+            [["submit", "--shard", "1", "--", process.execPath, "-e", ""], /for run only/],
+        ];
+        for (const [args, why] of cases) {
+            const r = await runCli(args, { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: dir, TEST_SLOT_DIR: TMP() });
+            assert.equal(r.code, 2, args.join(" "));
+            assert.match(r.stderr, why, args.join(" "));
+        }
+        assert.equal(box.requests.length, 0);
+    } finally { await box.close(); }
+});
+
+test("the CLI prints a browser shard's line, and without a result exits 4 and queues nothing on the laptop", async () => {
+    const repo = makeGitRepo();
+    try {
+        for (const [box, code, out, err] of [
+            [await oneRunBox("succeeded"), 0, new RegExp(`^box e2e 3/4 ${repo.head}: succeeded; passed 225, `), /raw log: /],
+            [await fakeBox((r, res) => { res.statusCode = 401; res.end("no"); }), 4, /^$/, /box job unavailable \(unauthorized\); no result, and nothing runs on the laptop instead/],
+        ]) {
+            const slot = TMP();
+            try {
+                const r = await runCli(["run", "--box", "e2e", "--shard", "3", "--commit", repo.head], { HOME: tempHomeDecoy(), TEST_SLOT_BOX_DIR: configFor(box.base), TEST_SLOT_DIR: slot }, repo.repo);
+                assert.equal(r.code, code, r.stderr);
+                assert.match(r.stdout, out);
+                assert.match(r.stderr, err);
+                assertNoLeak(r.stdout + r.stderr, box.base, KEY);
+                assert.deepEqual(fs.readdirSync(slot).filter((f) => /^\d{8}T/.test(f)), [], "no laptop ticket");
+            } finally { await box.close(); }
+        }
+    } finally { repo.cleanup(); }
+});

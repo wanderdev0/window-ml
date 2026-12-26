@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, coverage, fileSums, gitSpecFiles, loadWeights, partition, specFiles, specKey, times, weightOf,
+    DEFAULT_MS, SHARD_COUNT, WEIGHT_MIN_MS, WEIGHTS_PATH, buildWeights, compareOutcomes, coverage, fileSums, gitSpecFiles, loadWeights, outcomes, partition, specFiles, specKey, times, weightOf,
 } from "../scripts/e2e-shards.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -277,7 +277,53 @@ test("the e2e gate needs e2e-shard and requires success from it, not just non-fa
     assert.match(gate, /needs\.changes\.outputs\.code/);
 });
 
+// --- comparing one shard's run in two logs ---
+
+const CI_LOG = [
+    "2026-12-26T05:41:20.4853846Z   ✓    1 tests/e2e/a.spec.mjs:50:1 › opens › and closes (1.0s)",
+    "2026-12-26T05:41:21.0531227Z   ✘    2 tests/e2e/a.spec.mjs:81:1 › slow one (30.0s)",
+    "2026-12-26T05:41:22.0531227Z   ✓    3 tests/e2e/a.spec.mjs:81:1 › slow one (retry #1) (553ms)",
+    "2026-12-26T05:41:23.0531227Z   -    4 tests/e2e/b.spec.mjs:9:10 › needs a key",
+    "2026-12-26T05:41:24.0531227Z some page said ✓ 5 of 6",
+    "2026-12-26T05:54:46.3712475Z   1 passed (13.6m)",
+].join("\n");
+
+test("outcomes reads CI's timestamped log and a coloured raw one alike", () => {
+    const want = { "tests/e2e/a.spec.mjs:50:1 opens › and closes": "passed", "tests/e2e/a.spec.mjs:81:1 slow one": "flaky", "tests/e2e/b.spec.mjs:9:10 needs a key": "skipped" };
+    assert.deepEqual(Object.fromEntries(outcomes(CI_LOG)), want);
+    const raw = CI_LOG.replace(/^\S+Z/gm, "").replaceAll("✓", "\x1b[32m✓\x1b[39m");
+    assert.deepEqual(Object.fromEntries(outcomes(raw)), want);
+    assert.equal(outcomes("  ✘  1 tests/e2e/a.spec.mjs:1:1 › t (1s)\n  ✘  2 tests/e2e/a.spec.mjs:1:1 › t (retry #1) (1s)\n").get("tests/e2e/a.spec.mjs:1:1 t"), "failed");
+});
+
+test("compareOutcomes names each kind of difference, and nothing when the runs agree", () => {
+    const none = { onlyCi: [], onlyBox: [], skipped: [], failed: [], retried: [] };
+    const m = (o) => new Map(Object.entries(o));
+    const ci = { a: "passed", b: "flaky", c: "skipped", d: "passed" };
+    assert.deepEqual(compareOutcomes(m(ci), m(ci)), none);
+    assert.deepEqual(compareOutcomes(m(ci), m({ ...ci, b: "passed" })), none, "a retry in CI alone is no finding");
+    assert.deepEqual(compareOutcomes(m(ci), m({ a: "flaky", b: "failed", c: "passed", e: "failed" })), { onlyCi: ["d"], onlyBox: ["e"], skipped: ["c"], failed: ["b", "e"], retried: ["a"] });
+});
+
 // --- the CLI ---
+
+test("`e2e-shards.mjs compare` exits 0 on agreement, 1 on a difference and 2 when a log holds no tests", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "e2e-compare-"));
+    try {
+        const file = (name, text) => { const p = path.join(dir, name); writeFileSync(p, text); return p; };
+        const ci = file("ci.log", CI_LOG), late = file("late.log", CI_LOG.replace("✓    1", "✘    1")), empty = file("empty.log", "npm error\n");
+        const run = (...args) => {
+            try { return { code: 0, out: execFileSync(process.execPath, [path.join(ROOT, "scripts", "e2e-shards.mjs"), "compare", ...args], { cwd: ROOT, encoding: "utf8", stdio: "pipe" }) }; }
+            catch (e) { return { code: e.status, out: e.stdout + e.stderr }; }
+        };
+        assert.equal(run(ci, ci).code, 0);
+        const red = run(ci, late);
+        assert.equal(red.code, 1);
+        assert.match(red.out, /failed on the box: 1\n {2}tests\/e2e\/a\.spec\.mjs:50:1 opens › and closes\n/);
+        for (const args of [[ci, empty], [empty, ci], [ci]]) assert.equal(run(...args).code, 2);
+        assert.match(run(ci, empty).out, /nothing was compared/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("`e2e-shards.mjs list 1/4` prints exactly shard 1's specs", () => {
     const out = execFileSync(process.execPath, [path.join(ROOT, "scripts", "e2e-shards.mjs"), "list", "1/4"], { cwd: ROOT, encoding: "utf8" });

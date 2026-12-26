@@ -14,6 +14,7 @@
 //   node scripts/e2e-shards.mjs check                       # every git-tracked spec is in exactly one shard (CI runs it)
 //   node scripts/e2e-shards.mjs times e2e-report.json       # Playwright's JSON report -> the timing artifact (JSONL)
 //   node scripts/e2e-shards.mjs build e2e-times-*/*.jsonl   # rewrite tests/e2e-shard-weights.json from artifacts
+//   node scripts/e2e-shards.mjs compare <ci.log> <box.log>  # the same shard's tests in two logs: what differs
 //
 // Refresh the weights from main's artifacts: `gh run download <run> -p 'e2e-times-*'` pulls the shards into
 // `e2e-times-<shard>/e2e-times-<shard>.jsonl` folders; for several runs give each its own `-D <dir>` and pass
@@ -224,6 +225,46 @@ export function buildWeights(texts, { minMs = WEIGHT_MIN_MS, defaultMs = DEFAULT
     };
 }
 
+/**
+ * Each test's outcome in a Playwright list-reporter log (a CI job log with its timestamps, or a raw one): `passed`,
+ * `flaky` (passed after a failed attempt), `failed` or `skipped`, keyed `file:line:column title`.
+ *
+ * @param {string} text the log
+ * @returns {Map<string, string>}
+ */
+export function outcomes(text) {
+    const out = new Map();
+    for (const raw of String(text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split(/\r?\n/)) {
+        const m = /^(?:\d{4}-\d\d-\d\dT\S+Z)?\s*(✓|✘|ok|x|-)\s+\d+ (?:\[[^\]]+\] › )?(\S+\.spec\.mjs:\d+:\d+) › (.*)$/.exec(raw);
+        if (!m) continue;
+        const title = m[3].replace(/ \([\d.]+(?:ms|s|m|h)\)\s*$/, "").replace(/ \(retry #\d+\)\s*$/, "").trimEnd();
+        const key = `${specKey(m[2])} ${title}`;
+        if (m[1] === "-") out.set(key, "skipped");
+        else if (m[1] === "✓" || m[1] === "ok") out.set(key, ["failed", "flaky"].includes(out.get(key)) ? "flaky" : "passed");
+        else out.set(key, "failed");
+    }
+    return out;
+}
+
+/**
+ * How one shard's run on the box differs from CI's at the same commit, by test name.
+ *
+ * @param {Map<string, string>} ci {@link outcomes} of CI's log
+ * @param {Map<string, string>} box {@link outcomes} of the box's log
+ * @returns {{onlyCi: string[], onlyBox: string[], skipped: string[], failed: string[], retried: string[]}} tests one
+ *   side did not report, skipped on one side alone, failed on the box, and passed on retry on the box but at once in CI
+ */
+export function compareOutcomes(ci, box) {
+    const both = [...ci.keys()].filter((k) => box.has(k)).sort();
+    return {
+        onlyCi: [...ci.keys()].filter((k) => !box.has(k)).sort(),
+        onlyBox: [...box.keys()].filter((k) => !ci.has(k)).sort(),
+        skipped: both.filter((k) => (ci.get(k) === "skipped") !== (box.get(k) === "skipped")),
+        failed: [...box.keys()].filter((k) => box.get(k) === "failed").sort(),
+        retried: both.filter((k) => box.get(k) === "flaky" && ci.get(k) === "passed"),
+    };
+}
+
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
     const [cmd, ...rest] = process.argv.slice(2);
@@ -251,8 +292,20 @@ if (invokedDirectly) {
         const out = buildWeights(texts);
         writeFileSync(WEIGHTS_PATH, JSON.stringify(out, null, 2) + "\n");
         console.log(`e2e-shards: ${Object.keys(out.files).length} spec(s) written to ${path.relative(ROOT, WEIGHTS_PATH)}`);
+    } else if (cmd === "compare") {
+        if (rest.length !== 2) { console.error("e2e-shards.mjs compare needs CI's log and the box's log of the same shard."); process.exit(2); }
+        const [ci, box] = rest.map((p) => outcomes(readFileSync(p, "utf8")));
+        if (!ci.size || !box.size) { console.error(`no test lines in ${!ci.size ? "the first" : "the second"} log: nothing was compared`); process.exit(2); }
+        const diff = compareOutcomes(ci, box);
+        console.log(`${ci.size} test(s) in CI, ${box.size} on the box`);
+        const says = { onlyCi: "only in CI", onlyBox: "only on the box", skipped: "skipped on one side alone", failed: "failed on the box", retried: "needed a retry on the box, not in CI" };
+        for (const [k, words] of Object.entries(says)) {
+            console.log(`${words}: ${diff[k].length}`);
+            for (const t of diff[k]) console.log(`  ${t}`);
+        }
+        process.exit(Object.values(diff).some((l) => l.length) ? 1 : 0);
     } else {
-        console.error("usage: node scripts/e2e-shards.mjs list i/n | check | times <report.json> | build <times.jsonl...>");
+        console.error("usage: node scripts/e2e-shards.mjs compare <ci.log> <box.log> | list i/n | check | times <report.json> | build <times.jsonl...>");
         process.exit(1);
     }
 }
