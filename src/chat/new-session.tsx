@@ -124,8 +124,9 @@ export function firstTab(r: RememberedTarget | undefined, tabs: readonly TabInfo
 
 /** `remember`: offer the last tab picked on this runtime again (`lastTargets`) and remember each new pick. The start
  *  page and the resume dialog share it: either pick is where the person last wanted an agent on that machine. `noTab`: offer
- *  "No tab" too, where the runtime starts runs with no page (`capabilities.detached`); the start page's, since a resume
- *  with no tab is not built (TABLESS_RUN.md, step 4). `fromTab`: the page chip's form for a run that HAS a tab: "No tab" is offered
+ *  "No tab" where the runtime starts runs with no page (`capabilities.detached`), in place of "New tab" where such a run can also
+ *  open a page itself (`capabilities.detachedResume`); the start
+ *  page's, since a resume with no tab is not built (TABLESS_RUN.md, step 4). `fromTab`: the page chip's form for a run that HAS a tab: "No tab" is offered
  *  where the runtime says `capabilities.detachTab`, as a full row, and chosen it targets `{ kind: "detached", fromTab: true }`. */
 export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, enabled: boolean, extras?: ChatExtras, remember = false, noTab = false, fromTab = false): TargetPick {
     const offersNoTab = fromTab ? !!rt?.capabilities?.detachTab : noTab && !!rt?.capabilities?.detached;
@@ -169,8 +170,9 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
     // A TAB BELONGS TO ONE MACHINE, so nothing about the target survives a change of device. Keeping the id meant the
     // pill read "That tab closed · pick another" about a tab that is open and perfectly fine on the machine you had
     // just left — and on a runtime with no tabs at all there was no list coming that could ever clear it. It goes back
-    // to a new tab rather than to that device's active tab: picking one machine's foreground page because you chose
-    // the machine is a second choice nobody made. What was TYPED stays, since a URL is not a tab.
+    // to a new tab (no tab, where that stands in for one) rather than to that device's active tab: picking one machine's
+    // foreground page because you chose the machine is a second choice nobody made. What was TYPED stays, since a URL
+    // is not a tab.
     //
     // Deps are the runtime OBJECT, not its id: a worker restart re-announces the same `local` under a new object, and
     // that is the only signal that a tab opened while the port was down has to reach this list. A different runtime is
@@ -201,13 +203,19 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
     }, [rt, wantsTabs]);
 
     const closed = where === "tab" && tabId != null && !!tabs && !tabs.some((t) => t.tabId === tabId);
+    // Where a START may have no tab and such a run can open a page itself (`detachedResume`), "No tab" stands in for
+    // "New tab" (TABLESS_RUN.md); a runtime with only the first offers both. Whatever would have been a new
+    // tab (a remembered pick, nothing open, a change of device, no tab list) is no tab, and a URL typed for one is not
+    // sent. A resume and a detach keep "New tab". Derived rather than stored, so a runtime without the capability
+    // still reads the same state as a new tab.
+    const replaces = noTab && offersNoTab && rt?.capabilities?.detachedResume === true;
     // "No tab" chosen on a runtime that stopped offering it (a device switch, an older runtime): a new tab instead.
-    const none = where === "none" && offersNoTab;
+    const none = offersNoTab && (where === "none" || (replaces && (where === "blank" || !wantsTabs)));
     return {
         target: () => (none ? (fromTab ? { kind: "detached", fromTab: true } : { kind: "detached" }) : where === "tab" && tabId != null ? { kind: "tab", tabId } : { kind: "blank", ...(url.trim() ? { url: url.trim() } : {}) }),
         ready: none || where === "blank" || where === "none" || (tabId != null && !closed),
         noTabInfo: enabled && none && !fromTab ? noTabTip(rt?.capabilities?.detachedResume === true) : null,
-        blank: where === "blank" || (where === "none" && !none),
+        blank: !none && where !== "tab",
         url: url.trim(),
         useUrl: (u) => { setWhere("blank"); setUrl(u); },
         useTabs: () => { setWhere("tab"); },
@@ -236,7 +244,7 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
         ) : null,
         inline: enabled ? (
             <>
-                <TabPicker tabs={tabs} groups={groups} value={none ? "none" : where === "tab" && tabId != null ? tabId : "blank"} noTab={offersNoTab} canNavigate={rt?.capabilities?.detachedResume === true} {...(fromTab ? { noTabRow: NO_TAB_ROW_DETACH } : {})}
+                <TabPicker tabs={tabs} groups={groups} value={none ? "none" : where === "tab" && tabId != null ? tabId : "blank"} noTab={offersNoTab} noBlank={replaces} canNavigate={rt?.capabilities?.detachedResume === true} {...(fromTab ? { noTabRow: NO_TAB_ROW_DETACH } : {})}
                     onOpen={() => load(false)}
                     loading={wantsTabs && tabs === null}
                     runtime={rt?.id}
@@ -257,7 +265,7 @@ export function useTargetPick(store: ChatStore, rt: RuntimeInfo | undefined, ena
         // A detach is said in the form, not only in the row's tip: what the run keeps is what decides whether to pick it.
         // A START with no tab says nothing under it; the row's own tip does (tab-picker.tsx).
         urlField: enabled && none ? (fromTab ? <p class="chat-pick-note" data-field="no-tab">{noTabTipDetach(rt?.capabilities?.releaseGraceMin)}</p> : null)
-            : enabled && (where === "blank" || where === "none") ? (
+            : enabled && where !== "tab" ? (
             <input class="chat-pick-url" type="url" value={url} aria-label="Page to open" placeholder="https://… (optional)"
                 onInput={(e: any) => setUrl(e.target.value)} />
         ) : null,

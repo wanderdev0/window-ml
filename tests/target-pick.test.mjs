@@ -387,3 +387,154 @@ test("pageChipView: a privacy-covered tab publishes an empty url, and the chip d
     assert.equal(p.label, "", "no title, and the host of no url is empty");
     assert.deepEqual(pageChipView(p), { text: " ▾", label: "Pick a tab for this session, or no tab", button: true });
 });
+
+// --- the start page's picker: "No tab" in place of "New tab", where such a run can open a page itself (TABLESS_RUN.md) ---
+
+const NOTAB = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true } });
+/** Starts runs with no page, which cannot open one afterwards: "New tab" stays beside "No tab". */
+const HALF = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detached: true } });
+const OLDER = runtime("local");
+
+/** The start page's form (`remember` and `noTab` both on) against `rt`, drawn and settled. */
+async function startForm(rt, { tabs = [tab(1, "one"), tab(2, "two")], store = fakeStore([{ ok: true, data: { tabs } }]), root = mount() } = {}) {
+    const pick = {};
+    function P({ store, rt }) { const p = useTargetPick(store, rt, true, undefined, true, true); Object.assign(pick, p); return h("div", null, p.inline, p.urlField); }
+    const redraw = async (next, s = store) => {
+        await act(async () => { render(h(P, { store: s, rt: next }), root); });
+        await act(async () => { await s.settled(); });
+    };
+    await redraw(rt);
+    const open = async () => { await act(async () => { root.querySelector("button.tp-pill").click(); }); };
+    const rows = () => [...root.querySelectorAll('[role="option"]')].map((o) => o.querySelector(".tp-title").textContent);
+    return {
+        pick, root, store, redraw, open, rows,
+        pill: () => root.querySelector("button.tp-pill").textContent,
+        url: () => root.querySelector(".chat-pick-url"),
+    };
+}
+
+test("the start page's list: No tab first then the tabs where offered, New tab and its URL field where not", async () => {
+    lastTargets.value = {};
+    const on = await startForm(NOTAB);
+    await on.open();
+    assert.deepEqual(on.rows(), ["No tab", "one", "two"]);
+    const older = await startForm(OLDER);
+    await older.open();
+    assert.deepEqual(older.rows(), ["New tab", "one", "two"]);
+    await act(async () => { older.root.querySelector('[role="option"]').click(); });
+    assert.equal(older.pill(), "New tab");
+    assert.ok(older.url(), "an older runtime keeps the URL field");
+    assert.deepEqual(older.pick.target(), { kind: "blank" });
+});
+
+test("the start page with nothing open and nothing remembered: No tab, with no URL field and no blank page", async () => {
+    lastTargets.value = {};
+    const none = await startForm(NOTAB, { tabs: [] });
+    assert.equal(none.pill(), "No tab");
+    assert.deepEqual(none.pick.target(), { kind: "detached" });
+    assert.equal(none.pick.blank, false, "no blank page, so no permission to ask for");
+    assert.equal(none.pick.ready, true);
+    sameNode(none.url(), null);
+    assert.ok(none.pick.noTabInfo, "the info button has its words");
+    // A runtime that lists no tabs at all never gets a list to wait for.
+    const tabless = await startForm(runtime("local", { capabilities: { chat: true, agent: true, detached: true, detachedResume: true } }), { store: fakeStore([]) });
+    assert.equal(tabless.pill(), "No tab");
+    assert.deepEqual(tabless.pick.target(), { kind: "detached" });
+    // An older runtime with nothing open: the new tab, as before.
+    const older = await startForm(OLDER, { tabs: [] });
+    assert.equal(older.pill(), "New tab");
+    assert.deepEqual(older.pick.target(), { kind: "blank" });
+});
+
+test("UPGRADE: a stored new-tab pick reads as No tab where offered, its URL never sent; an older runtime keeps it", async () => {
+    // What storage can hold from before: a blank pick with and without a time, and one carrying a URL.
+    for (const stored of [{ blank: true }, { blank: true, pickedAt: 5 }, { blank: true, url: "https://old.example/", pickedAt: 5 }]) {
+        lastTargets.value = targetsFrom({ local: stored });
+        const on = await startForm(NOTAB);
+        assert.equal(on.pill(), "No tab", JSON.stringify(stored));
+        assert.deepEqual(on.pick.target(), { kind: "detached" }, JSON.stringify(stored));
+        assert.equal(on.pick.url, "");
+        sameNode(on.url(), null);
+        const older = await startForm(OLDER);
+        assert.equal(older.pill(), "New tab", JSON.stringify(stored));
+        assert.deepEqual(older.pick.target(), { kind: "blank" });
+    }
+    lastTargets.value = {};
+});
+
+test("a URL typed for an older runtime's new tab is not sent once the runtime offers No tab", async () => {
+    lastTargets.value = {};
+    const f = await startForm(OLDER, { tabs: [] });
+    await act(async () => {
+        f.url().value = "https://typed.example/";
+        f.url().dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.deepEqual(f.pick.target(), { kind: "blank", url: "https://typed.example/" });
+    await f.redraw(NOTAB, fakeStore([{ ok: true, data: { tabs: [] } }]));
+    assert.deepEqual(f.pick.target(), { kind: "detached" });
+    sameNode(f.url(), null);
+});
+
+test("changing to a device that offers No tab goes to it, not to that device's front tab", async () => {
+    lastTargets.value = {};
+    const f = await startForm(OLDER);
+    await f.redraw(runtime("box", { capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true } }), fakeStore([{ ok: true, data: { tabs: [tab(9, "box")] } }]));
+    assert.equal(f.pill(), "No tab");
+    assert.deepEqual(f.pick.target(), { kind: "detached" });
+});
+
+test("a stored No tab pick survives storage, and comes back with tabs open", async () => {
+    lastTargets.value = targetsFrom({ local: { none: true, pickedAt: 5 } });
+    assert.deepEqual(lastTargets.value, { local: { none: true, pickedAt: 5 } });
+    const on = await startForm(NOTAB);
+    assert.equal(on.pill(), "No tab");
+    lastTargets.value = {};
+});
+
+test("detached without detachedResume: New tab then No tab, a remembered new tab stays one, and its URL is sent", async () => {
+    lastTargets.value = {};
+    const both = await startForm(HALF);
+    await both.open();
+    assert.deepEqual(both.rows(), ["New tab", "No tab", "one", "two"]);
+
+    lastTargets.value = { local: { blank: true, pickedAt: 5 } };
+    const kept = await startForm(HALF);
+    assert.equal(kept.pill(), "New tab");
+    assert.equal(kept.pick.blank, true);
+    assert.ok(kept.url(), "the URL field of a new tab");
+    await act(async () => {
+        kept.url().value = "https://typed.example/";
+        kept.url().dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.deepEqual(kept.pick.target(), { kind: "blank", url: "https://typed.example/" });
+
+    lastTargets.value = {};
+    const empty = await startForm(HALF, { tabs: [] });
+    assert.equal(empty.pill(), "New tab", "nothing open is still a new tab");
+    assert.deepEqual(empty.pick.target(), { kind: "blank" });
+    // No tab list at all: the pill and the target as they were before "No tab" replaced anything.
+    const tabless = await startForm(runtime("local", { capabilities: { chat: true, agent: true, detached: true } }), { store: fakeStore([]) });
+    assert.equal(tabless.pill(), "New tab");
+    assert.deepEqual(tabless.pick.target(), { kind: "blank" });
+    sameNode(tabless.url(), null);
+});
+
+// --- the info button beside a choice: a press elsewhere, where the press on the button gave it no focus ---
+
+const { InfoButton } = await import("../src/sidebar/info-button.tsx");
+const { cursorTip } = await import("../src/sidebar/ui-kit.tsx");
+
+test("the info button's pressed tip goes down on a press elsewhere with no blur to do it, and not on one on itself", async () => {
+    const root = mount();
+    await act(async () => { render(h(InfoButton, { label: "About", text: "what it means" }), root); });
+    const button = root.querySelector("button");
+    const press = async (el) => { await act(async () => { el.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); }); };
+    // jsdom's click focuses nothing, as a finger's tap does not in every browser: no blur will ever fire here.
+    await act(async () => { button.click(); });
+    assert.equal(cursorTip.value?.text, "what it means");
+    assert.ok(document.activeElement !== button);
+    await press(button);
+    assert.equal(cursorTip.value?.text, "what it means", "a press on the button is its own click's to answer");
+    await press(document.body);
+    assert.equal(cursorTip.value, null);
+});

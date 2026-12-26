@@ -62,12 +62,12 @@ function TabIcon({ tab }: { tab: TabView }) {
 }
 
 /**
- * The picker: a pill showing what is chosen, opening a list of "New tab" and every tab. `tabs` null means the list is
+ * The picker: a pill showing what is chosen, opening a list of "New tab" (left out with `noBlank`), "No tab" where offered, and every tab. `tabs` null means the list is
  * still on its way; `onOpen` asks for a fresh one each time it opens, since tabs open and close while the page sits.
  * `groupsHint` is said under the list when some group is only known to be together (no names or colours).
  * Keyboard: arrows move, Enter picks, Escape closes; typing goes to the filter.
  */
-export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noTabRow, canNavigate = false }: {
+export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, groupsGrant, runtime, withheld = 0, sitesGrant, loading, noTab = false, noBlank = false, noTabRow, canNavigate = false }: {
     tabs: readonly TabView[] | null;
     groups?: readonly TabGroupView[];
     value: TabChoice;
@@ -86,8 +86,10 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
      *  choice. The caller decides, because only it knows whether a null list means "not yet" or "never" — a runtime
      *  with no tabs never gets one, and would shimmer for ever. */
     loading?: boolean;
-    /** offer "No tab" after "New tab": the runtime starts runs with no page (`capabilities.detached`) and this is a start */
+    /** offer "No tab": the runtime starts runs with no page (`capabilities.detached`) for a start, or detaches one */
     noTab?: boolean;
+    /** leave out "New tab", so "No tab" is first: a start on a runtime that offers "No tab", whose run can open a page itself */
+    noBlank?: boolean;
     /** the "No tab" row's whole line, as one full-width row with no hint beside it: the page chip's detach-from-tab form, where the
      *  row says what the next turn does ({@link NO_TAB_ROW_DETACH}). Absent, the row reads "No tab" with its hint. */
     noTabRow?: string;
@@ -102,9 +104,9 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
     const chosen = typeof value !== "number" ? null : tabs?.find((t) => t.tabId === value) ?? null;
     // A filtered list drops the group and window headings of what no longer shows, and keeps the rest in place.
     const treeFor = (q: string): TabTreeItem[] => tabTree((tabs ?? []).filter((t) => tabMatches(t, q)), groups);
-    // What the arrows walk: "New tab", "No tab" where offered, then each tab, in the order drawn.
+    // What the arrows walk: "New tab" unless left out, "No tab" where offered, then each tab, in the order drawn.
     const p = usePickerPop<TabChoice>({
-        picksFor: (q) => ["blank", ...(noTab ? ["none" as const] : []), ...visibleTabs(treeFor(q), (g) => foldedFor(g, q))],
+        picksFor: (q) => [...(noBlank ? [] : ["blank" as const]), ...(noTab ? ["none" as const] : []), ...visibleTabs(treeFor(q), (g) => foldedFor(g, q))],
         value, onPick: onChange, onOpen,
     });
     const items = treeFor(p.q.trim());
@@ -154,11 +156,13 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
             {p.open && p.popProps ? (
                 <div {...p.popProps} class="chat-menu tp-pop" aria-label="Where it runs">
                     <input {...p.filterProps} placeholder="Filter tabs" aria-label="Filter tabs" />
-                    <button type="button" role="option" aria-selected={value === "blank"} {...p.row("blank")}>
-                        <span class="tp-fav tp-new" aria-hidden="true"><IconPlus /></span>
-                        <span class="tp-title">New tab</span>
-                        {value === "blank" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
-                    </button>
+                    {noBlank ? null : (
+                        <button type="button" role="option" aria-selected={value === "blank"} {...p.row("blank")}>
+                            <span class="tp-fav tp-new" aria-hidden="true"><IconPlus /></span>
+                            <span class="tp-title">New tab</span>
+                            {value === "blank" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
+                        </button>
+                    )}
                     {noTab ? (
                         <button type="button" role="option" aria-selected={value === "none"} {...p.row("none")} {...cursorTipPlain(noTabTip(canNavigate))} aria-description={noTabTip(canNavigate)}>
                             <span class="tp-fav tp-new" aria-hidden="true"><IconTab /></span>

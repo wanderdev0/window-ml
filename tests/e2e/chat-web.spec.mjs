@@ -358,6 +358,7 @@ test("phone: starting a chat from the list, and the start page asks only what it
 
 test("desktop: with nothing open the page is a start box; an agent run picks a tab, or a new one", async () => {
     const { page, errors } = await open(DESKTOP);
+    await beforeDetachedResume(page);
     // No "Pick a session.": the empty page is somewhere to start the next one.
     await expect(page.locator(".chat-pick")).toHaveCount(0);
     const box = page.locator(".chat-start-box textarea");
@@ -496,6 +497,71 @@ test("No tab is offered where the runtime starts runs with no page, says what su
     await page.close();
 });
 
+test("where a run with no tab can open a page itself, No tab stands in for New tab: first in the list and by keyboard, no URL, and the start names neither", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // A browser that would refuse a new page: nothing here opens one, so there is nothing to ask a permission for.
+    await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { capabilities: { chat: true, agent: true, tabs: true, detached: true, detachedResume: true, persistence: true, switchModel: true, blankStart: { url: "https://pages.example/agent-start.html", granted: false, browser: "Brave", extensionId: "zz9" } } }));
+    const where = page.getByRole("button", { name: /^Where it runs:/ });
+    await expect(where).toContainText("The front page");
+    await where.click();
+    const list = page.getByRole("listbox", { name: "Where it runs" });
+    await expect(list.getByRole("option")).toHaveText([/^No tab/, /The front page/, /Tables — API reference/, /Pointers — the pipe dialect/, /Your cart/, /Inbox \(3\)/, /Flights AMS → LIS/]);
+    await expect(list.getByRole("option", { name: /New tab/ })).toHaveCount(0);
+    // One step above the chosen front tab is "No tab": the arrows walk no row that is not drawn.
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await expect(list).toHaveCount(0);
+    await expect(where).toHaveAccessibleName("Where it runs: no tab");
+    await expect(page.locator(".chat-pick-url")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
+    // Reopened, the arrows walk the drawn rows: down from "No tab" is the first tab.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(where).toContainText("The front page");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.locator(".chat-start-box textarea").fill("sum the logs");
+    await page.locator(".chat-start-box textarea").press("Enter");
+    await expect.poll(async () => (await commands(page)).at(-1)).toMatchObject({ type: "agent.start", task: "sum the logs" });
+    expect((await commands(page)).at(-1).target).toEqual({ kind: "detached" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("UPGRADE: a new tab remembered as the page before stored it shows as No tab, with no URL field", async () => {
+    // Byte for byte what the earlier form left in this browser: its pick by runtime id, with when it was made.
+    const { page, errors } = await open(DESKTOP, "", { "view.target": { laptop: { blank: true, pickedAt: 1790000000000 } } });
+    const where = page.getByRole("button", { name: /^Where it runs:/ });
+    await expect(where).toHaveAccessibleName("Where it runs: no tab");
+    await expect(where).toHaveText("No tab");
+    await expect(page.locator(".chat-pick-url")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /needs permission/ })).toHaveCount(0);
+    await where.click();
+    await expect(page.getByRole("option", { name: /^No tab/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("option", { name: /New tab/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a start page whose machines all drop says it is reconnecting, and stops saying it when they are back", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const wait = page.locator(".chat-start-foot .chat-start-wait");
+    await page.locator(".chat-start-box textarea").fill("check the build");
+    await expect(page.locator(".chat-start-send")).toBeEnabled();
+    await expect(wait).toHaveCount(0);
+    const online = (on) => page.evaluate((v) => { for (const id of ["laptop", "desk-pc"]) globalThis.__chatFake.setRuntime(id, { online: v }); }, on);
+    await online(false);
+    await expect(wait).toHaveText("Reconnecting…");
+    await expect(wait).toBeVisible();
+    await expect(page.locator(".chat-start-send")).toBeDisabled();
+    await online(true);
+    await expect(wait).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("No tab is not offered by a runtime without capabilities.detached", async () => {
     const { page, errors } = await open(DESKTOP);
     await page.getByRole("button", { name: /^Device:/ }).click();
@@ -564,6 +630,7 @@ test("the kind is marked by a glyph, and the pills that come and go arrive the s
 test("a new tab that cannot be opened blocks the start and offers the routes that exist @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
+    await beforeDetachedResume(page);
     await page.getByRole("button", { name: /^Where it runs/ }).click();
     await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
 
@@ -595,6 +662,7 @@ test("a new tab that cannot be opened blocks the start and offers the routes tha
 test("a runtime that holds no other site is explained in ITS browser, not the reader's @mobile", async () => {
     const { page, errors } = await open(PHONE);
     await page.locator(".chat-start").first().click();
+    await beforeDetachedResume(page);
     await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", {
         capabilities: { chat: true, agent: true, tabs: true, screenshots: true, highlight: true, sideCalls: true, persistence: true, switchModel: true,
             blankStart: { url: "https://pages.example/agent-start.html", granted: false, browser: "Brave", extensionId: "zz9" } },
@@ -7942,6 +8010,7 @@ for (const [name, vp] of [["390px", PHONE], ["1100px", { width: 1100, height: 80
         await pickKind(page, "Agent");
         await expect(page.locator(".chat-start-tray")).toBeVisible();
         await same(agent, "Agent again");
+        await beforeDetachedResume(page);
         await page.getByRole("button", { name: /^Where it runs/ }).click();
         await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
         await expect(page.locator(".chat-pick-url")).toBeVisible();
@@ -7988,7 +8057,7 @@ test("the No tab info button opens by keyboard alone, closes on Escape, and is d
         await expect(info).toBeFocused();
     }
     await page.getByRole("button", { name: /^Where it runs/ }).click();
-    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: "New tab" }).click();
+    await page.getByRole("listbox", { name: "Where it runs" }).getByRole("option", { name: /Your cart/ }).click();
     await expect(info).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();

@@ -11,7 +11,7 @@ session whose tab closed is part of it (§Resuming with no page, 2026-11-17).
 
 ## Why
 
-The chat page's start form offers "New tab" first: a run that does not need a page yet is given one anyway, because a
+The chat page's start form offered "New tab" first: a run that does not need a page yet is given one anyway, because a
 run must have a tab. That one choice is most of `blank-start.ts`, a state machine for when the browser will not let
 the extension run on the page it just opened, so the start form can raise a permission dialog for a page nobody
 asked for.
@@ -257,8 +257,9 @@ Shane asked for it by name (2026-11-23, through the coordinator), ahead of steps
 - **The runtime**: `agent.start` calls `startDetached`, which is `startUserRun` on `NO_TAB`. No tab is opened and no
   page is adopted. The run carries no `pageOrigin`, `pageUrl` or `pageTitle`, and its page context is one line
   saying it has no page. Its session row has no `page`, and `background.noTab` is set from the start.
-- **The form**: the start page's tab picker offers "No tab" after "New tab" where the runtime has the capability. The
-  resume dialog does not offer it (step 4). The row's tooltip, and an info button once it is picked, say what the run
+- **The form**: the start page's tab picker offers "No tab" first and no "New tab", where the runtime has the capability
+  and its runs can open a page themselves (`capabilities.detachedResume`). With the first alone it lists "No tab" after
+  "New tab". The resume dialog does not offer it (step 4). The row's tooltip, and an info button once it is picked, say what the run
   can and cannot do (CHAT_PAGE.md §The start page). The pick is remembered per runtime like any other. A remembered "No
   tab" on a runtime that no longer offers it falls back to the usual first guess. The phone's start sheet does not offer
   it yet.
