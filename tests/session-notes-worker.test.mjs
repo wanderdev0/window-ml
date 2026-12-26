@@ -89,6 +89,22 @@ function failEventWrites(why, times = Infinity) {
     restore.count = () => failed;
     return restore;
 }
+/** `factory` with the registry's key held back until `letGo`: a worker given it has not read the registry before then. */
+function holdVault(factory) {
+    let letGo, asked = 0;
+    const gate = new Promise((r) => { letGo = r; });
+    const open = (name, version) => {
+        if (name !== "ml-secret-vault") return factory.open(name, version);
+        asked++;
+        const held = {};
+        void gate.then(() => {
+            const real = factory.open(name, version);
+            for (const on of ["onupgradeneeded", "onsuccess", "onerror", "onblocked"]) real[on] = (e) => { held.result = on === "onerror" ? undefined : real.result; held.error = real.error; held.transaction = real.transaction; held[on]?.(e); };
+        });
+        return held;
+    };
+    return { factory: { open }, letGo, asked: () => asked };
+}
 /** Every record of one store of the saved-sessions database. */
 const stored = (factory, store) => new Promise((resolve, reject) => {
     const open = factory.open("ml-saved-sessions");
@@ -315,6 +331,26 @@ test("a saved note read back by a later worker leaves masked by the values regis
     const after = await world({ start: false, more: { indexedDB, local: w.bg.localStore } });
     await addSecret(after.bg);
     const later = client(after.bg, w.hash);
+    assert.ok(await until(() => later.notes().length === 1), "read back");
+    assert.deepEqual(later.notes(), [`Your message was not sent: ${MARKER}.pdf: This PDF is encrypted.`]);
+});
+
+test("a saved note asked for before a later worker has read the registry waits for it, and is served as its masked line", T, async () => {
+    const indexedDB = new IDBFactory();
+    const w = await world({ keep: true, more: { indexedDB, onPdfRead: () => ({ ok: false, code: "encrypted", refusal: "This PDF is encrypted." }) } });
+    const c = client(w.bg, w.hash);
+    await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: w.hash, action: "send", text: "read it", files: [PDF(`${SECRET}.pdf`)], surface: "hud" } }, fromTab(7));
+    assert.ok(await until(() => c.notes().length === 1), "the refusal is said");
+    await addSecret(w.bg);
+    await sleep(600);
+    assert.ok(JSON.stringify(await stored(indexedDB, "events")).includes("This PDF is encrypted"), "control: it is stored");
+    const vault = holdVault(indexedDB);
+    const after = await world({ start: false, more: { indexedDB: vault.factory, local: w.bg.localStore } });
+    const later = client(after.bg, w.hash);
+    assert.ok(await until(() => vault.asked() > 0), "control: the registry's read waits for its key");
+    await settle();
+    assert.deepEqual(later.notes(), [], "nothing is said of the note while the registry is unread");
+    vault.letGo();
     assert.ok(await until(() => later.notes().length === 1), "read back");
     assert.deepEqual(later.notes(), [`Your message was not sent: ${MARKER}.pdf: This PDF is encrypted.`]);
 });
