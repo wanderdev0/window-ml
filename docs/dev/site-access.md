@@ -277,6 +277,9 @@ popup's "This site" block (the current tab's origin, read from `chrome.tabs`, ne
 the agent level on a line of its own, with the buttons that change it. Its Revoke, like every Settings row's, also
 removes a self-approval. The popup does not add to the self-approval list (slice 3, Q14).
 
+The popup and Settings → Site access share one copy of the host rules, `src/host-access.ts`. A single-label or local name
+can be added on both, and both draw the warning of `docs/spec/SITE_ACCESS.md`, "A fetch of your machine or local network".
+
 ### The upgrade (`migrateSiteAccess`)
 
 The worker migrates once, at start and before any reader (`siteSchemaReady`, which `readSiteLists` awaits, so a
