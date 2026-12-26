@@ -49,8 +49,10 @@ The last two are not references. They are in the table because they are what peo
   code, `ml.dereference("@tool:<id>")`, is the copy. The difference is forced: the transcript and the exports must hold
   what the model saw.
 - **The target: the copy is the whole returned value, for every type.** It is written at the cell's edge and never
-  deferred, because an in-place change to a list, an array or a JavaScript object gives no signal to copy on. Today only
-  a DataFrame of more than 200 rows is written whole to the value store; section 7 has the other types.
+  deferred, because an in-place change to a list, an array or a JavaScript object gives no signal to copy on. Today, of
+  what a cell returns, only a DataFrame of more than 200 rows is written whole to the value store; section 7 has the
+  other types. (A fetched body past its preview is stored whole too; that is a tool call's own result, not a cell's
+  return.)
 - The copy lives on disk, not in the heap: in the value store (IndexedDB; Arrow for a table), read on demand
   ([`pointers.md`](../dev/pointers.md), "The value store"; [`python-sandbox.md`](../dev/python-sandbox.md), "A returned
   DataFrame larger than its 200-row preview becomes a stored table"). `del df` drops the cell's own object; the frame is
@@ -134,7 +136,7 @@ restarts. All of this is by reading, not run.
 | --- | --- |
 | Python: a DataFrame of more than 200 rows | whole, as an Arrow file in the value store, without its index; and a 200-row preview with `rowCount` in the pointer's row. If Arrow cannot hold it or the budget refuses it, the preview only (`src/python/python-runtime.ts`, `storeReturnedTable` in `src/offscreen.ts`) |
 | Python: a DataFrame of 200 rows or fewer | every row, as `{ columns, rows }` in the pointer's row |
-| Python: a Series | not determined. By reading, a Series whose length is not 1 loses its table, though the comments say "DataFrame/Series": it does not serialise to JSON, and the fallback path sends no table (`src/python/python-worker.ts`). A suspected defect, not confirmed |
+| Python: a Series | no table and no pointer that reads it, unless its length is 1. `_ml_default` calls `.item()`, which pandas refuses for a Series of any other length, so the cell takes the fallback return, which sends no table (`src/python/python-worker.ts`). That return still sends the Arrow file, so a Series of more than 200 rows is stored, but its key is dropped and nothing reads it. The `.item()` step was run in a local pandas; the rest is by reading. A defect, though the comments say "DataFrame/Series" |
 | Python: a list, dict, string or numpy array | cut text only: the first 2,000 characters by default, up to 20,000 with `maxChars` (`OUTPUT_CAP`, `src/contract/contract-pointers.ts`). A read by pointer gets nothing past the cut |
 | `exec`: an array, object or string | text (JSON for an array or object). The model's copy is 500 characters by default, up to 8,000; the pointer's row holds up to 12,000 (`UI_OUT_CAP`) |
 | `exec`: a `Table` | JSON text of the rows in hand, cut as above. Its pointer is not a table (`tableOfRender`, `src/table/table-data.ts`) |
