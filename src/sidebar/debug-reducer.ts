@@ -203,7 +203,7 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         rev.value++;
         return;
     } else if (ev.kind === "agent-wait") s.siteWait = { prompt: ev.prompt, site: ev.site, ts: ev.ts };
-    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s) }];
+    else if (ev.kind === "agent-note") s.notes = [...(s.notes || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), atTurn: s.turns.length }];
     s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
 }
 

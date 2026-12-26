@@ -170,7 +170,7 @@ export interface Session {
     /** The last agent-result this reducer admitted, by `resultKey`: a second copy of it on an ended session is dropped. */
     lastResultKey?: string;
     /** Quiet lines in the step list the worker wrote (Q17). */
-    notes?: { text: string; ts: number; atStep: number }[];
+    notes?: { text: string; ts: number; atStep: number; atTurn?: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];
 }
 

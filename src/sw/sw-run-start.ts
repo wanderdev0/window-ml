@@ -316,10 +316,13 @@ export function noteRefusedTurn(hash: string, why: string, onTab?: number): void
     const runTab = bgRuns.get(hash)?.tabId ?? runInboxes.get(hash)?.tabId;
     if (onTab == null || onTab === runTab) { noteRunLine(hash, text); return; }
     const tabId = onTab;
-    const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text };
     // Typed on a tab the run is not on (one it was moved off): said there only, never into the run's own history.
-    toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, BY_WORKER, event);
+    // Masked like every other note: the sentence can quote a file's name or a store's error.
+    forNote(text, (masked) => {
+        const event = { kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text: masked };
+        toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
+        relayDebugEvent(tabId, BY_WORKER, event);
+    });
 }
 
 /**
