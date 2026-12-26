@@ -666,7 +666,7 @@ export async function forKeptOutput(p: PrintedOutput): Promise<string | undefine
     const j = tailStart(t.text, tail[t.from - 1] === "\n");
     const head = p.missing ? ended(p.head) : scrubClip(p.head + tail, p.head.length, "head", secrets, subs);
     const front = typeof head === "string" ? { text: scrubAll(head, secrets, subs).text, to: head.length } : head;
-    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
+    return `${front.text}${gapNote(Math.max(0, p.total - front.to - (tail.length - t.from) + j - (p.tail.length - tail.length)))}${t.text.slice(j)}`;
 }
 
 /** The registry's substitutions with the bare marker: a page-started request names no secret to the model it drives. */

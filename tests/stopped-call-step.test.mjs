@@ -30,6 +30,7 @@ const S = await import("../src/sw/sw-scrub.ts");
 const R = await import("../src/sw/sw-secret-registry.ts");
 const X = await import("../src/sidebar/export/export.ts");
 const J = await import("../src/sidebar/export/export-json.ts");
+const { gapNote } = await import("../src/agent/output-clip.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const K = await import("../src/session/result-key.ts");
 
@@ -152,12 +153,43 @@ test("long output is masked again over the whole text: no part of a value is kep
     R._setRegistryForTest([]);
 });
 
+/** The kept text with the count in its gap line: what is shown and what is counted together are all that was printed. */
+const gap = (text) => { const m = /\n*[^\n]*?(\d+) chars dropped here[^\n]*\n*/.exec(text); return { note: gapNote(Number(m[1])).length, dropped: Number(m[1]) }; };
+const wholeOf = (text) => { const g = gap(text); return text.length - g.note + g.dropped; };
+
+test("output over the cap keeps the live view's text and its time marks, and its gap line counts every character left out", async () => {
+    for (const registry of [[], [{ name: "DB", value: VALUE }]]) {   // a registered value that was never printed changes nothing
+        R._setRegistryForTest(registry);
+        for (const lines of [Array.from({ length: 60 }, (_, i) => `${i} ${"z".repeat(3000)}\n`), Array.from({ length: 5000 }, (_, i) => `line ${i}\n`)]) {
+            const { done: [step] } = await stopped({ chunks: lines, tool: "python_exec", keepOutput: (p) => S.forKeptOutput(p) });
+            assert.match(step.streamOutput, /dropped here/);
+            assert.ok(step.streamOutput.endsWith(lines.at(-1)));
+            assert.equal(wholeOf(step.streamOutput), lines.join("").length);
+            // Marks are kept only beside the text the live view showed.
+            assert.ok(step.streamMarks?.length > 1, `${step.streamMarks?.length} marks`);
+        }
+    }
+    R._setRegistryForTest([]);
+});
+
+test("a text the mask changed carries no time marks, whose offsets were the unmasked text's", async () => {
+    R._setRegistryForTest([{ name: "DB", value: VALUE }]);
+    const marks = async (chunks) => (await stopped({ chunks, tool: "python_exec", keepOutput: (p) => S.forKeptOutput(p) })).done[0];
+    const plain = await marks(["one\n", "two\n"]);
+    assert.equal(plain.streamMarks.length, 2, "control: an unchanged text keeps them");
+    const masked = await marks([`one ${VALUE}\n`, "two\n"]);
+    assert.equal(masked.streamOutput, `one ${MARK}\ntwo\n`);
+    assert.deepEqual(masked.streamMarks, []);
+    R._setRegistryForTest([]);
+});
+
 test("output the fan never received is counted as missing, and so are the characters just after it, where a cut value's end could be", async () => {
     const gapOf = (text) => Number(/(\d+) chars dropped here/.exec(text)?.[1]);
     const long = await kept(["FIRST\n", "x".repeat(13000) + "\n", [`cut line\n${"row\n".repeat(2000)}LAST\n`, undefined, 50000]]);
     assert.match(long, /^FIRST\n/); assert.match(long, /\nrow\nLAST\n$/);
     assert.ok(gapOf(long) >= 56000, `${gapOf(long)}`);
-    const short = await kept(["FIRST\n", "x".repeat(13000) + "\n", ["cut line\nLAST\n", undefined, 50000]]);
+    assert.equal(wholeOf(long), 6 + 13001 + 50000 + 9 + 8000 + 5);
+    const short = await kept(["FIRST\n", "x".repeat(40000) + "\n", ["cut line\nLAST\n", undefined, 50000]]);
     assert.match(short, /^FIRST\n/); assert.ok(!short.includes("LAST"));
     assert.ok(gapOf(short) >= 50000 + 14, `${gapOf(short)}`);
 });
