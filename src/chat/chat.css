@@ -2490,6 +2490,7 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
     /* A step's head opens it: a row a finger can hit, not a line of text. */
     .chat .astep-head, .chat .block-head { min-height: 40px; }
     .chat .astep.tool > .astep-head + .dot-btn { height: 40px; margin-top: -40px; }
+    .chat .astep.tool.tooled > .astep-head + .dot-btn { margin-top: 0; }   /* placed from the top there, not pulled up */
     /* Calm has no chevron beside the Tasks dot, so its touch area takes the empty margin on the left. The detailed
        view has the chevron there and the name on the right, and keeps the small one. */
     .chat.calm .astep.tool > .dot-btn::before { inset: 0 -6px 0 -18px; }

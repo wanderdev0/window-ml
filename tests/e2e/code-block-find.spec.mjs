@@ -286,3 +286,36 @@ for (const [name, width, touch] of [["at desktop width", 1280, false], ["on a ph
         } finally { await run.close(); }
     });
 }
+
+// A site's tool may have any name, and a step that left a task running draws its dot as a button beside the head
+// (agent-detail.tsx). Both are put into a finished run's DOM here: only the layout is in question.
+for (const [name, width, touch] of [["in a narrow window", 340, false], ["on a phone with touch", 390, true]]) {
+    test(`a very long tool name does not scroll sideways and the Tasks dot keeps its slot, ${name}`, async () => {
+        const run = await toolbarRun({ touch });
+        try {
+            const chat = await run.ext.context.newPage();
+            await chat.setViewportSize({ width, height: 900 });
+            await chat.goto(`chrome-extension://${run.ext.extensionId}/chat.html`);
+            await chat.locator(".chat-row").first().click();
+            await openSteps(chat);
+            const off = await chat.evaluate(() => {
+                for (const step of document.querySelectorAll(".astep.tool")) {
+                    step.querySelector(".tool-name").textContent = "x".repeat(80);
+                    const head = step.querySelector(".astep-head");
+                    const space = Object.assign(document.createElement("span"), { className: "dot-space" });
+                    const btn = Object.assign(document.createElement("button"), { type: "button", className: "tt dot-btn" });
+                    btn.innerHTML = '<span class="dot pending"></span>';
+                    head.querySelector(".dot").closest(".tt").replaceWith(space);
+                    head.after(btn);
+                }
+                return [...document.querySelectorAll(".astep.tool")].map((step) => {
+                    const mid = (sel) => { const r = step.querySelector(sel).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+                    const [a, b] = [mid(".dot-btn .dot"), mid(".dot-space")];
+                    const nameEnd = step.querySelector(".tool-name").getBoundingClientRect().right;
+                    return { dx: Math.round(Math.abs(a[0] - b[0])), dy: Math.round(Math.abs(a[1] - b[1])), past: nameEnd > step.getBoundingClientRect().right + 0.5 };
+                });
+            });
+            expect(off).toEqual(Array(3).fill({ dx: 0, dy: 0, past: false }));
+        } finally { await run.close(); }
+    });
+}

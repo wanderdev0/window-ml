@@ -1374,6 +1374,10 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 @media (prefers-reduced-motion: reduce) { .steer-dot { animation: none; } }
 /* The tool's name at the head of a step row, in code type. */
 .astep .tool-name { font-weight: 700; color: var(--fg); font-family: var(--mono); flex: 0 0 auto; }
+/* A name wider than its row is cut with an ellipsis, never a sideways scroll; a shorter one is untouched. */
+.astep-head > .tool-name, .astep-head > .tool-name-wrap { min-width: 0; max-width: calc(100% - 5em); }
+.astep-head .tool-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astep-head > .tool-name-wrap > .tool-name { flex: 0 1 auto; min-width: 0; }   /* the wrap is itself a flex box */
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
@@ -4372,7 +4376,7 @@ button.ui-step-now:hover { background: var(--panel-2); color: var(--fg); }
 .astep.tool.tooled > .astep-head { flex: 1 0 auto; width: auto; max-width: 100%; order: -2; }
 .astep.tool.tooled > .astep-tools { flex: 0 0 auto; margin-left: auto; order: -1; }
 /* The Tasks dot is pulled up from the line after the head, which here may be the toolbar's: placed from the top instead. */
-.astep.tool.tooled > .dot-btn { position: absolute; top: 0; left: 0; width: .67em; margin-top: 0; }
+.astep.tool.tooled > .dot-btn { position: absolute; top: 0; width: .67em; margin-top: 0; }   /* no `left`: the step's padding places it */
 /* AN EMBED IN AN ANSWER has no row above it: its toolbar is drawn above the block while the pointer or the keyboard is
    in it, over what precedes, and the code does not move. With no hover it keeps a row of its own. */
 @media (hover: hover) {
