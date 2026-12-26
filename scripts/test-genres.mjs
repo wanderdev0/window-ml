@@ -335,6 +335,7 @@ const GENRES = {
     exec: {
         about: "an approved exec: which world it runs in, the names it leaves for later execs, its label and its trace",
         files: [
+            "exec-names-plan.test.mjs",
             "exec-names-scope.test.mjs",
             "exec-names.test.mjs",
             "exec-page-label.test.mjs",

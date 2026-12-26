@@ -85,6 +85,12 @@ test("a write, an update, a destructuring target and a template are uses", () =>
         ["n", "a", "b", "d", "f", "g", "h", "i", "j"]);
 });
 
+test("the names a script assigns are told apart from those it reads", () => {
+    const writes = (code) => scriptNames(code).writes;
+    assert.deepEqual(writes("a = b; c += d; e++; [f, g.h] = i; ({ j, k: l = m } = n); for (o of p) {}"), ["a", "c", "e", "f", "j", "l", "o"]);
+    assert.deepEqual(writes("rows.push(1); rows.x = 2; const own = 1; (() => { let z; z = 1 })()"), []);
+});
+
 test("typeof alone is told apart from a use", () => {
     assert.deepEqual(scriptNames("typeof rows").typeofOnly, ["rows"]);
     assert.deepEqual(scriptNames("typeof rows === 'undefined' ? 0 : rows.length").typeofOnly, []);
@@ -110,7 +116,7 @@ test("delete of a name the script declares is reported; of an inner local it is 
 test("a script that declares nothing runs as an expression when it is one", () => {
     assert.equal(scriptNames("rows.length;").form, "expression");
     assert.equal(scriptNames("rows.length // how many").form, "expression");
-    assert.deepEqual(scriptNames("{ a: rows, b: el }"), { form: "expression", strict: false, declared: [], uses: ["rows", "el"], typeofOnly: [], deletes: [], dynamic: false });
+    assert.deepEqual(scriptNames("{ a: rows, b: el }"), { form: "expression", strict: false, declared: [], uses: ["rows", "el"], writes: [], typeofOnly: [], deletes: [], dynamic: false });
     assert.equal(scriptNames("a; b").form, "body");
     assert.equal(scriptNames("return rows").form, "body");
 });

@@ -20,6 +20,8 @@ export interface ScriptNames {
     declared: { name: string; kind: NameKind }[];
     /** The names it reads or writes and declares nowhere in reach, in source order. */
     uses: string[];
+    /** Those of `uses` that it assigns: `=`, `+=`, `++`, a destructuring target or a loop's. In source order. */
+    writes: string[];
     /** Those of `uses` that it only asks the `typeof` of, which is no error when the name is gone. */
     typeofOnly: string[];
     /** The targets of `delete name` that are not a local of an inner function or block, in source order. */
@@ -96,6 +98,16 @@ function boundNames(p: Node | null | undefined): string[] {
     }
 }
 
+/** Collect the plain names an assignment writes: its target, or those in a destructuring target. A member (`a.b`) is
+ *  no name, and a declaration's own names are not targets here. */
+function markTargets(p: Node, out: Set<Node>): void {
+    if (p.type === "Identifier") out.add(p);
+    else if (p.type === "ObjectPattern") for (const q of p.properties as Node[]) markTargets((q.type === "RestElement" ? q.argument : q.value) as Node, out);
+    else if (p.type === "ArrayPattern") for (const q of p.elements as (Node | null)[]) { if (q) markTargets(q, out); }
+    else if (p.type === "AssignmentPattern") markTargets(p.left as Node, out);
+    else if (p.type === "RestElement") markTargets(p.argument as Node, out);
+}
+
 /** What the statements of one block declare in that block itself: `let`, `const`, `using`, classes and functions. */
 function lexicalNames(body: Node[]): { name: string; kind: string }[] {
     return body.flatMap((st) => {
@@ -141,7 +153,8 @@ export function scriptNames(code: string): ScriptNames | null {
     const expression = declares ? null : expressionOf(`(${code.trim().replace(/;\s*$/, "")}\n)`);
     if (!body && !expression) return null;
 
-    const order: { name: string; at: number; kind: "use" | "typeof" | "delete" }[] = [];
+    const order: { name: string; at: number; kind: "use" | "typeof" | "delete"; write: boolean }[] = [];
+    const targets = new Set<Node>();
     let dynamic = false;
 
     /** Whether an inner scope, or (with `withTop`) the script itself, declares a name. */
@@ -153,7 +166,7 @@ export function scriptNames(code: string): ScriptNames | null {
         const name = id.name as string;
         if (bound(name, scope, true)) return;
         if (name === "eval" || name === "Function") dynamic = true;
-        order.push({ name, at: id.start, kind });
+        order.push({ name, at: id.start, kind, write: targets.has(id) });
     };
     const inner = (parent: Scope, names: Iterable<string>): Scope => ({ names: new Set(names), parent, top: false });
 
@@ -202,12 +215,16 @@ export function scriptNames(code: string): ScriptNames | null {
                 if (arg.type === "Identifier" && n.operator === "typeof") { use(arg, scope, "typeof"); return; }
                 if (arg.type === "Identifier" && n.operator === "delete") {
                     // A local of an inner scope is the language's own business: it answers false and does nothing.
-                    if (!bound(arg.name as string, scope, false)) order.push({ name: arg.name as string, at: arg.start, kind: "delete" });
+                    if (!bound(arg.name as string, scope, false)) order.push({ name: arg.name as string, at: arg.start, kind: "delete", write: false });
                     return;
                 }
                 visit(arg, scope);
                 return;
             }
+            case "AssignmentExpression": case "UpdateExpression":
+                markTargets((n.type === "UpdateExpression" ? n.argument : n.left) as Node, targets);
+                for (const c of children(n)) visit(c, scope);
+                return;
             case "VariableDeclaration":
                 for (const d of n.declarations as Node[]) { pattern(d.id as Node, scope); visit(d.init as Node | null, scope); }
                 return;
@@ -238,6 +255,7 @@ export function scriptNames(code: string): ScriptNames | null {
             case "ForStatement": case "ForInStatement": case "ForOfStatement": {
                 const head = (n.type === "ForStatement" ? n.init : n.left) as Node | null;
                 const own = head?.type === "VariableDeclaration" ? inner(scope, lexicalNames([head]).map((d) => d.name)) : scope;
+                if (head && n.type !== "ForStatement") markTargets(head, targets);
                 for (const c of children(n)) visit(c, own);
                 return;
             }
@@ -278,6 +296,7 @@ export function scriptNames(code: string): ScriptNames | null {
         strict: isStrict(statements),
         declared: [...declared].map(([name, kind]) => ({ name, kind })),
         uses: named(["use", "typeof"]),
+        writes: [...new Set(order.filter((o) => o.write).map((o) => o.name))],
         typeofOnly: named(["typeof"]).filter((name) => !plain.has(name)),
         deletes: named(["delete"]),
         dynamic,

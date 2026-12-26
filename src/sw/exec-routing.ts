@@ -51,7 +51,7 @@ export function namesDynamicTools(js: string): boolean {
 export interface Isolation { userScripts: boolean; cdp: boolean }
 
 /** Every reason a route can give, as a runtime list, so a test can place each one (`surveyMayEnterPage`). */
-export const EXEC_REASONS = ["plain", "current", "settings", "sh", "tasks", "fs", "view", "pointer", "unapproved-page", "requested", "default"] as const;
+export const EXEC_REASONS = ["plain", "current", "settings", "sh", "tasks", "fs", "view", "pointer", "unapproved-page", "kept-name", "requested", "default"] as const;
 
 /** Why a route was taken, for the execution log and the note the model is given. `requested`: the call's `world`;
  *  `default`: the default world, isolated. */
@@ -79,7 +79,12 @@ const FORCED: Record<"current" | "settings" | "sh" | "tasks" | "fs" | "view" | "
 };
 
 /** What the call asked for, and the default for a call that asks nothing. */
-export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
+export interface WorldAsk {
+    world?: unknown; defaultWorld?: ExecWorld;
+    /** A name of an earlier exec's the script uses or deletes (js-names-plan.ts `keptNameIn`): it lives in the isolated
+     *  world only, so the script runs there. */
+    keptName?: string;
+}
 
 /**
  * Decide where an approved exec of a worker-built run runs.
@@ -89,6 +94,8 @@ export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
  * available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.tasks`, `ml.fs` and `ml.view` (which the main world never has); a pointer-naming script on
  * an approved page runs in the main world as before, with a note (owner's decision, 2026-10-08), unless the call asked
  * for `world: "isolated"`.
+ *
+ * Then a KEPT NAME (docs/spec/ONE_EXECUTOR.md section 9): isolated, or refused, never the page's world.
  *
  * Then the CALL: `world: "isolated"` runs isolated or is refused, never downgraded to the main world; `world: "page"`
  * runs in the main world. A call without `world` takes the default: isolated where available, else the main world as
@@ -106,6 +113,8 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
         return { where: "refused", reason: "requested", result: `Error: world must be "page" or "isolated", or omitted.` };
     const names = execNames(js);
     const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.tasks ? "tasks" : names.fs ? "fs" : names.view ? "view" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
+    const kept = ask.keptName;
+    const noKept = (): ExecRoute => ({ where: "refused", reason: "kept-name", result: `Error: \`${kept}\` is kept from an earlier exec, and no isolated world is available to read it in. Nothing ran. Declare it again.` });
     const isolated = (reason: ExecReason): ExecRoute | null =>
         iso.userScripts ? { where: "isolated", how: "userScripts", reason } : iso.cdp ? { where: "isolated", how: "cdp", reason } : null;
     const unavailable = (reason: ExecReason): ExecRoute =>
@@ -116,6 +125,8 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
         const r = isolated(forced);
         if (r) return r;
         if (world === "isolated") return unavailable(forced);
+        // The page's world has the pointer script's fallback, and none of the run's names.
+        if (forced === "pointer" && kept !== undefined) return noKept();
         if (forced === "pointer")
             return { where: "main", reason: forced, note: `(Ran in the page's own world, where its scripts can read the pointer values it was sent: no isolated world is available. ${ENABLE} to isolate it. A stored text was sent as its preview; the dereference tool or a read-only exec reads the whole.)` };
         return {
@@ -135,6 +146,11 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
                 : `Error: this page's site is not approved for window.ml, so an approved exec runs here only in an isolated world, and none is available. ${ENABLE}, or use the other tools.`,
         };
     }
+    if (kept !== undefined) {
+        if (world === "page")
+            return { where: "refused", reason: "kept-name", result: `Error: \`${kept}\` is kept from an earlier exec, and world: "page" has no such names. Nothing ran. Omit world, or declare it again.` };
+        return isolated("kept-name") ?? noKept();
+    }
     if (world === "page") return { where: "main", reason: "requested" };
     if (world === "isolated") return isolated("requested") ?? unavailable("requested");
     if (defaultWorld === "isolated") return isolated("default") ?? { where: "main", reason: "plain" };
@@ -151,14 +167,18 @@ const ANY_ISOLATION: Isolation = { userScripts: true, cdp: true };
  * reason added later reads off the script. The page's approval is not consulted: on an unapproved page the person's own
  * run keeps its survey (the site, not the script, is what is unapproved), and the exec itself is routed by `routeExec`.
  * @param js the exec's source
+ * @param keptName a name of an earlier exec's it uses: never the page's to see
  */
-export function surveyMayEnterPage(js: string): boolean {
-    return routeExec(js, true, ANY_ISOLATION).reason === "plain";
+export function surveyMayEnterPage(js: string, keptName?: string): boolean {
+    return routeExec(js, true, ANY_ISOLATION, { keptName }).reason === "plain";
 }
 
 /** The one line an isolated exec's failure adds when the page's world was open to it: what it read is likely a global
  *  of the page's, which only that world has. */
 export const PAGE_GLOBAL_HINT = `Page globals need world: "page".`;
+
+/** The same line for an exec that ran isolated for a kept name, which the page's world would not have. */
+export const PAGE_GLOBAL_KEPT_HINT = `Page globals need world: "page", which has no names from earlier execs.`;
 
 /**
  * The hint for an isolated exec's error, or "" when there is none: only for a route the call could have taken to the
@@ -168,6 +188,7 @@ export const PAGE_GLOBAL_HINT = `Page globals need world: "page".`;
  * @param error the error it reported
  */
 export function pageGlobalHint(route: { where: string; reason: ExecReason }, error: string): string {
+    if (route.where === "isolated" && route.reason === "kept-name") return /\bis not defined\b/.test(error) ? PAGE_GLOBAL_KEPT_HINT : "";
     if (route.where !== "isolated" || (route.reason !== "requested" && route.reason !== "default")) return "";
     return /\bis not defined\b|Cannot read properties of undefined/.test(error) ? PAGE_GLOBAL_HINT : "";
 }

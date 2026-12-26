@@ -505,6 +505,7 @@ const WHY: Record<ExecReason, string> = {
     fs: "it reads the session's files through ml.fs",
     view: "it compiles views through ml.view",
     pointer: "it reads pointer values",
+    "kept-name": "it uses a name from an earlier exec",
     requested: "you asked for it",
     default: "it is the default here",
     plain: "",
