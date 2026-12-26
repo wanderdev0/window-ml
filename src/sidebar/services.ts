@@ -195,6 +195,12 @@ export interface SidebarServices {
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
     taskTail?: ((session: string, run: string, id: string, rev?: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    /** One session's policies as rows, by session key (docs/spec/POLICIES.md, "The effective view"). `null` means unknown
+     *  (the session is another runtime's, or the worker did not answer), never "none". Absent where the surface reaches
+     *  no worker: unknown too. */
+    sessionPolicies?: ((key: string) => Promise<import("../sw/sw-policy-view").PolicyRow[] | null>) | null;
+    /** Calls `fn` after any policy changed, which says nothing of what changed: read again. Returns the unsubscribe. */
+    onPoliciesChanged?: ((fn: () => void) => () => void) | null;
     /** Set for a session on THIS browser's own runtime and build, whose detach limits are this bundle's constants
      *  (step-limit.ts); `capMin` is the `detachedTaskMaxMin` setting where the surface has it. Null or absent: nobody
      *  here knows the limit, and a running step draws none. */

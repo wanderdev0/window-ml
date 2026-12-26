@@ -22,6 +22,8 @@ export interface Route {
     session?: string;
     /** With `session`: its summary page is open on this tab (`s/<runtime:hash>/summary/tasks`). */
     summary?: SummaryTab;
+    /** With `summary: "access"`: the one policy the tab shows (`s/<runtime:hash>/summary/access/<policy id>`). A filter, nothing else. */
+    policy?: string;
     main?: MainRoute;
     /** With `main: "tasks"`: the one status filter the address presets (`tasks/running`). */
     status?: TaskStatusName;
@@ -54,7 +56,9 @@ export function parseRoute(hash: string): Route {
     if (parts[0] === "s" && parts[1]) {
         const session = decodeURIComponent(parts[1]);
         if (parts[2] !== "summary") return { session };
-        return { session, summary: SUMMARY_TABS.find((t) => t === parts[3]) ?? "summary" };
+        const summary = SUMMARY_TABS.find((t) => t === parts[3]) ?? "summary";
+        const policy = summary === "access" && parts[4] ? decodeURIComponent(parts[4]) : "";
+        return { session, summary, ...(policy && policy.length <= POLICY_ID_MAX ? { policy } : {}) };
     }
     if (parts[0] === "search" || parts[0] === "attention") return { main: parts[0] };
     if (parts[0] === "tasks") {
@@ -89,7 +93,8 @@ export function formatRoute(r: Route): string {
     if (r.setting && isSettingKey(r.setting)) return `#/setting/${r.setting}`;
     if (r.session && r.summary) {
         const tab = SUMMARY_TABS.includes(r.summary) ? r.summary : "summary";
-        return `#/s/${encodeURIComponent(r.session)}/summary${tab === "summary" ? "" : `/${tab}`}`;
+        const policy = tab === "access" && r.policy ? `/${encodeURIComponent(r.policy)}` : "";
+        return `#/s/${encodeURIComponent(r.session)}/summary${tab === "summary" ? "" : `/${tab}`}${policy}`;
     }
     if (r.session) return `#/s/${encodeURIComponent(r.session)}`;
     return "";
@@ -121,6 +126,9 @@ export function addressWrite(hash: string, seen: string, want: Route): AddressWr
     const same = formatRoute(here) === to || ((here.main === "settings" || !!here.setting) && want.main === "settings") || sameSummary;
     return { how: same ? "replace" : "push", hash: to };
 }
+
+/** The longest policy id an address carries: what the worker reads of one (`POLICIES`). */
+const POLICY_ID_MAX = 100;
 
 /** The page's tabs, in the spec's order. The summary is home. */
 export const SUMMARY_TABS = ["summary", "usage", "resources", "files", "access", "tasks"] as const;

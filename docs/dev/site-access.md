@@ -686,6 +686,7 @@ mouse ends a run that is typing. `src/sw/trusted-window.ts`:
   or a command passes only when `READS` or `COMMAND_READS` (`src/trusted-window-rules.ts`) names it as deciding nothing.
   A new message of our UI therefore says how it was made (`saysMade`, `withMade` in `src/sidebar/made.ts`, `sendDecision` in `src/sidebar/send-decision.ts`) or is added
   there. What a page sends on its own is judged by the origin gate and not here.
+  `POLICIES` is a read with no `op` or with exactly `session` (the Access tab's list); any other `op` is a decision, a new one included.
 - The window opens before the first event. After the last one the worker sends a mark to each of our documents in the tab,
   and the window closes when the mark is back on every route a decision takes (the document's own message, the shell, the
   sessions port) or the document is gone, by the browser's list and the worker's own ports, never by what a frame says.

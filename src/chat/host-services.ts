@@ -39,6 +39,9 @@ export interface HostReadings {
     /** The background-task feed of one runtime, where the entry has one (CHAT_PAGE.md, "Background tasks"): the web
      *  build's demo answers from a typed fixture (task-fixture.ts) until the worker's feed lands. */
     tasks?: { runtime: RuntimeId; list: NonNullable<SidebarServices["tasks"]>; cancel: NonNullable<SidebarServices["cancelTask"]>; tail?: NonNullable<SidebarServices["taskTail"]> };
+    /** One of THIS browser's sessions' policies by bare hash, and the signal that any changed: the extension's own chat
+     *  page only. A session on another runtime, and every other build, has none: the Access tab says it is not known. */
+    policies?: { read: (hash: string) => ReturnType<NonNullable<SidebarServices["sessionPolicies"]>>; onChange: NonNullable<SidebarServices["onPoliciesChanged"]> };
     /** The crash line's Reload, on the extension's own chat page: `here` says whether a runtime is THIS browser's worker,
      *  the only one holding the tab, and `send` asks it to reload a session's crashed tab (`RELOAD_CRASHED`). Absent where
      *  no tab here can be reloaded (the web build, the phone): the line, no Reload. */
@@ -198,6 +201,11 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
         cancelTask: readings.tasks?.cancel ?? null,
         taskTail: readings.tasks?.tail ?? null,
         tasksRuntime: readings.tasks?.runtime ?? null,
+        sessionPolicies: async (key) => {
+            const id = idOf(key as SessionKey);
+            return id && readings.policies && store.isLocal?.(id.runtime) ? readings.policies.read(id.hash) : null;
+        },
+        onPoliciesChanged: readings.policies?.onChange ?? null,
         // Only a runtime that is this page's own browser runs this bundle's limits.
         detachClock: (key) => {
             const id = idOf(key as SessionKey);

@@ -1223,6 +1223,7 @@ const DECIDES_NOTHING = [
     ["services-ext.ts: chrome.runtime.sendMessage({ type: \"FETCH_SHEET_TITLE\", payload: { id } }, (resp: { data?:", READ],
     ["services-ext.ts: chrome.runtime.sendMessage({ type: \"PRICE_CALLS\", payload: { calls } }, (resp: { data?: im", READ],
     ["services-ext.ts: chrome.storage.local.set({ [key]: value }); } catch { /* no chrome in a bare render */ } }", "savePref: the bench's open state and sandbox versions"],
+    ["session-policies.ts: chrome.runtime.sendMessage({ type: \"POLICIES\", payload: { op: \"session\", hash } }, (resp:", READ],
     ["settings/settings.tsx: chrome.runtime.sendMessage({ type: \"LIST_SERVER_TOOLS\", payload: {} }, (res?: { data?: Ser", READ],
     ["settings/settings.tsx: chrome.runtime.sendMessage({ type: \"MODEL_CAPS\", payload: { model: name } }, (resp: any) =", READ],
     ["settings/settings.tsx: chrome.runtime.sendMessage({ type: \"OLLAMA_PS\", payload: {} }, (resp: any) => {", READ],

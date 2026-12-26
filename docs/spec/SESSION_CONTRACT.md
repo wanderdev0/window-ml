@@ -410,7 +410,8 @@ command because `session.send` would reach a page that no longer holds the sessi
   same things. It never creates a session: a note about a session a client does not hold is not a session.
 - **`agent-note` is one line the worker says about a session** (a write that failed, Python state that was lost, a
   message that was not sent). Only the runtime writes it. It never creates a session, never changes a row's status, its
-  last activity or whether it is unread, and is no message: the model never reads it. It is kept with a saved session
+  last activity or whether it is unread, and is no message: the model never reads it. A worker's note is no activity: it
+  moves neither a saved session's expiry nor the export's last-activity time. It is kept with a saved session
   and both exports carry it. Its text is masked as every session row leaving the worker is; a workspace is named without
   its path. A note sent to other clients names no site. A line about one tab only is said on that tab and reaches no
   other client.

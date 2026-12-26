@@ -55,7 +55,8 @@ export const READS: Readonly<Record<string, (payload: Payload) => boolean>> = Ob
     TASK_LIST: always, TASK_TAIL: always, DUMP_JOBS: always, DUMP_RUN_STATE: always,
     DUMP_RUN_LOG: without("clear"), DUMP_HOUSEKEEPING: without("clear"),
     SITE_ACCESS: without("edit", "dismissUpgradeNotice"), ACCESS_REQUESTS: without("decision"),
-    POLICIES: without("op"), MANIFESTS: without("op"), LIBRARIES: without("op"), SECRET_REGISTRY: without("op"),
+    // No `op` lists every policy and `session` one session's, for the Access tab. Anything else is a decision, a new op included.
+    POLICIES: (p) => p.op === undefined || p.op === "session", MANIFESTS: without("op"), LIBRARIES: without("op"), SECRET_REGISTRY: without("op"),
     SHELL_STATUS: without("refresh", "probe"), ARCHIVE_FOLDER: (p) => p.action === "state",
     // A text to the configured model and its answer: titles and glosses are asked for by no event. It costs tokens. With
     // `toolIds` the server runs a tool.
