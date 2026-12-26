@@ -214,6 +214,10 @@ export const calmEntered = signal(0);
  * import from `src/chat/`; the page's own toggle drives this signal, exactly as calm drives {@link focusMode}.
  */
 export const groupAllTools = signal(false);
+/** Draw thinking blocks in a finished transcript read quietly. On here, so no surface loses them by default; the chat
+ *  page turns it OFF unless its device asked for them (`installViewPrefs`, src/chat/view-mode.tsx). Read it through
+ *  `thinkingQuiet` (transcript/thinking-quiet.tsx), which also asks whether this is the reading view. */
+export const showThinking = signal(true);
 export const showStatsTokens = signal(true);   // DevTools run-stats bar: cumulative in/out tokens (default on)
 export const showStatsTps = signal(false);     // DevTools run-stats bar: generation tok/s (default off)
 export const OUTMAX_DEFAULT = 260;             // px — roughly 14 lines; enough to read, small enough not to bury the page
