@@ -6,7 +6,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep } = require("./sidebar-helpers");
+const { agentStart, agentStep, untilUnheld } = require("./sidebar-helpers");
 
 after(closeSidebarWorlds);
 
@@ -66,6 +66,7 @@ test("Approve on an ask posts its id beside the step's seq, and the card goes at
     await open(w);
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     w.shadow.querySelector(".astep-approve.ask .appr-btn.yes").click();
     await w.tick();
     const msg = posted.find((m) => m.__mlSidebarApp === "approval");
@@ -93,6 +94,7 @@ test("a call that asks only because its program reveals other processes offers A
     assert.equal(always.textContent, "Always allow ps");
     const posted = [];
     w.window.postMessage = (d) => posted.push(d);
+    await untilUnheld(w.shadow);
     always.click();
     await w.tick();
     await w.tick();
@@ -273,6 +275,7 @@ test("red team: an ask drawn with a missing or empty id never posts an answer th
         await open(w);
         const posted = [];
         w.window.postMessage = (d) => posted.push(d);
+        await untilUnheld(w.shadow);
         const yes = w.shadow.querySelector(".astep-approve.ask .appr-btn.yes");
         if (yes) { yes.click(); await w.tick(); }
         for (const m of posted.filter((m) => m.__mlSidebarApp === "approval"))

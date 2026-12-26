@@ -134,7 +134,7 @@ function mayBeOurs(t: TabInput, made: ReturnType<typeof readMade>, type?: string
 }
 
 /** The routes a mark is still out on, as the run's log names them. */
-const silent = (m: Mark): string[] => [...(m.shell ? ["shell"] : []), ...(m.documents.has(UNREAD) ? ["documents-unread"] : m.documents.size ? ["document"] : []), ...(m.ports.size ? ["sessions-port"] : [])];
+const silent = (m: Mark): ("shell" | "documents-unread" | "document" | "sessions-port")[] => [...(m.shell ? ["shell" as const] : []), ...(m.documents.has(UNREAD) ? ["documents-unread" as const] : m.documents.size ? ["document" as const] : []), ...(m.ports.size ? ["sessions-port" as const] : [])];
 
 /**
  * Ask again after the marks still out, so a route that answers late opens on its own. A route that was out when a decision

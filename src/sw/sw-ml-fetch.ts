@@ -17,7 +17,7 @@
 import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
 import { raiseAsk, unapprovedWords } from "./sw-asks";
-import { judgeCall, fetchFacts } from "./sw-policies";
+import { judgeCall, fetchFacts, saidLabel } from "./sw-policies";
 import { cellFetchCovered, grantRunFetch, settleCellFetch, workerFetchCached } from "./worker-tools";
 import { fetchUrlFor } from "./sw-fetch-url";
 import { fetchKey } from "../fetch-canon";
@@ -143,7 +143,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         return crossing(ctx, hit);
     }
     const j = judgeCall(ctx.runId, "fetch", fetchFacts(url, { spelled }));
-    if (j.decision === "deny") throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is refused by a policy${j.by && j.by !== "builtin" ? ` (${j.by.label})` : ""}`);
+    if (j.decision === "deny") throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is refused by a policy${j.by && j.by !== "builtin" ? ` (${saidLabel(j.by.label)})` : ""}`);
     // A URL the person allowed on this call's ask: covered for this one fetch even when an `ask` policy would ask again.
     let askedNow = false;
     if (!cellFetchCovered(ctx.runId, url, spelled)) {

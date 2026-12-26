@@ -19,7 +19,7 @@ import { fileKey, lookupName, resolveVerdict } from "../python/pkg-index";
 import { CORE_ENV } from "../python/core-env.gen";
 import { ensureWheel, indexGetFor, mirroredDigests } from "./sw-pkg-mirror";
 import { mirroredWheel } from "../python/pkg-mirror-db";
-import { checkWheel } from "../python/pkg-archive";
+import { checkWheel, type ArchiveRefusal } from "../python/pkg-archive";
 import { recordInstalls, runInstalls, type InstalledWheel } from "./sw-pkg-installs";
 import { scanNote, type ScanResult } from "../python/pkg-scan-note";
 import { recordRunLog } from "./sw-run-log";
@@ -171,7 +171,7 @@ const NOTHING_INSTALLED = "Nothing was installed; the downloaded files stay in t
  */
 export async function installApproved(check: PkgCheck, runId: string, stop?: AbortSignal, test: InstallTester = offscreenTester): Promise<string> {
     const t0 = Date.now();
-    const log = (reason: string, detail: Record<string, unknown> = {}) => recordRunLog(runId, { subsystem: "python", kind: "pkg-install", reason, ...(reason === "ok" ? {} : { level: "warn" as const }), detail: { name: check.request.name, ms: Date.now() - t0, ...detail } });
+    const log = (reason: "download" | "ok" | "mirror" | ArchiveRefusal["reason"] | "nothing-importable" | "stopped" | "name-collision" | "missing" | "died" | "import" | "concurrent", detail: Record<string, unknown> = {}) => recordRunLog(runId, { subsystem: "python", kind: "pkg-install", reason, ...(reason === "ok" ? {} : { level: "warn" as const }), detail: { name: check.request.name, ms: Date.now() - t0, ...detail } });
     const got = await downloadApproved(check);
     if ("failed" in got) { log("download"); return got.failed; }
     if (!check.card.ok) return "Not installed: the card was a refusal.";
