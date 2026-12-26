@@ -19,6 +19,7 @@ import { fetchedTable, wholeSheet } from "../table/fetched-table";
 import type { FetchResult, TableLike } from "../contract/contract-fetch";
 import { readRecords, RECORDS_OPTIONS } from "../table/records-table";
 import { logRead, previewRows } from "../table/table-preview";
+import { pythonTable } from "../table/table-fit";
 
 /** Is this a table handed over BY VALUE (see {@link TableValue})? The `Table` facade throws on keys it does not have, so
  *  it is recognised by its brand before anything probes it. */
@@ -68,7 +69,8 @@ export const pythonExec = async function(this: MlApi, code: string, { image = nu
     if (imageBox) extra.imageBox = imageBox;   // for cast:'pt'/'box' → project image px → viewport
     // A returned DataFrame → the UI renders a real table. Past its preview it carries the whole frame's row count, and
     // the value-store key its pointer will name.
-    if (r.table) extra.resultTable = { ...r.table, ...(r.valueKey ? { value: r.valueKey } : {}) };
+    const table = pythonTable(r.table);
+    if (table) extra.resultTable = { ...table, ...(r.valueKey ? { value: r.valueKey } : {}) };
     // What the cell READ, which the worker hands back faked (ruling 133, `tablesRead`, one per table sent), never what this
     // page hoisted: a table it did not hand back is left out.
     const asRead = (r as { tablesRead?: (LoadedTable["data"] | null)[] }).tablesRead;

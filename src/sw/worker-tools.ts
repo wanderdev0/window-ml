@@ -36,6 +36,7 @@ import type { RunDeref } from "./worker-readonly-ml";
 import type { FileResolution } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
+import { pythonTable } from "../table/table-fit";
 import { cellEditsLine } from "./sw-cell-edits-line";
 import { runPython } from "./sw-python";
 import type { CellEdits } from "../session/cell-edits";
@@ -779,7 +780,8 @@ function pythonShape(r: { data?: unknown; error?: string }, pyCall: RunCtx["pyCa
     if (forStep) extra.stepEdits = forStep;
     // What the sandbox saw, the crop transform a cast projects through, and the document a cast mints its token in.
     if (shot) { extra.inputImage = shot.image; extra.imageDocument = shot.documentId; if (shot.imageBox) extra.imageBox = shot.imageBox; }
-    if (res?.table) extra.resultTable = { ...res.table, ...(res.valueKey ? { value: res.valueKey } : {}) };
+    const table = pythonTable(res?.table);
+    if (table) extra.resultTable = { ...table, ...(res.valueKey ? { value: res.valueKey } : {}) };
     if (loaded.length) extra.inputTables = loaded.map(({ src, answer: l }) => ({
         name: src, source: l.source,
         ...previewRows(l),
