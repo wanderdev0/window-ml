@@ -32,6 +32,8 @@ repeat it.
    spec adds no storage figure of its own.
 9. An image that no longer fits the installed build is flagged to the person until it is cleaned up, and it is cleaned
    up automatically.
+10. (2026-12-26) It is ON by default as soon as it works. The setting is off only while the items under "When it goes on"
+    are not all met. `python_exec`'s `keep` argument is removed in the change that turns it on, not before.
 
 ## What the measurement says, in one table
 
@@ -89,26 +91,29 @@ together, so one delete removes all of it and one MAC covers all of it.
 - **Who writes it.** Only the offscreen document's own snapshot code, writing the `system` store directly, never
   through a channel's write verbs. A channel's writes stay `agent/`-only (`given.startsWith("agent/")` in
   `RangedReader`, else `EROFS`), the person's channel included.
-- **Who reads its bytes.** Only the snapshot code at a restore. No command reads a file's bytes for the panel today
-  (FILE_ATTACHMENTS.md, "The files panel": thumbnails "wait on a command that reads a file's bytes, which the panel
-  does not have"), so opening or downloading it is not possible; a later byte-reading command must refuse `system/`.
+- **Who reads its bytes.** Only the snapshot code at a restore. Every command that reads a file's bytes for the panel
+  (`files.read`, `files.preview`, `files.thumbnail`) must refuse `system/`, so it cannot be opened or downloaded.
 
 ### The person's view
 
 | Surface | What it shows | What must be added |
 | --- | --- | --- |
 | Files panel (`src/chat/files-panel.tsx`) | a `system` folder and a `python-state` row: name, size, modified, like any row | the person's channel listing `system/` (above); a readable label for the folder, recommended "System (kept by window.ml)"; the row drawn as not previewable; no Hide/Show menu on it (a hide rule there is meaningless) |
-| Delete | the files panel's own delete, on the row | nothing in this spec: the delete is the planned file-management spec's (below). None exists today: the session contract has `files.list` and no file delete (`src/session/session-commands.ts`, `COMMAND_SCOPE` in `src/session/session-host.ts`), and the panel's menu holds only Hide and Show |
+| Delete | the files panel's own delete, on the row, with one sentence in its dialog: the state may be saved again while the setting is on | a third place for `files.delete`, which today takes a path under `agent/` and one attached file ([`FILE_MANAGE.md`](FILE_MANAGE.md)); no Download on the row |
 | Session summary, Summary tab (`summaryLines`, `src/chat/session-summary.tsx`) | one line, "Python state" (SESSION_SUMMARY.md already lists "Python kernel loaded" as needed) | the line, read from a `files.list` of `system/` so there is no second copy of the fact |
 | Storage overview (`storageReport`, `src/sw/sw-sessions.ts`; `StorageBody`, `src/sidebar/settings/storage-section.tsx`) | the file tree's total, the image within it | a line. Today `storageReport` counts the session store's rows (`snapshotRows`, `largest`) and the archive, and NO byte of `/files`: neither `agent/` nor attachments nor a reserved folder. The line is the tree's, for every file, not a Python figure |
 
-**Deleting it.** The person deletes the saved state with the files panel's own delete. That command belongs to the
-file-management spec the chat-page lane is planning (FILE_MANAGE, not yet written: rename and delete with locks,
-multi-select, bulk delete and move, a mounted folder managed as fully as the virtual store), which takes up
-FILE_ATTACHMENTS.md's use case 4 ("The person deletes or moves a file", not built). This spec defines no delete command
-of its own. Its requirements on that command:
+**Deleting it.** The person deletes the saved state with the files panel's own delete, the `files.delete` command of
+[`FILE_MANAGE.md`](FILE_MANAGE.md), which is built for `agent/` and for an attached file and does not reach `system/` yet. The rules for this file:
 
-- It can delete an entry under `system/`.
+- The person deletes the file by its exact path, `/files/system/python-state`; rename and move are refused, and no other
+  path under `system/` can be deleted. The run is not told: it was never shown the file. The model is told only when a
+  restore finds no image.
+- Download is refused for it, in the panel and in `files.read`: an image holds whatever the namespace held.
+- A delete removes the saved image only. A live kernel keeps its variables, and the next idle save writes the file again.
+  To stop saving, the person turns the setting off.
+- A save in progress when the delete arrives is abandoned and stores nothing. A restore that has already read the image
+  finishes; one that has not finds none, and the model is told `lost`, reason `removed`.
 - It is answered only to an extension page (the `ml-sessions` port, which `serveSessionsPort` in `src/sw/sw-sessions.ts`
   serves only when `isExtensionSender` holds) or to a hub client of the session's own account, with the scope that
   spec chooses. It is absent from `HANDLE_MAP` and `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool, `ml.*`
@@ -127,7 +132,7 @@ of its own. Its requirements on that command:
 | Summary line, stale | `Python state: no longer usable with this version, will be removed (55 MB)` |
 | Summary line, none | absent when the session never ran Python; `Python state: not saved` otherwise |
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
-| Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it runs Python. Your files are not affected.` |
+| Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it starts Python. Your files are not affected. It may be saved again while the setting is on.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
 | Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings` |
 | Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
@@ -165,7 +170,7 @@ for a top-level name that does not exist (`nosuch/…`): `ENOENT` for a read, a 
 | A `python_install` candidate, the bench, a page's `ml.pythonExec`, `library` | no mount (`attachFiles` serves `run:` principals only) | no channel at all | no |
 | `ml.dereference`, `@file:` pointers | attachments and frozen versions, not the live tree | not under `system/` | no |
 | Backup and the archive folder carrying files | not built (FILE_ATTACHMENTS.md, rulings 35 and 47) | rule for when built: they read `AgentFiles.all` or a non-person channel, so `system/` is skipped by construction; a test row | yes, recorded now |
-| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; the file-management spec's delete, under the requirements above | no |
+| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; `files.delete`, under the requirements above | no |
 | `policy.files` hide rules | rules over paths | the panel offers no Hide/Show on `system/`; a rule there changes nothing for runs, which never see it | no |
 
 ## Integrity: a keyed MAC, required
@@ -392,14 +397,40 @@ nothing more: only a real restore makes the model's "restored" true (Conditions 
 met by the new code: the files row and the summary line show it as no longer usable; the sweep deletes it with one
 housekeeping record; and no restore is attempted, even if the session runs Python before the sweep.
 
+## When it goes on
+
+Items 1 to 3 are counts from a run on the build that is to ship, in Chrome. All four are written in the pull request of slice 2b.
+
+1. **Red team.** Every row of Conditions 18 exists as a test and passes: 0 failing, 0 skipped, 0 marked `todo`.
+2. **Recorded sessions.** At least 100 recorded sessions of two or more cells, with every recorded task that can be
+   replayed among them and at most 5 sessions of one task, the three bench tasks that hold most of the recordings
+   included; at least 30 use pandas or numpy; at least one restore in each and 300 in all.
+   - They are recorded cells replayed, most of them from benchmark tasks; a live model's cells are not measured.
+   - In each restored worker, every variable that can be written as text equals its text from before the save,
+     `gc.collect()` completes, and one further cell of the session gives the result it gives without a restore.
+   - Failures are reported per task, per session and per restore, and the tasks are listed by name with their session counts.
+   - Wrong values: 0.
+   - Interpreter deaths: 0.
+   - Refused restores: at most 3 of 300, each with a reason this spec lists. A reason it does not list is a failure.
+   - The recordings hold 58 distinct tasks (counted 2026-12-26). If all 58 can be replayed, 0 failures bound the rate per
+     task near 5% at 95%; the sessions of one task, and the restores of one session, are not independent. If fewer
+     replay, the pull request states that number and its bound.
+3. **Upgrade.** 20 images written by the build the previous release shipped, not by one made for the test, each met by
+   the new build: 20 refused before a byte of memory is written, 20 deleted, 20 times the model is told `lost`, 0 restored.
+4. **The person's control.** The person can see that a session's state is kept and can delete it, by any control that does
+   both, with a test row. This does not wait for the whole of slice 3.
+
+A failure in items 1 to 3 resets that item's count after the repair.
+
 ## Slices
 
 | Slice | What | Ships behaviour? |
 | --- | --- | --- |
 | 0 | MEASUREMENT in the real extension worker in Chrome: the restore works under the real lockdown and files mount; the internals captured before the strip; the boot-captured addresses stable; timings; `CompressionStream` gzip against a wasm zstd, both ways; the peak memory of a whole copy against a chunked one; the secret scan's cost. Added to `notebooks/python-snapshot/README.md` | no |
 | 1 | Loading order and hash seed made deterministic for every run, no image yet, with its cost in Chrome measured; every load made during the run (`PY_LAZY_LOADS`, `installWheels`, tier 3) recorded in order, the record the binding's load list (Conditions 2) reads. Test row: a lazy load, an installed wheel and a tier 3 library made mid-run appear in the record in load order, one entry per call | yes (every run's boot) |
-| 2 | Take and restore, the MAC, the guard and the repairs, behind a setting OFF by default (in the DevTools Settings panel, AGENTS.md's rule for a new flag); the reserved `system` store and the person-only channel rule; delete on archive, on session delete and on invalidation; the sweep and its records; the facts of the truth line; the marks; the load-list check at restore. Test row (the pytz case, Conditions 4): an image whose run loaded a pure-Python package after boot, met by a boot that does not replay that load, is refused before a byte of memory is written, with fine reason `loads`; the image is deleted and the run cold-starts with the loss told, never restored and then found broken | yes, behind the setting |
-| 3 | The files panel's `system/` row and label, the summary line, the flag, the storage overview's file-tree line. DEPENDS on the file-management spec's delete landing, with the requirements above | yes |
+| 2 | Take and restore, the MAC, the guard and the repairs, behind a setting that is off until slice 2b (in the DevTools Settings panel, AGENTS.md's rule for a new flag); the reserved `system` store and the person-only channel rule; delete on archive, on session delete and on invalidation; the sweep and its records; the facts of the truth line; the marks; the load-list check at restore. Test row (the pytz case, Conditions 4): an image whose run loaded a pure-Python package after boot, met by a boot that does not replay that load, is refused before a byte of memory is written, with fine reason `loads`; the image is deleted and the run cold-starts with the loss told, never restored and then found broken | yes, behind the setting |
+| 2b | The setting's default becomes on, and `python_exec`'s `keep` argument is removed; a call that still passes it gets one sentence. A change of its own, whose body carries the counts of "When it goes on" | yes |
+| 3 | The files panel's `system/` row and label, the summary line, the flag, the storage overview's file-tree line. The delete's part of it ("When it goes on", item 4) may land earlier, with slice 2b | yes |
 | 4 | Optional fork change (README, "What a fork change would buy"): the built-in restore grows the memory to the image's size; `serializeHiwireState` takes the loaded-packages record, primitives and unknown objects as dead markers; the dynamic linker loads each library at the image's recorded bases, removing the seed pin and the sequential loads. Any fork commit or pin bump comes to the coordinator as a plan first | yes |
 
 ## How this relates to other specs
@@ -412,8 +443,8 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
   running task keeps its worker busy and no reap, hence no image, happens until it is idle; a held session that is
   idle is reaped and imaged like any other. Archive there ends the tasks; here it also deletes the image.
 - `docs/spec/FILE_ATTACHMENTS.md` owns the file tree, its layout and its panel; this spec adds a third top-level
-  folder that only the person's listing names. The person's delete is the planned file-management spec's (FILE_MANAGE,
-  not yet written); this spec states only its requirements on it.
+  folder that only the person's listing names. The person's delete is `files.delete` of FILE_MANAGE.md, built for
+  `agent/` and attached files; this spec states what it needs to reach `system/python-state`.
 - `docs/spec/SESSION_SUMMARY.md` lists "Python kernel loaded" as needed; the summary line here is that row's saved
   half.
 - `docs/spec/REPL_STATE_SLOT.md` (open question) is about the model knowing which names exist; a restore makes the
@@ -422,7 +453,7 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 ## Open points
 
 1. The folder's and the file's names (`system/`, `python-state`), and the panel's label for the folder.
-2. Whether the file-management spec's delete lands before slice 3, or slice 3 waits for it.
+2. Closed 2026-12-26: the files panel's delete is built; it needs `system/python-state` as a third place ("Deleting it").
 3. Where the MAC key lives: `chrome.storage.local` is the fakes' key's class, but `storage.local` is readable by the
    extension's content scripts by default; whether to restrict its access level, or keep the key in
    `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC). What main does
