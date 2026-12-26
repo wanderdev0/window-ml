@@ -175,8 +175,7 @@ const FORMULA = /\$|\\[()[\]]/;
  */
 export function spanStands(before: string, after: string, value: string, whole: string): boolean {
     const table = hasTable(feeds(whole));
-    // A lone carriage return ends a line for some readers and not for the print document's.
-    if (/[`\\]$|\r(?!\n)/.test(before) || after.startsWith("`")) return false;
+    if (/[`\\]$/.test(before) || after.startsWith("`")) return false;
     // A pipe splits a table's cell, and readers part on what is a table; the print document's reader knows spans of one
     // backtick only; and a formula from outside the value could end inside it.
     if (/[`|]/.test(value) || before.split(/\n[ \t\r]*\n/).at(-1)!.includes("``")) return false;
