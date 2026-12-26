@@ -2,7 +2,7 @@
 // job's log. Synthetic patches in a throwaway git repo and a fake box server only; nothing here reaches a real box.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -340,7 +340,7 @@ test("no patch is sent from a checkout whose testslot.box is never", async () =>
     const r = repo(), good = r.make("one.patch", "src/a.ts", "ONE\ntwo\n"), box = await fakeBox();
     try {
         r.git("config", "testslot.box", "never");
-        const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", good], r, box);
+        const got = await run(["--commit", r.commit, "--tests", "a.test.mjs", "--patch", good], { ...r, deps: { ...r.deps, from: path.dirname(good) } }, box);
         assert.deepEqual([got.code, got.out], [2, []]);
         assert.match(got.err.join("\n"), /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
         assert.deepEqual(box.requests, []);
@@ -361,6 +361,15 @@ test("no patch is sent when the run is started from a marked worktree, or the pa
         }
         assert.deepEqual(box.requests, []);
     } finally { await box.close(); }
+});
+
+test("the script started in a marked worktree refuses, with nothing told to it about where it was started", () => {
+    // guards: scripts/mutate-box.mjs prepare (the default of from). A row that fails still sends nothing: the test name is in no table.
+    const marked = repo(), script = path.join(ROOT, "scripts", "mutate-box.mjs");
+    marked.git("config", "testslot.box", "never");
+    const r = spawnSync(process.execPath, [script, "--commit", marked.commit, "--tests", "no-such-file.test.mjs", "--patch", marked.make("one.patch", "src/a.ts", "ONE\ntwo\n")], { cwd: marked.cwd, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: TMP() } });
+    assert.deepEqual([r.status, r.stdout], [2, ""]);
+    assert.match(r.stderr, /testslot\.box is never in this worktree, so nothing is sent from it to the box/);
 });
 
 test("a commit without a well-formed excluded list is refused, exit 2", async () => {
