@@ -26,6 +26,8 @@ test("another tab: site and title only at full detail (a run no page reads), nev
 test("the chat page is named, and whether it shows this run", () => {
     assert.equal(userFocusLine(tab({ url: CHAT + formatRoute({ session: "local:5e6f7a80" }), title: "window.ml sessions" }), ctx()),
         "user focus: the chat page, reading this conversation (as of 11:52:03)");
+    assert.equal(userFocusLine(tab({ url: CHAT + formatRoute({ session: "a:runtime:5e6f7a80" }) }), ctx()),
+        "user focus: the chat page, reading this conversation (as of 11:52:03)", "the hash is what follows the last colon");
     assert.equal(userFocusLine(tab({ url: CHAT + formatRoute({ session: "local:deadbeef" }) }), ctx()),
         "user focus: the chat page, not on this conversation (as of 11:52:03)");
     assert.equal(userFocusLine(tab({ url: CHAT }), ctx({ detail: "coarse" })),
