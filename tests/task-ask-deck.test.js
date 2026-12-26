@@ -123,6 +123,7 @@ test("Approve, Deny and Deny the rest each post one approval under task.seq and 
     for (const [which, decision, rest] of [["yes", true, undefined], ["no", false, undefined], ["rest", false, true]]) {
         const w = await detached(`tdk2${which}`, [ask(1)]);
         const sent = posts(w);
+        await untilUnheld(w);
         await press(w, btn(w, which));
         const all = sent();
         assert.equal(all.length, 1, `${which}: exactly one post`);
@@ -204,6 +205,7 @@ test("ArrowRight and ArrowLeft on the deck move one card; a horizontal wheel mov
 
 test("after the shown card is answered, the next card's buttons are held for 400 ms: a click inside posts nothing, one after posts once", async () => {
     const w = await detached("tdk6", [ask(1), ask(2)]);
+    await untilUnheld(w);
     const sent = posts(w);
     await press(w, btn(w, "yes"));
     assert.equal(sent().length, 1);
@@ -247,6 +249,7 @@ test("the first card of a new deck is held like any other: a press inside the ho
 
 test("a press begun on card A, with A settled and another task's ask arriving before the click, posts nothing", async () => {
     const w = await detached("tdk9", [ask(1), ask(2)]);
+    await untilUnheld(w);
     const sent = posts(w);
     const a = btn(w, "yes");
     a.dispatchEvent(ev(w, "pointerdown", { detail: 1 }));
@@ -276,6 +279,7 @@ test("a press begun on card B after the person moved to it, with B settled by a 
 
 test("a keyboard click (detail 0, no pointerdown) on the shown card's Approve posts one approval under task.seq and its ask id", async () => {
     const w = await detached("tdk17", [ask(1)]);
+    await untilUnheld(w);
     const sent = posts(w);
     btn(w, "yes").dispatchEvent(ev(w, "click", { detail: 0 }));
     await settle(w);
@@ -351,6 +355,7 @@ test("time left never reads negative or 0 s while the answer buttons are present
 
 test("a card answered here leaves no foot line; one a policy settled leaves its settled line", async () => {
     const w = await detached("tdk13", [ask(1), ask(2), ask(3)]);
+    await untilUnheld(w);
     await press(w, btn(w, "yes"));
     await w.dispatch(taskAsk("tdk13", ask(1, { state: "allowed", answeredAt: Date.now() })));
     await settle(w);
