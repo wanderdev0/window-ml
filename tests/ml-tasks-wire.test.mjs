@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STEP_BUDGET, TASK_TAIL_STEPS } from "../src/readonly-exec/limits.ts";
-import { wireRun, wireCall } from "./ml-wire-harness.mjs";
+import { wireRun, wireCall, plain } from "./ml-wire-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { MARKED_AGAIN } from "../src/python/py-mark.ts";
 
@@ -25,6 +25,7 @@ globalThis.chrome = {
 await import("../src/sw/sw-asks.ts");
 const S = await import("../src/sw/sw-tasks.ts");
 const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
+const { surveyTail } = await import("../src/sw/sw-ml-tasks.ts");
 const { openWireClient, markWireTask, wireCell } = await import("../src/sw/ml-wire-serve.ts");
 const { runInboxes, runControllers, workerRunsStarting, sessionTokens } = await import("../src/sw/sw-runs.ts");
 
@@ -72,6 +73,37 @@ test("read-only code: wait and cancel answer Asks and touch nothing, tail answer
     assert.deepEqual((await call(r, c, "tasks.tail", t.id)).value, { id: t.id, status: "running", text: "line 1" });
     await t.end();
     assert.equal(S.cellEnded(wireCell(c.handle), true), "", "nothing was claimed");
+});
+
+/** A read-only cell's client while the cell is tried with no approval: a turn, and neither a step nor a lease. */
+const tried = (r, over = {}) => open(r, { realm: "readonly", waits: false, step: undefined, ...over });
+
+test("a read-only cell tried with no approval tails as the exec survey does; its wait and cancel answer Asks", async () => {
+    const r = run(), t = task(r), c = tried(r);
+    const survey = surveyTail({ cell: { runId: r.runId, key: "s", signal: r.turn.signal }, step: { step: 1, seq: 3 }, tokens: sessionTokens(r.runId) });
+    assert.deepEqual((await call(r, c, "tasks.tail", t.id)).value, plain(await survey(t.id)));
+    assert.equal((await call(r, c, "tasks.wait", t.id)).error?.code, "Asks");
+    assert.equal((await call(r, c, "tasks.cancel", t.id)).error?.code, "Asks");
+    assert.equal((await call(r, c, "tasks.tail", "t000000")).error?.code, "UnknownTask");
+    await t.end();
+    const ended = (await call(r, c, "tasks.tail", t.id)).value;
+    assert.deepEqual([ended.status, ended.text], ["done", "42"]);
+    assert.deepEqual(ended, plain(await survey(t.id)));
+});
+
+test("a client with no lease has ml.tasks only as a read-only Python cell of a worker-built run's turn", async () => {
+    const r = run(), t = task(r), pages = { runId: `page-run-${++n}`, turn: r.turn };
+    for (const [who, on, over] of [["approved code", r, { realm: "full" }], ["JavaScript", r, { lang: "js" }], ["no turn", r, { turn: undefined }], ["a page-hosted run", pages, {}]])
+        for (const name of NAMES) assert.equal((await call(on, tried(on, over), name, t.id)).error?.code, "Absent", `${who}, ${name}`);
+});
+
+test("a tried cell's tails are bounded in number", async () => {
+    const r = run(), t = task(r), c = tried(r);
+    const most = STEP_BUDGET / TASK_TAIL_STEPS;
+    let served = 0;
+    while (served <= most && !(await call(r, c, "tasks.tail", t.id)).error) served++;
+    assert.ok(served > 0 && served <= most, String(served));
+    assert.equal((await call(r, c, "tasks.tail", t.id)).error?.code, "OverBudget");
 });
 
 test("read-only code's tails are bounded in number, an approved cell's are not", async () => {
@@ -205,6 +237,29 @@ test("a cell that waited and ended well: its result ends with the collected line
     assert.ok(lines[at].startsWith(`collected task ${r.id}: done`), r.cell);
     assert.ok(lines.slice(at + 1).every((l) => l.startsWith("This cell asked because ")), r.cell);
     assert.deepEqual(r.inbox, []);
+});
+
+test("the real read-only try of a cell tails a task an earlier cell detached, with no card; from it wait and cancel answer Asks", T, async () => {
+    const host = fakeNativeHost({ done: () => ({ out: "built\n", err: "", code: 0 }), doneDelayMs: 300 });
+    let id, worker;
+    const got = {}, cards = [];
+    const { pyRuns } = await wireRun(async (wire, bg) => {
+        worker = bg;
+        id = (await wireCall(bg, wire, "sh.run", [["ls"], { expectMs: 1 }])).error?.task;
+    }, {
+        calls: [{ name: "python_exec", args: { code: "start it" } }, { name: "python_exec", args: { code: "tail it" } }], configExtra: ON, onNative: host.onNative,
+        onStep: (_bg, e) => { if (e.awaitingApproval) cards.push(e.seq); },
+        insideAnswer: async (msg) => {
+            if (msg.code !== "tail it") return { ok: false, stdout: "", notInDialect: "not in dialect: a call (line 1)" };
+            for (const name of ["tail", "wait", "cancel"]) got[name] = await wireCall(worker, msg.wire, `tasks.${name}`, [id]);
+            return { ok: true, value: "tailed", stdout: "" };
+        },
+    });
+    assert.equal(pyRuns.length, 1, "control: only the first cell ran on the full path");
+    assert.equal(got.tail.error, undefined, JSON.stringify(got.tail));
+    assert.deepEqual([got.tail.value.id, got.tail.value.status], [id, "running"]);
+    assert.deepEqual([got.wait.error?.code, got.cancel.error?.code], ["Asks", "Asks"]);
+    assert.equal(new Set(cards).size, 1, "the first cell's card is the only one");
 });
 
 test("a later cell of a sandbox already marked carries no note on why it asked, and the collected line is the last line of its result", T, async () => {
