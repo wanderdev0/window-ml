@@ -918,9 +918,22 @@ Built in slice 1's PR 4 (`exec-routing.ts`, `sw-isolated-exec.ts`, `iso-channel.
 - The answer is the `ViewCompileResult` object; an error the compile throws crosses through `forPage`. The model-facing
   text (`agent_api_docs`) waits for the PR in which a compile first leads to something drawn, or `compile_view`.
 
-`python_exec` gets no `ml.view` of its own in the first step of the Python slice (recommended): a view binds the
-pointer a `python_exec` step already mints, through the tool form or an `exec` ([Python results as a view's
-data](#python-results-as-a-views-data)).
+A `python_exec` cell has it too, for a run the worker built (`src/sw/sw-ml-view.ts`; rows in
+`tests/ml-view-wire.test.mjs`). The worker serves `view.compile` over the wire ([`ML_WIRE.md`](ML_WIRE.md)) in both realms:
+
+- The step that starts the cell puts its compiles on the cell's wire client. A client without them (a cell a page
+  started, the Python bench, a run a page built) has no such member, whatever its message carries.
+- The call's forms, the refusals, the answer and the step's record are an `exec`'s. The same template from either
+  language gives the same record but for the step. How the cell built its template string is not known to the worker:
+  text a cell fills into a template (an f-string, `.format`, `+`) is the template's own text and draws LITERAL, never as
+  a bound value.
+- A cell may make 256 calls, refused ones counted. In the read-only realm the 257th puts the whole cell to the person; in
+  an approved cell it is refused (`OverBudget`). Each call is charged before it compiles, at a survey's price, to the one
+  budget the cell's `ml` calls share.
+- A cell that leaves the dialect leaves no view and takes no name; the approved run after it makes the same ids. A cell
+  that was stopped leaves none. A cell that detaches is answered, and its step keeps no view, as a detached `exec`'s does.
+- The Python member itself, and the first text that names it to a model, come in the PR after this one. Until then no
+  list of a cell's members names it.
 
 ## The compile step
 
@@ -2014,7 +2027,7 @@ text refers to them; this list, not the numbering, says what is built when:
 | 6a | helpers: a template's expressions call a helper file, with static imports, hashes bound at compile, the tip naming the file | 5, 6, and the dialect's JS `import` syntax (`FILE_ATTACHMENTS.md`, "`lib/`", with its adversarial tests) |
 | 7 | clicking a marked value ([Clicking a marked value](#clicking-a-marked-value)): a VERBATIM or COMPUTED span and the origin chip jump through `scrollToStepSeq` and `reveal`; the call site as a NEW origin field on a pointer minted at a primitive call, and the line highlight; the template-expression target from slice 6 on; reduced motion; the phone modal's action | 1 and the mints of [Where origin attaches](#where-origin-attaches); the expression target 6; the `lib/` target 6a |
 | 8 | values from code verified by value ([Tracked in the REPL, verified by the worker](#tracked-in-the-repl-verified-by-the-worker-proposed)): one hint carrier, the hint list beside a cell's return and the function's argument, the worker's recursive check and the verdict on the `exec` step's pointer, rule 5, the "arranged by the run's code" line, the tip's source path, and the red-team rows. Build order, a note only: comparing the root alone first | 1 and the mints of [Where origin attaches](#where-origin-attaches); the click to the call's line, 7 |
-| 10 | `python_exec` results as a view's data ([Python results as a view's data](#python-results-as-a-views-data)): a view binds the pointer a `python_exec` step mints (a DataFrame as a table, a figure as an image, a SymPy result, any other return), drawn COMPUTED with the tip linking the cell; no `ml.view` inside Python in its first step | 1; 3 for a DataFrame |
+| 10 | `python_exec` results as a view's data ([Python results as a view's data](#python-results-as-a-views-data)): a view binds the pointer a `python_exec` step mints (a DataFrame as a table, a figure as an image, a SymPy result, any other return), drawn COMPUTED with the tip linking the cell. `ml.view.compile` inside a cell is separate ([Where it is reachable](#where-it-is-reachable)) | 1; 3 for a DataFrame |
 | 9 | views nested in artifacts ([Views and artifacts](#views-and-artifacts)): the `<ml-embed>` view ref, the closed shadow root and its reset, the border control, the host-drawn tip and click, the shared sheet's component mapping, and the red-team rows | ARTIFACTS.md phase 1 (its "Order", item 2); 1 to 4 |
 
 Slice 1 ends with [the hotels task](#the-first-task-hotels) as its e2e against the fake model (the template scripted)
@@ -2038,8 +2051,8 @@ What a `python_exec` step already gives back (`docs/dev/python-sandbox.md`; the 
 - Any other return comes back as text by default, so its pointer is `json` when the text reads as JSON and `text`
   otherwise.
 
-The first step, recommended: a view binds those existing pointers, through the `compile_view` tool or `ml.view` in an
-`exec`, with no `ml.view` inside Python at all. Under the direct-call ruling ([Value classes](#value-classes)) a
+The first step, recommended: a view binds those existing pointers, through the `compile_view` tool, or `ml.view` in an
+`exec` or a later cell ([Where it is reachable](#where-it-is-reachable)): a cell cannot bind its own return, whose pointer does not exist yet. Under the direct-call ruling ([Value classes](#value-classes)) a
 `python_exec` step's own output is the run's code, so it draws COMPUTED with the cell linked: for this use that is the
 honest mark and the useful one, since the click goes to the cell.
 
@@ -2049,7 +2062,7 @@ Not designed yet, the open work of this slice:
   a rule of their own (a typeset slot for LaTeX, or none).
 - Binding an `image` pointer, where slice 1's `Image` takes a URL from the data.
 - Whether a cell's dict or list return is bound as JSON as it is, and what its paths are.
-- `ml.view` inside Python, and the check by value for a Python cell's return (its carriers).
+- The check by value for a Python cell's return (its carriers).
 - Several handles in one view (a plot, a table and a formula are often three pointers), which `Value` makes more
   useful; slice 1 keeps one handle per view.
 
@@ -2293,7 +2306,7 @@ Each with a recommendation.
 - **Origin at the primitive call** ([Where origin attaches](#where-origin-attaches)). Recommend the `ml.fetch` and
   `ml.dynamicTools` mints first, with the call as origin, then each JSON-bearing member a bench run asks for.
 - **Python.** Moved up (Shane, 2026-12-03): slice 10 comes second after slice 1. Recommend its first step binds the
-  pointers a `python_exec` step already mints, with no `ml.view` in Python, drawn COMPUTED with the cell linked; the
+  pointers a `python_exec` step already mints, drawn COMPUTED with the cell linked; the
   rest is listed in [Python results as a view's data](#python-results-as-a-views-data). The check by value for a
   Python cell's return stays after slice 8, with its own carrier.
 - **The size cap on a verified value** ([Tracked in the REPL, verified by the worker](#tracked-in-the-repl-verified-by-the-worker-proposed)). The whole text

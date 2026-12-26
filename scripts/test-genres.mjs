@@ -254,6 +254,7 @@ const GENRES = {
             "ml-tasks-readonly-python.test.mjs",
             "ml-tasks-readonly.test.mjs",
             "ml-tasks-wire.test.mjs",
+            "ml-view-wire.test.mjs",
             "set-approval-between-turns.test.mjs",
             "sign-in-docs.test.mjs",
             "task-ask-card-lines.test.mjs",
