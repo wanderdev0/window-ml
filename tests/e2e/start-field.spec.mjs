@@ -76,6 +76,16 @@ test("a press on the box focuses it and stirs nothing; nor does a press on one o
     await page.close();
 });
 
+test("a press on the tray's bare ground, beside its pickers, stirs nothing", async () => {
+    const { page } = await startPage();
+    const tray = await page.locator(".chat-start-tray").boundingBox();
+    await page.mouse.move(tray.x + tray.width - 8, tray.y + tray.height - 8);
+    await page.mouse.down();
+    expect(await stirring(page)).toBe(false);
+    await page.mouse.up();
+    await page.close();
+});
+
 // --- under every pane ---
 
 test("the field is a background only: a docked panel above the start page, the list and the box all draw over it", async () => {

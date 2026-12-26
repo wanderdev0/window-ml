@@ -7733,3 +7733,108 @@ test("the No tab info button opens by a tap at 390px, a second tap or a tap else
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- the start page: what the switch, the model button and the tray draw ---
+
+test("the start page's switch draws the chosen kind apart from the other, and moves that with the choice", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const paint = () => Promise.all(["Agent", "Chat"].map((name) => page.getByRole("radio", { name }).evaluate((e) => getComputedStyle(e).backgroundColor)));
+    await expect(page.getByRole("radio", { name: "Agent" })).toBeChecked();
+    const [chosen, other] = await paint();
+    expect(chosen).not.toBe(other);
+    await pickKind(page, "Chat");
+    await page.mouse.move(1, 1);
+    await expect.poll(paint).toEqual([other, chosen]);
+    // Centred over the box.
+    const [kind, box] = [await page.locator(".chat-start-kind").boundingBox(), await page.locator(".chat-start-box").boundingBox()];
+    expect(Math.abs((kind.x + kind.width / 2) - (box.x + box.width / 2))).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's model is a quiet button whose list ends where the button ends", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const model = page.getByRole("button", { name: /^Model:/ });
+    await expect(model).toBeVisible();
+    await page.mouse.move(1, 1);
+    expect(await model.evaluate((e) => { const c = getComputedStyle(e); return [c.backgroundColor, c.borderTopStyle]; })).toEqual(["rgba(0, 0, 0, 0)", "none"]);
+    await model.click();
+    const list = page.getByRole("listbox", { name: "Model" });
+    await expect(list).toBeVisible();
+    await expect.poll(async () => { const [l, b] = [await list.boundingBox(), await model.boundingBox()]; return Math.round(Math.abs((l.x + l.width) - (b.x + b.width))); }).toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's box is drawn over the tray tucked under it, and the tray adds little around its one row", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+    const m = await page.evaluate(() => {
+        const box = document.querySelector(".chat-start-box"), tray = document.querySelector(".chat-start-tray");
+        const b = box.getBoundingClientRect(), t = tray.getBoundingClientRect(), row = tray.querySelector(".chat-start-tray-row").getBoundingClientRect();
+        return { tucked: t.top < b.bottom, onTop: box.contains(document.elementFromPoint(b.left + b.width / 2, b.bottom - 4)), extra: (t.bottom - b.bottom) - row.height };
+    });
+    expect(m).toMatchObject({ tucked: true, onTop: true });
+    expect(m.extra, "what the tray shows beyond its row").toBeLessThanOrEqual(8);
+    // The empty box already has room for a few lines.
+    const text = await page.locator(".chat-start-box textarea").evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).fontSize));
+    expect(text).toBeGreaterThanOrEqual(2.9);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's tray cuts a long page name only when its row is full", async () => {
+    const { page, errors } = await open({ width: 1100, height: 800 });
+    const title = "Quarterly invoice reconciliation dashboard - Acme Finance";
+    await page.evaluate((t) => { globalThis.__chatFake.tabs[0].title = t; }, title);
+    await pickKind(page, "Chat");
+    await pickKind(page, "Agent");
+    const where = page.getByRole("button", { name: /^Where it runs/ });
+    await where.click();
+    await page.keyboard.press("Escape");
+    await expect(where).toContainText(title);
+    const name = await where.locator(".tp-pill-text").evaluate((e) => ({ cut: e.scrollWidth > e.clientWidth, width: e.clientWidth }));
+    expect(name.width, "wider than the picker's own cap elsewhere").toBeGreaterThan(200);
+    expect(name.cut).toBe(false);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page on a phone with its keyboard up starts at the top, and its model button is a finger's size", async () => {
+    const { page, errors } = await open({ width: 390, height: 480 }, "", null, true);
+    await page.locator(".chat-start").first().tap();
+    const model = page.getByRole("button", { name: /^Model:/ });
+    await expect(model).toBeVisible();
+    const [start, kind] = [await page.locator(".chat-start-page").boundingBox(), await page.locator(".chat-start-kind").boundingBox()];
+    expect(kind.y - start.y).toBeLessThanOrEqual(24);
+    expect((await model.boundingBox()).height).toBeGreaterThanOrEqual(40);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the start page's No tab tip: a second Enter closes it, a click keeps the tip a hover raised, and leaving the button closes it", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await pickNoTab(page);
+    const info = page.getByRole("button", { name: NO_TAB_INFO });
+    const tip = page.locator(".cursor-tip");
+    await expect(info).toBeVisible();
+    await page.mouse.move(1, 1);
+    await info.focus();
+    await page.keyboard.press("Enter");
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(tip).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(info).not.toBeFocused();
+    await expect(tip).toHaveCount(0);
+    await info.hover();
+    await expect(tip).toBeVisible();
+    await info.click();
+    await expect(tip).toBeVisible();
+    await info.click();
+    await expect(tip).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
