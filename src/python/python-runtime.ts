@@ -757,7 +757,7 @@ _ipc_result = None
 try:
     _cls = result.__class__.__name__
     if _cls in ('DataFrame', 'Series') and hasattr(result, 'to_json'):
-        _dfr = _ml_pts.series_frame(result) if _cls == 'Series' else result
+        _dfr = _ml_pts.table_frame(result)
         _ml_full = _dfr
         _dfr = _dfr.head(200)
         # A CELL PANDAS CANNOT REPRESENT SERIALISES AS AN EMPTY OBJECT. An arbitrary object — a class instance, a
@@ -784,7 +784,7 @@ try:
         _ml_n = len(_ml_full)
         _json_table = _ml_dumps({'columns': [str(_c) for _c in _split.get('columns', [])], 'rows': _split.get('data', []), **({'rowCount': _ml_n} if _ml_n > len(_dfr) else {})})
         # PAST THE PREVIEW, the whole frame is written as Arrow IPC for the value store, so a later step reads every row by
-        # pointer (POINTER_VALUES slice 6). The index is dropped, as the preview above drops it. A frame Arrow cannot
+        # pointer (POINTER_VALUES slice 6). Its index is a column when it holds data, as in the preview. A frame Arrow cannot
         # hold (mixed-type object columns, non-string column names) is simply not stored: its preview still says how
         # big it is.
         if _ml_n > len(_dfr):

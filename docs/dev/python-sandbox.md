@@ -62,7 +62,7 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 **A returned DataFrame larger than its 200-row preview becomes a stored table** (slice 6):
 
 - The wrapper adds the frame's real `rowCount` to `_json_table`, and writes the whole frame as Arrow IPC to `_ipc_result`
-  (`pa.Table.from_pandas(preserve_index=False)`, dropping the index as the preview does). A frame Arrow cannot hold,
+  (`pa.Table.from_pandas(preserve_index=False)`; an index that holds data is already a column). A frame Arrow cannot hold,
   such as mixed object cells, is not stored, and its preview still says how big it is.
 - The worker copies the bytes out (`takeIpc`, python-runtime.ts) and transfers them to the offscreen document. Bench
   runs never store.
@@ -71,13 +71,14 @@ charge) are [`docs/spec/ML_TABLE.md`](../spec/ML_TABLE.md); this is where they l
 - `pythonExec` puts `value` and `rowCount` on `resultTable`, so the `python-out` render's `df` carries both. The loop's
   pointer then has the whole `shape` and claims the value, and a later cell's `ml.table("@tool:…")` reads it.
 
+**An index that holds data is kept as columns** before the others, a column per level, in the preview and the stored whole
+alike (`table_frame`, `py-result.ts`). The default 0, 1, 2, … holds none and is left out. A column is named by its level,
+else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it would repeat a name.
+
 **A returned Series is a table too.** The model reads its printed text, as for a frame. Its table is one column of values
-(named by the Series, else `value`), after a column per index level when the index holds data (anything but the default
-0, 1, 2, …): named by the level, else `index`, or `level_0`, `level_1` for several, and renamed `index`, `index_1` when it
-would repeat a name. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
+(named by the Series, else `value`), after its index. Past 200 rows the whole is stored as a frame's is. A numpy array, an Index or a Series INSIDE a result
 is a JSON list of its values, and a Series whose index holds data a list of `[label, value]` pairs. The Python for
-this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it. A frame's own index
-is still dropped, from the preview and the stored whole alike.
+this is in `py-result.ts` and runs in the points module, so a name the cell binds does not reach it.
 
 **A Google Sheets URL** or **`'current'`** (the sheet you're on) is fetched as CSV. Numeric columns are **auto-cast**
 (`castTableColumns`: a column ≥90%-numeric after stripping currency/commas/%/accounting-parens → `number|null`, else
