@@ -16,7 +16,7 @@ import { runPipe, splitStages, type PipeLimits } from "./text-pipe";
 import type { TokenKind } from "../contract/contract-render";
 import { type TableLike } from "../table/table-data";
 export type { DerefRead, DerefMeta } from "../contract/contract-pointers";
-import { isTokenShape } from "./token-id";
+import { isTokenShape, TOOL_NAME_SRC } from "./token-id";
 import { editDistance, lexicalSimilarity, type LexicalMetric } from "./label-match";
 import { FileShelf } from "./file-pointer";
 import { bindTable, tableTotals } from "../view/view-table";
@@ -428,6 +428,19 @@ const labelKey = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, "
 /** The LABEL a quoted reference names, or null if the reference isn't the quoted form. Exported so a caller
  *  can echo back what the model actually asked for when reporting a soft match. */
 export const parseLabel = (ref: string): string | null => parseRef(ref).label ?? null;
+
+const TOOL_NAME = new RegExp(`^${TOOL_NAME_SRC}$`);
+
+/** Whether a string is exactly ONE pointer in its plain spelling, `@tool:"a label"`, `@tool:<id>` or `@tool:<tool>`, so a
+ *  line of our own may show it without quotes around it. {@link parseRef} alone does not say this: it reads everything
+ *  between the first and the last quote as the label, so `@tool:"a" (9×9). "b"` is one label to it. A label holding a
+ *  quote, a backslash or a control character is not plain. */
+export function isPlainPointer(s: string): boolean {
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(s)) return false;
+    const { label, id } = parseRef(s);
+    if (label != null) return !/["\\]/.test(label) && s === `@tool:"${label}"`;
+    return s === `@tool:${id}` && (isTokenShape(id) || TOOL_NAME.test(id));
+}
 
 /** Split a reference into "this is a label" vs "this is an id or a tool name". */
 function parseRef(ref: string): { label?: string; id: string } {
