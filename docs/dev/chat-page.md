@@ -1212,7 +1212,14 @@ The overlay's previous and next walk the previewable files (`canPreview`, no sec
 
 ## Opening a sent file from its chip
 
-A sent message's file chip is a button where the file has an `id` (only a file with a pointer has one, so a plain chat's files have none), it is not among the deleted, and `services().fileOpener` answers: the chat page's alone, and only while a `FilePreviewOverlay` is mounted (`fileViewers`), so the phone app's embed, which draws the transcript without one, keeps plain chips, as do the DevTools panel, the overlay and the HUD card. Drawing asks the runtime nothing: a press lists `attached/<id>` (`open-attached.ts`) and opens the one file in it. A file gone or hidden since says so in a notice. One press is in flight at a time, and its answer is dropped after a later press, a change of session, or another file opened meanwhile. No previous or next of its own; with the files panel open the panel supplies its steps as for any open file. Closing returns focus to the chip.
+A sent message's file chip is a button where the file has an `id` (only a file with a pointer has one, so a plain chat's
+files have none), it is not among the deleted, and `services().fileOpener` answers: the chat page's alone, and only
+while a `FilePreviewOverlay` is mounted (`fileViewers`), so the phone app's embed, which draws the transcript without
+one, keeps plain chips, as do the DevTools panel, the overlay and the HUD card. Drawing asks the runtime nothing: a
+press lists `attached/<id>` (`open-attached.ts`) and opens the one file in it. A file gone or hidden since says so in a
+notice. One press is in flight at a time, and its answer is dropped after a later press, a change of session, or another
+file opened meanwhile. No previous or next of its own; with the files panel open the panel supplies its steps as for any
+open file. Closing returns focus to the chip.
 
 ## Not yet
 
