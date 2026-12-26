@@ -231,11 +231,16 @@ test("RED TEAM: only sw-tasks.ts sets the inbox's task mark, and a page cannot w
     // The push is matched in every spelling today's code reaches — `queue.push(`, `queue!.push(` and the
     // optional-chained `queue?.push(` — behind either an `inbox` variable or a `runInboxes.get(id)` lookup. A line
     // test that knows only `inbox!.queue.push(` would stay green while such a writer escapes the claim this row is.
+    // Only `build-diff.gen.ts` is skipped: it is build output holding `git diff HEAD`, so it repeats any scanned text
+    // and an uncommitted sw-tasks.ts change reds the row with no source file breaking the rule. Every other file,
+    // generated ones included, is scanned; the assertion below keeps the one exclusion from widening unseen.
     const root = new URL("../src/", import.meta.url);
     const INBOX = /inbox/i;
     const PUSH = /queue\s*\??\s*(?:!\s*)?\.?\s*push\s*\(/;
+    const files = readdirSync(root, { recursive: true }).map(String).filter((f) => /\.(ts|tsx|js|mjs)$/.test(f) && f !== "build-diff.gen.ts");
+    assert.ok(files.some((f) => f.endsWith(".gen.ts")), "the scan reads no .gen.ts file, so the build-diff exclusion could widen unseen");
     const pushes = [];
-    for (const f of readdirSync(root, { recursive: true }).filter((x) => /\.(ts|tsx|js|mjs)$/.test(String(x)))) {
+    for (const f of files) {
         for (const line of readFileSync(new URL(String(f), root), "utf8").split("\n")) if (INBOX.test(line) && PUSH.test(line)) pushes.push([String(f), line]);
     }
     assert.ok(pushes.length >= 4, `no inbox writer found (${pushes.length}), so this row checks nothing`);

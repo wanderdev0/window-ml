@@ -47,6 +47,15 @@ approved asks them once. No other network here." A page-hosted run has no `ml.fe
 unchanged; `tests/sent-tool-texts.test.mjs` holds both. Not measured against a bench: the coordinator accepted it as a
 pointer to a member that exists, and put it on the prompt review list.
 
+**2026-12-23: `python_exec` names `ml.Point` and `ml.Box`, +149 characters a call.** One sentence
+(`POINTS_DESCRIPTION`, src/python/ml-points.ts), in every run that offers the tool, page-hosted ones included: a run the
+worker built is sent a description of 2,206 characters, 2,057 before. Read from the request in the built extension
+(tests/e2e/python-ml-points.spec.mjs). Not measured against a bench.
+
+**2026-12-25: a `python_exec` result too large to search for points says so, 127 characters.** `POINTS_CUT`
+(src/python/ml-points.ts), only in a result whose search for `ml.Point` and `ml.Box` stopped early; nothing is added to a
+call that has none. It ends with what to do: return the points in a smaller value. Not measured against a bench.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
@@ -932,3 +941,21 @@ in its JSDoc. The texts below are paid once, by the call they answer.
 - A queued cell answers with where it stands, what starts it and what keeps it from running, then the wake sentence and
   the `on_ask` sentence a detached cell's text also has.
 - A cell that is not run says so with its reason and that nothing of it ran, so the model can send it again.
+
+## 2026-12-25: `ml.tasks` (docs/spec/ASYNC_CALLS.md, "(b)")
+
+Nothing is added to a request: no tool, parameter or system prompt text changes. The text is in `agent_api_docs`, paid
+only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `agent_api_docs`, whole | 99,022 | 101,251 | +2,229 chars, ~+557 tok |
+
+- It is the `MlApi` `tasks` line, the `MlTasks` page and the `TaskStatus` type the page names.
+- A refused wait or cancel costs one sentence, paid by the call it answers.
+
+## 2026-12-25: a stop that ended the Python sandbox says the names are lost (`NAMES_LOST`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. Once per cell whose stop ended the sandbox, the line about a person's Stop or a site's lost
+agent level is 28 or 27 characters longer, counted from the strings (about 7 tokens). Before, the model learned of the loss
+only from its next cell. The texts are in docs/spec/ASYNC_CALLS.md, ruling (b).

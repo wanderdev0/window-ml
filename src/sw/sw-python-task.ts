@@ -63,6 +63,9 @@ const secs = (ms: number): string => `${Math.round(ms / 1000)} s`;
 /** The sentence for a cap, as the model reads it: whole minutes when it is, else seconds. */
 const capText = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} min` : secs(ms));
 
+/** What a stop that ended the sandbox left of the run's names, as the model reads it. */
+const NAMES_LOST = "this run's names are lost.";
+
 /**
  * What a cancel did, in words: a fact, never a promise. A kill names WHY the interrupt did not end the cell only when
  * the sandbox reported one (`CellCancelWhy`): the interpreter never looked at the interrupt (a C call held the thread),
@@ -74,10 +77,15 @@ export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
     const how = typeof a === "string" ? a : a.how, why = typeof a === "string" ? undefined : a.why;
     if (how === "interrupted") return "interrupted (KeyboardInterrupt); its names are kept.";
     if (how !== "killed") return "it had already ended.";
-    if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; this run's names are lost.`;
-    if (why === "kept-running") return "it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; this run's names are lost.";
-    if (why === "no-channel") return "the sandbox has no way to interrupt a cell, so it was terminated; this run's names are lost.";
-    return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; this run's names are lost.`;
+    if (why === "unread") return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt (the interpreter never reached it: a C call held the thread), so the sandbox was terminated; ${NAMES_LOST}`;
+    if (why === "kept-running") return `it took the interrupt and kept running (the cell caught KeyboardInterrupt, or handles SIGINT itself), so the sandbox was terminated; ${NAMES_LOST}`;
+    if (why === "no-channel") return `the sandbox has no way to interrupt a cell, so it was terminated; ${NAMES_LOST}`;
+    return `it did not stop within ${secs(PY_INTERRUPT_KILL_MS)} of its interrupt, so the sandbox was terminated; ${NAMES_LOST}`;
+}
+
+/** A cell's cancel as its task's executor answers it: what it did, and that the run's names are lost when it ended the sandbox. */
+function cancelDone(answer: CellCancelAnswer): { confirmed: true; text: string; names?: string } {
+    return { confirmed: true, text: pyCancelText(answer), ...(answer.how === "killed" ? { names: NAMES_LOST } : {}) };
 }
 
 /**
@@ -161,7 +169,7 @@ function pyTail(cell: string): TaskExecutor["tail"] {
         // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
         const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
-        if (!d.cut) return { text: d.text };
+        if (!d.cut || asked === "code") return { text: d.text };
         const whole = (await forModel(d.whole)).text;
         const value = await storeText(whole, `task tail ${cell}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
@@ -182,7 +190,7 @@ export const rehydratePyTask: TaskRehydrator = (runId, row) => {
     return { settle, exec: {
         pageBound: false,   // runs in the offscreen document
         // The cell has ended once its cancel is answered, so the kernel is free even before its end message settles the row.
-        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return { confirmed: true, text: pyCancelText(answer) }; },
+        cancel: async () => { const answer = await cancelPyCell(cell); if (answer.how !== "ended") cancelled = answer; release(cancelled ? blocksNext(row.id, "cancelled", cancelled) : `how task ${row.id} ended is not known`); return cancelDone(answer); },
         tail: pyTail(cell), tailAbsent: "", settled,
     } };
 };
@@ -259,7 +267,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             });
             const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, onAsk: onAskOf(o.onAsk), ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ...(o.code !== undefined ? { cell: o.code } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
-                cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return { confirmed: true, text: pyCancelText(answer) }; },
+                cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return cancelDone(answer); },
                 tail: pyTail(o.cell),
                 tailAbsent: "", settled,
             } });
@@ -381,7 +389,7 @@ function waitAsTask<R>(o: QueuedCell<R>, me: WaitingCell, lostAt: number | undef
                 // The offscreen document does not have it yet: it is stopped as it starts.
                 if (answer.how === "ended" && !started) { await begun; if (started) answer = await cancelPyCell(o.cell); else if (dropped) return { confirmed: true, text: TASK_NOT_STARTED }; }
                 if (answer.how !== "ended") cancelled = answer;
-                return { confirmed: true, text: pyCancelText(answer) };
+                return cancelDone(answer);
             },
             tail: async (n, asked) => (sent ? pyTail(o.cell)(n, asked) : `It has not started: it is queued behind task ${me.holder}.`),
             tailAbsent: "", settled,

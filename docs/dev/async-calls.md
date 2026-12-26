@@ -90,6 +90,10 @@ result reaches the model through the run inbox at the next step boundary, or thr
   `wakesOnFinish` and `turnBound`), `cancel`, `tail`. It is keyed by the loop's run id, so another
   run's id and an invented one read the same `UnknownTask`. `ml.current.tasks` is computed at the snapshot's instant by
   `withTasks`, beside `withPolicies`. Python has no `ml.current` yet.
+- **Tasks from code** (`ml.tasks`, `sw-ml-tasks.ts`): `wait`, `cancel` and `tail` over the same table (`awaitTask`, `cancelTask`,
+  `tailTask`). A result a cell waited for is claimed by that cell: when the cell ends well, its own result carries a
+  `collected task <id>: <status>` line and the inbox holds nothing; when it fails, is stopped or is lost, the claim is given
+  back and the result is delivered once. `task-waits.ts` holds who waits for whom, so a wait that could never end is refused.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces
   draw `TaskResultLine` (`task-line.tsx`), one quiet line that opens to the exact text the model got.
 - **A call that must not detach** (the extension's own read in `sw-library-proposal.ts`) passes `lease: false`.
@@ -313,7 +317,9 @@ The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx`
   end is dropped. It ends `cancelled`, or `orphaned` when the cancel is not confirmed (`PERSON_STOPPED`,
   `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
   list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
-  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". It
+  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". When
+  the cancel ended the Python sandbox its answer carries `names` (`cancelDone`, sw-python-task.ts), and `stopClaimed` ends
+  the line with it: "; this run's names are lost.". A site's lost agent level reads the same way. It
   starts NO turn: a turn running now reads it at its next step, an await waiting on it is
   answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
   task's own end won the race. A second Stop gets the first one's answer.

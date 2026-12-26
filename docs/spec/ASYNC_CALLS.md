@@ -706,6 +706,21 @@ The build starts after this section and #2082 merge.
   after 12 s: the person stopped it from the task list]", or "[task t3 orphaned after 12 s: the person stopped it from
   the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
   person stopped it from the task list".
+
+  A stop that ended the Python sandbox also says what is left of the run's names (RULED 2026-12-25), at every site that
+  reports one:
+
+  | The stopped cell | The clause |
+  | --- | --- |
+  | the stop ended the sandbox | `this run's names are lost.` |
+
+  | Where the model reads it | The text |
+  | --- | --- |
+  | the person's Stop: the inbox item, or an await's answer | `the person stopped it from the task list; <clause>` |
+  | the site lost the agent level | `this site may no longer start agents; <clause>` |
+
+  A queued cell that had not started has no clause, nor has a cancel its executor did not confirm, a stop whose interrupt
+  landed and left the sandbox running, or a task that is not Python.
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
@@ -1239,23 +1254,32 @@ the coordinator first:
      | The worker restarted | `<reason>`: `the extension's service worker restarted while it was queued` |
      | Privacy mode covers the run at its start | `Not run: ` and privacy mode's own refusal |
      | The model cancels it while it waits | `it had not started; nothing of it ran.` (`cancelled`) |
-     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`) |
-     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`) |
+     | The person stops it from the task list | `the person stopped it from the task list` (`cancelled`); once it has started, a stop that ended the sandbox adds `; this run's names are lost.` (ruling (b)) |
+     | The site lost the agent level | `this site may no longer start agents.` (`cancelled`); once it has started, a stop that ended the sandbox reads `this site may no longer start agents; this run's names are lost.` (ruling (b)) |
      | Its turn is stopped while it waits attached | `not run: its turn was stopped` |
 
      None of these raises a card. An approval that ended, or that belongs to another cell, has no text of its own: the
      same code sent again is a new call, judged and asked about as any other. Nor has an approval by the external
      channel: a call it cannot stand in for reads the refusal it reads with no approval.
    - The queue does not take "no cell is running" to mean the kernel is idle: under item 3 a cell's Tasks run on after it.
-2. **Call handles** (form C below).
-   - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the
-     one refusal.
-   - An explicit start-and-leave form replaces the `expectMs: 1` trick.
+2. **Call handles** (form C below). Stage 1 of [`ONE_EXECUTOR.md`](ONE_EXECUTOR.md).
+   - `ml.tasks.wait`, `ml.tasks.cancel` and `ml.tasks.tail`, the same in JavaScript and Python, scoped to the run. A
+     foreign or unknown id reads the one refusal. `fn-surface` builds them, and the `task` tool acts on the same rows.
+     The member is `wait` because `await` is a reserved word in Python; the `task` tool's op stays `await`.
+     `wait(id, { timeoutMs? })` answers `{ id, status, text: string, value? }`, `cancel(id)` answers
+     `{ id, status, cancelled }`, and `tail(id, { lines? })` answers `{ id, status, text: string | null, queuedBehind? }`:
+     `text` is null exactly where the `task` tool's tail says the output is absent, and "" when nothing was printed.
+   - A wait that cannot end is refused at the call: on itself, in a cycle, or on a cell queued behind the caller.
+   - A result claimed by a cell that ends `done` does not go to the inbox: the cell's own result names it, in a last
+     line `collected task <id>: <status>`, with `, @tool:<pointer>` after it when the whole result was stored. A claim
+     whose cell ends any other way is dropped, and the result goes to the inbox.
+   - An `exec` or `fetch_url` task ends with its turn, and a cell that outlives the turn reads it as cancelled.
+   - A form that starts a process without waiting and returns its handle replaces the `expectMs: 1` trick. The async
+     lane builds it.
    - Then a lease and an abort for `ml.fetch` from code, on top of the fetch plumbing of mode 1 on `fetch_url`.
    - This reverses the choice recorded at the top of `src/tools/task-tool.ts`, that the actions on a task are a tool
      and never methods.
-   - The members are the same in JavaScript and Python. They are new members, so they get a red-team pass by a
-     session, with its rows live before the merge. `fn-surface` builds none of this, and uses them.
+   - New members get a red-team pass by a session, with its rows live before the merge.
 3. **Background Python tasks** (form T below).
    - Direction changed 2026-12-23, the plan for it PENDING: the asyncio Tasks an APPROVED cell leaves pending run on
      after it by themselves, as a page script's promises do. The cell calls nothing to register them. (Before: only a
@@ -2178,9 +2202,9 @@ What this buys, and why it is a ruling rather than a convenience:
 
 - **Mode 2's predicate is free.** Watches already evaluate a read-only expression over `ml.current`; "when task 7 is
   done" is `ml.current.tasks` in that evaluator, no second one.
-- **The actions stay tool calls.** `await`, `cancel`, `tail` and `join` are effects on the handle, so they are tools
-  with the handle's sender checks (rule 5), never methods on the facade: `ml.current` has no effects, and a row's
-  `id` is what the model passes to them.
+- **The actions are not on `ml.current`.** `await`, `cancel` and `tail` act on a task, so they are the `task` tool and
+  the `ml.tasks` members, with the handle's sender checks (rule 5): `ml.current` has no effects, and a row's `id` is
+  what is passed to them.
 - **The inbox pull sits beside it** (recommended, not yet Shane's word): rule 7's "pull is a read of the inbox as a
   `TableLike`" is `ml.current.inbox`, the events collected and not yet injected, so a muted policy is read from the
   same place.
