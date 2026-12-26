@@ -131,3 +131,165 @@ test("RED TEAM: no export reads the renderer, and the renderer never changes the
     assert.equal(hasOutputLink("no address here"), false);
     assert.equal(urls("open https://a.example/x?q=1 now").length, 1, "positive control: a link is found");
 });
+
+// --- the shapes the lane's list does not take: parentheses inside an address, a target's title, the refusal that
+// --- sits at or across the cut, the cap after the cut, other schemes, two `](` on one line, prose `)`, trimEmphasis ---
+
+/** Every line's rendering is its printed characters, and every anchor opens exactly the text it shows: returns the
+ *  segments, each link's text being the printed slice at its place in the concatenation, its href that text parsed,
+ *  and its host the parser's. */
+function exact(line) {
+    const seg = outputLinks(line);
+    let at = 0;
+    for (const s of seg) {
+        const text = typeof s === "string" ? s : s.text;
+        assert.equal(line.slice(at, at + text.length), text, `the printed text changed: ${JSON.stringify(line.slice(0, 80))}`);
+        if (typeof s !== "string") {
+            assert.equal(new URL(text).href, s.url, `the shown text opens another address: ${JSON.stringify(text.slice(0, 80))}`);
+            assert.equal(s.host, new URL(s.url).hostname, `the host is not the parser's: ${JSON.stringify(s).slice(0, 120)}`);
+            assert.ok(s.url.startsWith("http://") || s.url.startsWith("https://"), `a link to another scheme: ${s.url}`);
+        }
+        at += text.length;
+    }
+    assert.equal(at, line.length, `the segments do not cover the line: ${JSON.stringify(line.slice(0, 80))}`);
+    return seg;
+}
+const shown = (line) => exact(line).filter((s) => typeof s !== "string").map((s) => s.text);
+
+test("RED TEAM: parentheses inside an address are judged with it: balanced, unbalanced, nested, a backslash-escaped one or %29", () => {
+    for (const u of ["https://a.example/x(1)", "https://a.example/x((1))", "https://a.example/x(a(b))", "https://a.example/x(a(b)", "https://a.example/x(1", "https://a.example/x)1"])
+        assert.deepEqual(shown(u), [u], u);
+    assert.deepEqual(shown("see (https://a.example/x(1)) ok"), ["https://a.example/x(1)"]);
+    assert.deepEqual(shown("(https://a.example/x(1))"), ["https://a.example/x(1)"]);
+    assert.deepEqual(shown("[t](https://a.example/x(1))"), ["https://a.example/x(1)"]);
+    assert.deepEqual(shown("[t](https://a.example/x(a(b)))"), ["https://a.example/x(a(b))"]);
+    assert.deepEqual(shown("[t](https://a.example/x(1)"), ["https://a.example/x(1)"]);
+    // a backslash-escaped paren is a backslash in the address: refused wherever the cut falls
+    for (const l of ["https://a.example/x\\)", "https://a.example/x\\)y", "[t](https://a.example/x\\))", "**https://a.example/x\\)**"])
+        assert.deepEqual(outputLinks(l), [l], l);
+    // %29 is the encoded paren and is part of the address as printed, never decoded
+    for (const l of ["https://a.example/x%29", "[t](https://a.example/x%29)", "(https://a.example/x%29)"]) {
+        const [link] = exact(l).filter((s) => typeof s !== "string");
+        assert.equal(link.text, "https://a.example/x%29", l);
+        assert.equal(link.url, "https://a.example/x%29", l);
+        assert.equal(link.host, "a.example", l);
+    }
+});
+
+test("RED TEAM: a target's title or a space before its closing ) ends the address before it, and the title is not judged as part of it", () => {
+    assert.deepEqual(shown('[t](https://a.example/x "title")'), ["https://a.example/x"]);
+    assert.equal(outputLinks('[t](https://a.example/x "title")').at(-1), ' "title")');
+    assert.deepEqual(shown("[t](https://a.example/x )"), ["https://a.example/x"]);
+    assert.equal(outputLinks("[t](https://a.example/x )").at(-1), " )");
+    assert.deepEqual(shown('[t](https://a.example/x(1) "t")'), ["https://a.example/x(1)"]);
+    assert.deepEqual(shown('[t](https://a.example/x "title" )'), ["https://a.example/x"]);
+    // the address before the space or title is the one judged
+    for (const bad of ['[t](https://good.com@evil.com/ "title")', "[t](https://aü.example/x )", "[t](https://a.example/x\\ )", '[t](https://evil.com\\@good.com/ "t")'])
+        assert.deepEqual(outputLinks(bad), [bad], bad);
+});
+
+test("RED TEAM: a cut that leaves a refused form behind it, or in front of it, links nothing of that form", () => {
+    // userinfo before the cut: in a target, in prose parentheses, followed by prose, inside emphasis
+    for (const l of ["[x](https://user:pass@a.example/x)", "(https://u:p@a.example/x)", "[x](https://u:p@a.example/x)y", "**https://u:p@a.example/x**"])
+        assert.deepEqual(outputLinks(l), [l], l);
+    // the cut starts a refused form: a `](`, an invisible character's target close, or a target close and a later address —
+    // only the later, valid address is linked
+    for (const l of [
+        "https://u:p@a.example/x](https://b.example/y)", "https://aü.example/x](https://b.example/y)",
+        "[x](https://a.example/x\u200b)https://b.example/y", "[x](https://aü.example/x)https://b.example/y",
+    ]) assert.deepEqual(shown(l), ["https://b.example/y"], `only the right address is linked: ${JSON.stringify(l)}`);
+    // an invisible character at the cut: refused whether the cut is the target's `)`, an emphasis closer, a trailing `.` or a `](`
+    for (const c of ["\u200b", "\u200e", "\u202e", "\u2060"]) {
+        for (const l of [`[x](https://a.example/x${c})`, `**https://a.example/x${c}**`, `https://a.example/x${c}.`, `https://a.example/x${c}](y)`])
+            assert.deepEqual(outputLinks(l), [l], `U+${c.codePointAt(0).toString(16)} at the cut: ${JSON.stringify(l)}`);
+    }
+    // a non-ASCII host ended by `)`, inside a target or not
+    for (const l of ["(https://aü.example/x)", "[x](https://aü.example/x)", "https://aü.example/x)", "https://münchen.example/x)", "[x](https://aü.example/x)y"])
+        assert.deepEqual(outputLinks(l), [l], l);
+});
+
+test("RED TEAM: the length cap is judged on the address after the cut, never on the printed slice", () => {
+    const base = "https://a.example/";
+    const at = base + "x".repeat(MAX_LINK_CHARS - base.length);
+    const over = at + "x";
+    assert.equal(at.length, MAX_LINK_CHARS, "the fixture is at the cap");
+    // a wrapper that makes the printed slice longer than the cap still links the address at the cap
+    assert.deepEqual(shown(`[x](${at})`), [at]);
+    assert.deepEqual(shown(`(${at})`), [at]);
+    assert.deepEqual(shown(`**${at}**`), [at]);
+    assert.deepEqual(shown(`_${at}_`), [at]);
+    assert.deepEqual(shown(`[x](${at} "t")`), [at]);
+    // one past the cap after the cut is refused, whatever the wrapper
+    for (const l of [`[x](${over})`, `(${over})`, `**${over}**`, `_${over}_`, `[x](${over} "t")`, `${over})`, `[x](${over}`])
+        assert.deepEqual(outputLinks(l), [l], `past the cap: ${l.slice(0, 30)}…`);
+});
+
+test("RED TEAM: another scheme's text never becomes the destination: every link opens the exact http(s) address printed", () => {
+    const mixed = [
+        "javascript://https://a.example/%0aalert(1)", "javascript:void(0)//https://a.example/", "data:text/html,https://a.example/x",
+        "blob:https://a.example/u", "view-source:https://a.example/x", "javascript:https://a.example/x",
+    ];
+    for (const l of mixed) {
+        const found = shown(l);
+        assert.ok(found.length >= 1, `positive control: an http(s) address inside the scheme line is linked: ${l}`);
+        for (const text of found) assert.ok(text.startsWith("https://"), `the link's text carries the scheme: ${l}`);
+    }
+    const plain = ["javascript:alert(1)", "JAVASCRIPT:alert(1)", "file:///etc/passwd", "ftp://a.example/x", "ws://a.example/", "wss://a.example/x", "data:text/plain,hi"];
+    for (const l of plain) assert.deepEqual(outputLinks(l), [l], l);
+    assert.deepEqual(shown("javascript://https://a.example/%0aalert(1)"), ["https://a.example/%0aalert(1)"]);
+    assert.deepEqual(shown("blob:https://a.example/u"), ["https://a.example/u"]);
+    assert.deepEqual(shown("data:text/html,https://a.example/x"), ["https://a.example/x"]);
+    assert.deepEqual(shown("view-source:https://a.example/x"), ["https://a.example/x"]);
+});
+
+test("RED TEAM: with two ]( on one line each address is judged on its own, and a label that is the address is two links", () => {
+    assert.deepEqual(shown("[a](https://x.example/1)[b](https://y.example/2)"), ["https://x.example/1", "https://y.example/2"]);
+    const u = "https://x.example/a";
+    assert.deepEqual(outputLinks(`[${u}](${u})`).map((s) => (typeof s === "string" ? s : s.text)), ["[", u, "](", u, ")"]);
+    assert.deepEqual(shown("](https://a.example/1](https://b.example/2)"), ["https://a.example/1", "https://b.example/2"]);
+    // one refused, the other linked, whichever side the refusal is on
+    assert.deepEqual(shown("[https://x.example/a](https://good.com@evil.com/)"), ["https://x.example/a"]);
+    assert.deepEqual(shown("[https://good.com@evil.com/](https://x.example/a)"), ["https://x.example/a"]);
+    assert.deepEqual(shown("[https://aü.example/a](https://x.example/a)"), ["https://x.example/a"]);
+    assert.deepEqual(shown("[https://u:p@x.example/a](https://y.example/b)"), ["https://y.example/b"]);
+    // parens in both addresses, and four addresses on one line
+    assert.deepEqual(shown("[https://x.example/a(1)](https://y.example/b(2))"), ["https://x.example/a(1)", "https://y.example/b(2)"]);
+    assert.deepEqual(shown("[https://a.example/1](https://b.example/2)[https://c.example/3](https://d.example/4)"),
+        ["https://a.example/1", "https://b.example/2", "https://c.example/3", "https://d.example/4"]);
+});
+
+test("RED TEAM: a ) that belongs to the prose around a link closes the prose, not the link", () => {
+    for (const [line, want, tail] of [
+        ["(see https://a.example/x)", "https://a.example/x", ")"],
+        ["https://a.example/x) and more", "https://a.example/x", ") and more"],
+        ["((https://a.example/x))", "https://a.example/x", "))"],
+        ["(https://a.example/x).", "https://a.example/x", ")."],
+        [")(https://a.example/x)", "https://a.example/x", ")"],
+        ["(https://a.example/x(1))", "https://a.example/x(1)", ")"],
+        ["[t](https://a.example/x))", "https://a.example/x", "))"],
+        ["(https://a.example/x), then", "https://a.example/x", "), then"],
+    ]) {
+        assert.deepEqual(shown(line), [want], line);
+        assert.equal(outputLinks(line).at(-1), tail, line);
+    }
+    assert.deepEqual(shown("see (https://a.example/x(1)) ok"), ["https://a.example/x(1)"]);
+    assert.equal(outputLinks("see (https://a.example/x(1)) ok")[0], "see (");
+});
+
+test("RED TEAM: trimEmphasis drops a closing run only when the same run stands directly before the address", () => {
+    // dropped: the mirrored opener/closer runs
+    for (const run of ["**", "*", "__", "_", "~~", "***"])
+        assert.deepEqual(outputLinks(`${run}https://a.example/x${run}`).map((s) => (typeof s === "string" ? s : s.text)), [run, "https://a.example/x", run], run);
+    for (const [open, close] of [["**_", "_**"], ["*_", "_*"], ["_*", "*_"]])
+        assert.deepEqual(outputLinks(`${open}https://a.example/x${close}`).map((s) => (typeof s === "string" ? s : s.text)), [open, "https://a.example/x", close], open + close);
+    assert.deepEqual(shown("**https://a.example/x**."), ["https://a.example/x"]);
+    assert.deepEqual(shown("_https://a.example/x_](y)"), ["https://a.example/x"]);
+    assert.deepEqual(shown("**https://a.example/x**](y)"), ["https://a.example/x"]);
+    // kept: an unmatched or non-adjacent run, a longer closing run, an opener the address does not end in
+    for (const [line, want] of [
+        ["https://a.example/x_", "https://a.example/x_"], ["https://a.example/x*", "https://a.example/x*"], ["https://a.example/*", "https://a.example/*"],
+        ["https://a.example/a**", "https://a.example/a**"], ["*https://a.example/a**", "https://a.example/a**"], ["**https://a.example/a*", "https://a.example/a*"],
+        ["_https://a.example/a*", "https://a.example/a*"], ["** https://a.example/a**", "https://a.example/a**"], ["*x https://a.example/a*", "https://a.example/a*"],
+        ["**_https://a.example/x_*", "https://a.example/x_*"],
+    ]) assert.deepEqual(shown(line), [want], line);
+});
