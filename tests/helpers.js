@@ -78,6 +78,24 @@ function loadDotEnv() {
     }
 }
 
+const hostCrypto = globalThis.crypto;
+/**
+ * WebCrypto for a worker realm, with SHA digests computed on this thread. The real `digest` runs in the thread pool, so
+ * a test that waits a number of timer turns for work behind one (a page's event is keyed by a digest) passes or fails
+ * by the machine's load. A test that put its own `crypto` on the global gets that one, unchanged.
+ */
+function workerCrypto() {
+    if (globalThis.crypto !== hostCrypto) return globalThis.crypto;
+    const digest = async (alg, data) => {
+        const name = String(alg?.name ?? alg).toLowerCase().replace("-", "");
+        if (!["sha1", "sha256", "sha384", "sha512"].includes(name)) return hostCrypto.subtle.digest(alg, data);
+        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+        return new Uint8Array(require("node:crypto").createHash(name).update(bytes).digest()).buffer;
+    };
+    const over = (real, own) => new Proxy(real, { get: (t, k) => own[k] ?? (typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+    return over(hostCrypto, { subtle: over(hostCrypto.subtle, { digest }) });
+}
+
 function jsonResponse(obj, status = 200) {
     return {
         ok: status >= 200 && status < 300,
@@ -308,7 +326,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         TextEncoder,
         structuredClone,   // every service worker has it; a fetch cache keeps a frozen copy made with it
         // WebCrypto, which every MV3 service worker has: the worker mints each request's id (`hint.request`) with it.
-        crypto: globalThis.crypto,
+        crypto: workerCrypto(),
         // As every worker has it. Without it `ml.current` (snapshotCurrent copies the context) threw in this realm
         // only, so no test here had read a run's own context through the worker.
         structuredClone,
@@ -1295,4 +1313,4 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+module.exports = { workerCrypto, aimAnswer, EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
