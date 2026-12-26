@@ -120,6 +120,9 @@ Under rules of their own:
   setting "Survey the page from code instead of tools" on, a run the person starts stores the offer. A
   person-started run calls them as `ml.dynamicTools["@page"].<name>(args)`, each call asked unless the person's own
   policy allows it.
+- A tool's `run`, for `ml.agent` and `ml.offerTools` alike, returns text, a `ToolResult` (an object with a text
+  `content`: the model reads the `content` as the answer's text), or any other value JSON can carry (the model reads it
+  as JSON).
 - `pythonExec`, a Google Sheet read, `execServerTool` and a reserved-element click are refused as direct page calls.
   They run through a run's tool that the person approves, or on a site that approves its own actions.
 

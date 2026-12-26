@@ -843,7 +843,7 @@ function leasedFetchTool(ctx: RunCtx, ml: MlApi): MlTool {
             const seq = ctx.fetchSeq;
             const r = await leaseFetch<string | ToolResult>({
                 runId: ctx.runId, url: String(rest.url ?? ""), ...(seq !== undefined ? { seq } : {}), expectMs: fetchExpectMs(expect_ms),
-                run: async (signal) => fetchTool.call(runMl(ctx, signal)).run(rest, tctx),
+                run: async (signal) => await fetchTool.call(runMl(ctx, signal)).run(rest, tctx) as string | ToolResult,
                 late: (res) => fetchOutcome(res),
             });
             return typeof r === "object" && r && "detached" in r ? r.detached.text : r;

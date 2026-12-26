@@ -771,6 +771,12 @@ const GENRES = {
         "trusted-window-ui.test.mjs",
         "trusted-window.test.mjs",
     ] },
+    "tool-calls": { about: "one tool by itself: running a call, what its return value reads as, its short and full description, the timing protocol of a remote one", files: [
+        "tool-answer.test.mjs",
+        "tool-details.test.mjs",
+        "tool-exec.test.mjs",
+        "tool-protocol.test.mjs",
+    ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
         "page-tool-equal-routes.test.mjs",
