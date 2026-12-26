@@ -849,6 +849,10 @@ characters of the request's JSON and estimated at ~4 characters a token (`estTok
   byte-identical, and it is paid on every request of the run. Its ceiling is `BUDGET` in `tests/compile-view-host.test.mjs`.
 - The Views section and the `View component` sections are served only when the model asks `agent_api_docs`, so a run
   pays nothing for them otherwise.
+- What one docs fetch costs, measured on main at 12f0e630 (2026-12-26) as the characters `agent_api_docs` answers a run
+  that has the tool. `{ tool: "compile_view" }`, the language's reference: 2,588 characters, ~647 tokens.
+  `{ search: "View component" }`, all six component sections: 1,154 characters, ~289 tokens; the same search again names
+  the sections already seen, 207 characters. A model that reads both pays 3,742 characters, ~936 tokens.
 - The docs pointer always resolves (#2523): every run that offers `compile_view` also holds `agent_api_docs`, which the
   DEFAULT row in `tests/compile-view-host.test.mjs` asserts on both exec paths. A page-built run, and one handed over to the
   worker, is never offered `compile_view` (`PAGE_RUN_UNUSABLE_BUILTINS`), so `withToolDetails` never has to inline
@@ -1007,6 +1011,19 @@ call they answer. Characters, counted from the strings.
 - "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
 - The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
   and no request carries it.
+
+## 2026-12-26: `python_exec` says a returned Series is a table (`src/python/python-tool.ts`)
+
+Its description's "a DataFrame → a table" becomes "a DataFrame or Series → a table": 10 characters more in every request
+that offers the tool. A returned Series read as `{}` before, and nothing said it could be returned. Not measured against a
+bench.
+
+The same words go into `ml.table`'s details (src/tools/tool-details.ts), 10 characters more. A run with `agent_api_docs`
+pays for them only when it asks for the details; a run without it has them in every request.
+
+Two texts change that are paid only by the result they are in: `POINTS_NOT_JSON` (src/python/ml-points.ts) no longer names
+a numpy array, which is a list now, 17 characters less; the error of an `ml.table` call on a pointer that is no table
+(src/agent/agent-loop.ts) names a Series beside the DataFrame, 10 more.
 
 ## 2026-12-26: a tail of a queued cell that was sent and has not started (`pyTail`, `src/sw/sw-python-task.ts`)
 
