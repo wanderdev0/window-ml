@@ -992,3 +992,9 @@ call they answer. Characters, counted from the strings.
 - "Session" is the word `propose_files_rule` and the cards use for the same lifetime.
 - The tool's `summary` changes too (8 characters shorter). It is the step's tooltip and a line of the export's tool list,
   and no request carries it.
+
+## 2026-12-26: a tail of a queued cell that was sent and has not started (`pyTail`, `src/sw/sw-python-task.ts`)
+
+Nothing is added to a request. A `task` tail or `ml.tasks.tail` of a queued `python_exec` cell that was sent to the sandbox
+and has not started there says "It has not started yet." (23 characters), paid only by the call it answers. Nothing
+standing. Not measured against a bench.
