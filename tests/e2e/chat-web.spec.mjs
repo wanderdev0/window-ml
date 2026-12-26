@@ -5301,6 +5301,111 @@ test("files panel actions: a row's menu opened near the window's bottom is lifte
     await page.close();
 });
 
+// --- a sent file's chip opens it in the file viewer ---
+
+/** A run started with these text files attached, its turn stopped, then opened from its address: a session read from
+ *  history, the files panel never opened. */
+async function sentFiles(files, viewport = DESKTOP, touch = false) {
+    const opened = await open(viewport, "", null, touch);
+    const { page } = opened;
+    const key = await page.evaluate(async (list) => {
+        const fake = globalThis.__chatFake;
+        const r = await fake.send({ type: "agent.start", runtime: "laptop", task: "read these", target: { kind: "blank" }, files: list });
+        await fake.send({ type: "session.cancel", session: r.data.session });
+        return `${r.data.session.runtime}:${r.data.session.hash}`;
+    }, files.map(([name, text]) => ({ name, type: "text/plain", text })));
+    await page.goto(`${page.url().split("#")[0]}#/s/${encodeURIComponent(key)}`);
+    await expect(page.locator(".file-pill")).toHaveCount(files.length);
+    return { ...opened, key };
+}
+const attachedListings = (page) => page.evaluate(() => globalThis.__chatFake.commands.filter((c) => c.type === "files.list" && c.path.startsWith("attached")).length);
+const TWINS = [["sent-twice.txt", "the first of them\n"], ["sent-twice.txt", "the second of them\n"]];
+
+test("a sent file's chip opens that file, of two with one name, by click, Enter and Space, and focus comes back to it", async () => {
+    const { page, errors } = await sentFiles(TWINS);
+    const chips = page.getByRole("button", { name: "Open sent-twice.txt" });
+    await expect(chips).toHaveCount(2);
+    expect(await attachedListings(page), "nothing is asked while drawing").toBe(0);
+    const viewer = page.getByRole("dialog", { name: "File sent-twice.txt" });
+    await chips.nth(1).click();
+    await expect(viewer).toContainText("the second of them");
+    await viewer.getByRole("button", { name: "Close" }).click();
+    await expect(chips.nth(1)).toBeFocused();
+    // From the chip before it, Tab passes that chip's info icon and reaches this one.
+    await chips.nth(0).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(chips.nth(1)).toBeFocused();
+    const ring = () => chips.nth(1).evaluate((el) => { const s = getComputedStyle(el, "::before"); return `${s.outlineStyle} ${s.outlineWidth}`; });
+    expect(await ring()).toBe("solid 2px");
+    for (const key of ["Enter", "Space"]) {
+        await page.keyboard.press(key);
+        await expect(viewer, key).toContainText("the second of them");
+        await page.keyboard.press("Escape");
+        await expect(viewer).toHaveCount(0);
+        await expect(chips.nth(1), key).toBeFocused();
+    }
+    await page.locator(".file-pill-info").first().click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a sent file's chip opens with the files panel open on attached/, and the viewer keeps its text", async () => {
+    const { page, errors } = await sentFiles(TWINS);
+    await openFilesPanel(page);
+    await page.locator(".fp-body [data-sel='attached'] .tri").click();
+    await expect(page.locator('.fp-body [data-sel^="attached/"]', { hasText: "sent-twice.txt" })).toHaveCount(2);
+    await page.getByRole("button", { name: "Open sent-twice.txt" }).nth(1).click();
+    const viewer = page.getByRole("dialog", { name: "File sent-twice.txt" });
+    await expect(viewer).toContainText("the second of them");
+    // The panel supplies its own steps, over every file under attached/: the other of the two is the one before.
+    await expect(viewer.locator(".chat-preview-pos")).toHaveText(/^\d+ of \d+$/);
+    await viewer.getByRole("button", { name: "Previous file" }).click();
+    await expect(viewer).toContainText("the first of them");
+    await viewer.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("button", { name: "Open sent-twice.txt" }).nth(1)).toBeFocused();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("on a phone a sent file's chip is drawn as before, takes a finger over 44px, and each of two keeps its own box", async () => {
+    const { page, errors } = await sentFiles([["alpha.txt", "text of alpha\n"], ["a-much-longer-name-for-the-second-file-of-the-two-sent.txt", "text of beta\n"]], PHONE, true);
+    const drawn = () => page.locator(".file-pill").evaluateAll((els) => els.flatMap((el) => [el, el.querySelector(".el-pill-ic"), el.querySelector(".el-pill-txt"), el.querySelector(".file-pill-info")]
+        .map((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(","); })));
+    const capable = (on) => page.evaluate((yes) => {
+        const fake = globalThis.__chatFake;
+        globalThis.__caps ??= fake._runtimes.find((r) => r.id === "laptop").capabilities;
+        fake.setRuntime("laptop", { capabilities: { ...globalThis.__caps, filePreview: yes } });
+    }, on);
+    const buttons = page.locator(".file-pill-open");
+    await expect(buttons).toHaveCount(2);
+    const openable = await drawn();
+    await capable(false);
+    await expect(buttons).toHaveCount(0);
+    expect(openable).toEqual(await drawn());
+    await capable(true);
+    await expect(buttons).toHaveCount(2);
+    /** What a press at `dy` from the middle (or an edge) of chip `i` lands on: which chip's button or info icon. */
+    const hit = (i, from, dy) => page.evaluate(([n, at, d]) => {
+        const chip = document.querySelectorAll(".file-pill")[n];
+        const b = chip.getBoundingClientRect();
+        const y = at === "top" ? b.top + d : at === "bottom" ? b.bottom + d : b.top + b.height / 2 + d;
+        const el = document.elementFromPoint(b.left + 20, y)?.closest(".file-pill-open, .file-pill-info");
+        return el ? `${el.matches(".file-pill-open") ? "button" : "info"} ${[...document.querySelectorAll(".file-pill")].indexOf(el.closest(".file-pill"))}` : null;
+    }, [i, from, dy]);
+    expect(await hit(0, "middle", -21)).toBe("button 0");
+    expect(await hit(1, "middle", 21)).toBe("button 1");
+    expect(await hit(0, "bottom", -2)).toBe("button 0");
+    expect(await hit(1, "top", 2)).toBe("button 1");
+    const info = await page.locator(".file-pill-info").first().boundingBox();
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest(".file-pill-info"), [info.x + info.width / 2, info.y + info.height / 2])).toBe(true);
+    await buttons.first().tap();
+    await expect(page.getByRole("dialog", { name: "File alpha.txt" })).toContainText("text of alpha");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- deleting an attached file: the panel's offer, and what its place in the conversation then says ---
 
 const GONE_LINE = /^Deleted .+ by you\.$/;
