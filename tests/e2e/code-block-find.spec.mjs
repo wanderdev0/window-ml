@@ -145,7 +145,7 @@ async function stillUnderPointer(page, at, label) {
 }
 
 /** A finished run of a Python cell, an exec, its revision, and an answer that embeds the Python cell's code. */
-async function toolbarRun({ touch = false } = {}) {
+async function toolbarRun({ touch = false, name = "" } = {}) {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
     // Touch: a finger as the only input, so `(hover: none)` holds. CDP's touch emulation does not set it in an extension tab.
@@ -155,6 +155,7 @@ async function toolbarRun({ touch = false } = {}) {
         { tool: "python_exec", args: { code: PY, mode: "readonly", title: TITLE } },
         { tool: "exec", args: { js: JS, title: TITLE } },
         { tool: "exec", args: { js: JS2, revises: "@tool:exec", changed: "the length" } },
+        ...(name ? [{ tool: name, args: { title: TITLE } }] : []),
         { content: "The code:\n\n![the total](@tool:python_exec:in)" },
     ]);
     const page = await ext.context.newPage();
@@ -163,21 +164,23 @@ async function toolbarRun({ touch = false } = {}) {
     await waitForMl(page);
     approveGates(ext);
     approveGates(ext, "exec");
-    await page.evaluate(() => {
+    await page.evaluate((name) => {
         window.__done = false;
-        window.ml.agent("total it", { approvalRouting: "both", extraTools: [window.ml.pythonTool()], toolTokens: true }).finally(() => { window.__done = true; });
-    });
+        // A tool of the page's own, under `name`, drawn with code as `exec` is.
+        const own = name ? [{ name, description: "Totals the orders.", summary: "Totals the orders.", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [], run: () => "ok", render: () => ({ type: "code", lang: "javascript", text: "orders.total()" }) }] : [];
+        window.ml.agent("total it", { approvalRouting: "both", extraTools: [window.ml.pythonTool(), ...own], toolTokens: true }).finally(() => { window.__done = true; });
+    }, name);
     await expect.poll(() => page.evaluate(() => window.__done), { timeout: 40_000 }).toBe(true);
     const close = async () => { await ext.close(); fake.stop?.(); site.stop?.(); };
     return { ext, page, close };
 }
 
 /** Open every folded group and step of a transcript. */
-async function openSteps(at) {
+async function openSteps(at, n = 3) {
     await expect(at.locator(".astep.tool, .astreak-head").first()).toBeVisible();
     for (const head of await at.locator(".astreak:not(.expanded) > .astreak-head").all()) await head.click();
-    await expect(at.locator(".astep.tool")).toHaveCount(3);
-    for (let i = 0; i < 3; i++) {
+    await expect(at.locator(".astep.tool")).toHaveCount(n);
+    for (let i = 0; i < n; i++) {
         const step = at.locator(".astep.tool").nth(i);
         if (!(await step.locator(".astep-body").count())) await step.locator(".astep-head").click();
     }
@@ -319,3 +322,44 @@ for (const [name, width, touch] of [["in a narrow window", 340, false], ["on a p
         } finally { await run.close(); }
     });
 }
+
+// Whether each head toolbar is on a row of its own, and how strongly it is drawn with no pointer near it.
+const toolbars = (at) => at.evaluate(() => [...document.querySelectorAll(".astep.tool.tooled")].map((step) => {
+    const head = step.querySelector(".astep-head").getBoundingClientRect(), tools = step.querySelector(".astep-tools > .code-tools");
+    return { own: tools.getBoundingClientRect().top >= head.bottom - 1, opacity: Number(getComputedStyle(tools).opacity), step: step.clientWidth };
+}));
+
+// A name the page's tools may have: longer than any builtin, with nothing to break at.
+const NAME = "fetch_the_orders_and_total_units_by_city_then_name_the_busiest_one_for_the_reply";
+
+test("buttons that wrapped to a row of their own are shown, buttons on the head's line wait for the pointer, and a long name is read in its tip", async () => {
+    const run = await toolbarRun({ name: NAME });
+    try {
+        const chat = await run.ext.context.newPage();
+        const at = async (width) => {
+            await chat.setViewportSize({ width, height: 900 });
+            await chat.goto(`chrome-extension://${run.ext.extensionId}/chat.html`);
+            await chat.reload();
+            if (!(await chat.locator(".astep.tool, .astreak-head").count())) await chat.locator(".chat-row").first().click();
+            await openSteps(chat, 4);
+            await chat.mouse.move(0, 0);
+            await sleep(400);
+            return toolbars(chat);
+        };
+        // A step about 620px wide: the long titles do not leave the buttons room on their line.
+        const mid = await at(668);
+        expect(mid[0].step, "a step about 620px wide").toBeGreaterThan(600);
+        expect(mid[0].step).toBeLessThan(650);
+        expect([mid[0].own, mid[0].opacity], "an ordinary title's wrapped row is drawn").toEqual([true, 1]);
+        expect(mid.map((t) => t.opacity), "drawn exactly where it wrapped").toEqual(mid.map((t) => t.own ? 1 : 0));
+
+        const desk = await at(1280);
+        expect(desk.slice(0, 2).map((t) => [t.own, t.opacity]), "an ordinary title: on the head's line, hidden until hover").toEqual([[false, 0], [false, 0]]);
+        expect([desk[2].own, desk[2].opacity], "a very long name: a row of its own, drawn").toEqual([true, 1]);
+        await chat.locator(".astep.tool").nth(2).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await sleep(300);
+
+        await chat.locator(".astep.tool .tool-name").filter({ hasText: NAME }).hover({ position: { x: 10, y: 5 } });
+        await expect(chat.locator(".cursor-tip"), "the whole name is read in the tip on it").toContainText(NAME);
+    } finally { await run.close(); }
+});

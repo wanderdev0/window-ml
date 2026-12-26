@@ -269,7 +269,7 @@ would be worse than the bug it fixes. Real-CPython tests both ways in `tests/pyt
 already there, so no block gains a strip: the `rendered | raw` row in the panel (`.io-bar`, hidden while raw is shown),
 a revising call's diff header (code view only), and in the chat page's reading view, which draws neither, the step's
 head (`.astep-tools`). The head never shrinks for them, so a long title is laid out the same closed and open: where they
-do not fit beside it they wrap to a row of their own under the head, which on a narrow step is shown without hover. The step draws it
+do not fit beside it they wrap to a row of their own under the head, which is shown without hover (`tools-wrapped.ts` marks it, as CSS cannot ask), as are a narrow step's buttons. The step draws it
 (`StepCodeTools`; `hostsCodeTools` says which descriptors), not the block. An embed in an answer has no row: its
 toolbar is above the block while the pointer or keyboard is in it, over the line before, and takes a row of its own only
 where nothing hovers. Rule cards and `CopyableCode` keep their own placement. `tests/e2e/code-block-find.spec.mjs`

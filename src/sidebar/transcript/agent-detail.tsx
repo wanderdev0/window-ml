@@ -39,6 +39,7 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
+import { useToolsWrapped } from "./tools-wrapped";
 import { LiveThought, ThoughtAway, quietThinking, thinkingQuiet, thoughtJustLeft } from "./thinking-quiet";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
@@ -81,6 +82,9 @@ import { afterOwnAnimations } from "../after-animations";
 // own (a grey inline preview shows when collapsed). If a descriptor targets THIS
 // block it renders by default with a per-block rendered⇄raw toggle (e.g. exec's
 // In renders pretty JS while its Out stays raw). `raw` is the plain fallback.
+/** A tool name longer than this can be cut in its row, so it gets the tip that shows it whole (no builtin is as long). */
+const LONG_TOOL_NAME = 24;
+
 /** Which citation slot this block IS, for the anchors below. Only In and Out are cited. */
 const slotOf = (label: string): "in" | "out" | undefined =>
     label === "In" ? "in" : label === "Out" ? "out" : undefined;
@@ -624,6 +628,10 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // `focusMode` is what re-renders this; `data-calm` is what tells the reading view from the panel's focus mode.
     const toolsInHead = focusMode.value && document.documentElement.hasAttribute("data-calm");
     const headTools = toolsInHead && open && codeCtx && inRender && hostsCodeTools(inRender) ? <StepCodeTools d={inRender} ctx={codeCtx} /> : null;
+    useToolsWrapped(rootRef, !!headTools);
+    // A name long enough to be cut in its row (`.astep-head .tool-name`) is read in full in the tip on it, which then
+    // carries the summary and the model's words too: one tip, never two.
+    const longName = (st.tool || "").length > LONG_TOOL_NAME;
     return (
         // A batch of calls from one model answer enters as a short cascade rather than as a block: `slot` sets
         // each row's entrance delay on the custom property below (not `animationDelay`, which would also delay
@@ -645,7 +653,13 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     Always in the tip. Inline only in the reading view and only inside an OPEN group, which the
                     stylesheet decides: expanding a folded run is the gesture that means "I am investigating", and
                     there the line earns its place; watching a run go, it is one more thing per row. */}
-                {toolSummary || saidTitle
+                {longName
+                    ? <span class="tool-name" {...cursorTipPlain(<span class="name-tip">
+                            <b><VisibleText text={st.tool || ""} line /></b>
+                            {toolSummary ? <span><VisibleText text={toolSummary} /></span> : null}
+                            {saidTitle ? <span>“<VisibleText text={saidTitle} line />”</span> : null}
+                        </span>)}><VisibleText text={st.tool || ""} line /></span>
+                    : toolSummary || saidTitle
                     ? <span class="tt tool-name-wrap"><span class="tool-name"><VisibleText text={st.tool || ""} line /></span>
                         <span class="tt-pop left" role="tooltip">
                             {toolSummary ? <VisibleText text={toolSummary} /> : null}

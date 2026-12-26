@@ -1377,7 +1377,9 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     .chat.calm .code-tools { opacity: 0; transition: opacity .15s ease; }
     .chat.calm .r-code:hover .code-tools, .chat.calm .io-body:hover .code-tools,
     .chat.calm .astep.tool:hover .code-tools, .chat.calm .code-tools:focus-within { opacity: 1; }
-    /* A step too narrow for its buttons beside the title gives them a row of their own, and that row is never blank. */
+    /* Buttons that wrapped to a row of their own (`tools-wrapped.ts`) are drawn there, so that row is never blank; a
+       narrow step draws them without hover in any case. */
+    .chat.calm .astep-tools.wrapped > .code-tools { opacity: 1; }
     @container (max-width: 37em) { .chat.calm .astep-tools > .code-tools { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .chat.calm .code-tools { transition: none; } }
     /* EVERY BLOCK BUTTON IS THE SAME KIND OF QUIET: absent until the pointer is in its block. Two families sat at a

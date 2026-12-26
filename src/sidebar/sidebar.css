@@ -1378,6 +1378,8 @@ html[data-surface="card"] .aturn:has(.astep.open) .aturn-head .step-pill {
 .astep-head > .tool-name, .astep-head > .tool-name-wrap { min-width: 0; max-width: calc(100% - 5em); }
 .astep-head .tool-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .astep-head > .tool-name-wrap > .tool-name { flex: 0 1 auto; min-width: 0; }   /* the wrap is itself a flex box */
+/* The tip on a cut name: the whole name, however long, on as many lines as it takes. */
+.name-tip { display: flex; flex-direction: column; gap: 3px; max-width: min(260px, 80vw); white-space: normal; overflow-wrap: anywhere; }
 .astep .el-count { color: var(--fg-faint); font-size: 0.8em; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
 .astep-preview { color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Brighten the collapsed preview on hover — same affordance as a collapsed
