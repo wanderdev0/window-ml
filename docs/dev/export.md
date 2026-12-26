@@ -62,15 +62,16 @@ is a code block holding the words byte for byte; it stands beside an answer when
 file changed a byte of it.
 
 A cited value is text. It stands in the sentence, as a code span, only when it is plain (`standsInSentence`): at most 80
-characters on one line, made of letters, digits, single spaces and `. , : % + -`, with an underscore only inside a word
-and a colon only after a word or inside a time. It ends in a letter, a digit or `%`, and is neither a numbered item's
-start nor a `www.` address. Such a value makes no markup even where the words around it take its span apart. Every other
-value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}` leaves its sentence.
+characters on one line, made of letters, digits, single spaces and `. , : % + -`, with an underscore only between two
+ASCII letters or digits and a colon only after a word or inside a time. It ends in a letter, a digit or `%`, and is
+neither a numbered item's start nor a `www.` address. Such a value makes no markup even where the words around it take
+its span apart. Every other value gets a code block of its own, in both exports, so a value such as `a[0]` or `{"a":1}`
+leaves its sentence.
 
-A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. One that Markdown
-could read as something else is a code block (`citedMath`): it holds a character Markdown acts on, an address, a link's
-shape, a line end, a space at either end, or two underscores that stand as emphasis would, so
-`\hat{x}_{1} + \hat{y}_{2}` is shown as code.
+A cited formula is typeset: in the sentence when it is plain, and otherwise in a paragraph of its own. It is typeset only
+when every character is printable ASCII, so `x − y` with a typographic minus is shown as code. And one that Markdown
+could read as something else is a code block too (`citedMath`): it holds a character Markdown acts on, an address, a
+link's shape, a space at either end, or two underscores that stand as emphasis would, as in `\hat{x}_{1} + \hat{y}_{2}`.
 
 `tests/export-outside.test.mjs` has a row for each place and shape.
 The rows read the Markdown file with `marked` and with GitHub's own reader, cmark-gfm (`npm run fetch-gfm-reader`; the rows

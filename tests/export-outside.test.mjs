@@ -261,20 +261,22 @@ const WIDE = ["é", "𝑥", "𠮷", "e\u0301", "＿", "²"];
  *  and with a letter in each underscore's place. */
 function underscoresArranged(count) {
     const { make } = arranger([...PIECES, "_", "_", "__", "*", "**", "~~", "ok"]), inner = arranger(["a", "x", "B", "1", "2.5", "_", "_", "-", " ", ...WIDE]), out = [];
-    while (out.length < count) {
+    for (let i = 0; i < count * 200 && out.length < count; i++) {
         const value = inner.make(3, 6);
         if (!value.includes("_") || !standsInSentence(value)) continue;
         const before = make(1, 8), after = make(1, 6), forms = (v) => [before + codeSpan(v) + after, `${before}\\\`${v}\\\`${after}`, before + v + after];
         out.push({ value, parts: [before, value, after], docs: [...forms(value), ...forms(value.replace(/_/g, "z"))] });
     }
+    assert.equal(out.length, count, "control: values with an underscore stand in the sentence");
     return out;
 }
 /** The words of a page, with no tags. */
 const wordsOf = (html) => html.replace(/<[^>]*>/g, "");
 /** The arrangements where a reader takes the value's underscore for a mark: the page has the words with a letter there, and not the value. */
 function underscoreTaken(all, read) {
-    const html = read(all.flatMap((x) => x.docs)).map(wordsOf);
-    return all.filter((x, i) => [0, 1, 2].some((f) => html[i * 6 + 3 + f].includes(x.value.replace(/_/g, "z")) && !html[i * 6 + f].includes(x.value))).slice(0, 5).map((x) => x.parts);
+    const pages = read(all.flatMap((x) => x.docs)), html = pages.map(wordsOf);
+    // In a formula of the model's own the value is part of the formula, which is a stated limit.
+    return all.filter((x, i) => [0, 1, 2].some((f) => !/class="katex/.test(pages[i * 6 + f]) && html[i * 6 + 3 + f].includes(x.value.replace(/_/g, "z")) && !html[i * 6 + f].includes(x.value))).slice(0, 5).map((x) => x.parts);
 }
 
 // guards: src/sidebar/export/export-text.ts standsInSentence

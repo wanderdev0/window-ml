@@ -163,9 +163,10 @@ export function withoutTags(md: string): string {
     return r.sure || !FENCE_RUN.test(words) ? r.text : r.text.split("\n").map((l) => `> ${l}`).join("\n");
 }
 
-/** One word of a plain value: letters and digits, joined by a single point, comma, hyphen, plus or underscore, or by a colon
- *  between digits; a sign before a number, and a percent sign, a point, a comma or a colon after it. */
-const PLAIN_WORD = /^(?:[+-](?=\d))?[\p{L}\p{N}]+(?:(?:[.,+_-]|(?<=\d):(?=\d))[\p{L}\p{N}]+)*%?[.,:]?$/u;
+/** One word of a plain value: letters and digits, joined by a single point, comma, hyphen or plus, by a colon between
+ *  digits, or by an underscore between ASCII letters or digits, the only ones every reader takes for such; a sign before
+ *  a number, and a percent sign, a point, a comma or a colon after it. */
+const PLAIN_WORD = /^(?:[+-](?=\d))?[\p{L}\p{N}]+(?:(?:[.,+-]|(?<=\d):(?=\d)|(?<=[a-zA-Z0-9])_(?=[a-zA-Z0-9]))[\p{L}\p{N}]+)*%?[.,:]?$/u;
 
 /**
  * Whether a cited value can stand in the model's sentence: only a plain one, whose characters make no markup even where

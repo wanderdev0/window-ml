@@ -94,9 +94,9 @@ const personWords = (text: string): Markdown => asMarkdown(text);
 /** What heads a block of the model's words, and of the person's, as they were. */
 const RAW_MODEL = "raw (as the model wrote it)", RAW_TYPED = "raw (as typed)";
 
-/** What Markdown would read first in a formula: its own characters, an address, a link, white space that is not a plain
- *  space or stands at an end, and an underscore with no letter or digit before it and a later one with none after it. */
-const READ_FIRST = /[`<$*~@]|[^\S ]|^ | $|:\/\/|www\.|\]\s*[[(]|(?:^|[^\p{L}\p{N}])_.*_(?:$|[^\p{L}\p{N}])/iu;
+/** What Markdown would read first in a formula: its own characters, any character outside printable ASCII, an address, a
+ *  link, a space at an end, and an underscore with no letter or digit before it and a later one with none after it. */
+const READ_FIRST = /[`<$*~@]|[^ -~]|^ | $|:\/\/|www\.|\]\s*[[(]|(?:^|[^a-z0-9])_.*_(?:$|[^a-z0-9])/i;
 /** A cited formula as Markdown: in `$…$`, which a reader typesets, or null where it holds something Markdown would read first. */
 const citedMath = (raw: string): string | null => (READ_FIRST.test(raw) ? null : `$${raw}$`);
 
