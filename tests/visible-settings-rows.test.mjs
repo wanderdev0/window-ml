@@ -16,11 +16,12 @@ before(async () => {
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
     globalThis.HTMLElement = dom.window.HTMLElement;
-    globalThis.ShadowRoot = dom.window.ShadowRoot;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;   // a dialog asks what kind of root it was opened in
     // What the Settings modules read while they load; jsdom has no matchMedia.
     window.matchMedia = globalThis.matchMedia = () => ({ matches: false, media: "", addEventListener() {}, removeEventListener() {} });
     globalThis.localStorage = dom.window.localStorage;
     globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
+    globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window);
     globalThis.chrome = {
         runtime: { lastError: undefined, sendMessage: (msg, cb) => { sent.push(structuredClone(msg)); cb?.({ data: { names: [], count: 0 } }); } },
         storage: { onChanged: { addListener() {}, removeListener() {} }, sync: { get: (_k, cb) => cb?.({}) }, local: { get: (_k, cb) => cb?.({}) } },
@@ -273,7 +274,7 @@ const ROWS = {
 };
 
 /** The fewest text nodes, spoken labels and tips a whole row has with plain text in it: a row drawn empty or collapsed has fewer. */
-const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [54, 1, 1], "program manifest": [49, 1, 1], library: [18, 1, 1], secret: [18, 4, 2] };
+const FLOOR = { policy: [9, 1, 1], "hiding rule": [9, 1, 1], "script manifest": [54, 1, 1], "program manifest": [49, 1, 1], library: [18, 1, 1], secret: [18, 1, 1] };
 
 for (const [name, draw] of Object.entries(ROWS)) test(`${name} row, every field hostile: no text node, spoken label or tip holds a raw character`, () => {
     // Counted with plain text: a marker is a text node of its own, so a hostile row has many more.
@@ -285,6 +286,58 @@ for (const [name, draw] of Object.entries(ROWS)) test(`${name} row, every field 
     assert.ok(seen.some(([where]) => where === "tip"), "the walk raised a tip");
     assert.ok(seen.some(([where]) => where === "aria-label"), "the walk read a spoken label");
     assert.deepEqual(seen.flatMap(([where, s]) => rawIn(s).map((p) => `${where} ${p}`)), []);
+});
+
+/** The fewest text nodes, spoken labels and tips the add dialog and the page's card have with plain text in them. */
+const SECRET_ADD_FLOOR = { "the open dialog": [6, 1, 1], "the dialog's error": [8, 1, 1], "the page's card": [4, 0, 0] };
+
+/**
+ * The add dialog and the page's card with `t` as an unreadable entry's name and in what the worker refuses with: the dialog
+ * as "Enter again" opens it, the dialog after a refused add, and the card for an add refused after the dialog closed. The
+ * form refuses such a name itself, so each add is sent under a plain one and the refusal is what says `t`.
+ */
+async function secretAddStates(t) {
+    const real = chrome.runtime.sendMessage;
+    let reply = null;
+    chrome.runtime.sendMessage = (_msg, cb) => { reply = cb; };
+    try {
+        const root = mount(h(SecretsSectionBody, { initial: { names: [], count: 1, unreadable: { names: [t], unnamed: 0, whole: false } } }));
+        const dialog = () => doc.querySelector(".chat-dialog");
+        const send = async () => {
+            type(dialog().querySelector(".secrets-name"), "TOKEN");
+            type(dialog().querySelector(".secrets-value"), "value-1234567");
+            await tick();
+            await press(button(dialog(), "Add"));
+        };
+        const states = {};
+        await press(button(root, "Enter again"));
+        const field = dialog().querySelector(".secrets-name").value;
+        states["the open dialog"] = drawn(dialog());
+        await send();
+        reply({ error: `No room for ${t}.` });
+        await tick();
+        states["the dialog's error"] = drawn(dialog());
+        await press(button(dialog(), "Add"));
+        await press(button(dialog(), "Cancel"));
+        reply({ error: `No room for ${t}.` });
+        await tick();
+        states["the page's card"] = drawn(root.querySelector(".secrets-err"));
+        return { field, states };
+    } finally { chrome.runtime.sendMessage = real; }
+}
+
+test("adding a secret, every outside text hostile: the open dialog, its error and the page's late-failure card hold no raw character", async () => {
+    const count = (seen) => ["text", "aria-label", "tip"].map((k) => seen.filter(([where]) => where === k).length);
+    const plain = (await secretAddStates("plain")).states;
+    for (const [state, floor] of Object.entries(SECRET_ADD_FLOOR)) floor.forEach((n, i) => assert.ok(count(plain[state])[i] >= n, `${state}: the walk read ${count(plain[state])} text nodes, spoken labels and tips; at least ${floor} expected`));
+    for (const state of ["the open dialog", "the dialog's error"]) for (const label of ["Name", "Value"]) assert.ok(plain[state].some(([where, s]) => where === "text" && s.trim() === label), `${state}: "${label}" is read as text`);
+    const { field, states } = await secretAddStates(HOSTILE);
+    // An input keeps the exact text (a text input drops line breaks itself), and its value is not drawn text.
+    assert.equal(field, HOSTILE.replace(/[\r\n]/g, ""));
+    for (const [state, seen] of Object.entries(states)) {
+        count(seen).forEach((n, i) => assert.ok(n >= count(plain[state])[i], `${state}: the hostile one draws no less than the plain one`));
+        assert.deepEqual(seen.flatMap(([where, s]) => rawIn(s).map((p) => `${where} ${p}`)), [], state);
+    }
 });
 
 test("the walk finds a raw character where one is: the edit inputs keep the exact text", async () => {
@@ -362,7 +415,7 @@ test("a secret whose entry cannot be read is drawn marked, and Remove and Enter 
     assert.equal(root.querySelector(".secrets-bad .pol-label code").textContent, "TO⟨U+202E⟩KEN");
     const button = (label) => [...root.querySelectorAll(".secrets-bad button")].find((b) => b.textContent === label);
     await press(button("Enter again"));
-    assert.equal(root.querySelector(".secrets-name").value, name);
+    assert.equal(doc.querySelector(".chat-dialog .secrets-name").value, name);
     sent.length = 0;
     await press(button("Remove"));
     assert.deepEqual(sent.map((m) => m.payload), [{ op: "remove", name }]);
