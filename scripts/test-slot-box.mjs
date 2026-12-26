@@ -386,6 +386,16 @@ export async function boxQueueSlot({ queue = UNIT_QUEUE, base, origin, key, requ
     return { ok: true, free: second.free };
 }
 
+/** The box's queue as a waiting run reads it: `{ free, running, queued, slots }`, or null when the box is not set up, does
+ *  not answer in time or answers something else. One read, nothing enqueued, no reason or server text returned. */
+export async function readBoxQueue({ queue = UNIT_QUEUE, configDir = boxConfigDir(), requestTimeoutMs = 15_000, fetchImpl = globalThis.fetch, signal = null } = {}) {
+    const cfg = readBoxConfig(configDir);
+    if (!cfg.ok) return null;
+    const res = await boxRequest({ base: cfg.base, origin: cfg.origin, key: cfg.key, method: "GET", pathName: `/queues/${encodeURIComponent(queue)}`, requestTimeoutMs, fetchImpl, signal });
+    const counts = res.ok ? parseQueueCounts(parseJsonObject(res.text)) : null;
+    return counts && { free: queueSlotFree(counts), running: counts.runningCount, queued: counts.queuedCount, slots: counts.maxConcurrency };
+}
+
 /** Whether a returned run id is a safe single path segment for the run URL. */
 export function validRunId(id) {
     return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);

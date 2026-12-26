@@ -98,6 +98,42 @@ test("the sidebar's session store opens one port through services() and closes i
     } finally { installServices(before); }
 });
 
+test("the leased store is the Tasks tab's host: this browser's sessions only, and none once the last holder releases", async () => {
+    const { installServices, services } = await import("../src/sidebar/services.ts");
+    const { acquireSessionStore, releaseSessionStore } = await import("../src/sidebar/session-menu.tsx");
+    const { taskHost } = await import("../src/sidebar/step-tasks.ts");
+    const { summaryFor, summaryTab } = await import("../src/chat/session-summary.tsx");
+    const before = services();
+    let deliver;
+    const port = () => ({ postMessage() {}, onMessage: { addListener(f) { deliver = f; } }, onDisconnect: { addListener() {} }, disconnect() {} });
+    let held = 0;
+    try {
+        installServices({ ...before, connectSessions: port });
+        acquireSessionStore(); held++;
+        acquireSessionStore(); held++;
+        const background = { running: 2, waiting: 1 };
+        deliver({ type: "runtime", runtime: rt() });
+        deliver({ type: "index", update: { type: "upsert", session: row({ background }) } });
+        deliver({ type: "index", update: { type: "upsert", session: row({ id: { runtime: "lab", hash: "b2b2b2b2" }, background }) } });
+        summaryFor.value = null; summaryTab.value = "summary";
+        const there = taskHost.value.session("a1b2c3d4");
+        assert.ok(there);
+        assert.deepEqual(there.background, background);
+        there.open();
+        assert.equal(summaryFor.value, "local:a1b2c3d4");
+        assert.equal(summaryTab.value, "tasks");
+        assert.equal(taskHost.value.session("b2b2b2b2"), null, "another runtime's session");
+        releaseSessionStore(); held--;
+        assert.ok(taskHost.value, "a holder remains");
+        releaseSessionStore(); held--;
+        assert.equal(taskHost.value, null);
+    } finally {
+        while (held-- > 0) releaseSessionStore();
+        summaryFor.value = null; summaryTab.value = "summary";
+        installServices(before);
+    }
+});
+
 // --- the row's hover card: the short form ---
 
 test("the short form, with two runtimes, is state, asks, last, kind, model, runtime and tab, in summaryLines' own order", () => {
