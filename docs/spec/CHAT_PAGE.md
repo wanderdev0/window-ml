@@ -59,6 +59,9 @@ runtime) and hash, and what the page offers for a session follows what its runti
   the panel's focus mode uses and adds what only a page needs — a reading measure, a bubble for your own turn, no
   container around the reply, provenance under a pointer. It is presentational only: nothing leaves the document, so
   the export, the search and the toggle all see one transcript. Implementation: `docs/dev/chat-page.md` §Calm view.
+  In Calm view a finished thinking block is not drawn unless this device turns on "Show thinking in finished replies"
+  (off by default). It shows while it is being written and stays where it is all a turn has, and the session and the
+  exports keep it.
 - **The session list pane hides**, Gemini-style, on a wide layout only.
 - **Approvals are reused exactly.** Inline approval decisions are already accepted only from extension-origin senders,
   and this page is one. Nothing new to build.
