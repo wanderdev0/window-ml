@@ -362,7 +362,7 @@ function App() {
         const h = hold.current = holdWhilePressed(el, () => {
             pinning.current = false;
             if (atBottom.v && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) pinBottom(true);
-        });
+        }, (t) => t instanceof Element && !!t.closest(".astep-approve") && answerWaits(el));   // the follow keeps a waiting card in its place
         return () => { h.off(); hold.current = null; };
     }, [detailKey]);
     // Re-pin (smoothly) whenever the content's HEIGHT changes while stuck — this is the key: a new

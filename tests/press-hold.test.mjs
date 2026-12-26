@@ -56,6 +56,23 @@ test("a scroll that was still a frame on is put back where the press found it", 
     } finally { dom.window.requestAnimationFrame = had; done(); }
 });
 
+test("a press on what the follow keeps in place holds nothing, and a press beside it does", async () => {
+    const { el, inner, seen, hold, done } = held();
+    hold.off();
+    const card = el.appendChild(dom.window.document.createElement("b"));
+    const h = holdWhilePressed(el, () => { seen.released++; }, (t) => t === card);
+    fire(card, "pointerdown");
+    assert.equal(h.at(), null);
+    assert.deepEqual(seen.scrolls, []);
+    fire(dom.window, "pointerup");
+    await tick();
+    assert.equal(seen.released, 0);
+    fire(inner, "pointerdown");
+    assert.equal(h.at(), 100);
+    h.off();
+    done();
+});
+
 // --- every way a press ends ---
 
 const ENDINGS = [

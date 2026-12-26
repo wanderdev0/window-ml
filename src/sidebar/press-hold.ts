@@ -19,8 +19,9 @@ export interface PressHold {
  * been dispatched, and then `release` is called once.
  * @param el the scroller
  * @param release called when a hold is over, for scrolling what arrived during it
+ * @param follows whether the follow goes on under a press on `target`: there the follow is what keeps it in place
  */
-export function holdWhilePressed(el: HTMLElement, release: () => void): PressHold {
+export function holdWhilePressed(el: HTMLElement, release: () => void, follows: (target: EventTarget | null) => boolean = () => false): PressHold {
     let top: number | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const endings = ["pointerup", "pointercancel", "lostpointercapture", "contextmenu", "pointermove"] as const;
@@ -36,7 +37,8 @@ export function holdWhilePressed(el: HTMLElement, release: () => void): PressHol
         timer = setTimeout(() => { top = null; release(); });
     };
     const stand = (at: number): void => el.scrollTo?.({ top: at, behavior: "instant" });
-    const press = (): void => {
+    const press = (e: Event): void => {
+        if (follows(e.target)) return;
         clearTimeout(timer);
         const found = top = el.scrollTop;
         // An instant scroll to where it already is ends a smooth one in flight. The compositor can still be a frame
