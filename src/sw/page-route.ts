@@ -12,7 +12,9 @@
 // and otherwise the message is refused with PAGE_GONE. No record is a mismatch.
 
 import { defineState } from "../state-registry";
+import { STOPPED } from "../session/turn-refused";
 import { originOf } from "../site-access";
+import type { StopReach } from "./sw-runs";
 import { siteDecision } from "./sw-site-access";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 
@@ -41,17 +43,20 @@ export class RunMoved extends PageGone {
     constructor(message: string = RUN_MOVED) { super(); this.message = message; this.name = "RunMoved"; }
 }
 
-/** The sentence for a message sent from the chat page, which is on no tab of the run's, when the run changed tabs while
- *  the message was on its way. */
-export const RUN_CHANGED_TABS = "This session changed tabs while your message was being sent, so the message was not sent. Send it again.";
-
-/** The same for the chat page's Continue, which carries no message. */
-export const RUN_CHANGED_TABS_CONTINUE = "This session changed tabs before it could go on. Press Continue again.";
-
 /** A person's message refused because the run left its tab while the message was on its way: said as {@link RunMoved}
  *  says it on the tab it was typed on, and as {@link RUN_CHANGED_TABS} on the chat page. */
 export class MovedDuringSend extends RunMoved {
     constructor(detached: boolean) { super(detached ? RUN_DETACHED : RUN_MOVED); this.name = "MovedDuringSend"; }
+}
+
+/** A person's message, or their Continue, taken back by a Stop pressed while it was on its way: a {@link PageGone}, as
+ *  above. Its message is the whole sentence the person reads. */
+export class SendStopped extends PageGone {
+    constructor(reach: StopReach, action: "send" | "continue") {
+        super();
+        this.message = STOPPED[reach][action];
+        this.name = "SendStopped";
+    }
 }
 
 /** A person's message taken back because its turn was refused as it was hosted: a {@link PageGone}, so every refusal
