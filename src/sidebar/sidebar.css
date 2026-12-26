@@ -3537,9 +3537,17 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The buttons of an unreadable secret's row and of a warning card sit on --panel-2 or a tint, so they take the page's fill. */
 .secrets-row .row-actions .test-btn, .secrets-unnamed .test-btn, .secrets-whole .test-btn, .warn-card .test-btn { background: var(--bg); border: 1px solid var(--border); }
 .secrets-row .row-actions .test-btn:hover, .secrets-unnamed .test-btn:hover, .secrets-whole .test-btn:hover, .warn-card .test-btn:hover { background: var(--panel); }
-/* A stored secret's remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
+/* A remove x under a finger: 40px to press, a larger mark. The margins give the row back what the box adds. */
 @media (hover: none), (pointer: coarse) {
-    .secrets-row .perm-x { width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    .perm-x { flex: none; width: 40px; height: 40px; margin: -8px -4px -8px 0; font-size: 15px; }
+    /* A site's x stays level with its address's first line, and clear of the dropdown under it. */
+    .perm-top .perm-x { margin-block: -4px; }
+    .perm-top:where(:not(.chat-settings-body *)) { margin-bottom: 4px; }
+    /* Chips stand close: each is 32px tall with 8px between lines, so the 40px boxes of two lines meet and do not cross.
+       The chat page sizes its own chips. */
+    .perm-list:has(> .perm-chip > .perm-x) { row-gap: 8px; }
+    .perm-chip:has(> .perm-x):where(:not(.chat-settings-body *)) { padding-block: 0; padding-right: 0; }
+    .perm-chip > .perm-x:where(:not(.chat-settings-body *)) { margin: -5px -1px -5px 0; }
 }
 /* A stored secret's one-line row: the name's first line is padded to the height of the button box beside it (--btn-box), so
    the two are level and the name sits in the middle of the row, and a name that wraps keeps its own line spacing. The `code`
