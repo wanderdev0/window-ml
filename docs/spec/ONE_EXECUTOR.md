@@ -236,7 +236,7 @@ A script that uses a kept name and passes `world: "page"` is refused before it r
 **The record.** The worker holds, per run: the name, its kind, the step that last wrote it, the document and the mechanism (user scripts or debugger) of the world it lives in, and for a read-only script's name where its copy may be read. The record holds no value. Beside it are the copies read-only scripts read. Both are in session storage, declared with `defineState`, and outlive the worker.
 
 **The copies.**
-- A home script's copies are made while its own result is taken, never later by a read-only script. They are built from own data properties of plain objects and arrays, and from typed arrays, Map, Set and Date. No getter is called.
+- A home script's copies are made while its own result is taken, never later by a read-only script. They are built from own data properties of plain objects and arrays, and from typed arrays, Map, Set and Date. No getter is called. A Proxy has no copy, so a read-only script that reads such a name is put to the person.
 - They pass the scrub a result passes. A registered secret is already faked to code.
 - A read-only script cannot change a home name's data in place: that asks. It may declare the name again.
 - A copy made in the page's heap is page data, untrusted like text read from the DOM.
@@ -245,7 +245,7 @@ A script that uses a kept name and passes `world: "page"` is refused before it r
 - A run whose tab is covered by privacy mode: the record and the copies are read only through `runCovered` (`src/sw/run-covered.ts`), which judges the tab and the run's recorded pages and fails closed (`PRIVACY_MODE.md`).
 - Bounds, provisional: 256 names a run; 256 KiB a copy, 1 MiB a run, 4 MiB in all. Past a size bound a home name stays live and has no copy. A read-only script's name over the bound is not kept, and its result says so. Past 256 names a new one is not kept, and the result says so.
 
-**A name carries no permission.** `ml.fetch(url)` with a kept `url` is judged when it is called and is never remembered as a literal. A script that uses a kept name is never remembered by its text, and an allow saved earlier for the same text does not cover it: the name's value can change while the text stays. A saved rule by tool or site applies as before. The approval card shows the script only. The step records each kept name the script uses and the step that last wrote it; the run's raw view and its exports show that list. For a script that uses one and also mentions `eval` or `Function`, it lists every kept name, since the parse cannot tell which of them the script reads.
+**A name carries no permission.** `ml.fetch(url)` with a kept `url` is judged when it is called and is never remembered as a literal. That is a read-only script's call, and it reads only what the run has already fetched; any other address asks. The home world has no `ml.fetch` in this version, and a script that calls it there, an approved one included, is told to use `fetch_url`. A script that uses a kept name is never remembered by its text, and an allow saved earlier for the same text does not cover it: the name's value can change while the text stays. A saved rule by tool or site applies as before. The approval card shows the script only. The step records each kept name the script uses and the step that last wrote it; the run's raw view and its exports show that list. For a script that uses one and also mentions `eval` or `Function`, it lists every kept name, since the parse cannot tell which of them the script reads.
 
 **Results do not alias.** What a script returns is copied into its step when it ends, and that copy (`@tool:`) never changes. The name stays live and may be edited later.
 
@@ -253,7 +253,7 @@ A script that uses a kept name and passes `world: "page"` is refused before it r
 
 **Idle release.** All of a run's JavaScript names are dropped after the idle times Python's namespace uses (`src/python/py-reap.ts`): 30 minutes without an exec while a turn runs, and `pythonIdleMinutes` (10 by default, 0 never) between turns. A running or detached exec of the run is not idle. The worker sets an alarm, and at its end drops the names from the record and empties the scope in the world. A world made through the debugger is emptied by the run's next script there instead: attaching for it would show the person the debugging bar. The next script is told with the reason. Memory an old timer or listener still refers to stays until the page goes.
 
-Everything goes when the run is released or deleted, or the browser closes.
+Everything goes when the run is released, deleted or archived, or the browser closes.
 
 **`delete`.** `delete name` works on a kept name, in the home world and in the read-only dialect (a dialect extension). A name that is not kept is refused before the script runs; plain JavaScript would answer `false` and do nothing. A name the same script declares is refused too: the language cannot delete it. In a strict script it is a SyntaxError, as anywhere.
 
@@ -276,6 +276,7 @@ Everything goes when the run is released or deleted, or the browser closes.
 | Is the model told what it still holds? | no | no | no |
 | Is it told what it lost? | the time and the reason | yes | the reason and up to 8 names |
 | Is a returned value a separate copy? | yes, by serialising; no test pins it | yes | yes, with a row |
+| Can a script that uses a kept name fetch? | yes, `ml.fetch` | yes | a read-only script: what the run has already fetched; the home world: no, `fetch_url` instead, until it has its own `ml.fetch` |
 | A run with no tab | the same namespace | yes | read-only scripts' data only; QuickJS (N3) will report and enforce its own total, 256 MiB today for one script |
 
 Sizes for every name, a limit on what is kept and text telling the model what it holds are ONE later plan for both languages (`MEMORY_LIMITS.md` and its JavaScript half).
@@ -324,5 +325,6 @@ sweep kept as a notebook.
 - For Shane, the trust model of `ml.page` arguments (section 3): the per-run record and the card after a privileged
   read, or something stricter or looser.
 - The sweep on real sites for stage 5: Shane's to schedule.
+- `ml.fetch` in the home world: its own plan and red-team pass after N1. Stage 5's flip waits for it to merge.
 - Section 8's list: archiving a session, a host restart, kept output, the process count.
 - Names `ml.vars` and `ml.page` are the working names; a rename is free until stage 4.

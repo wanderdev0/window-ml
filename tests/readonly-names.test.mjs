@@ -38,13 +38,14 @@ test("plain data comes back as it was: numbers JSON has no word for, holes, a ma
     assert.equal(1 in trip([1, , 3]), false);
 });
 
-test("a shared part stays shared, a cycle stays a cycle, and a deep value does not overflow the stack", () => {
+test("a shared part stays shared, a cycle stays a cycle, a deep value is copied, and one too deep to be told from a Proxy has no copy", () => {
     const part = [1], v = { a: part, b: part }; v.self = v;
     const w = trip(v);
     assert.equal(w.a, w.b); assert.equal(w.self, w);
-    let deep = []; for (let i = 0; i < 9000; i++) deep = [deep];
-    let n = 0; for (let x = trip(deep); x.length; x = x[0]) n++;
-    assert.equal(n, 9000);
+    const nest = (levels) => { let v = []; for (let i = 0; i < levels; i++) v = [v]; return v; };
+    let n = 0; for (let x = trip(nest(1000)); x.length; x = x[0]) n++;
+    assert.equal(n, 1000);
+    assert.equal(why(nest(20_000)), "kind", "no copy, and nothing thrown");
 });
 
 test("`__proto__` as a key is data: it sets no prototype", () => {
@@ -62,6 +63,15 @@ test("a value that is not all plain data has no copy, and none of its code runs"
     for (const [i, v] of cases.entries()) assert.equal(why(v), "kind", `case ${i}`);
     assert.equal(why({ toJSON: run, then: run }), "kind");
     assert.equal(ran, 0);
+});
+
+test("a Proxy has no copy, wherever it sits; the plain value it stands for has one", () => {
+    const at = { a: 1 }, wraps = { "the value": (v) => v, "a field": (v) => ({ v }), "an array": (v) => [v], "a Map's value": (v) => new Map([["k", v]]), "a Set": (v) => new Set([v]) };
+    for (const [where, wrap] of Object.entries(wraps)) {
+        assert.equal(why(wrap(new Proxy(at, {}))), "kind", `${where}: no traps`);
+        assert.equal(why(wrap(new Proxy([1], { get: (t, k) => t[k] }))), "kind", `${where}: a list with a trap`);
+        assert.deepEqual(buildCopy(copy(wrap(at))), wrap(at), `${where}: control`);
+    }
 });
 
 test("the bound ends the walk: a long string, a huge sparse array, bytes, many small parts", () => {

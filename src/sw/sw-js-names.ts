@@ -6,7 +6,6 @@
 // the two are always of one moment. A caller judges privacy first (`runCovered`): a covered run's are not read for it.
 
 import { defineState } from "../state-registry";
-import { onSessionRelease } from "./sw-runs";
 import { emptyRecord, readRecord, type NamesRecord } from "./js-names-plan";
 import { CopyShelf, readCopies, type Copies } from "./js-names-copies";
 
@@ -87,7 +86,7 @@ export function changeJsNames(runId: string, change: (r: NamesRecord, copies: Co
     return next;
 }
 
-/** Forget a run's names: it was released or deleted. After every change asked for before. */
+/** Forget a run's names: it was released, deleted or archived. After every change asked for before. */
 export function dropJsNames(runId: string): Promise<void> {
     const next = (chains.get(runId) ?? Promise.resolve()).then(async () => {
         const all = await copySizes(), had = runId in all;
@@ -101,4 +100,3 @@ export function dropJsNames(runId: string): Promise<void> {
     return next;
 }
 
-onSessionRelease((runId) => { void dropJsNames(runId); });

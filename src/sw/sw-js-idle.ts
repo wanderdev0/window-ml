@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG } from "../contract";
 import { idleMinutes, REAP_LIVE_MS } from "../python/py-reap";
 import { clearNamesCode } from "./js-scope";
 import { loseIdle, type NamesRecord } from "./js-names-plan";
-import { changeJsNames, jsNames } from "./sw-js-names";
+import { changeJsNames, dropJsNames, jsNames } from "./sw-js-names";
 import { runCovered } from "./run-covered";
 import { onSessionRelease, runControllers } from "./sw-runs";
 import { turnTasksRunning } from "./sw-tasks";
@@ -79,4 +79,10 @@ async function idleOver(runId: string): Promise<void> {
 }
 
 try { chrome.alarms?.onAlarm.addListener((a) => { if (a.name.startsWith(PREFIX)) void idleOver(a.name.slice(PREFIX.length)); }); } catch { /* no alarms (a test harness) */ }
-onSessionRelease((runId) => { try { void chrome.alarms?.clear(PREFIX + runId); } catch { /* none was set */ } });
+
+/** A run is over (released, deleted, or moved to the archive): its names go, and the alarm that would have dropped them. */
+export function endJsNames(runId: string): void {
+    try { void chrome.alarms?.clear(PREFIX + runId); } catch { /* none was set */ }
+    void dropJsNames(runId);
+}
+onSessionRelease((runId) => endJsNames(runId));

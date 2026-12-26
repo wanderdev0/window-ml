@@ -66,6 +66,7 @@ import { tabNow, topFrame } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
+import { endJsNames } from "./sw-js-idle";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
 import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
@@ -876,7 +877,7 @@ export const sessionStore = (() => {
             onEvicted: (e) => {
                 // Deleted, or moved to the archive: its run policies go with it (POLICIES.md, "Scopes"). An archived
                 // session that comes back starts with none. `kept` (the move failed) leaves them.
-                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); }   // and its Python namespace, its detached tasks and its discarded writes' line
+                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); endJsNames(e.hash); }   // and its Python namespace, its JavaScript names, its detached tasks and its discarded writes' line
                 if (e.outcome === "deleted") void forgetAgentFiles(e.hash);   // the files its runs wrote: an archived session keeps them
                 recordHousekeeping({
                     subsystem: "sessions", kind: e.outcome === "kept" ? "archive-failed" : "evict", reason: e.reason, key: e.hash, bytes: e.bytes,

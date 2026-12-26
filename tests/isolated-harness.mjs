@@ -27,7 +27,7 @@ const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, 
 
 /** A vm context standing in for a world: its own globals, `window` among them, and a silent console. */
 export function world(extra = {}) {
-    const ctx = vm.createContext({ console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, ...extra });
+    const ctx = vm.createContext({ structuredClone, console: { log() {}, info() {}, warn() {}, error() {}, debug() {} }, ...extra });
     vm.runInContext("globalThis.window = globalThis", ctx);
     return ctx;
 }

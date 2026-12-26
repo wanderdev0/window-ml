@@ -21,7 +21,7 @@ export type CopyNode =
 export interface NameCopy { v: 1; r: CopyPart; n: CopyNode[] }
 
 /** Why a value has no copy: it holds something that is no plain data (a function, a node, a class instance, an
- *  accessor), or it is over the bound. */
+ *  accessor, a Proxy), or it is over the bound. */
 export type NoCopy = "kind" | "large";
 
 /** The largest copy of one name, in bytes of its JSON (provisional). */
@@ -116,6 +116,10 @@ export function takeCopy(value: unknown, max: number): { copy: NameCopy; chars: 
     try {
         const r = part(value);
         for (let k = 0; k < from.length; k++) nodes.push(node(from[k]));
+        // A Proxy over plain data looks like it from here; the clone refuses one. Asked last: all it walks is plain data by
+        // now, so it runs no getter. (A trap did run above, inside the script's own call: no read tells a Proxy apart.)
+        // The clone recurses: a value nested thousands deep overflows it and has no copy either.
+        if (typeof structuredClone === "function") structuredClone(value);
         return { copy: { v: 1, r, n: nodes }, chars };
     } catch (e) {
         // A Proxy's trap may throw anything at all: the value has no copy.
