@@ -585,7 +585,7 @@ yet", the exit code once ended; then the output:
   arrive, the next ask waits ten times as long as it took, at most 5 s;
 - ended: the result as stored;
 - no output to show: the executor's own sentence for that (`tailAbsent`, `sw-tasks.ts`), never an empty box.
-Output is text, drawn as typed (the page's "What it must not do"). The 1 s ask runs only while the detail is open AND the
+Output is text, drawn as typed (the page's "What it must not do"), with two exceptions the transcript's output has too: an http(s) address is a link, its whole address visible as printed, and a control, direction or invisible character shows as its marker. The 1 s ask runs only while the detail is open AND the
 document is visible; it stops when the detail closes, when the document is hidden, and when the task ends (one last
 read gives the stored result). Only one detail is open, which bounds it. A push feed replaces the poll later.
 
