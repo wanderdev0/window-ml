@@ -533,7 +533,10 @@ test("F27: a hostile page that answers a read-only survey with forged names gets
     await until(() => w.chatCalls().length >= bDone + 2, "run A's follow-up finished", 8000);
     await settle();
     assert.equal(value(w.lastTools().at(-1)), "secret-other-run", "run A still reads its own kept name after run B");
-    // A follow-up turn re-arms run A's idle alarm; the record, copies and size are what must not have moved.
+    // A follow-up turn sets run A's idle alarm anew at its end, so the alarm's `when` moves; what must not move is the
+    // record, the copies and the size, asserted byte-identical below.
+    // pin: the alarm `when` is a new time after the follow-up turn (the turn's own re-arm), not a change run B's
+    // surveys made; run A's record, copies and size stay as they were before run B ran.
     assert.equal(await storedA(), JSON.stringify((({ names, copies, size }) => ({ names, copies, size }))(JSON.parse(a0))), "run A's record, copies and size are still unchanged after its follow-up");
     assert.ok(typeof whenA() === "number" && whenA() >= JSON.parse(a0).when, "run A's idle alarm is still set, re-armed by its follow-up turn");
 });

@@ -422,6 +422,8 @@ test("D15a: ml.fetch(url) with url a kept name is refused in the isolated world,
         plain("await ml.fetch(url); 1"),
     ], { ...NONE, onApproval: (e) => { cards.push({ js: e.arguments?.js, grants: e.grants, uses: e.usesNames }); return "remember"; } });
     for (const i of [1, 3]) assert.match(results[i], /ml\.fetch is not available in this exec, which runs in an isolated world/, `a kept-name script cannot call ml.fetch: ${results.join("\n---\n")}`);
+    // The spec line: a script that calls ml.fetch in the home world is told to use fetch_url.
+    for (const i of [1, 3]) assert.match(results[i], /\bfetch_url\b/, `the refusal tells the script to use fetch_url: ${results[i]}`);
     assert.equal(bg.calls.filter((c) => String(c.url).includes("other.example")).length, 0, "nothing was fetched for either address");
     const fetchCards = cards.filter((c) => /ml\.fetch/.test(String(c.js ?? "")));
     assert.equal(fetchCards.length, 2, "control: both ml.fetch(url) scripts reached a card");
