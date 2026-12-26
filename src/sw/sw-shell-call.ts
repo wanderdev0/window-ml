@@ -11,7 +11,7 @@
 // channel, iso-channel.ts): no page-started message reaches here (tests/redteam.test.js).
 
 import type { EffectsData } from "../effects";
-import type { ShCallSpan, ShUnasked } from "../contract";
+import type { ShCallSpan, ShPolicyRefusal, ShUnasked } from "../contract";
 import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
 import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_LEASE_MS, type ShFacts, type ShOut, type ShPlan, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
@@ -22,15 +22,16 @@ import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
 import { noteShCall } from "./sh-calls";
-import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
+import { judgeCall, type PolicyJudgement, askWhyOf, askedByPolicy, revealsAskWhy, speakable, BROKEN_POLICY_CAUSE, UNDESCRIBED_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
 import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
 import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
-import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
-import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
+import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, PEEK_MAX_BYTES, peekBytesFor, peekDetail, peekParts } from "../shell/sh-tail";
+import { configSecrets, cutSnapshot, forModel, forPerson, headCut } from "./sw-scrub";
+import { PERSON_STREAM_CHARS, type KeptRead } from "./task-person-read";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { holdOutput, shellHost, ShellUnavailable, withShell, type ShellHost } from "./sw-shell";
@@ -183,6 +184,48 @@ export function takeShSpans(runId: string, seq: number): ShCallSpan[] | undefine
     return s?.length ? s : undefined;
 }
 
+/** At most this many refusals of one step are listed when no one was asked; the rest are counted. */
+export const SH_REFUSED_PER_STEP = 50;
+/** The calls of a step a policy refused, by the same key as {@link spansByStep}, and how many more there were. */
+const refusedByStep = new Map<string, { calls: ShPolicyRefusal[]; more: number }>();   // state: plumbing — filled as a policy refuses a call, drained with the spans
+
+/**
+ * Leave a sign of a call a policy refused: a record in the run log, which names the call and the policy and nothing of
+ * what the call held, and the step's line, which a script that catches the error cannot take away. The label is in
+ * `detail`: a `reason` is a lowercase slug, and the log drops any other.
+ * @param ctx the step
+ * @param call which call it was
+ * @param argv what was judged, for the step's line
+ * @param by the policy
+ * @param ask the ask that had allowed the call before; always listed, or that ask would read as a call that ran
+ */
+function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRefusal["call"], argv: string[], by: PolicyJudgement["by"], ask?: string): void {
+    // A deny always comes from a policy; one that named none would still leave its sign.
+    const p = typeof by === "object" ? by : { id: "?", label: "?", scope: "global" };
+    // Masked before it is made speakable, which rewrites quotes and cuts: a value changed or cut first would not be found.
+    const label = speakable(forPerson(p.label));
+    recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label, scope: p.scope, tool: call } });
+    const k = `${ctx.runId}:${ctx.seq}`;
+    const now = refusedByStep.get(k) ?? { calls: [], more: 0 };
+    if (ask === undefined && now.calls.filter((c) => c.ask === undefined).length >= SH_REFUSED_PER_STEP) now.more++;
+    else now.calls.push({ call, argv, policy: label, ...(typeof by === "object" ? { id: by.id, scope: by.scope } : {}), at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
+    refusedByStep.set(k, now);
+    if (refusedByStep.size > SPAN_STEPS_MAX) refusedByStep.delete(refusedByStep.keys().next().value!);
+}
+
+/**
+ * Take the calls of a step a policy refused, forgetting them.
+ * @param runId the run
+ * @param seq the step's offset seq
+ * @returns the refusals in order and how many more there were, or undefined when there were none
+ */
+export function takeShRefusals(runId: string, seq: number): { calls: ShPolicyRefusal[]; more: number } | undefined {
+    const k = `${runId}:${seq}`;
+    const r = refusedByStep.get(k);
+    refusedByStep.delete(k);
+    return r;
+}
+
 /** One output the host holds for a run, by its pointer id. */
 interface HeldOut { runId: string; ptr: string; size: number; client: HostClient }
 
@@ -303,7 +346,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                             : { confirmed: true, text: "it had already ended." },
                         (e) => e instanceof HostError && e.code === "UnknownId" ? { confirmed: true, text: "it had already ended." }
                             : { confirmed: false, text: `the cancel did not reach the host (${(e as Error)?.message || String(e)}).` }),
-                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked ?? false) : null, tailAbsent: SH_TAIL_ABSENT, settled,
+                    tail: (n, asked) => h.hello.peek === true ? peekTail(h, id, n, asked ?? false) : null, kept: (hidden) => h.hello.peek === true ? peekKept(h, id, hidden) : null, tailAbsent: SH_TAIL_ABSENT, settled,
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
@@ -340,12 +383,31 @@ async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean 
         const value = await storeText(whole, `task tail ${id}`).catch(() => undefined);
         return value ? { text: d.text, value, chars: whole.length } : { text: d.text };
     }
-    catch (e) {
-        if (e instanceof HostError && e.code === "UnknownId") return "It has just ended; its result arrives on its own.";
-        // Scrubbed BEFORE it is cut, so the cut cannot leave the front of a key that the scrub then fails to recognise.
-        const why = (await forModel(String((e as Error)?.message || e))).text.slice(0, 120);
-        return `The host could not read its output (${why}).`;
-    }
+    catch (e) { return peekFailed(e); }
+}
+
+/** Why a running call's output could not be read, in one sentence. */
+async function peekFailed(e: unknown): Promise<string> {
+    if (e instanceof HostError && e.code === "UnknownId") return "It has just ended; its result arrives on its own.";
+    // Scrubbed BEFORE it is cut, so the cut cannot leave the front of a key that the scrub then fails to recognise.
+    const why = (await forModel(String((e as Error)?.message || e))).text.slice(0, 120);
+    return `The host could not read its output (${why}).`;
+}
+
+/**
+ * A running call's output for the person's detail: each stream's last {@link PERSON_STREAM_CHARS} characters and the
+ * ones before them the scrub reads and nobody is shown, four bytes to a character at most.
+ * @param h the connected host
+ * @param id the call's id
+ * @param hidden how many characters are never shown at the start of a stream whose front is missing
+ */
+async function peekKept(h: ShellHost, id: string, hidden: number): Promise<KeptRead> {
+    try {
+        const p = await h.client.peek(id, Math.min(PEEK_MAX_BYTES, (PERSON_STREAM_CHARS + hidden) * 4));
+        // `size` stops at the host's output cap, where only `truncated` still changes.
+        const at = (s: { size: number; truncated: boolean } | null) => (s ? `${s.size}${s.truncated ? "+" : ""}` : "-");
+        return { rev: `${at(p.stdout)},${at(p.stderr)}`, parts: peekParts(p, PERSON_STREAM_CHARS) };
+    } catch (e) { const notice = await peekFailed(e); return { rev: notice, parts: [{ notice }] }; }
 }
 
 /** What a detached call's `tail` says while the host cannot read a running call's output. */
@@ -456,7 +518,7 @@ async function runCall(ctx: ShCallContext, req: ShRunRequest, started: (h: Shell
                 verdict = v;
                 // Judged again where the process starts: a policy saved while the card waited still holds.
                 const again = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-                if (again.decision === "deny") { await discard(); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
+                if (again.decision === "deny") { await discard(); noteRefusal(ctx, "ml.sh", [...f.argv], again.by, verdict.askId); return refuse("Denied", policyRefusal("ml.sh", again.by)); }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh: the run was cancelled"); }
                 // Its task ended or was cancelled while the call was judged: nothing starts.
                 if (taskOver(ctx)) { await discard(); return refuse("Denied", taskEndedRefusal("ml.sh")); }
@@ -562,7 +624,7 @@ const refusalText = (call: keyof typeof NOT_DONE, o: AskOutcome): string =>
 export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
     noteShCall(ctx.runId, asPolicyFacts(f));
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
-    if (j.decision === "deny") return { refused: policyRefusal("ml.sh", j.by) };
+    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh", [...f.argv], j.by); return { refused: policyRefusal("ml.sh", j.by) }; }
     if (j.decision === "allow") {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -885,7 +947,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             catch (e) { return e instanceof HostError ? refuse(e.code === "TooLarge" ? "TooLarge" : "Refused", putRefusalText(e.code, e.message, req.path)) : failure(e); }
             const discard = () => h.client.discard(facts.id).catch(() => { /* expired or gone */ });
             const f = putFacts(facts, { name: file.name, type: file.type, bytes: bytes.length, sha256: file.sha256 });
-            const v = await decidePut(ctx, f);
+            const v = await decidePut(ctx, f, `@file:${file.id}`);
             if ("refused" in v) { await discard(); return refuse("Denied", v.refused); }
             const startedMs = Date.now();
             try {
@@ -923,12 +985,14 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  * default over {@link putFacts}' effects); an EXISTING file always asks the person, and no policy's allow answers it.
  * @param ctx the step
  * @param f the put's facts
+ * @param ref the file's reference by the id the run's shelf holds it under, for the line a refusal leaves
  */
-export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
+export async function decidePut(ctx: ShCallContext, f: PutFacts, ref: string): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
     noteShCall(ctx.runId, c);
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (j.decision === "deny") return { refused: policyRefusal("ml.sh.put", j.by) };
+    const line = ["ml.sh.put", ref, f.put.rel];
+    if (j.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, j.by); return { refused: policyRefusal("ml.sh.put", j.by) }; }
     if (j.decision === "allow" && !f.put.exists) {
         if (j.by === "builtin") return { by: "builtin" };
         const policy = (j.by as { label?: string } | undefined)?.label ?? "?";
@@ -939,6 +1003,6 @@ export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: 
     if (!o.allowed) return { refused: refusalText("ml.sh.put", o) };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);
-    if (again.decision === "deny") return { refused: policyRefusal("ml.sh.put", again.by) };
+    if (again.decision === "deny") { noteRefusal(ctx, "ml.sh.put", line, again.by, o.askId); return { refused: policyRefusal("ml.sh.put", again.by) }; }
     return { by: o.answeredBy ?? "person", ...(o.askId ? { askId: o.askId } : {}) };
 }

@@ -21,6 +21,7 @@ import type { StartAsk } from "../contract/contract-agent";
 import { defineState } from "../state-registry";
 import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { editSiteAccess, siteLevels } from "./sw-site-access";
+import { coveredNow } from "./sw-privacy";
 import { runInboxes } from "./sw-runs";
 import { toPageUi } from "./sw-side-panel";
 import { topFrame } from "./top-frame";
@@ -317,7 +318,8 @@ export function openedByRun(tabId: number, documentId: string | undefined, runId
 
 /**
  * Record a start a page reached by a running agent asked for, and show it in that run's step list as one quiet line.
- * Nothing reaches the driver model: the line is a session notice, never a message.
+ * Nothing reaches the driver model: the line is a session notice, never a message. A note about a covered tab names no
+ * site.
  * @param tabId the tab
  * @param runId the run whose navigation reached the page ("" when it has ended)
  * @param origin the asking page's origin
@@ -329,7 +331,7 @@ export function recordNotStarted(tabId: number, runId: string, origin: string): 
     notStarted.push({ tabId, origin, runId, ts: now });
     if (notStarted.length > 50) notStarted.shift();
     if (!runId || again) return;
-    fan(tabId, { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: OPENED_BY_AGENT_NOTE, site: origin });
+    fan(tabId, { kind: "agent-note", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: OPENED_BY_AGENT_NOTE, ...(coveredNow(tabId) ? {} : { site: origin }) });
 }
 
 /**
@@ -357,13 +359,19 @@ const PERSON_TURN_TTL_MS = 120_000;
  * @param text the text the page will relay, as the page frames it
  * @param images the images the person attached, which the page relays with it
  * @param budget the steps a turn the person chose, when they chose one
+ * @returns takes exactly this record back, for a message that is not handed to the page after all; nothing once it is spent
  */
-export async function notePersonTurn(runId: string, text: string, images: readonly unknown[] = [], budget?: number): Promise<void> {
+export async function notePersonTurn(runId: string, text: string, images: readonly unknown[] = [], budget?: number): Promise<() => void> {
     const digest = await imagesDigest(images);
     const now = Date.now();
     const list = (personTurns.get(runId) ?? []).filter((t) => now - t.ts < PERSON_TURN_TTL_MS).slice(-4);
-    list.push({ text, images: digest, ...(budget ? { budget } : {}), ts: now });
+    const noted = { text, images: digest, ...(budget ? { budget } : {}), ts: now };
+    list.push(noted);
     personTurns.set(runId, list);
+    return () => {
+        const left = (personTurns.get(runId) ?? []).filter((t) => t !== noted);
+        if (left.length) personTurns.set(runId, left); else personTurns.delete(runId);
+    };
 }
 
 /**

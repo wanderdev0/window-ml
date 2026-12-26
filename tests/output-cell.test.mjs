@@ -443,6 +443,18 @@ const mountCode = async (d, extra = {}) => {
     return host.querySelector(".code-block");
 };
 
+test("code block find: an open template preview is not searched, only the code under it", async () => {
+    const from = "(d) => <p>{d.title}</p>", text = `return ml.view.compile(${JSON.stringify(from)});`, start = text.indexOf('"');
+    const block = await mountCode({ type: "code", lang: "javascript", text, templates: [{ start, end: start + JSON.stringify(from).length, from }] });
+    await openFind(block);
+    block.querySelector(".tpl-box").dispatchEvent(new doc.defaultView.MouseEvent("click", { bubbles: true, cancelable: true }));
+    await tick();
+    const shown = await type(block, "title");
+    assert.ok(block.querySelector(".tpl-pop")?.textContent.includes("d.title"), "precondition: the preview is open inside the block");
+    assert.equal(shown, "1 of 1");
+    assert.equal(await type(block, "turned into"), "No results", "the preview's own heading is not the code");
+});
+
 for (const [kind, d] of [
     ["exec code", { type: "code", lang: "javascript", text: "const total = 3;\nreturn total + 3;" }],
     ["python In", { type: "python-in", mode: "script", code: "total = 3\nreturn total + 3" }],

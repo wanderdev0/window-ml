@@ -1353,7 +1353,10 @@ to the hiding rules (`src/background.ts:1897`). It is never sent at the end of a
   and 256 KiB of JSON. `next` is an opaque cursor holding the mount's token, the path and the host offset.
 - A cursor is accepted only for the same session, token and path it was given for. Any other cursor is `invalid`,
   as a cursor not of the runtime's form is.
-- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. `kind` is `file` or `dir`. A host
+- An entry's `mtimeMs` is the host's `mtimeNs` divided by one million, floored. It is for display: `mtimeNs`, `dev` and
+  `ino` are 64-bit integers, which the host sends as strings of decimal digits, since a JavaScript number rounds them
+  past 2^53. The extension sends them back as they came. A host up to 0.14.0 sends numbers, and
+  answers `ChangedSinceJudged` for a file whose time was rounded. `kind` is `file` or `dir`. A host
   `symlink` or `other` entry is listed as a `file`, with no thumbnail and no preview (below).
 - `readonly` is `true` for every entry, since the panel's mounts are `"ro"`.
 - `hidden` and `hiddenBy` come from the extension's hide list, matched against the real path. The real path is the
@@ -1871,8 +1874,7 @@ gesture on a name in a step that a page sent (no `edits`, stripped at admission)
 - The text reaches no log, storage, cache or IndexedDB, in the runtime or in the page; the overlay holds it in
   memory while it is open and drops it on close.
 - The runtime lists `filePreview` in its capabilities; the panel offers the preview only then.
-- An `.xlsx` file drawn as a table of its cell values is proposed in [XLSX_PREVIEW.md](XLSX_PREVIEW.md); until it is
-  built, a workbook is a binary file here.
+- An `.xlsx` file is drawn as a table of its cell values: [XLSX_PREVIEW.md](XLSX_PREVIEW.md).
 
 **The overlay** (Shane, 2026-12-21): the preview is drawn as a full-page overlay in the style of a file viewer, the
 chat page's image lightbox generalised into one shell: the file's name at the left of its top bar, the rendered/raw

@@ -5,11 +5,12 @@ description: Run mutation patches on the test box and read the result - which of
 
 # Mutation runs on the box
 
-`docs/dev/mutation.md` has the rules and every outcome. A real run needs the owner's approval.
+`docs/dev/mutation.md` has the rules and every outcome. The owner has allowed real runs for pushed commits of
+public work; a PR marked private stays off the box.
 
 1. Commit and push the code under test, and stand in a clean checkout at that commit.
 2. For each mutant: edit one thing under `src/` or `scripts/`, `git diff --full-index > <scratchpad>/<name>.patch`, restore
-   the tree. A patch goes in your scratchpad and nowhere else.
+   the tree. A patch goes in your scratchpad and nowhere else; the box's run history keeps a sent one for 3 days.
 3. Pick the test files that can notice it: `node scripts/test-cover.mjs <file>`.
 4. Run it in the background, a few patches at a time:
 
@@ -27,4 +28,4 @@ Read the lines it prints:
 
 Quote only those lines. The raw log and the record it names stay on the laptop: never post, commit or print them.
 
-`box-busy` means another mutation job is running: wait and send it again later. There is no laptop fallback.
+`box-busy` means every slot for mutation jobs is taken: wait and send it again later. There is no laptop fallback.

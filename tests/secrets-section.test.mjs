@@ -4,6 +4,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { sameNode } from "./same-node.mjs";
+import { keydown } from "./trusted-window-ui-harness.mjs";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
@@ -21,6 +22,7 @@ before(async () => {
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     globalThis.Node = dom.window.Node;
+    globalThis.ShadowRoot = dom.window.ShadowRoot;   // a dialog asks what kind of root it was opened in
     globalThis.chrome = {
         runtime: { lastError: undefined, sendMessage: (msg, cb) => { sent.push(structuredClone(msg)); cb(answer(msg.payload)); } },
         storage: { onChanged: { addListener() {}, removeListener() {} } },
@@ -50,8 +52,17 @@ async function show() {
     return host;
 }
 const type = (el, value) => { el.value = value; el.dispatchEvent(new window.Event("input", { bubbles: true })); };
-const addBtn = (host) => [...host.querySelectorAll("button")].find((b) => b.textContent === "Add");
+/** The open add dialog, which is drawn outside the section. */
+const dlg = () => doc.querySelector(".chat-dialog");
+/** Press "Add secret" on the page, and give the dialog back. */
+async function openDialog(host) {
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "Add secret").click();
+    return waitFor(dlg);
+}
+const addBtn = () => [...dlg().querySelectorAll("button")].find((b) => b.textContent === "Add");
 const VALUE = "s3cr3t-VALUE-xyz";
+/** What the page listens to storage with, in the rows that change the stored list under it. */
+const storageListeners = [];
 
 // --- the list ---
 
@@ -59,14 +70,14 @@ test("the list shows each registered name and the count against the cap", async 
     const host = await show();
     assert.deepEqual([...host.querySelectorAll(".secrets-row")].map((r) => r.dataset.secretName), ["GITHUB_TOKEN", "DB_PASSWORD"]);
     assert.match(host.querySelector(".secrets-count").textContent, /2 of 64/);
-    const v = host.querySelector(".secrets-value");
+    const v = (await openDialog(host)).querySelector(".secrets-value");
     assert.equal(v.type, "password");
     assert.equal(v.getAttribute("autocomplete"), "off");
 });
 
 test("the value box has the eye every secret field has: pressed, it shows what is typed; pressed again, it hides it", async () => {
     const host = await show();
-    const v = host.querySelector(".secrets-value");
+    const v = (await openDialog(host)).querySelector(".secrets-value");
     const eye = v.parentElement.querySelector(".secret-eye");
     assert.ok(eye, "the value box sits in a SecretInput, with its eye");
     eye.click();
@@ -80,65 +91,102 @@ test("the value box has the eye every secret field has: pressed, it shows what i
 
 test("add sends name and value, then clears the value field, and the value is nowhere in the page", async () => {
     const host = await show();
-    type(host.querySelector(".secrets-name"), "NEW_KEY");
-    type(host.querySelector(".secrets-value"), VALUE);
+    await openDialog(host);
+    const field = dlg().querySelector(".secrets-value");
+    type(dlg().querySelector(".secrets-name"), "NEW_KEY");
+    type(field, VALUE);
     await tick();
-    addBtn(host).click();
+    addBtn().click();
     await tick();
     assert.deepEqual(sent.at(-1).payload, { op: "add", name: "NEW_KEY", value: VALUE });
-    assert.equal(host.querySelector(".secrets-value").value, "");
+    assert.equal(field.value, "");
     assert.ok(host.querySelector('[data-secret-name="NEW_KEY"]'));
     assert.ok(!doc.body.textContent.includes(VALUE));
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
-test("a worker refusal is shown and the value field is cleared all the same", async () => {
+test("a worker refusal is shown in the dialog, and the value stays in its hidden field", async () => {
     const host = await show();
     const prev = answer;
+    await openDialog(host);
     answer = () => ({ error: "no room" });
-    type(host.querySelector(".secrets-name"), "NEW_KEY");
-    type(host.querySelector(".secrets-value"), VALUE);
+    type(dlg().querySelector(".secrets-name"), "NEW_KEY");
+    type(dlg().querySelector(".secrets-value"), VALUE);
     await tick();
-    addBtn(host).click();
+    addBtn().click();
     await tick();
     answer = prev;
-    assert.match(host.querySelector(".secrets-err").textContent, /no room/);
-    assert.equal(host.querySelector(".secrets-value").value, "");
+    assert.match(dlg().querySelector(".secrets-err").textContent, /no room/);
+    assert.equal(dlg().querySelector(".secrets-value").value, VALUE);
+    assert.equal(dlg().querySelector(".secrets-value").type, "password");
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
-test("an invalid name or a short value is refused on the page with its reason, nothing sent, value cleared", async () => {
+test("an invalid name or a short value is refused on the page with its reason, nothing sent, value kept hidden", async () => {
     const host = await show();
-    type(host.querySelector(".secrets-name"), "lower-case");
-    type(host.querySelector(".secrets-value"), VALUE);
+    await openDialog(host);
+    type(dlg().querySelector(".secrets-name"), "lower-case");
+    type(dlg().querySelector(".secrets-value"), VALUE);
     await tick();
-    addBtn(host).click();
+    addBtn().click();
     await tick();
     assert.equal(sent.length, 1, "only the initial read was sent");
-    assert.match(host.querySelector(".secrets-err").textContent, /A-Z, 0-9 and _/);
-    assert.equal(host.querySelector(".secrets-value").value, "");
-    assert.equal(host.querySelector(".secrets-name").value, "lower-case", "the name is not rewritten");
-    type(host.querySelector(".secrets-name"), "GOOD_NAME");
-    type(host.querySelector(".secrets-value"), "short");
+    assert.match(dlg().querySelector(".secrets-err").textContent, /A-Z, 0-9 and _/);
+    assert.equal(dlg().querySelector(".secrets-value").value, VALUE);
+    assert.equal(dlg().querySelector(".secrets-value").type, "password");
+    assert.equal(dlg().querySelector(".secrets-name").value, "lower-case", "the name is not rewritten");
+    type(dlg().querySelector(".secrets-name"), "GOOD_NAME");
+    type(dlg().querySelector(".secrets-value"), "short");
     await tick();
-    addBtn(host).click();
+    addBtn().click();
     await tick();
     assert.equal(sent.length, 1);
-    assert.match(host.querySelector(".secrets-err").textContent, /characters/);
+    assert.match(dlg().querySelector(".secrets-err").textContent, /characters/);
     assert.ok(!doc.body.innerHTML.includes(VALUE));
 });
 
-test("a value holding half of a character is refused on the page with its reason, nothing sent, value cleared", async () => {
+test("a value the eye shows is hidden again, and kept, when the form refuses the name", async () => {
+    const host = await show();
+    const field = (await openDialog(host)).querySelector(".secrets-value");
+    type(dlg().querySelector(".secrets-name"), "lower-case");
+    type(field, VALUE);
+    await tick();
+    field.parentElement.querySelector(".secret-eye").click();
+    assert.ok(await waitFor(() => field.type === "text"), "control: the eye showed it");
+    addBtn().click();
+    assert.ok(await waitFor(() => dlg().querySelector(".secrets-err")), "the form refused it");
+    assert.equal(field.type, "password");
+    assert.equal(field.value, VALUE);
+    assert.equal(sent.length, 1, "only the initial read was sent");
+});
+
+test("a name holding a control, a direction or an invisible character is refused in the dialog, and nothing is sent", async () => {
+    const host = await show();
+    await openDialog(host);
+    for (const bad of ["TO\u202eKEN", "TO\u200bKEN", "TO\u0007KEN", "TOKEN\u202e"]) {
+        type(dlg().querySelector(".secrets-name"), bad);
+        type(dlg().querySelector(".secrets-value"), VALUE);
+        await tick();
+        addBtn().click();
+        await tick();
+        assert.equal(sent.length, 1, `${JSON.stringify(bad)}: only the initial read was sent`);
+        assert.match(dlg().querySelector(".secrets-err").textContent, /A-Z, 0-9 and _/);
+    }
+});
+
+test("a value holding half of a character is refused on the page with its reason, nothing sent, value kept hidden", async () => {
     const host = await show();
     const before = sent.length;
-    type(host.querySelector(".secrets-name"), "HALF");
-    type(host.querySelector(".secrets-value"), "abcdefgh\ud83dijkl");
+    await openDialog(host);
+    type(dlg().querySelector(".secrets-name"), "HALF");
+    type(dlg().querySelector(".secrets-value"), "abcdefgh\ud83dijkl");
     await tick();
-    addBtn(host).click();
+    addBtn().click();
     await tick();
-    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
+    assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, "The value holds half of a character (part of a cut emoji, for example), so it was not saved. Paste the whole value again.");
     assert.equal(sent.length, before);
-    assert.equal(host.querySelector(".secrets-value").value, "");
+    assert.equal(dlg().querySelector(".secrets-value").value, "abcdefgh\ud83dijkl");
+    assert.equal(dlg().querySelector(".secrets-value").type, "password");
 });
 
 // --- remove ---
@@ -248,16 +296,18 @@ test("the whole list unreadable: its text and Remove all, no form, no count, no 
     assert.ok(!host.textContent.includes("No secret registered."));
 });
 
-test("Enter again puts the name in the form, focuses the value and drops what was typed there, sending nothing", async (t) => {
+test("Enter again opens the dialog with the name, the value empty and focused, sending nothing", async (t) => {
     const host = await showView(t, mixed());
-    await settled(() => type(host.querySelector(".secrets-value"), VALUE));
+    await click(host, "Add secret");
+    await settled(() => type(dlg().querySelector(".secrets-value"), VALUE));
+    await click(dlg(), "Cancel");
     await click(host, "Enter again");
-    assert.equal(host.querySelector(".secrets-name").value, "STRIPE_KEY");
-    assert.equal(host.querySelector(".secrets-value").value, "");
-    sameNode(doc.activeElement, host.querySelector(".secrets-value"));
+    assert.equal(dlg().querySelector(".secrets-name").value, "STRIPE_KEY");
+    assert.equal(dlg().querySelector(".secrets-value").value, "");
+    sameNode(doc.activeElement, dlg().querySelector(".secrets-value"));
     assert.deepEqual(ops(), []);
-    await settled(() => type(host.querySelector(".secrets-value"), VALUE));
-    await click(host, "Add");
+    await settled(() => type(dlg().querySelector(".secrets-value"), VALUE));
+    await click(dlg(), "Add");
     assert.deepEqual(ops(), [{ op: "add", name: "STRIPE_KEY", value: VALUE }]);
 });
 
@@ -306,12 +356,13 @@ test("a newer answer closes the question: a yes to one list is not a yes to anot
 test("the form's own check takes an unreadable name as a replacement when the store is full, and refuses a new one", async (t) => {
     const names = Array.from({ length: 62 }, (_, i) => `N${i}`);
     const host = await showView(t, { names, count: 64, unreadable: { names: ["STRIPE_KEY"], unnamed: 1, whole: false } });
+    await click(host, "Add secret");
     const fill = async (name) => {
-        await settled(() => { type(host.querySelector(".secrets-name"), name); type(host.querySelector(".secrets-value"), VALUE); });
-        await click(host, "Add");
+        await settled(() => { type(dlg().querySelector(".secrets-name"), name); type(dlg().querySelector(".secrets-value"), VALUE); });
+        await click(dlg(), "Add");
     };
     await fill("ONE_MORE");
-    assert.match(host.querySelector(".secrets-err").textContent, /At most 64/);
+    assert.match(dlg().querySelector(".secrets-err").textContent, /At most 64/);
     assert.deepEqual(ops(), []);
     await fill("STRIPE_KEY");
     assert.deepEqual(ops(), [{ op: "add", name: "STRIPE_KEY", value: VALUE }]);
@@ -325,15 +376,17 @@ test("Enter again clears a standing error", async (t) => {
     sameNode(host.querySelector(".secrets-err"), null);
 });
 
-test("a refused add is told in the form, a refused remove above the list, each in a red card that is an alert", async (t) => {
+test("a refused add is told in the dialog, a refused remove above the list, each in a red card that is an alert", async (t) => {
     const host = await showAnswering(t, (p) => (p.op ? { error: "no room" } : { data: mixed() }));
-    const card = () => { const all = host.querySelectorAll(".secrets-err"); assert.equal(all.length, 1); return all[0]; };
-    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
-    await click(host, "Add");
-    sameNode(card().parentElement, host.querySelector(".secrets-add"), "the card is not in the add form");
-    assert.equal(card().querySelector(".warn-title").textContent, "Problem: adding failed");
+    const card = () => { const all = doc.querySelectorAll(".secrets-err"); assert.equal(all.length, 1); return all[0]; };
+    await click(host, "Add secret");
+    await settled(() => { type(dlg().querySelector(".secrets-name"), "NEW_KEY"); type(dlg().querySelector(".secrets-value"), VALUE); });
+    await click(dlg(), "Add");
+    assert.ok(dlg().contains(card()), "the card is not in the dialog");
+    assert.equal(card().querySelector(".warn-title").textContent, "Problem: this secret was not added");
     assert.equal(card().querySelector(".warn-body").textContent, "no room");
     assert.ok(card().matches('.warn-card-red[role="alert"]'));
+    await click(dlg(), "Cancel");
     await click(host.querySelector('[data-secret-name="STRIPE_KEY"]'), "Remove");
     sameNode(card().parentElement, host, "the card is not at the top of the section");
     assert.equal(card().querySelector(".warn-title").textContent, "Problem: removing failed");
@@ -386,24 +439,27 @@ for (const [how, reply] of [["an error", () => ({ error: "boom" })], ["no answer
 test("a save the browser failed shows the fixed sentence, and the value typed is nowhere in the page", async (t) => {
     const { registryFailure } = await import("../src/sw/sw-secret-registry.ts");
     const host = await showAnswering(t, (p) => (p.op ? { error: registryFailure(p.op) } : { data: { names: ["GITHUB_TOKEN"], count: 1 } }));
-    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
-    await click(host, "Add");
+    await click(host, "Add secret");
+    await settled(() => { type(dlg().querySelector(".secrets-name"), "NEW_KEY"); type(dlg().querySelector(".secrets-value"), VALUE); });
+    await click(dlg(), "Add");
     assert.deepEqual(ops(), [{ op: "add", name: "NEW_KEY", value: VALUE }], "control: the value was sent");
-    assert.equal(host.querySelector(".secrets-err .warn-title").textContent, "Problem: adding failed");
-    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, "The browser could not save the change. Try again.");
-    assert.ok(!host.outerHTML.includes(VALUE));
-    assert.ok([...host.querySelectorAll("input")].every((i) => !i.value.includes(VALUE)));
+    assert.equal(dlg().querySelector(".secrets-err .warn-title").textContent, "Problem: this secret was not added");
+    assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, "The browser could not save the change. Try again.");
+    assert.ok(!doc.body.outerHTML.includes(VALUE));
+    const holding = [...doc.querySelectorAll("input")].filter((i) => i.value.includes(VALUE));
+    assert.deepEqual(holding.map((i) => [i.className, i.type]), [["chat-dialog-field secrets-value", "password"]]);
 });
 
 test("the name of an entry that cannot be read is drawn as text, in its row and in a refusal that says it", async (t) => {
     const evil = `<img src=x onerror=alert(1)><b class="planted">N</b>`;
     const refusal = `The value was not saved. First enter again or remove each secret that cannot be read: ${evil}.`;
     const host = await showAnswering(t, (p) => (p.op ? { error: refusal } : { data: { names: [], count: 1, unreadable: { names: [evil], unnamed: 0, whole: false } } }));
-    await settled(() => { type(host.querySelector(".secrets-name"), "NEW_KEY"); type(host.querySelector(".secrets-value"), VALUE); });
-    await click(host, "Add");
+    await click(host, "Add secret");
+    await settled(() => { type(dlg().querySelector(".secrets-name"), "NEW_KEY"); type(dlg().querySelector(".secrets-value"), VALUE); });
+    await click(dlg(), "Add");
     assert.equal(host.querySelector(".secrets-bad .row-name").textContent, evil);
-    assert.equal(host.querySelector(".secrets-err .warn-body").textContent, refusal);
-    sameNode(host.querySelector("img, .planted"), null);
+    assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, refusal);
+    sameNode(doc.querySelector("img, .planted"), null);
 });
 
 test("an answer without `unreadable` draws with no warning and no repair", async (t) => {
@@ -412,4 +468,265 @@ test("an answer without `unreadable` draws with no warning and no repair", async
     sameNode(host.querySelector(".secrets-whole, .secrets-unnamed, .secrets-bad"), null);
     assert.ok(host.textContent.includes("No secret registered."));
     assert.match(host.querySelector(".secrets-count").textContent, /0 of 64/);
+});
+
+// --- the add dialog: closing, waiting, and an answer that comes late ---
+
+const LIST = () => ({ data: { names: ["GITHUB_TOKEN"], count: 1 } });
+/** The page with every add left waiting; `held[i]` answers the i-th one. */
+async function showHolding(t) {
+    const prev = chrome.runtime.sendMessage;
+    const held = [];
+    chrome.runtime.sendMessage = (msg, cb) => {
+        sent.push(structuredClone(msg));
+        if (msg.payload.op) held.push((res) => settled(() => cb(res)));
+        else cb(LIST());
+    };
+    const host = doc.getElementById("root");
+    t.after(() => { render(null, host); chrome.runtime.sendMessage = prev; });
+    render(null, host);
+    sent.length = 0;
+    await settled(() => render(h(M.SecretsSectionBody, {}), host));
+    return { host, held };
+}
+/** Open the dialog and type a name and a value into it. */
+async function fillDialog(host, name = "NEW_KEY", value = VALUE) {
+    await click(host, "Add secret");
+    await settled(() => { type(dlg().querySelector(".secrets-name"), name); type(dlg().querySelector(".secrets-value"), value); });
+    return dlg().querySelector(".secrets-value");
+}
+const eye = () => settled(() => dlg().querySelector(".secret-eye").click());
+const escape = () => settled(() => { doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+const backdrop = () => settled(() => { doc.querySelector(".chat-dialog-back").dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+
+for (const [how, close] of [
+    ["Cancel", () => click(dlg(), "Cancel")],
+    ["Escape", escape],
+    ["the backdrop", backdrop],
+    ["success", async ({ held }) => { await click(dlg(), "Add"); await held[0](LIST()); }],
+    ["a refused add, then Cancel", async ({ held }) => { await click(dlg(), "Add"); await held[0]({ error: "no room" }); await click(dlg(), "Cancel"); }],
+    ["Cancel while the add runs", async () => { await click(dlg(), "Add"); await click(dlg(), "Cancel"); }],
+    ["Cancel while the value is shown", async () => { await eye(); await click(dlg(), "Cancel"); }],
+    ["the page unmounting", ({ host }) => settled(() => render(null, host))],
+    ["the whole list becoming unreadable", async () => {
+        const listeners = storageListeners;
+        chrome.runtime.sendMessage = (msg, cb) => cb({ data: wholeList() });
+        await settled(() => listeners.forEach((f) => f({ ml_secret_registry: {} }, "local")));
+    }],
+]) {
+    test(`closed by ${how}: the field is emptied and the dialog is gone, and a new one is empty and hidden`, async (t) => {
+        const prevOnChanged = chrome.storage.onChanged;
+        storageListeners.length = 0;
+        chrome.storage.onChanged = { addListener: (f) => storageListeners.push(f), removeListener() {} };
+        t.after(() => { chrome.storage.onChanged = prevOnChanged; });
+        const at = await showHolding(t);
+        const field = await fillDialog(at.host);
+        await close(at);
+        assert.equal(field.value, "");
+        sameNode(dlg(), null);
+        if (how === "the page unmounting" || how === "the whole list becoming unreadable") return;
+        await click(at.host, "Add secret");
+        assert.equal(dlg().querySelector(".secrets-name").value, "");
+        assert.equal(dlg().querySelector(".secrets-value").value, "");
+        assert.equal(dlg().querySelector(".secrets-value").type, "password");
+    });
+}
+
+test("a dialog the unreadable list closed stays closed when the list can be read again, until Add secret is pressed", async (t) => {
+    const prevOnChanged = chrome.storage.onChanged;
+    storageListeners.length = 0;
+    chrome.storage.onChanged = { addListener: (f) => storageListeners.push(f), removeListener() {} };
+    t.after(() => { chrome.storage.onChanged = prevOnChanged; });
+    const { host } = await showHolding(t);
+    await fillDialog(host);
+    const answers = async (res) => {
+        chrome.runtime.sendMessage = (msg, cb) => cb(res);
+        await settled(() => storageListeners.forEach((f) => f({ ml_secret_registry: {} }, "local")));
+    };
+    await answers({ data: wholeList() });
+    sameNode(host.querySelector(".secrets-add"), null);
+    sameNode(dlg(), null);
+    await answers(LIST());
+    assert.ok(host.querySelector(".secrets-add"), "control: the list is read again");
+    sameNode(dlg(), null);
+    await click(host, "Add secret");
+    assert.ok(dlg());
+});
+
+test("while the add runs: a spinner, a shown value hidden again and kept, and no second send", async (t) => {
+    const { host, held } = await showHolding(t);
+    const field = await fillDialog(host);
+    await eye();
+    assert.equal(field.type, "text", "control: the eye showed it");
+    await click(dlg(), "Add");
+    assert.ok(dlg().querySelector(".cspin"));
+    assert.equal(field.type, "password");
+    assert.equal(field.value, VALUE);
+    assert.equal(addBtn().disabled, true);
+    await click(dlg(), "Add");
+    await settled(() => keydown(window, field, "Enter"));
+    assert.equal(ops().length, 1);
+    assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
+    await held[0]({ error: "no room" });
+    sameNode(dlg().querySelector(".cspin"), null);
+    assert.equal(field.value, VALUE);
+    assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
+});
+
+test("Enter in either field adds; a scripted or held Enter does not", async (t) => {
+    const { host, held } = await showHolding(t);
+    const field = await fillDialog(host);
+    await settled(() => { field.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await settled(() => keydown(window, field, "Enter", { repeat: true }));
+    assert.deepEqual(ops(), []);
+    await settled(() => keydown(window, dlg().querySelector(".secrets-name"), "Enter"));
+    assert.deepEqual(ops(), [{ op: "add", name: "NEW_KEY", value: VALUE }]);
+    await held[0]({ error: "no room" });
+    await settled(() => keydown(window, field, "Enter"));
+    assert.equal(ops().length, 2);
+});
+
+test("an add refused after the dialog closed is told on the page, with the name and no value", async (t) => {
+    const { host, held } = await showHolding(t);
+    await fillDialog(host);
+    await click(dlg(), "Add");
+    await click(dlg(), "Cancel");
+    await held[0]({ error: "no room" });
+    sameNode(dlg(), null);
+    const card = host.querySelector(".secrets-err");
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
+    assert.equal(card.querySelector(".warn-body").textContent, "NEW_KEY: no room");
+    assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
+});
+
+test("a name refused for being a secret's value, once the dialog is closed, is told without the name anywhere on the page", async (t) => {
+    const { NAME_IS_VALUE } = await import("../src/secret-registry.ts");
+    const { host, held } = await showHolding(t);
+    const logged = [];
+    for (const k of ["log", "warn", "error", "info", "debug"]) t.mock.method(console, k, (...a) => { logged.push(a.map(String).join(" ")); });
+    await fillDialog(host, "STORED_VALUE_1");
+    await click(dlg(), "Add");
+    await click(dlg(), "Cancel");
+    await held[0]({ error: NAME_IS_VALUE });
+    const card = host.querySelector(".secrets-err");
+    assert.equal(card.querySelector(".warn-title").textContent, "Problem: this secret was not added");
+    assert.equal(card.querySelector(".warn-body").textContent, "The name is the same as a secret's value. Choose a different name.");
+    assert.ok(!doc.documentElement.outerHTML.includes("STORED_VALUE_1"), "no text, tip or label holds it");
+    assert.deepEqual([...doc.querySelectorAll("input, textarea")].filter((i) => i.value.includes("STORED_VALUE_1")).length, 0);
+    assert.ok(!logged.join("\n").includes("STORED_VALUE_1"));
+});
+
+test("the page itself refuses a name typed as the value too, and a value that is a listed name, sending nothing", async (t) => {
+    const { host } = await showHolding(t);
+    for (const [name, value, why] of [
+        ["SAME_TEXT_1", "SAME_TEXT_1", "The name is the same as a secret's value. Choose a different name."],
+        ["NEW_KEY", "GITHUB_TOKEN", "The value is the same as a saved secret's name. Remove that secret first, then add it under a different name."],
+    ]) {
+        await fillDialog(host, name, value);
+        await click(dlg(), "Add");
+        assert.equal(dlg().querySelector(".secrets-err .warn-body").textContent, why);
+        await click(dlg(), "Cancel");
+    }
+    assert.deepEqual(ops(), []);
+});
+
+for (const [how, reply] of [["refused", { error: "no room" }], ["successful", LIST()]]) {
+    test(`a ${how} answer for a closed dialog changes nothing in one opened since`, async (t) => {
+        const { host, held } = await showHolding(t);
+        await fillDialog(host);
+        await click(dlg(), "Add");
+        await click(dlg(), "Cancel");
+        const field = await fillDialog(host, "OTHER", "another-value-99");
+        const newer = dlg();
+        await held[0](reply);
+        sameNode(dlg(), newer);
+        assert.equal(newer.querySelector(".secrets-name").value, "OTHER");
+        assert.equal(field.value, "another-value-99");
+        sameNode(newer.querySelector(".secrets-err"), null);
+        sameNode(newer.querySelector(".cspin"), null);
+        assert.equal(addBtn().disabled, false);
+    });
+}
+
+for (const [how, close] of [
+    ["a successful Add", async ({ held }) => { await click(dlg(), "Add"); await held[0](LIST()); }],
+    ["Cancel", () => click(dlg(), "Cancel")],
+]) {
+    test(`after ${how} no node in the document holds the typed value, and the value field opens empty`, async (t) => {
+        const at = await showHolding(t);
+        await fillDialog(at.host);
+        await close(at);
+        sameNode(dlg(), null);
+        assert.ok(!doc.documentElement.outerHTML.includes(VALUE));
+        assert.deepEqual([...doc.querySelectorAll("input, textarea")].filter((i) => i.value.includes(VALUE)).map((i) => i.className), []);
+        await click(at.host, "Add secret");
+        assert.equal(dlg().querySelector(".secrets-value").value, "");
+    });
+}
+
+test("each field of the dialog is named by its label", async (t) => {
+    const { host } = await showHolding(t);
+    await click(host, "Add secret");
+    const labelled = (field) => [...dlg().querySelector(field).labels].map((l) => l.textContent);
+    assert.deepEqual(labelled(".secrets-name"), ["Name"]);
+    assert.deepEqual(labelled(".secrets-value"), ["Value"]);
+});
+
+// --- the add dialog: where the focus goes when it closes ---
+
+/** Press `btn`, then let the focus be put back, which waits a task. */
+const afterFocus = async (fn) => { await settled(fn); await settled(() => new Promise((r) => setTimeout(r, 5))); await tick(); };
+
+for (const [how, close] of [
+    ["Cancel", () => button(dlg(), "Cancel").click()],
+    ["Escape", () => { doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }],
+    ["the backdrop", () => { doc.querySelector(".chat-dialog-back").dispatchEvent(new window.Event("pointerdown", { bubbles: true })); }],
+]) {
+    test(`closed by ${how}, the focus goes back to "Add secret"`, async (t) => {
+        const { host } = await showHolding(t);
+        await click(host, "Add secret");
+        await afterFocus(() => close());
+        sameNode(doc.activeElement, button(host, "Add secret"));
+    });
+}
+
+test("closed after Enter again, the focus goes back to that row's button, and to \"Add secret\" when the row has gone", async (t) => {
+    const prev = chrome.runtime.sendMessage;
+    let saved = false;
+    chrome.runtime.sendMessage = (msg, cb) => {
+        if (msg.payload.op === "add") saved = true;
+        cb({ data: saved ? { names: ["GITHUB_TOKEN", "DB_PASSWORD", "STRIPE_KEY"], count: 3 } : mixed(0) });
+    };
+    const host = doc.getElementById("root");
+    t.after(() => { render(null, host); chrome.runtime.sendMessage = prev; });
+    render(null, host);
+    await settled(() => render(h(M.SecretsSectionBody, {}), host));
+    await click(host, "Enter again");
+    await afterFocus(() => button(dlg(), "Cancel").click());
+    sameNode(doc.activeElement, button(host, "Enter again"));
+    await click(host, "Enter again");
+    await settled(() => type(dlg().querySelector(".secrets-value"), VALUE));
+    await afterFocus(() => button(dlg(), "Add").click());
+    sameNode(dlg(), null);
+    sameNode(button(host, "Enter again"), undefined);
+    sameNode(doc.activeElement, button(host, "Add secret"));
+});
+
+test("a focus the person has moved since is not taken back", async (t) => {
+    const { host, held } = await showHolding(t);
+    await fillDialog(host);
+    await click(dlg(), "Add");
+    const other = host.querySelector(".perm-x");
+    other.focus();
+    await held[0](LIST());
+    await afterFocus();
+    sameNode(dlg(), null);
+    sameNode(doc.activeElement, other);
+});
+
+test("the section unmounting with the dialog open moves no focus", async (t) => {
+    const { host } = await showHolding(t);
+    await click(host, "Add secret");
+    await afterFocus(() => render(null, host));
+    sameNode(doc.activeElement, doc.body);
 });

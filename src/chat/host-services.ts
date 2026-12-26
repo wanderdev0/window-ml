@@ -13,6 +13,8 @@ import { taskHost } from "../sidebar/step-tasks";
 import type { ChatStore } from "./chat-store";
 import { mayCommand, resumesOnSend } from "./grants";
 import { claimsVision } from "./sees-images";
+import { fileViewers } from "./file-preview";
+import { openAttached } from "./open-attached";
 import type { ClientPlatform } from "./platform";
 import { CRASH_NOT_RELOADED, crashOffer } from "./crash-offer";
 import { summaryFor, summaryTab } from "./session-summary";
@@ -67,6 +69,12 @@ export function hostServices(store: ChatStore, platform: ClientPlatform, reading
     return {
         // The store keeps it from the same root answer as the files count, and re-asks on `files-changed`.
         sessionAttachments: (key) => store.attachments.value.get(key as SessionKey),
+        fileOpener: (key) => {
+            const id = idOf(key as SessionKey);
+            // Both are signals, so a chip drawn before the viewer mounted or the capability appeared draws again.
+            const viewer = fileViewers.value > 0 && !!id && !!store.runtimes.value.find((r) => r.id === id.runtime)?.capabilities.filePreview;
+            return viewer ? (file, from) => void openAttached(store, key as SessionKey, file, from) : null;
+        },
         sideCalls: (key) => {
             const id = idOf(key);
             // Reads the runtimes signal, so a render that asks stays subscribed to the answer changing.

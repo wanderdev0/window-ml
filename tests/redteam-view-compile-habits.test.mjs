@@ -508,7 +508,7 @@ test("RED TEAM: the bare-JSX sentence is shown only where the compile binding is
     assert.match(VIEW_JSX_HINT, /string/);
     staticSentence(VIEW_JSX_HINT, "VIEW_JSX_HINT");
 
-    const jsxScript = (id) => `const r = await ml.view.compile(({ data }) => <Text>{data.SECRETX}</Text>, "@tool:${id}"); return r;`;
+    const jsxScript = (id) => `const r = await ml.view.compile(({ data }) => { return <Text>{data.SECRETX}</Text>; }, "@tool:${id}"); return r;`;
     const ptrScript = (id) => `if (false) return ml.dereference("@tool:${id}"); return <Text>SECRETX</Text>;`;
     const parseScript = (id) => `ml.view.compile("x", "@tool:${id}"); return JSON.parse("<");`;
     const typeScript = (id) => `ml.view.compile("x", "@tool:${id}"); null.boom;`;

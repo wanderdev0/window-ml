@@ -44,7 +44,7 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "`ml`: `ml.pipe(text, \"grep x | head\")` filters any string; `ml.queryAll('host >>> inner')` pierces shadow " +
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +
     "`ml.fetch(url)` reads another URL inline, and re-reading an approved one from a read-only survey is free; " +
-    "`state` (`ml.state`) persists across calls: stash results and helpers there and reuse them. " +
+    "`state` (bare, not `ml.state`) keeps results and helpers for later calls until the page changes; using it asks the user. " +
     EXEC_PREFER_TOOL;
 
 /** The last sentence of {@link EXEC_SHORT}: a dedicated tool first. A run that surveys in code swaps it (`withCodeSurvey`). */
@@ -196,10 +196,14 @@ export const TOOL_DETAILS: Readonly<Record<string, string>> = {
         "it from a read-only survey is then free (cached), like `python_exec` on a Google Sheet. Failures aren't " +
         "cached; `ml.fetch(url, { fresh: true })` skips the cache for a live re-fetch and needs approval, even for a " +
         "cached url.",
-        "`state` is a live page kernel, like a notebook's cells: for multi-step work define helpers and stash " +
-        "intermediate results ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')]" +
-        ".map(...)`; call 2: `state.rows.filter(r => r.total > 100).length`). It is one object for the whole page " +
-        "session and every run in this tab, so it survives, but two parallel runs share it.",
+        "`state` keeps values between exec calls on one page: for multi-step work define helpers and stash results " +
+        "ONCE, then reuse them (call 1: `state.rows = [...document.querySelectorAll('tr')].map(...)`; call 2: " +
+        "`state.rows.filter(r => r.total > 100).length`). Write it bare, not `ml.state`. A script that uses it asks the " +
+        "user, even to read it. A navigation or reload empties it. The page's `state` is shared by every run in the tab; " +
+        "a script that runs outside the page's world (the call or the settings ask for `isolated`, it names a pointer or " +
+        "a member the page never has, such as `ml.sh`, or the page is not approved for `window.ml`) gets another one, " +
+        "this run's own. A run with no tab has none, and in the page's world, on a page that blocks `eval`, the bare " +
+        "`state` is not bound.",
     ].join("\n\n"),
     fetch_url: [
         "Also works on pages that block the extension (e.g. raw.githubusercontent.com). GET only: no request body and " +

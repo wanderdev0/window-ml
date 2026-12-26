@@ -51,7 +51,7 @@ globalThis.chrome = {
 };
 const { leaseCell, pyKernelBusy, pyDetachedText, pyTailText, pyCancelText } = await import("../src/sw/sw-python-task.ts");
 const { pythonStarted, pythonDone, runPython } = await import("../src/sw/sw-python.ts");
-const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, endTasks, closeTurnTasks, openTasks, taskDrained, cancelPageTasks, hydrateTasks, dropAllTaskMemory, detachedCapMs, stopTaskByPerson, cancelLevelLostTasks, taskOutputOf } = await import("../src/sw/sw-tasks.ts");
 const { capMinutes } = await import("../src/python/py-lease.ts");
 const { dropPyTaskMemory } = await import("../src/sw/sw-python-task.ts");
 const { resetStateRegistry } = await import("../src/state-registry.ts");
@@ -584,6 +584,44 @@ test("task tail on a cell the offscreen document no longer runs answers 'It has 
     await done(c);
 });
 
+/** Forty printed lines as the offscreen document keeps them for the person, a mark per line, and the answer they make. */
+function keptForty() {
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`), text = `${lines.join("\n")}\n`;
+    const marks = lines.map((_, i) => [lines.slice(0, i).join("\n").length + (i ? 1 : 0), 1000 + i]);
+    const head = "stdout (40 lines so far):\n";
+    return { kept: { running: true, text, marks, dropped: false, total: text.length }, shown: head + lines.join("\n"), marks: marks.map(([o, t]) => [o + head.length, t]) };
+}
+/** The person reads `c`'s forty lines in full, then `same` for the revision held. */
+async function readsForty(c) {
+    const forty = keptForty();
+    tailAnswer = forty.kept;
+    const b = sent.length;
+    const a = await taskOutputOf(c.runId, c.r.id);
+    assert.deepEqual(sent.slice(b).filter((m) => m.type === "PY_TAIL"), [{ type: "PY_TAIL", cell: c.id, kept: true }]);
+    assert.deepEqual(Object.keys(a).sort(), ["marks", "rev", "status", "text"]);
+    assert.equal(a.status, "running");
+    assert.equal(a.text, forty.shown);
+    assert.deepEqual(a.marks, forty.marks);
+    assert.deepEqual(await taskOutputOf(c.runId, c.r.id, a.rev), { status: "running", same: true });
+}
+
+test("the person's read of a detached cell answers all of the kept lines with their times and a revision, and `same` for the revision sent back", T, async () => {
+    const c = await detached();
+    try {
+        await readsForty(c);
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+});
+
+test("the person's read of a detached cell the offscreen document no longer runs says it has just ended", T, async () => {
+    const c = await detached();
+    try {
+        tailAnswer = { running: false };
+        const a = await taskOutputOf(c.runId, c.r.id);
+        assert.equal(a.status, "running");
+        assert.equal(a.text, "It has just ended; its result arrives on its own.");
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+});
+
 /** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
 const CUT_ALPHABET = "§¶¤¦©®°±µ";
 const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
@@ -1100,6 +1138,16 @@ test("hydrate: a running py row is attached again with the kernel locked, cancel
     assert.equal(pyKernelBusy(c.runId), null);
     resultAnswer = { result: null }; tailAnswer = { running: true, text: "" };
     await done(c);
+});
+
+test("hydrate: the person's read of a cell attached again after a restart answers all of the kept lines, their times and `same`", T, async () => {
+    const c = await detached();
+    try {
+        runControllers.delete(c.runId); runInboxes.delete(c.runId);
+        evict();
+        await nextTurn(c.runId);
+        await readsForty(c);
+    } finally { tailAnswer = { running: true, text: "" }; await done(c); }
 });
 
 // A registered value the plain formatter's output cap would split (sw-python-late.ts `plainPyOutcome`), through both

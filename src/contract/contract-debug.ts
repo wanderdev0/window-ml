@@ -8,7 +8,7 @@
 // Type-only, so the cycle with contract.ts (which re-exports this file) erases at build entirely.
 import type { JsonSchema } from "../contract";
 import type { ExtendProfile, NeutralMessage, TokenUsage, GenPhase, Sampling } from "./contract-chat";
-import type { RemoteToolTarget, RemoteTiming, ShCallSpan, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
+import type { RemoteToolTarget, RemoteTiming, ShCallSpan, ShPolicyRefusal, PersistGrant, ReusedGrant, StartAsk } from "./contract-agent";
 import type { RenderDescriptor, ToolFeedback, AnswerMedia } from "./contract-render";
 import type { CellFacts } from "../agent/cell-facts";
 
@@ -352,6 +352,10 @@ export interface DebugAgentStep extends DebugBase {
     remoteMs?: RemoteTiming;
     /** The `ml.sh` calls this step made, in the order they finished. Absent when it made none. */
     shCalls?: ShCallSpan[];
+    /** The `ml.sh` calls of this step a policy refused, in the order they were refused. Absent when there were none. */
+    shRefused?: ShPolicyRefusal[];
+    /** How many more were refused than `shRefused` lists. Absent when it lists them all. */
+    shRefusedMore?: number;
     /** What the cell did (exec / python_exec), recorded by the worker; never model-facing (docs/spec/CELL_FACTS.md). */
     cell?: CellFacts;
     /** A monotonic id per TOOL-call step in a run, so the sidebar can correlate the in-flight START
@@ -691,7 +695,22 @@ export interface TaskStopAnswer { confirmed: boolean; owed?: "may-reset-python" 
  *  when it answered (epoch ms). */
 export interface TaskFeed { rows: TaskRow[]; at: number }
 
-/** One task's output as the person's detail reads it (TASK_TAIL): `text` is a running task's small tail or an ended
- *  task's stored result, scrubbed as the model reads it; null when there is none, and then `absent` is the executor's own
+/** One task's output as the person's detail reads it (TASK_TAIL): `text` is the last part of a running task's output or an
+ *  ended task's stored result, masked as the model's is; null when there is none, and then `absent` is the executor's own
  *  sentence for that (omitted when the executor has none). Model-written text: drawn as text, never as markup. */
-export interface TaskTailAnswer { status: TaskRow["status"]; text: string | null; absent?: string }
+export interface TaskTailText {
+    status: TaskRow["status"];
+    text: string | null;
+    absent?: string;
+    /** Output before `text` is not in the answer. `text` may be "" with it. */
+    earlier?: true;
+    /** `[offset in UTF-16 units of text, epoch ms]`, ascending: when what follows was printed. Absent: no times. Read them
+     *  through `readMarks` (agent/kept-output.ts). */
+    marks?: [number, number][];
+    /** Only while the task runs. Opaque: compare it for equality and send it back. */
+    rev?: string;
+    same?: undefined;
+}
+
+/** What TASK_TAIL answers: the task's output, or that nothing changed since the revision the asker sent. */
+export type TaskTailAnswer = TaskTailText | { status: TaskRow["status"]; same: true };

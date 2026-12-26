@@ -48,6 +48,10 @@ export interface SidebarServices {
      *  for {@link SidebarServices.sessionAttachments} on demand has it (the panel, the overlay, the HUD card): the chat
      *  page's store asks by itself. */
     watchAttachments?(session: string): () => void;
+    /** What opens a file attached to a sent message in this host's file viewer, by the file's id; `from` is the control
+     *  pressed, focused again when the viewer closes. Read during render, over signals: null where there is no viewer on
+     *  the page or the session's runtime previews no files. Only the chat page has a viewer: absent elsewhere. */
+    fileOpener?(session: string): ((id: string, from: HTMLElement) => void) | null;
     /** Is there a Python bench to open a script in? Only the extension frames have one today. */
     bench: boolean;
     /** answer an approval gate by the pending step's `seq`. `feedback` is a sentence that reaches the MODEL on a
@@ -190,7 +194,7 @@ export interface SidebarServices {
     cancelTask?: ((session: string, run: string, id: string, o?: { ifQueued?: boolean }) => Promise<import("../contract/contract-debug").TaskStopAnswer>) | null;
     /** One task's output for its detail (docs/spec/CHAT_PAGE.md, "The data: TASK_TAIL"): a running task's tail, an ended
      *  task's stored result, read-only. Present exactly where `tasks` is. A read that fails rejects. */
-    taskTail?: ((session: string, run: string, id: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
+    taskTail?: ((session: string, run: string, id: string, rev?: string) => Promise<import("../contract/contract-debug").TaskTailAnswer>) | null;
     /** Set for a session on THIS browser's own runtime and build, whose detach limits are this bundle's constants
      *  (step-limit.ts); `capMin` is the `detachedTaskMaxMin` setting where the surface has it. Null or absent: nobody
      *  here knows the limit, and a running step draws none. */

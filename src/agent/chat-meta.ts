@@ -66,15 +66,25 @@ export function findResident(resident: ResidentModel[], model: string): Resident
 const estimateTokens = (s: string): number => (s ? Math.round(s.length / 4) : 0);
 
 /**
+ * The fixed part of every request, estimated from its characters: the system prompt, and the tool list as it is sent.
+ * One estimate for `chat_metadata` and `ml.current.usage`.
+ * @param systemPrompt the run's system prompt
+ * @param tools the run's tools
+ */
+export function overheadTokens(systemPrompt: string, tools: ChatMetaSource["tools"]): { systemTokens: number; toolTokens: number } {
+    let toolJson = "";
+    try { toolJson = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
+    return { systemTokens: estimateTokens(systemPrompt), toolTokens: estimateTokens(toolJson) };
+}
+
+/**
  * Resolve the facts `chat_metadata` reports about a run's model: capabilities, residency, the machine, the fixed prompt overhead and where the user is. Every lookup degrades to null, so the tool still reports the rest.
  * @param src the run's identity and lookups
  * @returns the facts; with no model only the model, its null facts, the overhead, the backend and the focus line are given
  */
 export async function resolveChatMeta(src: ChatMetaSource): Promise<ChatMeta> {
     const { model } = src;
-    let toolJson = "";
-    try { toolJson = JSON.stringify(src.tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
-    const overhead = { systemTokens: estimateTokens(src.systemPrompt), toolTokens: estimateTokens(toolJson), backend: backendLabel(src.apiFormat, src.chatUrl) };
+    const overhead = { ...overheadTokens(src.systemPrompt, src.tools), backend: backendLabel(src.apiFormat, src.chatUrl) };
     const userFocus = await src.userFocus().catch(() => null);
     if (!model) return { model: null, contextWindow: null, capabilities: null, userFocus, ...overhead };
     const [capabilities, resident] = await Promise.all([

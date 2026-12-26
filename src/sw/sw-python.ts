@@ -36,6 +36,7 @@ import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
 import { dropRunInstalls, runInstalls } from "./sw-pkg-installs";
+import type { KeptText } from "../agent/kept-output";
 
 // LIVE python_exec stdout streaming: maps a run's streamId (the page requestId) → its tabId, so a PY_STDOUT
 // chunk the offscreen doc forwards can be relayed to the RIGHT page. Set when a streaming PYTHON_EXEC starts,
@@ -747,6 +748,18 @@ export async function tailPyCell(cell: string): Promise<string | null> {
     try {
         const r = await chrome.runtime.sendMessage({ type: "PY_TAIL", cell }) as { running?: boolean; text?: string } | undefined;
         return r?.running ? String(r.text ?? "") : null;
+    } catch { return null; }
+}
+
+/**
+ * What the offscreen document keeps of a leased cell's output, with its line times and whether its front is gone: the
+ * person's read of a running task. Null when the cell is no longer running there.
+ * @param cell the cell's id
+ */
+export async function keptPyCell(cell: string): Promise<KeptText | null> {
+    try {
+        const r = await chrome.runtime.sendMessage({ type: "PY_TAIL", cell, kept: true }) as ({ running?: boolean } & Partial<KeptText>) | undefined;
+        return r?.running ? { text: String(r.text ?? ""), marks: r.marks ?? [], dropped: r.dropped === true, total: Number(r.total) || 0 } : null;
     } catch { return null; }
 }
 

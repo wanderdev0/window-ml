@@ -6,7 +6,7 @@ import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf,
 import type { MlConfig } from "../contract/contract-config";
 import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, heldTail, missingFront, REGISTRY_FORM_MAX, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { onRegistryChanged, registryIsReady, registryNeedsRepair, registryReady, registryStateNow, registrySubsNow, type RegistryState } from "./sw-secret-registry";
 import { maskName, type SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -291,6 +291,40 @@ export async function clipSnapshot(): Promise<(raw: string, n: number, side: "he
     };
 }
 
+/** The secrets as one read of a task's output for the person uses them ({@link personSnapshot}). */
+export interface PersonSnapshot {
+    /** opaque; another one whenever the secrets are not what they were at the last snapshot, or could not be read */
+    gen: string;
+    /** the characters never shown at the start of an output whose front is gone (`missingFront`) */
+    hidden: number;
+    /** the text to answer instead when the secrets could not be read */
+    failed?: string;
+    /** the last `cap` characters of `raw`, masked as {@link forModel} masks, and where they start in it */
+    clip: (raw: string, cap: number, dropped: boolean) => { text: string; from: number; changed: boolean };
+}
+
+/** The secrets {@link personSnapshot} last read and the name it gave them, compared by value and never sent. */
+let personSecrets: { gen: string; subs: readonly RegistrySub[]; secrets: readonly SecretSub[] } | null = null;   // state: cache
+
+/**
+ * The secrets read once for the person's read of a running task's output (task-person-read.ts).
+ * @returns the snapshot; when they cannot be read, one that shows nothing of any text
+ */
+export async function personSnapshot(): Promise<PersonSnapshot> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); }
+    catch { personSecrets = null; return { gen: crypto.randomUUID(), hidden: REGISTRY_FORM_MAX, failed: UNCHECKED, clip: () => ({ text: UNCHECKED, from: 0, changed: true }) }; }
+    const subs = registrySubsNow(), was = personSecrets;
+    const alike = (a: readonly { find: string; put: string }[], b: readonly { find: string; put: string }[]): boolean => a.length === b.length && a.every((x, i) => x.find === b[i].find && x.put === b[i].put);
+    const gen = was && alike(was.subs, subs) && alike(was.secrets, secrets) ? was.gen : crypto.randomUUID();
+    personSecrets = { gen, subs, secrets };
+    const hidden = missingFront(subs, secrets);
+    return { gen, hidden, clip: (raw, cap, dropped) => {
+        const m = scrubClip(raw, dropped ? Math.max(0, Math.min(cap, raw.length - hidden)) : cap, "tail", secrets, subs);
+        return { text: m.text, from: m.from, changed: m.text !== raw.slice(m.from, m.to) };
+    } };
+}
+
 /**
  * Where a clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the end (a
  * head) or the start (a tail) of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
@@ -564,6 +598,33 @@ export function withAsIs<T extends { typed: string; context: unknown[] }>(displa
 export function forPerson(text: string, loose = false): string {
     if (!registryIsReady()) { void registryReady().catch(() => {}); return REGISTRY_NOT_READ; }
     return scrubRegistry(text, registrySubsNow(), loose).text;
+}
+
+/**
+ * One line the worker says about a session (an `agent-note`), masked before any surface, store or client has it: the
+ * registered values taken out, as {@link forPerson} does. Said in this tick once the registry is read, so the line keeps
+ * its place among the session's events; before that it waits for the read rather than being stored as a placeholder, and
+ * a registry that cannot be read drops it.
+ * @param text the line as composed
+ * @param say what to do with the masked line
+ */
+export function forNote(text: string, say: (masked: string) => void): void {
+    if (registryIsReady()) { say(forPerson(text)); return; }
+    void registryReady().then(() => { if (registryIsReady()) say(forPerson(text)); }).catch(() => {});
+}
+
+/**
+ * A session event as it leaves the worker, live, held, replayed or paged: an `agent-note`'s text by registered value once
+ * more, so a note kept from before a value was registered leaves masked too, as a row does ({@link forRow}). Synchronous
+ * and fails closed ({@link forPerson}). Every other kind is returned as it is: its text is masked where it is written.
+ * @param event the event as a ring or the store holds it, left unchanged
+ * @returns the event a client may read
+ */
+export function forEventEgress<T>(event: T): T {
+    const e = event as { kind?: unknown; text?: unknown } | null;
+    if (!e || e.kind !== "agent-note" || typeof e.text !== "string") return event;
+    const text = forPerson(e.text);
+    return text === e.text ? event : { ...event, text };
 }
 
 /** What a crossing that cannot wait shows in place of its text before the registry is read. */

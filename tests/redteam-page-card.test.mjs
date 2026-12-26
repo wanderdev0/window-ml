@@ -20,7 +20,8 @@
 // every row is a text node in both surfaces. R10 a re-described or re-schemaed tool's source matches only its new
 // descriptor; summary and capabilities are outside the hash; no descriptor means no link and no draft. R11 the reason
 // comes only from the worker's judgement and is drawn once; the text fallback drops the link. R12 facts that are not an
-// object draw the plain rows and never throw.
+// object draw the plain rows and never throw. R13 with two approvals waiting and one shown on the card, a key on the
+// card answers the approval that is shown and the other stays waiting, whichever is shown.
 //
 // Held shapes, not rows: the call-time re-read of the tab's top-frame origin against pageTools.origin and the sender
 // refusal are a row owed in PR D (the slice C builder reads only the stored record); held tool entries arrive by message,
@@ -32,6 +33,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { sameNode } from "./same-node.mjs";
+import { ui as cardUi, STEP, GRANTS, keydown, until, approval } from "./trusted-window-ui-harness.mjs";
 import "./stub-css.mjs";
 
 const require = createRequire(import.meta.url);
@@ -603,4 +605,49 @@ test("row 12: facts that are not an object draw the plain rows and never throw",
     const out = S.withHubPageAsks(ev);
     assert.deepEqual(out.asks[0].facts, {});
     assert.deepEqual(S.pageCardLines(out.asks[0].facts).map((l) => l.key), ["why"]);
+});
+
+// --- R13: a key on the card answers the approval that is shown ---
+
+/** Two runs a person started, g1 and g2, each waiting at its approval on the corner card; `show(n)` presses the tab of the n-th. */
+async function twoWaitingOnCard() {
+    const u = await cardUi({ card: true });
+    for (const h of ["g1", "g2"]) {
+        await u.w.dispatch(agentStart(h, `task ${h}`));
+        await u.w.dispatch({ kind: "agent-person", id: h, ts: Date.now(), save: false, session: { hash: h, turn: 0 } });
+        await u.w.dispatch(agentStep(h, 1, { ...STEP, ...GRANTS }));
+    }
+    await u.w.flush();
+    const tabs = () => [...u.doc.querySelectorAll(".card-tabs .card-tab")];
+    const show = async (n) => {
+        const tab = tabs()[n];
+        assert.ok(tab, "the card draws a tab for each waiting run");
+        tab.dispatchEvent(new u.win.Event("pointerdown", { bubbles: true }));
+        tab.click();
+        await u.w.flush();
+        assert.ok(tabs()[n].classList.contains("on"), "control: the tab shows its run");
+    };
+    return { u, show };
+}
+
+// guards: A key on the card answers the approval that is shown (src/sidebar/card/hud-card.tsx onKey).
+test("row 13: with two approvals waiting at the same step and one shown, a key on the card answers the shown approval only and the other stays waiting, whichever is shown", async () => {
+    for (const shown of [1, 0]) {
+        const other = 1 - shown, hash = ["g1", "g2"];
+        const { u, show } = await twoWaitingOnCard();
+        await show(other);            // one run is shown, then the card goes to the other at the same step
+        await show(shown);
+        u.posted.length = 0;
+        u.doc.activeElement?.blur?.();
+        keydown(u.win, u.doc.body, "Enter");
+        await until(() => approval(u), "the answer to the approval that is shown");
+        assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [[hash[shown], 0, true]], "one key answers the approval that is shown and nothing else");
+        await u.w.flush();
+        assert.equal(u.toHost("approval").length, 1, "one key, one answer");
+        await show(other);
+        keydown(u.win, u.doc.body, "Escape");
+        await until(() => u.toHost("approval").length === 2, "the answer to the other approval that stayed waiting");
+        assert.deepEqual(u.toHost("approval").map((m) => [m.hash, m.seq, m.decision]), [[hash[shown], 0, true], [hash[other], 0, false]], "the other run's approval was still waiting, and only its own key answered it");
+        u.win.close();
+    }
 });
