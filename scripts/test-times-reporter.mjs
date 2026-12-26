@@ -12,6 +12,9 @@ import path from "node:path";
 /** Whether a top-level event is the FILE's own (named as the runner was given it: `a.test.mjs`, `tests/a.test.mjs` or absolute). */
 const isFileEvent = (d) => d.nesting === 0 && path.basename(d.name) === path.basename(d.file);
 
+/** The test file a row belongs to: the one its process ran (`entryFile`), not the helper module that may have declared the test. */
+const fileOf = (d) => d.entryFile ?? d.file;
+
 /**
  * Turn node:test's event stream into JSON lines: `{k:"file", file, ms}` for a file, `{k:"test", file, name, ms, ok, nesting, suite, first}`
  * for a test or suite that passed or failed (a skipped or todo one has no time worth recording). `first` marks the file's first
@@ -28,11 +31,12 @@ export default async function* reporter(source) {
             yield JSON.stringify({ k: "file", file: d.file, ms: d.details?.duration_ms ?? 0 }) + "\n";
         } else if ((e.type === "test:pass" || e.type === "test:fail")) {
             if (isFileEvent(d)) continue;
-            const first = d.nesting === 0 && !seenTop.has(d.file);
-            if (d.nesting === 0) seenTop.add(d.file);
+            const file = fileOf(d);
+            const first = d.nesting === 0 && !seenTop.has(file);
+            if (d.nesting === 0) seenTop.add(file);
             if (d.skip || d.todo) continue;
             yield JSON.stringify({
-                k: "test", file: d.file, name: d.name, ms: d.details?.duration_ms ?? 0, ok: e.type === "test:pass",
+                k: "test", file, name: d.name, ms: d.details?.duration_ms ?? 0, ok: e.type === "test:pass",
                 nesting: d.nesting, suite: d.details?.type === "suite", first,
             }) + "\n";
         }
