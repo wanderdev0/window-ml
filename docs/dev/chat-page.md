@@ -141,7 +141,7 @@ A piece of a line that comes and goes (the live line's `· 8s` once the run is q
 start page) are drawn until this device has shown it knows the keys: three sends by Enter with one Shift+Enter, or ten
 sends by Enter alone (`knowsKeys`, counted in `view.keys`). A send by the button counts for nothing. Learned mid-page, the
 composer's hint stays folded instead of coming back as the box empties, and the start page's fades where it stands (it
-keeps its line, since the column is centred and the box would move); the next load does not draw either. All of it is `.chat.calm`-scoped: the panel and the HUD stay still.
+keeps its line, since in a short window folding it away could move the box); the next load does not draw either. All of it is `.chat.calm`-scoped: the panel and the HUD stay still.
 
 **Measuring a long session.** `?long=<n>` on the web build adds a chat of n turns and an agent run of n steps (`long-session.ts`: code, math, tables in some chat turns; dataframes, plots and thoughts in the run's steps). `node tests/e2e/chat-scroll-bench.mjs` (env: `N`, `KIND=chat|agent`, `WIDTH`, `RUNS`, `CV=1`, `E2E_DIST_WEB`) prints the median of RUNS in real Chromium; the header of the file says what each number times. 1000 turns, desktop, median of 3, fake host with no latency:
 
@@ -576,7 +576,7 @@ because a tab had closed.
 are the composer's own `useImageAttach` and `ThumbStrip`, and the images ride on `agent.start` and `chat.start`
 (`images`, data URLs). An image alone is enough to start, as the backend accepts. They are kept under the `start`
 draft key (`drafts.ts`, written through to IndexedDB), so they survive leaving the page, a refused start and a
-reload. On a phone the `＋` sits at the foot beside send: the choices row has no room for a 40px target.
+reload. The `＋` is at the left of the box's bottom row, at every width.
 
 ### The files panel's folders on disk
 

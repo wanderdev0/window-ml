@@ -2128,8 +2128,8 @@ label.chat-set-row:has(> input:enabled) { cursor: pointer; }
 .chat-start-wait { color: var(--fg-faint); font-size: .85em; white-space: nowrap; }
 .chat-start-hint { margin-top: 10px; padding: 0 20px; color: var(--fg-faint); font-size: .84em; }
 /* RETIRED, once this device has shown it knows the keys (`knowsKeys`, view-mode.tsx): the line sinks a little as it
-   fades. It KEEPS its height: the column is centred, so a line folding away under the box would carry the box down
-   half a line while you type in it. The next load does not draw it at all. */
+   fades. It KEEPS its height: in a short window, where what is under the box fills its share, a line folding
+   away would move the box while you type in it. The next load does not draw it at all. */
 .chat-start-hint.retired {
     opacity: 0; transform: translateY(4px); visibility: hidden;
     transition: opacity .4s cubic-bezier(.4, 0, .2, 1), transform .4s cubic-bezier(.4, 0, .2, 1), visibility 0s .4s;
