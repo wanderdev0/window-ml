@@ -157,7 +157,8 @@ test("an answer keeps its Markdown and its code, and its HTML tags are text; its
 });
 
 test("no arrangement of fences, code spans, lists, quotes and tables lets a tag of the model's words through", () => {
-    const PIECES = ["<b data-evil>", "`", "``", "```", "~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\\", "x", "\r", "\n1. "];
+    const PIECES = ["<b data-evil>", "`", "``", "```", "~~~", "\n", "\n\n", "\n   ", "\n    ", "\n- ", "\n> ", "\n# ", "|", "\n|---|---|\n", "\\", "x", "\r", "\n1. ",
+        "[a](", ")", " \"", "https://x.example/", "www.x.example/", "<https://a.example/", ">", "- ```", "1. ```js\n   ", "\n    ~~~\n    ", "[r]:", "][", "$", "\u00a0"];
     const SEED = 7;   // the same arrangements every run; change it to try others
     let seed = SEED;
     const next = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -167,6 +168,78 @@ test("no arrangement of fences, code spans, lists, quotes and tables lets a tag 
         if (/<b data-evil>/.test(new Marked().parse(withoutTags(said)))) bad.push(said);
     }
     assert.deepEqual(bad, [], `seed ${SEED}`);
+});
+
+/** Words where readers part on what is code, or where a character before a tag belongs to something else; `T` is the tag. */
+const EDGES = (T) => ({
+    "a fence on a list item's own line": "- ```js\n  a()\n  ```\n  Then " + T + " here:\n  ```js\n  b()\n  ```",
+    "a fence on a numbered item's own line": "1. ```js\n   a()\n   ```\n   Then " + T + " here:\n   ```js\n   b()\n   ```",
+    "a deep fence inside a paragraph": "para\n    ~~~\n    " + T + "\n    ~~~",
+    "a deep fence after an open code span": "x ``` y\n    ```\n    " + T + "\n    ```",
+    "a backtick in a link's address": "[a](x`) " + T + " `",
+    "a backtick in a link's title": "[a](b \"`\") " + T + " `",
+    "a backtick in an image's address": "![a](x`) " + T + " `",
+    "a backtick in an address on the next line": "[a](\nx`) " + T + " `",
+    "a backtick in a bare address": "https://x.example/`" + T + "`",
+    "a backtick in a www address": "www.x.example/`" + T + "`",
+    "a backtick in an address in angle brackets": "<https://a.example/`>" + T + "`",
+    "a backtick in a mail address": "<a`b@c.example>" + T + "`",
+    "a tag right after a bare address": "https://x.example/" + T,
+    "a tag right after a www address": "www.x.example/" + T,
+    "a backslash and a tag after a bare address": "https://x.example/\\" + T,
+    "a fence line that is a reference's address": "[a]:\n```js\n" + T + "\n```",
+    "a backtick in a reference's name": "[x][r`f] " + T + " `\n\n[r`f]: /u",
+    "a line that only looks blank": "a ` b\n\u00a0\nx ` " + T + " `",
+    "a line with a pipe before a table": "a | ` y\nx ` " + T + " `\n\n|---|",
+});
+for (const [edge, said] of Object.entries(EDGES("<b data-evil>"))) test(`a tag of the model's words is text, and the words are there raw: ${edge}`, () => {
+    const { md } = serializeSession(run({ summary: said }));
+    assert.deepEqual(madeBy(parse(md)), []);
+    assert.deepEqual(rawBlocks(md), { "Answer · raw (as the model wrote it)": said });
+});
+
+// --- a cited value in a sentence of the answer ---
+
+const V = "**evil** <b data-evil>", CITED = "![](@tool:abc1234:out)";
+const citing = (summary, result = V, renderOut) => run({ summary, steps: [{ step: 1, seq: 1, tool: "exec", token: "abc1234", arguments: {}, result, renderOut }] });
+const GLUED = {
+    "after an unmatched backtick": `it\`s ${CITED}`,
+    "after an unmatched backtick on the line before": `it\`s\nso ${CITED}`,
+    "after a backslash": `a \\${CITED} ok`,
+    "after a backtick": `\`${CITED}`,
+    "before a backtick": `${CITED}\` x`,
+    "right after another value": `${CITED}${CITED}`,
+    "in a link's address": `[a](${CITED})`,
+    "right after a bare address": `https://x.example/${CITED}`,
+    "after an open fence": `\`\`\`\n${CITED}\n\`\`\`\n${CITED}`,
+    "after typeset text holding a backtick": `$\`$ \` ${CITED}`,
+    "in a table's cell": `| a | b |\n|---|---|\n| ${CITED} | c |`,
+    "in a table's cell after an open code span": `| a | b |\n|---|---|\n| \`x | y\` ${CITED} |`,
+};
+for (const [where, said] of Object.entries(GLUED)) for (const [kind, value, out] of [["a value", V], ["a value with a pipe", `p | ${V} | q`], ["a formula", `x ${V}`, { type: "python-out", latex: true, value: `x ${V}` }]]) test(`a cited result is text: ${kind} ${where}`, () => {
+    const s = citing(said, value, out), { md } = serializeSession(s);
+    assert.ok(md.split("**evil**").length > 1, "control: the value is in the export");
+    assert.deepEqual(madeBy(parse(md)), [], "the Markdown file");
+    assert.deepEqual(madeBy(new JSDOM(sessionToHtml(s, "run")).window.document), [], "the print document");
+});
+
+test("a cited value stays in its sentence, and in its table's cell, where nothing before it is open", () => {
+    const prose = (said, value = "42") => serializeSession(citing(said, value)).md;
+    assert.ok(prose(`It is ${CITED}, as \`x\` said.`).includes("It is `42`, as `x` said."));
+    assert.ok(prose(`See [d](https://a.example/b) and https://a.example/c : ${CITED}.`).includes(": `42`."));
+    assert.ok(prose(`Costs $${CITED}.`).includes("Costs $`42`."));
+    const table = prose(`| a | b |\n|---|---|\n| ${CITED} | \`c\` |\n| d | ${CITED} |`);
+    assert.ok(table.includes("| `42` | `c` |\n| d | `42` |"), table);
+});
+
+// --- what an answer opens ends with it ---
+
+test("a code block the model's words leave open ends with them: what follows in the file reads as it would alone", () => {
+    for (const said of ["```\nx", "```js\nx", "  ```\nx", "~~~~\nx", "- ```\n  x", "1. a\n\n    ```\n    x", "- a\n```\nx\n  ```\n    ```", "a\r```\rx"]) for (const place of ["thought", "reasoning"]) {
+        const doc = parse(serializeSession(step({ [place]: said, arguments: undefined, result: V })).md);
+        assert.deepEqual(madeBy(doc), [], JSON.stringify(said));
+        assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent.trim() === V), `the result is a code block of its own: ${JSON.stringify(said)}`);
+    }
 });
 
 /** The code blocks under each "raw" heading of a Markdown export, by the heading. */
