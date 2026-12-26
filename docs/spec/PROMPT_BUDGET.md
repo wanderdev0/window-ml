@@ -973,7 +973,7 @@ only by a call that returns it. Characters, and tokens at four characters each.
 
 | Part | Before | After | Change |
 | --- | --- | --- | --- |
-| `agent_api_docs`, whole | 104,603 | 106,252 | +1,649 chars, ~+412 tok |
+| `agent_api_docs`, whole | 104,603 | 106,345 | +1,742 chars, ~+436 tok |
 
 - It is the `MlApi` `vars` line and the `MlVars` page.
 - A refused call costs one sentence, paid by the call it answers. A cell whose worker restarted, and a stopped script that

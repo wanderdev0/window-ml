@@ -148,7 +148,8 @@ export interface MlSh {
 /** `ml.vars`: values this run keeps by name, shared by its JavaScript and its Python (MlApi `vars`). At most 256 names of
  *  1 to 128 characters and 64 MiB in one run. A call over a limit throws and changes nothing. */
 export interface MlVars {
-    /** The value a name holds, as a new copy. A name that is not set throws. A table comes back as a DataFrame in Python and
+    /** The value a name holds, as a new copy. A name that is not set throws. One read answers at most 1,048,576 characters:
+     *  read part of a longer value with `pipe`. A table comes back as a DataFrame in Python and
      *  as a table in JavaScript, read with `await t.records()`.
      * @param name the name
      * @param opts `pipe`: line commands (`grep`, `head`, …) over a text or JSON value, to answer only the lines that match */
