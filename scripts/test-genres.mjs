@@ -307,6 +307,7 @@ const GENRES = {
             "table-answer.test.mjs",
             "table-data.test.mjs",
             "table-file-names.test.mjs",
+            "table-fit.test.mjs",
             "table-literals.test.mjs",
             "table-summary.test.mjs",
         ],
@@ -475,6 +476,8 @@ const GENRES = {
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
         files: [
+            "access-late-session.test.mjs",
+            "access-tab-read.test.mjs",
             "chat-core.test.mjs",
             "chat-layout.test.mjs",
             "chat-open-address.test.mjs",
@@ -486,6 +489,7 @@ const GENRES = {
             "drafts.test.mjs",
             "local-host.test.mjs",
             "native-bridge.test.mjs",
+            "session-access.test.mjs",
             "session-groups.test.mjs",
             "task-rows.test.mjs",
         ],
@@ -696,6 +700,7 @@ const GENRES = {
         "python-lease.test.mjs",
         "python-ns-dropped.test.mjs",
         "python-outside-mark.test.mjs",
+        "python-stored-key.test.mjs",
         "python-reap.test.mjs",
         "python-run-namespace.test.mjs",
         "python-start-packages.test.mjs",
@@ -767,6 +772,7 @@ const GENRES = {
         "redteam-python-read-csv.test.mjs",
         "redteam-python-regex-backtrack.test.mjs",
         "redteam-python-sandbox.test.mjs",
+        "redteam-python-table-shape.test.mjs",
         "redteam-python-table.test.mjs",
         "redteam-shared-packages-realm.test.mjs",
         "redteam-shared-packages-window.test.mjs",
@@ -785,6 +791,13 @@ const GENRES = {
         "trusted-window-ui.test.mjs",
         "trusted-window.test.mjs",
     ] },
+    "tool-calls": { about: "one tool by itself: running a call, what its return value reads as, its short and full description, the timing protocol of a remote one", files: [
+        "tool-answer.test.mjs",
+        "tool-details.test.mjs",
+        "tool-empty-text.test.mjs",
+        "tool-exec.test.mjs",
+        "tool-protocol.test.mjs",
+    ] },
     "page-tools": { about: "the tools a page offers a run: the prompt line, the listing and one tool's help, a cut answer's line, a stopped turn, how a session shows them", files: [
         "page-tool-cut-line.test.mjs",
         "page-tool-equal-routes.test.mjs",
@@ -797,9 +810,10 @@ const GENRES = {
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        about: "the test runner's own tools: the start of the test files, the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
         files: [
             "live-rows.test.mjs",
+            "run-test-files.test.mjs",
             "test-cover.test.mjs",
             "test-index.test.mjs",
             "test-slot.test.mjs",

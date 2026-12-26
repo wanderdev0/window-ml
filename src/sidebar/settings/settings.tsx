@@ -50,7 +50,7 @@ import { draftOf, type PageRule, type PolicyDraft } from "../../page-rule-source
 import { made, saysMade } from "../made";
 import { mayDecide, whyNotDecide } from "../send-decision";
 import { type Made } from "../../input-made";
-import { RowHead, WarnCard } from "./settings-row";
+import { EffectChip, RowHead, WarnCard } from "./settings-row";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -1231,7 +1231,7 @@ export function PolicyRow({ policy, broken, notDerived, onEdit, onRemove }: { po
                 <button class="test-btn" onClick={open}>Edit</button>
                 <button class="perm-x" aria-label={visibleControlsLine(`Remove policy ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove policy ${policy.label}`))} onClick={onRemove}>✕</button>
             </>} chips={[
-                <span class={`pol-effect pol-${policy.effect}`}>{policy.effect === "allow" ? "allows" : policy.effect === "ask" ? "asks" : "refuses"}</span>,
+                <EffectChip effect={policy.effect} />,
                 policy.consumer !== "fetch" ? <span class="pol-tag">{policy.consumer}</span> : null,
                 policy.origin === "card" ? <span class="pol-tag">from a card</span> : null,
                 policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
@@ -1264,7 +1264,7 @@ export function FilesRuleRow({ policy, exposes, onRemove, onCancel }: { policy: 
             <RowHead name={<VisibleText text={policy.source} line />}
                 actions={<button class="perm-x" aria-label={visibleControlsLine(`Remove hiding rule ${policy.label}`)} {...cursorTipPlain(visibleControlsLine(`Remove hiding rule ${policy.label}`))} onClick={() => onRemove(false)}>✕</button>}
                 chips={[
-                    <span class={`pol-effect pol-${policy.effect === "hide" ? "deny" : "allow"}`}>{policy.effect === "hide" ? "hides" : "shows"}</span>,
+                    <EffectChip effect={policy.effect === "hide" ? "hide" : "show"} />,
                     <span class="pol-tag">files</span>,
                     policy.origin === "proposed" ? <span class="pol-tag">proposed by the model</span> : null,
                 ]} />
