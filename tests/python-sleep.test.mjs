@@ -29,6 +29,13 @@ const T = { skip, timeout: 180000 };
 const BEACON = "SLEEP-BEACON";
 const flag = new Int32Array(new SharedArrayBuffer(8));
 const beacon = new Int32Array(new SharedArrayBuffer(4));
+// What the interpreter reads the interrupt from: the shared flag, and a Stop a cell asks for with "STOP-AT n", seen at the n-th read from there.
+// The core reads the slot and then clears it, in two steps; here both are one, so a Stop written between them is never lost to a row.
+let stopIn = -1, landed = 0;
+globalThis.__stopReads = {
+    get 0() { if (stopIn >= 0 && stopIn-- === 0) { landed++; return 2; } return Atomics.exchange(flag, 0, 0); },
+    set 0(_v) {},
+};
 const posted = [];
 let handler = null, shim = null, nextId = 1, stopAt = 0, onStart = false;
 
@@ -40,12 +47,18 @@ before(async () => {
         fs.mkdirSync(path.join(shim, "pyodide"));
         const dir = JSON.stringify(path.join(DIST, "pyodide") + "/");
         fs.writeFileSync(path.join(shim, "pyodide", "pyodide.mjs"),
-            `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(at("pyodide.mjs")).href)};\nexport const loadPyodide = (o) => real({ ...o, indexURL: ${dir}, packageBaseUrl: ${dir} });\n`);
+            `import { loadPyodide as real } from ${JSON.stringify(pathToFileURL(at("pyodide.mjs")).href)};\nexport const loadPyodide = async (o) => {
+    const py = await real({ ...o, indexURL: ${dir}, packageBaseUrl: ${dir} }), set = py.setInterruptBuffer;
+    py.setInterruptBuffer = () => set(globalThis.__stopReads);
+    return py;
+};\n`);
         globalThis.self = Object.assign(Object.create(globalThis), {
             name: "readonly",
             location: { href: pathToFileURL(shim + "/").href },
             postMessage: (m) => {
                 posted.push(m);
+                const ask = /STOP-(?:AT (\d+)|OFF)/.exec(m.partial ? String(m.chunk) : "");
+                if (ask) stopIn = ask[1] ? Number(ask[1]) : -1;
                 if (m.partial ? String(m.chunk).includes(BEACON) : m.started && onStart) { stopAt = Date.now(); Atomics.store(beacon, 0, 1); Atomics.notify(beacon, 0); }
             },
             addEventListener: (type, fn) => { if (type === "message") handler = fn; },
@@ -105,11 +118,71 @@ test("a Stop during an infinite sleep, and one past what C can hold, ends the ce
     }
 });
 
-test("a sleep bound to another name, and one a library bound, is the same sleep", T, async () => {
+test("a Stop the interpreter sees while a sleep hands its wait to JavaScript is a KeyboardInterrupt, and the next sleep is whole", T, async () => {
+    // The interrupt is read once in 51 loop turns or calls, so counting the turns before the sleep moves the read through
+    // it, one call at a time. Nothing here is random: without the repair, 16 of the 153 tries at sleep(0) were a ConversionError in each of two runs.
+    for (const secs of ["0", "0.01", "0.06"]) {
+        landed = 0;
+        let r;
+        try {
+            r = await cell(`import time
+seen, whole, kept = {}, 0, "kept"
+def one(n, k):
+    got = "slept"
+    try:
+        try:
+            print("STOP-AT", n, flush=True)
+            for _ in range(k): pass
+            time.sleep(${secs})
+        except BaseException as e:
+            got = type(e).__name__ + (" for a garbled wait" if type(e.__context__).__name__ == "ConversionError" else "")
+        print("STOP-OFF", flush=True)
+    except KeyboardInterrupt:
+        got = "KeyboardInterrupt"
+        print("STOP-OFF", flush=True)
+    return got
+for n in (1, 2, 3):
+    for k in range(51):
+        got = one(n, k)
+        seen[got] = seen.get(got, 0) + 1
+        t = time.monotonic()
+        time.sleep(0.01)
+        whole += time.monotonic() - t >= 0.009 and sum(range(100)) == 4950
+[seen, whole, kept]`, { run: `at${secs}` });
+        } finally { stopIn = -1; }
+        const [seen, whole, kept] = r.value ?? assert.fail(JSON.stringify(r));
+        const { slept = 0, KeyboardInterrupt = 0, "KeyboardInterrupt for a garbled wait": garbled = 0, ...others } = seen;
+        assert.deepStrictEqual(others, {}, `sleep(${secs}): ${JSON.stringify(seen)}`);
+        assert.strictEqual(KeyboardInterrupt + garbled, landed, `sleep(${secs}): every Stop seen was raised: ${JSON.stringify(seen)}`);
+        assert.strictEqual(slept + landed, 153);
+        assert.ok(garbled >= 5, `control: the read fell in the hand-over: ${JSON.stringify(seen)}`);
+        assert.deepStrictEqual([whole, kept], [153, "kept"], `sleep(${secs}): the interpreter works after each`);
+    }
+});
+
+test("a ConversionError that is not the wait's own stays one", T, async () => {
+    const r = await cell(`import time
+ConversionError = next(c for c in Exception.__subclasses__() if c.__name__ == 'ConversionError')
+class I:
+    def __index__(self): raise ConversionError("mine")
+try: time.sleep(I()); out = "slept"
+except BaseException as e: out = [type(e).__name__, str(e)]
+out`);
+    assert.deepStrictEqual(r.value, ["ConversionError", "mine"], JSON.stringify(r));
+});
+
+test("a sleep bound to another name is the same sleep, and a Stop ends it too", T, async () => {
     const r = await cell("import time\nfrom time import sleep as nap\nnap is time.sleep and time.sleep.__name__ == 'sleep'", { run: "alias" });
     assert.strictEqual(r.value, true, JSON.stringify(r));
     const { tookMs } = await stopped(`from time import sleep as nap\nprint('${BEACON}')\nnap(30)`, { run: "alias" });
     assert.ok(tookMs < PY_INTERRUPT_KILL_MS, `${tookMs} ms`);
+});
+
+test("a sleep a library bound when it was imported, the standard library's sched, ends at a Stop too", T, async () => {
+    // sched holds time.sleep as the default of its delay function; run() waits in it.
+    const s = await stopped(`import sched\ns = sched.scheduler()\ns.enter(30, 1, print)\nprint('${BEACON}')\ns.run()`, { run: "alias" });
+    assert.ok(s.tookMs < PY_INTERRUPT_KILL_MS, `sched: ${s.tookMs} ms`);
+    assert.match(String(s.r.error), /KeyboardInterrupt/, JSON.stringify(s.r));
 });
 
 // --- a Stop on a cell run unasked ---
@@ -117,7 +190,8 @@ test("a sleep bound to another name, and one a library bound, is the same sleep"
 test("a Stop on a cell run unasked leaves the run's earlier names and none of the cell's own, and the sentence says so", T, async () => {
     const first = await cell("earlier = 1", { run: "in", inside: true });
     assert.strictEqual(first.notInDialect, undefined, first.notInDialect);
-    const { r } = await stopped(`mine = 2\nn = 0\nfor i in range(1000000):\n    for j in range(1000):\n        n = n + j`, { run: "in", inside: true });
+    // Each turn is one large power, few steps for its time, so the cell is far from its step budget when the stop comes.
+    const { r } = await stopped(`mine = 2\nn = 0\nfor i in range(100000):\n    n = 3 ** 100000`, { run: "in", inside: true });
     assert.strictEqual(r.notInDialect, undefined, "control: the stop landed before any refusal");
     assert.match(r.error ?? "", /KeyboardInterrupt\s*$/);
     assert.deepStrictEqual(await names("in", ["earlier", "mine", "n"]), ["earlier"]);
@@ -153,7 +227,7 @@ import time, numpy as np
 class I:
     def __index__(self): return 0
 class F(float):
-    def __float__(self): return 99.0
+    def __float__(self): return 3.0
 out = []
 for v in (-1, -0.5, float("nan"), "1", None, 1j, np.float32(0.1)):
     try:

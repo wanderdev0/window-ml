@@ -493,6 +493,10 @@ has none, so a Stop used to outlast the grace and cost the run its names. At boo
 replaces `time.sleep` with one that calls Pyodide's own for at most `SLEEP_SLICE_S` (50 ms) at a time against a monotonic
 deadline. `asyncio.sleep` is untouched: it yields already. In Chromium, a bench script's `time.sleep(12)` showed as stopped
 82 ms after the click (one sample on one machine, 2026-12-25).
+- **A Stop that arrives while a sleep hands its wait to the browser** ends the cell as a Stop. Pyodide raises it as a
+  `ConversionError`, mostly with no trace of the interrupt in its chain, so the wrapper turns every `ConversionError` of
+  Pyodide's own sleep into `KeyboardInterrupt`: that conversion failing for another reason would read as a Stop too (none
+  seen in 12,000 sleeps with no Stop). Only the sleep is covered: another wait that goes through Pyodide's `run_sync` is not.
 - **What ends a sleeping cell** is the cap that ends any cell, since a sleep costs no steps: `PY_TIMEOUT_MS` (15 s), or, for a
   worker-hosted run's leased cell, the person's `detachedTaskMaxMin` (it detaches at its lease first). A cell run
   unasked has no other bound on sleeping; today `import time` asks, so none sleeps.
