@@ -82,6 +82,30 @@ test("the reducer records how many turns had begun, so a chat's note lands where
     assert.deepEqual(order(serializeSession(s).md, marks), marks);
 });
 
+// --- a note is not activity: the times an export gives stay the session's own ---
+
+test("a note said half an hour after a run or a chat ended leaves both exports' times where they were", () => {
+    const LATE = 1_800_000, base = Date.UTC(2026, 0, 1);
+    const said = (hash) => onDebug({ kind: "agent-note", id: hash, ts: base + LATE, save: true, session: { hash, turn: 0 }, text: "NOTE late" });
+    const R = "a0a0a0a0b1b1b1b1", C = "c0c0c0c0d1d1d1d1";
+    onDebug({ kind: "agent", id: R, ts: base, save: true, session: { hash: R, turn: 0 }, task: "t", model: "m", tools: [], maxSteps: 5 });
+    onDebug({ kind: "agent-result", id: R, ts: base + 2000, save: true, session: { hash: R, turn: 0 }, result: "THE ANSWER", steps: 1 });
+    onDebug({ kind: "chat", id: "late-1", ts: base, save: true, session: { hash: C, turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "Q" }] }, config: {} });
+    onDebug({ kind: "chat-result", id: "late-1", ts: base + 2000, save: true, session: { hash: C, turn: 0 }, content: "A" });
+    for (const [hash, label] of [[R, "Finished"], [C, "Last activity"]]) {
+        const times = () => {
+            const s = sessionMap.get(hash), { session } = sessionToJson(s);
+            return { line: serializeSession(s).md.split("\n").find((l) => l.includes(label)), lastAt: session.lastAt, wallMs: session.totals.wallMs };
+        };
+        const before = times();
+        assert.ok(before.line, `the Markdown export has a "${label}" line`);
+        assert.equal(before.lastAt, new Date(base + 2000).toISOString());
+        said(hash);
+        assert.equal(sessionMap.get(hash).notes.length, 1, "the note was taken");
+        assert.deepEqual(times(), before);
+    }
+});
+
 // --- upgrade: no notes, nothing changed ---
 
 test("UPGRADE: a session with no notes is written as before, and its JSON has no notes key", () => {
