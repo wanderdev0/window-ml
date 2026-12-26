@@ -5,7 +5,7 @@ const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { sameNode, sameNodeLoose } = require("./same-node.mjs");
 const { closeSidebarWorlds, loadBackground, loadSidebarWorld } = require("./helpers");
-const { agentStart, agentStep, agentResult, openSettings } = require("./sidebar-helpers");
+const { agentStart, agentStep, agentResult, openRun, openSettings } = require("./sidebar-helpers");
 
 // Close every jsdom window after the file — the VRAM panel's setInterval keeps a
 // window's timers alive, which would otherwise hang the runner after all pass.
@@ -22,7 +22,7 @@ const openHousekeeping = async (w) => {
     assert.ok(more, "the header has a More panels menu");
     more.click();
     await w.flush();
-    const items = [...w.shadow.querySelectorAll('.menu [role="menuitem"]')];
+    const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
     assert.match(items[0]?.textContent || "", /^Housekeeping log/, "the housekeeping log is the menu's first panel");
     items[0].click();
     await w.flush();
@@ -870,6 +870,99 @@ test("housekeeping log: ‹ returns to the view it replaced, and the header's pa
     assert.match(w.shadow.querySelector(".head b")?.textContent || "", /^Sessions/);
     assert.ok(w.shadow.querySelector('[aria-label="More panels"]'));
     sameNodeLoose(w.shadow.querySelector(".hk-view"), null);
+});
+
+// --- the header's one ⋮: the session's options and the rarely opened panels -----------------------------
+
+/** A sidebar world whose sessions port lists one finished agent run with a background task, on this browser. */
+async function loadListedSession() {
+    const w = await loadSidebarWorld({ housekeeping: [HK(Date.now(), "sw", "start")] });
+    const row = { id: { runtime: "local", hash: "ab12cd34" }, kind: "agent", status: "done", createdTs: Date.now(), lastTs: Date.now(), pendingApprovals: 0, saved: true, title: "A session", background: { running: 1, waiting: 0 } };
+    w.window.chrome.runtime.connect = () => {
+        const hear = [];
+        const say = (m) => queueMicrotask(() => hear.forEach((f) => f(m)));
+        return {
+            onMessage: { addListener: (f) => hear.push(f) }, onDisconnect: { addListener() {} }, disconnect() {},
+            postMessage: (m) => {
+                if (m.type !== "sessions") return;
+                say({ type: "runtime", runtime: { id: "local", name: "This browser", kind: "browser", online: true, contractVersion: 1, capabilities: { chat: true, agent: true, persistence: true }, grants: [{ scope: "view" }, { scope: "drive" }] } });
+                say({ type: "index", update: { type: "snapshot", runtime: "local", sessions: [row] } });
+            },
+        };
+    };
+    await w.dispatch(agentStart("ab12cd34", "task"));
+    await w.dispatch(agentResult("ab12cd34", "done", 1));
+    await w.flush();
+    return w;
+}
+/** The header's `⋮` buttons: every menu button in the row but Export's. */
+const dots = (w) => [...w.shadow.querySelectorAll('.head button[aria-haspopup="menu"]')].filter((b) => b.getAttribute("aria-label") !== "Export log");
+/** The one `⋮`, which is also the header's last button. */
+const oneDots = (w, label) => {
+    const found = dots(w);
+    assert.equal(found.length, 1, "exactly one ⋮ in the header");
+    sameNode(found[0], [...w.shadow.querySelectorAll(".head button")].filter((b) => !b.closest('[role="menu"]')).at(-1), "the ⋮ is the header's last button");
+    assert.equal(found[0].getAttribute("aria-label"), label);
+    return found[0];
+};
+const rows = (w) => [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')].map((i) => i.querySelector(".chat-menu-label").firstChild.textContent);
+
+test("header ⋮: one button, the last in the row, on the list and on a session, and named for what it holds", async () => {
+    const w = await loadListedSession();
+    oneDots(w, "More panels").click();
+    await w.flush();
+    assert.deepEqual(rows(w), ["Housekeeping log"], "the list has the panels alone");
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels");
+});
+
+test("header ⋮ on a session: the session's rows, a divider, then the panels; Escape and a press outside close it", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    assert.deepEqual(rows(w), ["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…", "Housekeeping log"]);
+    const rule = w.shadow.querySelector('.sb-head-menu [role="separator"]');
+    const items = [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')];
+    sameNode(rule.previousElementSibling, items.at(-2), "the divider follows the session's last row");
+    sameNode(rule.nextElementSibling, items.at(-1), "and the panels follow the divider");
+    const shut = () => !w.shadow.querySelector(".sb-head-menu:not(.leaving)");
+    w.shadow.dispatchEvent(new w.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await w.flush();
+    assert.ok(shut(), "Escape closes it");
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    w.shadow.body.dispatchEvent(new w.window.PointerEvent("pointerdown", { bubbles: true }));
+    await w.flush();
+    assert.ok(shut(), "a press outside closes it");
+});
+
+test("header ⋮: Housekeeping log opens from a session too, and ‹ returns to that session", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    oneDots(w, "Session options and panels").click();
+    await w.flush();
+    [...w.shadow.querySelectorAll('.sb-head-menu [role="menuitem"]')].at(-1).click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector(".hk-view"), "the log is up");
+    assert.equal(dots(w).length, 0, "no ⋮ while a replacing view is up");
+    w.shadow.querySelector(".head .nav").click();
+    await w.flush();
+    sameNodeLoose(w.shadow.querySelector(".hk-view"), null);
+    oneDots(w, "Session options and panels");
+});
+
+test("header ⋮: the session's dialogs are mounted while the menu is closed (the Tasks pill opens one)", async () => {
+    const w = await loadListedSession();
+    await openRun(w);
+    await w.flush();
+    sameNodeLoose(w.shadow.querySelector(".sb-head-menu"), null);
+    w.shadow.querySelector(".tasks-pill").click();
+    await w.flush();
+    assert.ok(w.shadow.querySelector('[role="dialog"]'), "the summary dialog, with no menu ever opened");
 });
 
 // --- searching every setting, across the tabs --------------------------------------------------------------

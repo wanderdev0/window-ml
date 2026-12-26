@@ -5,7 +5,7 @@
 // services().connectSessions from the sidebar frame, an index row for the run the view shows, and the chat page's
 // SessionActions drawn in a frame that loads only sidebar.css.
 import { test, expect } from "./fake-log-fixture.mjs";
-import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, openRunInSidebar, inShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,6 +26,14 @@ test("the sidebar's detail header offers the session's actions, and Summary open
 
         const more = frame.getByRole("button", { name: "Session options" });
         await expect(more).toBeVisible({ timeout: 15000 });
+        // At the narrowest the panel can be dragged to, the header's ⋮ is still inside it. Measured before any click,
+        // which would scroll an off-edge button into view and hide the fault.
+        const width = (px) => inShell(page, (roots, w) => { roots.sidebar.getElementById("ml-sb-host").style.width = w; }, px);
+        const wide = await inShell(page, (roots) => roots.sidebar.getElementById("ml-sb-host").style.width);
+        await width("280px");
+        await expect.poll(() => more.evaluate((b) => b.getBoundingClientRect().right - b.ownerDocument.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+        await width(wide);
+
         await more.click();
         const menu = frame.getByRole("menu", { name: "Session options" });
         await expect(menu.getByRole("menuitem", { name: "Summary" })).toBeVisible();

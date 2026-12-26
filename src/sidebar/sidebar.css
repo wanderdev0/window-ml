@@ -71,6 +71,10 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 }
 .head b { font-size: 1.08em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head .sp { flex: 1; }
+/* In a narrow panel the header's controls take a second line instead of running off the edge: the ⋮ is the last of
+   them and holds the session's options, so it stays at the right. Not at every width, where wrapping would break the
+   line before the model's name had shrunk. */
+@media (max-width: 425px) { .head { flex-wrap: wrap; gap: 6px 3px; } .head .head-menu { margin-left: auto; } }
 .nav {
     background: var(--panel-2); color: var(--fg); border: none; border-radius: 5px;
     padding: 1px 9px 3px; font-size: 1.25em; line-height: 1; cursor: pointer;
@@ -5539,8 +5543,9 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
 /* The tasks pill in the composer's tools row: the shared pill's look, restated so a surface without chat.css still draws it. */
 .tasks-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: none; border-radius: 999px; background: var(--panel-2); color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
 .tasks-pill:hover { color: var(--fg); }
-/* The detail header's per-session menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. */
-.sb-session-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
+/* The header's one ⋮ menu (session-menu.tsx): the one menu look, hung under its button like `.menu`. It is the row's
+   last control, so right-aligned it opens inward. */
+.sb-head-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 20; }
 
 /* `.sum-hc`: the body of a session row's hover card (SessionHoverCard): wraps normally, because the row's title it hangs from is a nowrap ellipsis line. */
 .sum-hc { white-space: normal; min-width: 180px; }
