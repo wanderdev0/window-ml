@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
 const { START_REFUSED, pageTurnText } = await import("../src/agent-start.ts");
+const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 const { WORKER_ONLY_KINDS } = await import("../src/event-admission.ts");
 const { PAGE_CONTEXT_HEAD } = await import("../src/agent/output-clip.ts");
 const { AGENT_SYSTEM } = await import("../src/agent/prompts.ts");
@@ -130,7 +131,7 @@ test("B2: a document that navigated away after asking starts nothing: its ask is
     const done = w.bg.send({ type: "START_RUN", payload: payload() }, page());
     assert.ok(await until(() => w.asks().length === 1));
     w.bg.commit(7, { documentId: "doc-2", url: "https://other.example/" });
-    assert.equal((await done).error, START_REFUSED.unanswered);
+    assert.equal((await done).error, WORKER_RUN_REFUSED);
     assert.ok(w.events.some((e) => e.kind === "agent-start-decided" && e.outcome === "expired"), "the card was told");
     const r = await w.bg.send({ type: "SET_START_APPROVAL", payload: { requestId: w.asks()[0].requestId, decision: "allow" } }, shell());
     assert.deepEqual(plain(r), { data: false }, "the surface hears the ask is gone");
@@ -143,7 +144,7 @@ test("B2: a document replaced with no commit the worker heard (a prerender activ
     assert.ok(await until(() => w.asks().length === 1));
     w.bg.activate(7, { documentId: "pre-1", url: "https://other.example/" });
     await decide(w.bg, w.asks()[0].requestId, "allow");
-    assert.equal((await done).error, START_REFUSED.unanswered);
+    assert.equal((await done).error, WORKER_RUN_REFUSED);
     assert.equal(w.bodies.length, 0);
     // Positive control: the same Allow with the asking document still there runs.
     const w2 = world();
@@ -246,9 +247,9 @@ test("S7: a tab the run's page opened (a link into a new tab, window.open) start
     w.bg.openedFrom(7, 8, URL0);
     release();
     await run;
-    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r8" }) }, page({ tab: 8, doc: "d8" }), 2000);
+    const r = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r8" }) }, page({ tab: 8, doc: "doc-8" }), 2000);
     assert.equal(r.error, START_REFUSED.openedByAgent);
-    const ok = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r9" }) }, page({ tab: 9, doc: "d9" }), 2000);
+    const ok = await send(w.bg, { type: "START_RUN", payload: payload({ runId: "r9" }) }, page({ tab: 9, doc: "doc-9" }), 2000);
     assert.equal(ok.data?.summary, "done", "positive control: a tab nothing opened starts");
 });
 

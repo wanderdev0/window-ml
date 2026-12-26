@@ -34,6 +34,7 @@ import { PREVIEW_SENTENCE } from "./files-preview";
 import { isAgentPath, MANAGE_SENTENCE, type FilesDeleted, type ManageAnswer } from "./files-manage";
 import { isReadRange, READ_SENTENCE, type FileReadAnswer } from "./files-read";
 import { handedOn } from "./send-dedupe";
+import { SESSIONS_UNREAD } from "./readback";
 import { PAGE_KEY_PREFIX } from "./page-session-key";
 import { FILE_PREVIEW_MAX } from "./session-host";
 
@@ -362,9 +363,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
     /** The session a command names, when it is this runtime's and the index holds it. */
     const session = (c: { session?: unknown }): { id: SessionId; error?: undefined } | { id?: undefined; error: CommandResult<any> } => {
         if (!isSessionId(c.session)) return { error: fail("invalid", "a session id is required") };
-        if (!ours(c.session.runtime) || !deps.index.get(c.session.hash)) return { error: fail("not-found", "no such session on this browser") };
+        if (!ours(c.session.runtime)) return { error: fail("not-found", "no such session on this browser") };
+        if (!deps.index.get(c.session.hash)) return { error: unread() ?? fail("not-found", "no such session on this browser") };
         return { id: c.session };
     };
+    /** A session the index does not hold may still be saved when the saved rows could not be read: that is said, never "no such session". */
+    const unread = (): CommandResult<any> | null => (deps.index.savedUnread ? fail("unavailable", SESSIONS_UNREAD) : null);
     /** Is this command addressed to us? By the id we report, or by one we still answer to. */
     const ours = (id: unknown): boolean => (deps.ownsRuntime ? deps.ownsRuntime(id) : id === deps.runtime);
     const ownRuntime = (c: { runtime?: unknown }): CommandResult<any> | null =>
@@ -607,7 +611,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
             const r = await deps.unarchive(id.hash);
-            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : unread() ?? fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what

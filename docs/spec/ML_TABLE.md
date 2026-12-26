@@ -377,8 +377,8 @@ Outside a run the charge is nothing.
   took 20.2 ns. `pd.read_csv` took 6.0 to 7.8 ns per byte for a numeric file and 8.9 to 9.7 ns per byte for a
   string-heavy one, over 0.5 to 15 MB. So one step is worth 2 to 3 bytes of parsing. The constant takes the low end,
   which charges more, not less. **Provisional:** it moves with the core, or when the decode is measured in Chrome.
-- **One class leaks per cell.** The facade is built anew each cell, so `_ml_table_inside` registers `allow_kind` on that
-  cell's facade class each time, and the fork's registry keeps an entry for each. Nothing bounds that within a
+- **Two classes leak per cell.** The facade is built anew each cell, so `_ml_table_inside` registers `allow_kind` on that
+  cell's facade class and on its `ml.tasks` class each time, and the fork's registry keeps an entry for each. Nothing bounds that within a
   worker's life but the number of cells it runs. Building the facade class once per worker removes it; not done here.
   A facade kept from an earlier cell is refused with nothing sent, and the next cell's own facade reads normally
   (`tests/redteam-python-table.test.mjs`, "a facade kept from an earlier cell never reaches the wire in the next").
