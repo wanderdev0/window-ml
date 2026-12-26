@@ -77,7 +77,7 @@ const ERRORS = {
  * tool's name.
  */
 const EMPTY = {
-    "empty text": ['""', (name) => `Error: the page returned nothing for tool "${name}".`],
+    "empty text": ['""', "The tool ran and returned empty text."],
 };
 
 /** A handler body that makes the value `args.k` names in `shapes`. */
@@ -283,14 +283,14 @@ test("a returned Error reads as its text at top level and fails a python_exec ce
     }
 });
 
-// --- an empty text: said to be nothing at top level, the empty string from code ---
+// --- an empty text: said in words at top level, the empty string from code ---
 
-test("an empty text reads as the no-result error at top level and as the empty string from an isolated exec", T, async () => {
+test("an empty text is said in words at top level and as the empty string from an isolated exec", T, async () => {
     const { kinds, got } = await fromExec(EMPTY);
     for (const k of kinds) assert.equal(got[k]?.ok, "", `${k}, from exec: ${JSON.stringify(got[k])}`);
 });
 
-test("an empty text reads as the no-result error at top level and as the empty string from a python_exec cell", T, async () => {
+test("an empty text is said in words at top level and as the empty string from a python_exec cell", T, async () => {
     const { kinds, got } = await fromCell(EMPTY);
     for (const k of kinds) assert.equal(got[k]?.value, "", `${k}, from a cell: ${JSON.stringify(got[k])}`);
 });

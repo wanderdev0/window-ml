@@ -6,7 +6,7 @@ lockdown's author and whoever takes PR 2 agree the shape now.
 
 ## What PR 2 adds
 
-A Python cell can call `ml` over the wire root A built: `rows = await ml.dereference("@tool:a1b2c3")`. The cell holds no
+A Python cell can call `ml` over the wire root A built: `rows = await ml.dereference("@tool:a1b2c3f")`. The cell holds no
 JS object; the call is a message out to the worker (`ML_CALL`) and an answer back, matched by `seq`.
 
 ## The channel, after the lockdown
@@ -31,7 +31,7 @@ A Python `ml` in the prelude (`python-runtime.ts`, single-sourced beside `PY_RES
 `await`-able:
 
 ```python
-rows = await ml.dereference("@tool:a1b2c3", pipe=".rows | head 5")
+rows = await ml.dereference("@tool:a1b2c3f", pipe=".rows | head 5")
 cfg = await ml.config()
 ```
 

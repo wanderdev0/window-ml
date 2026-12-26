@@ -1,10 +1,10 @@
 // Parsing + resolving `@tool:<id>` references embedded in an agent's final answer (see docs/spec/TOOL_TOKENS.md).
 //
 // The model references a tool output it saw with one of two markdown forms whose URL is the token:
-//   • `![label](@tool:e7ed9f:out)` — IMAGE syntax = EMBED: the output EXPANDS IN PLACE (a table/image/value).
+//   • `![label](@tool:e7ed9fa:out)` — IMAGE syntax = EMBED: the output EXPANDS IN PLACE (a table/image/value).
 //     We use image syntax deliberately: the model already knows `![](…)` means "insert this content here", so
 //     the macro is self-evident — no need to keep telling it "this isn't a clickable link".
-//   • `[label](@tool:e7ed9f:out)` — LINK syntax = LINK: renders as a clickable link that jumps to the output
+//   • `[label](@tool:e7ed9fa:out)` — LINK syntax = LINK: renders as a clickable link that jumps to the output
 //     (the source step), showing `label` as the link text rather than expanding the output inline.
 // (`:in` cites the call/code, `:out` the result; `| fmt` is a render override, e.g. `latex`.) This module is the
 // PURE core every surface (HUD card, sidebar, export sinks) shares; rendering lives in the surfaces (DOM-free here).
@@ -135,7 +135,7 @@ export function resolveTokenStep<T extends { token?: string; tool?: string }>(id
 
 /** Remove from an ANSWER SET anything the model already showed inline in its prose.
  *
- *  The model routinely does both: it embeds `![table](@tool:a1b2c3:out)` mid-sentence AND calls the `answer`
+ *  The model routinely does both: it embeds `![table](@tool:a1b2c3f:out)` mid-sentence AND calls the `answer`
  *  tool with the same output. Rendering the answer set underneath then shows the table twice — once where it
  *  was quoted and once appended at the end of the turn.
  *
