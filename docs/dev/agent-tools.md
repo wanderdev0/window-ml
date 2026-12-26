@@ -445,6 +445,10 @@ An ask ends in one of these ways, and the consumer gets an outcome carrying `wai
 The session index counts each pending ask as a gate, so the waiting status and the phone's badge include them. Both
 exports record every ask with its facts and its outcome.
 
+**What a step draws of its asks** (`splitAsks`, `taskAsksShownClosed`): a waiting ask is its card, open or not; the line
+of one nobody answered, or denied in a step that did not fail, stays under a closed step; every other line is in the
+opened body only. A detached cell's lines follow the same rule.
+
 **Agent runs in the debug sidebar.** `ml.agent` emits its own debug-event kinds
 (not `chat`): `agent` (run start: task + model), `agent-step` (a thought OR a tool
 call with args/result; `elements` is a **count**, since real DOM nodes can't cross
