@@ -230,6 +230,74 @@ test("a session deleted with a discarded write parked takes its parked entries w
     assert.ok(await until(() => parked(r.bg).length === 0), "the key outlived the deleted session");
 });
 
+// --- a session deleted while a file delete of it is unfinished ---
+
+test("a session with an unfinished file delete is deleted whole when the journal cannot be written", { timeout: 30000 }, async () => {
+    const require = (await import("node:module")).createRequire(import.meta.url);
+    const { jsonResponse, loadBackground } = require("./helpers");
+    const { IDBFactory } = require("fake-indexeddb");
+    const { indexedDbBackend } = await import("../src/session/session-store.ts");
+    const SITE_URL = "https://site.example/page";
+    for (const writable of [false, true]) {
+        const indexedDB = new IDBFactory();
+        const worker = (stored = {}) => loadBackground({
+            config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+            openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+            indexedDB, ...stored,
+            onFetch: async (call) => jsonResponse(call.url.includes("/chat/completions") ? { choices: [{ message: { content: "done" } }] } : { data: [{ id: "m" }] }),
+            onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+        });
+        const connect = (bg) => {
+            const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+            const listed = async () => {
+                const seen = port.messages.length;
+                port.send({ type: "sessions" });
+                const snapshot = () => port.messages.slice(seen).find((m) => m.type === "index" && m.update.type === "snapshot");
+                assert.ok(await until(snapshot), "the panel gets the list");
+                return snapshot().update.sessions.map((s) => s.id.hash);
+            };
+            return { port, listed };
+        };
+
+        const first = worker();
+        first.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+        const { hash } = await first.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 3 });
+        const settledIn = () => !first.context.__mlRunStateForTest().controllers.includes(hash) && !first.context.__mlRunStateForTest().starting.includes(hash);
+        const before = connect(first);
+        assert.ok(await until(async () => settledIn() && (await before.listed()).includes(hash)), "the run settles and is listed");
+        // Pinned, so the session is saved and the next worker lists it.
+        before.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash }, pinned: true } });
+        const saved = indexedDbBackend(indexedDB);
+        assert.ok(await until(async () => (await saved.rows()).some((x) => x.hash === hash && x.summary.pinned)), "the pinned session is saved");
+
+        // The next worker starts with an open entry for the session, and its own try at finishing it cannot close it.
+        const entry = { session: hash, record: { id: `${hash}-1`, name: "a.txt", size: 3, turn: 1, at: 1, by: "person" }, keys: [] };
+        const record = `ml_session_${hash}`;
+        const bg = worker({ local: { ...structuredClone(first.localStore), ml_file_deletes: [entry], [record]: {} }, session: structuredClone(first.sessionStore) });
+        const local = bg.context.chrome.storage.local, set = local.set;
+        let fails = true, refused = 0;
+        local.set = async (o) => {
+            if (fails && "ml_file_deletes" in o) { refused++; throw new Error("quota"); }
+            return set(o);
+        };
+        const after = connect(bg);
+        assert.ok(await until(() => refused > 0), "the worker start tried to finish the entry");
+        await settle();
+        assert.deepEqual(bg.localStore.ml_file_deletes, [entry], "the entry is open when the delete is sent");
+        assert.ok(await until(async () => (await after.listed()).includes(hash)), "the session is listed before the delete");
+        assert.ok(record in bg.localStore);
+
+        fails = !writable;
+        after.port.send({ type: "cmd", id: 1, command: { type: "session.delete", session: { runtime: "local", hash } } });
+        const answer = () => after.port.messages.find((m) => m.type === "result" && m.id === 1);
+        assert.ok(await until(answer), "the command is answered");
+        assert.equal(answer().result.ok, true, JSON.stringify(answer().result));
+        assert.equal(record in bg.localStore, false, "the chat's record is gone");
+        assert.equal((await after.listed()).includes(hash), false, "the session is off the list");
+        assert.deepEqual(bg.localStore.ml_file_deletes, writable ? [] : [entry], writable ? "the entry goes with the session" : "the entry stays for the next worker start");
+    }
+});
+
 // --- the line's text, without a worker: the cut, the bound, the cost ---
 
 const { quotedPath } = await import("../src/python/files-reader.ts");

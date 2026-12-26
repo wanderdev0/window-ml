@@ -1613,3 +1613,48 @@ for (const [where, tab] of [["its own tab", 7], ["another tab", 8]]) test(`P: a 
     }
     assert.ok(filed && busy > 1, `filed ${filed}, busy ${busy}`);
 });
+
+// --- a resume a tab did not take: the run filed before it is filed again ---
+
+test("a file deleted while a resume was asking the tab stays deleted when the tab leaves and the held run is filed again", T, async () => {
+    const first = await keptRun();
+    const port1 = first.w.bg.connect("ml-sessions", PAGE);
+    port1.send({ type: "cmd", id: 90, command: { type: "session.send", session: ofSession(first.hash), text: "read it", files: [{ name: "notes.txt", type: "text/plain", text: "one" }, { name: "kept.txt", type: "text/plain", text: "two" }] } });
+    const offscreen = { url: "chrome-extension://test/offscreen.html" };
+    const attached = async (bg) => JSON.parse(JSON.stringify(await bg.send({ type: "FILES_ATTACHED", session: first.hash }, { ...offscreen })));
+    assert.ok(await until(async () => first.w.ended(first.hash) && (await attached(first.w.bg)).files.length === 2), "the files are the run's");
+    await new Promise((r) => setTimeout(r, 300));
+    const [gone, kept] = (await attached(first.w.bg)).files;
+
+    // A new worker, so the run it holds has no live pointer store: what it lists is read from the snapshot itself.
+    let next, leave = false, deleted;
+    const tabs = SITE_TABS();
+    const local = structuredClone(first.w.bg.localStore);
+    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    next = world({
+        tabs, indexedDB: first.indexedDB, local, session: { ...structuredClone(first.w.bg.sessionStore), privacyModeSession: true },
+        onAdopt: async () => {
+            if (!leave) return { pageInfo: "" };
+            deleted = await command(next.bg, { type: "files.delete", session: ofSession(first.hash), path: `attached/${gone.handle}/${gone.name}` });
+            tabs[0].url = OTHER_DOC;
+            next.bg.commit(7, { documentId: "doc-7b", url: OTHER_DOC });
+            return { pageInfo: "" };
+        },
+    });
+    const index = next.bg.connect("ml-sessions", PAGE);
+    index.send({ type: "sessions" });
+    assert.ok(await until(() => index.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(first.hash))), "the new worker lists the saved session");
+    const resume = { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 7 } };
+    assert.equal((await command(next.bg, resume)).ok, true, "the run is held on tab 7");
+    assert.deepEqual((await attached(next.bg)).files.map((f) => f.handle), [gone.handle, kept.handle]);
+
+    leave = true;
+    await command(next.bg, resume);
+    assert.equal(deleted?.ok, true, `deleted while the tab was asked: ${JSON.stringify(deleted)}`);
+    assert.deepEqual(next.bg.localStore.ml_file_deletes, [], "the delete landed and closed");
+    assert.ok(next.state().bgRuns.includes(first.hash), "the earlier snapshot is filed again");
+    const now = await attached(next.bg);
+    assert.deepEqual(now.files.map((f) => f.handle), [kept.handle]);
+    assert.deepEqual(now.deleted?.map((d) => d.id), [gone.handle]);
+});
+
