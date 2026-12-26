@@ -24,7 +24,7 @@ import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
 import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
 import { withFetchLease } from "../agent/fetch-lease";
 import { fetchExpectMs, leaseFetch } from "./sw-fetch-task";
-import { turnSignal, type StopCheck } from "./sw-call-dispatch";
+import { refuseIfStopped, turnSignal, type StopCheck } from "./sw-call-dispatch";
 import type { TaskOutcome } from "./sw-tasks";
 import type { MintToken } from "../python/python-tool";
 import { spendOf } from "../contract/contract-chat";
@@ -616,6 +616,7 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         // With no tab the Sheet the run was on is not the page it is on: it asks as any other Sheet does.
         if ((!sheetPage || isNoTab(ctx.tabId)) && !(id && ctx.pyCall?.sheets.has(id))) {
             await deps.sheet(id ?? url, url);
+            refuseIfStopped(deps.stopped);   // no await between this and the writes: a stopped call remembers no Sheet and reads none
             if (id) { ctx.pyCall?.sheets.add(id); ctx.pyCall?.approveSheet?.(id); }
         }
         const { csv, name: sheetName } = await fetchSheetCsv(csvUrl);
