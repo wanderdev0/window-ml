@@ -30,7 +30,7 @@ import { noteAskOutcome, raiseAsk, type AskOutcome } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, PEEK_MAX_BYTES, peekBytesFor, peekDetail, peekParts } from "../shell/sh-tail";
-import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
+import { configSecrets, cutSnapshot, forModel, forPerson, headCut } from "./sw-scrub";
 import { PERSON_STREAM_CHARS, type KeptRead } from "./task-person-read";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
@@ -202,11 +202,13 @@ const refusedByStep = new Map<string, { calls: ShPolicyRefusal[]; more: number }
 function noteRefusal(ctx: Pick<ShCallContext, "runId" | "seq">, call: ShPolicyRefusal["call"], argv: string[], by: PolicyJudgement["by"], ask?: string): void {
     // A deny always comes from a policy; one that named none would still leave its sign.
     const p = typeof by === "object" ? by : { id: "?", label: "?", scope: "global" };
-    recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label: speakable(p.label), scope: p.scope, tool: call } });
+    // Masked before it is made speakable, which rewrites quotes and cuts: a value changed or cut first would not be found.
+    const label = speakable(forPerson(p.label));
+    recordRunLog(ctx.runId, { subsystem: "policy", kind: "deny", detail: { policy: p.id, label, scope: p.scope, tool: call } });
     const k = `${ctx.runId}:${ctx.seq}`;
     const now = refusedByStep.get(k) ?? { calls: [], more: 0 };
     if (ask === undefined && now.calls.filter((c) => c.ask === undefined).length >= SH_REFUSED_PER_STEP) now.more++;
-    else now.calls.push({ call, argv, policy: speakable(p.label), at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
+    else now.calls.push({ call, argv, policy: label, at: Date.now(), ...(ask !== undefined ? { ask } : {}) });
     refusedByStep.set(k, now);
     if (refusedByStep.size > SPAN_STEPS_MAX) refusedByStep.delete(refusedByStep.keys().next().value!);
 }
