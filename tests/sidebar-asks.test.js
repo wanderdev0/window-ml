@@ -191,6 +191,7 @@ test("a call a policy refused is a denied row under the step: the policy's label
     assert.equal(w.shadow.querySelectorAll(".evil").length, 0, "the label makes no markup");
     assert.match(rows[1].querySelector(".shc-row").textContent, /git.*allowed, then refused by the policy "No pushes"/);
     for (const r of rows) assert.ok(r.querySelector(".shc-row").classList.contains("denied"));
+    for (const r of rows) assert.equal(r.querySelector(".shc-row .tt-pop").textContent, "Refused by a policy: the call never ran. In the script, ml.sh.run threw Denied.");
     assert.match(w.shadow.querySelector(".shcalls").textContent, /14 calls.*14 denied/);
     assert.match(w.shadow.querySelector(".shcalls").textContent, /and 12 more refused by a policy/);
 });
