@@ -5429,7 +5429,7 @@ pre.code.morphing:not(.numbered) > code, pre.code.morphing .lcode { visibility: 
     .sum-close, .sum-hash .icon-btn, .sum-tab { position: relative; }
     .sum-close::before, .sum-hash .icon-btn::before, .sum-tab::before { content: ""; position: absolute; }
     .sum-close::before { inset: -6px; }
-    .sum-hash .icon-btn::before { inset: -13px -10px -7px; }
+    .sum-hash .icon-btn::before { inset: -14px -10px -6px; }
     .sum-tabs { margin-top: 1px; padding-top: 7px; }
     .sum-tab::before { inset: -7px 0 0; }
 }
