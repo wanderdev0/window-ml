@@ -34,7 +34,7 @@ const ARROW = {
 
 /**
  * Fake the values of a variable-width column in place: each value's bytes, `offsets[i]` to `offsets[i + 1]`. Text is
- * masked as served text over the values joined by NUL bytes, in one call, unless a form or a value holds NUL; bytes value by
+ * masked as served text over the values joined by NUL bytes, in one call, unless a value holds NUL or a mask covers one; bytes value by
  * value, since any byte may occur in them (ruling 133, "Binary cells"). A masked text can be shorter than it was: the
  * values after it then move down, their offsets with them, and what is left at the end is zeroed.
  * @param values the column's value bytes, changed in place
@@ -72,9 +72,10 @@ export function fakeSpans(values: Uint8Array, offsets: { [i: number]: number | b
 }
 
 /** The values of a text column masked in one call: each value's masked bytes, none when no value changed, or null when
- *  the values must be masked one by one, as a form or a value holds the NUL they are joined by. */
+ *  the values must be masked one by one, as a value holds the NUL they are joined by or a mask covered one. A fake holds
+ *  no NUL, so with none in the values the count of parts is right only when every joint is left. */
 function servedParts(values: Uint8Array, at: (i: number) => number, from: number, to: number, forms: readonly FakedForm[], pool: ServedPool): Uint8Array[] | null {
-    if (forms.some((f) => f.find.includes("\u0000"))) return null;
+    if (values.subarray(at(from), at(to)).includes(0)) return null;
     const count = to - from, joined = new Uint8Array(at(to) - at(from) + count - 1);
     for (let i = from, w = 0; i < to; i++) {
         joined.set(values.subarray(at(i), at(i + 1)), w);

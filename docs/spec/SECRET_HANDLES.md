@@ -2041,8 +2041,8 @@ behind those places.
    read. A stored table's preview, which the page held and the cell never read, is not shown.
 
 *Joining.* `fakeStrings` and the Arrow values are faked in one call over their text joined by U+0000, then split. A
-registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form contains
-U+0000, and the split's count is checked. If either check fails, each string is faked alone, and so is each
+registered value may contain U+0000 (the registry refuses no character), so the join is made only when no form and no
+string contains U+0000, and the split's count is checked. If either check fails, each string is faked alone, and so is each
 Arrow value, so one holding a NUL byte is still masked and keeps it.
 
 *Binary cells.* An Arrow Binary column, and a Parquet `BYTE_ARRAY` column with no string annotation (read as bytes,

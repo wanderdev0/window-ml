@@ -97,6 +97,14 @@ test("the text columns of one table, and the cells of one sheet, read no more th
     assert.ok(sheet > 16_000_000 && sheet <= mostRead(20 * CHAIN.length) + 9 * 20 * CHAIN.length, `a sheet: ${sheet} bytes read`);
 });
 
+test("Arrow: a cell with U+0000 of its own beside one that is masked to its end: every cell stays in its place", async () => {
+    const cells = ["a\u0000b", "c", "x".repeat(200) + CHAIN, "last"];
+    const out = await fakeStoredTable("arrow-file", bufOf(tableToIPC(tableFromArrays({ text: vectorFromArray(cells, new Utf8()) }), "file")), FORMS);
+    const back = [...tableFromIPC(new Uint8Array(out.buffer)).getChild("text")];
+    assert.deepEqual([back[0], back[1], back[3]], [cells[0], cells[1], "last"]);
+    assert.match(back[2], /\*$/, "control: the mask of it ran to its end");
+});
+
 test("a cell that becomes shorter: the cells after it read back whole, and the bytes left at the end are zero", () => {
     const cells = [CELLS[1], "after", "", "last é"], bytes = cells.map((c) => new TextEncoder().encode(c));
     const values = new Uint8Array(bytes.reduce((n, b) => n + b.length, 0)), offsets = new Int32Array(cells.length + 1);

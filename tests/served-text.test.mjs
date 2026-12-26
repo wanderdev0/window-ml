@@ -300,6 +300,12 @@ test("at the end of a cut text, the start of a GitHub token and of a form writte
     }
 });
 
+test("a string with U+0000 of its own beside one that is masked to its end: every string stays in its place", async () => {
+    const forms = await formsOf(VALUE), strings = ["a\u0000b", "c", "x".repeat(200) + CHAIN, "last"], out = fakeStrings(strings, forms, fakeServedText);
+    assert.deepEqual([out[0], out[1], out[3]], [strings[0], strings[1], "last"]);
+    assert.match(out[2], /\*$/, "control: the mask of it ran to its end");
+});
+
 test("the fake written for an escaped value is the session's own: a write of it restores the value", async () => {
     const forms = await formsOf(VALUE);
     const written = fakeServedText(`{"a":"${escaped(VALUE)}"}`, forms);

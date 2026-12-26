@@ -416,13 +416,14 @@ export function fakeServedBytes(text: Uint8Array, forms: readonly FakedForm[], h
     return out.subarray(0, n);
 }
 
-/** What {@link fakeStrings} joins its strings on, when no form contains it. */
+/** What {@link fakeStrings} joins its strings on, when no form and no string contains it. */
 const JOINT = "\u0000";
 
 /**
  * Many strings masked as {@link fakeSecretText} masks one, in one call over them joined by U+0000 and split again
  * (ruling 133, "Joining"): a call per string costs a search per form, the joined call about one search in all. A
- * registered value may contain U+0000, so the join is made only when no form does, and the split's count is checked;
+ * registered value may contain U+0000, so the join is made only when no form does and no string does (one of its own
+ * could make up for a joint the mask covered), and the split's count is checked;
  * either failing, each string is masked alone, on what the joined call left of the pool.
  * @param strings the strings
  * @param forms the session's forms with their fakes
@@ -432,7 +433,7 @@ const JOINT = "\u0000";
  */
 export function fakeStrings(strings: readonly string[], forms: readonly FakedForm[], mask: (text: string, forms: readonly FakedForm[], cut: boolean, pool: ServedPool) => string = fakeSecretText, pool = servedPool()): string[] {
     if (!strings.length) return [];
-    if (!forms.some((f) => f.find.includes(JOINT))) {
+    if (!forms.some((f) => f.find.includes(JOINT)) && !strings.some((s) => s.includes(JOINT))) {
         const parts = mask(strings.join(JOINT), forms, false, pool).split(JOINT);
         if (parts.length === strings.length) return parts;
     }
