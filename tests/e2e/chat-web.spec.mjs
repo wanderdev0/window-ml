@@ -8475,11 +8475,11 @@ test("a runtime restart that lost the person's answer brings the answers of the 
     const approve = page.locator(".astep-approve").getByRole("button", { name: "Approve", exact: true });
     // The runtime takes the command and restarts before it acts on it.
     await page.evaluate(() => { globalThis.__chatFake.handlers["approval.answer"] = () => ({ ok: true, data: {} }); });
-    await approve.click();
+    await pressOpen(approve);
     await expect(approve).toHaveCount(0);
     await page.evaluate((k) => globalThis.__chatFake.restart(k, true), WAITING);
     await expect(approve).toBeVisible();
-    await approve.click();
+    await pressOpen(approve);
     await expect(approve).toHaveCount(0);
     expect((await commands(page)).filter((c) => c.type === "approval.answer").length, "and the second press is sent").toBe(2);
     expect(errors).toEqual([]);
