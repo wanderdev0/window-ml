@@ -4,6 +4,7 @@
 // background.ts verbatim; it owns its own attach lifecycle and shares no state with the rest of the worker.
 // Gated at the call sites behind the `cdp` setting (on by default) + the `debugger` permission (checked here).
 import { clipOut } from "../dom/dom";
+import { EMPTY_TEXT } from "../tools/tool-answer";
 import { OUTPUT_CEILING, ceilingNote, clampedNote, pageWorldResult, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
 import { noteRunMechanic } from "./sw-runs";
@@ -451,7 +452,7 @@ ${inner}
         // What this scrub cut rides to the hook (`redactions`, `scrubbed`), so the run log keeps one record for the call.
         const cut = await cutSnapshot();
         const shown = clipOut(value, CAP, cut ?? undefined);
-        const combined = pageWorldResult((logs.length ? `console:\n${clipOut(logs.join("\n"), CAP, cut ?? undefined)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${shown}` : shown) + (clamped ? `\n\n${clampedNote(CAP)}` : ""));
+        const combined = pageWorldResult((logs.length ? `console:\n${clipOut(logs.join("\n"), CAP, cut ?? undefined)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${shown}` : shown || EMPTY_TEXT) + (clamped ? `\n\n${clampedNote(CAP)}` : ""));
         const s = await forModel(combined);
         // `logs`/`value` come back structurally too, so the caller can build the same rendered Out cell the
         // main-world exec produces (console / value sections) instead of leaving the CSP-blocked error render.
