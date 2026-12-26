@@ -27,7 +27,10 @@ async function mounted(t, run) {
     const show = async (text) => { showToast(text); await redraw(); await redraw(); };
     const pass = async (ms) => { t.mock.timers.tick(ms); await redraw(); };
     const over = (type) => card().dispatchEvent(new dom.window.Event(type));
-    try { await run({ slot, other, card, texts, show, pass, over, redraw }); }
+    // Past its time AND past the collapse after it, whose timer is set only when the first one fires: one tick would
+    // leave a card that nothing holds still on screen.
+    const long = async () => { await pass(GONE); await pass(1000); };
+    try { await run({ slot, other, card, texts, show, pass, over, redraw, long }); }
     finally { hideToast(); render(null, slot); slot.remove(); other.remove(); t.mock.timers.reset(); }
 }
 /** Past the time and past the collapse. */
@@ -42,11 +45,11 @@ test("it goes by itself after TOAST_MS, not before", (t) => mounted(t, async ({ 
     assert.deepEqual(texts(), []);
 }));
 
-test("it stays while the pointer is over it, and has a while left once the pointer leaves", (t) => mounted(t, async ({ texts, show, pass, over }) => {
+test("it stays while the pointer is over it, and has a while left once the pointer leaves", (t) => mounted(t, async ({ long, texts, show, pass, over }) => {
     await show("one");
     await pass(TOAST_MS - 1000);
     over("pointerenter");
-    await pass(GONE);
+    await long();
     assert.deepEqual(texts(), ["one"]);
     over("pointerleave");
     await pass(TOAST_AFTER_HOLD_MS - 100);
@@ -55,13 +58,25 @@ test("it stays while the pointer is over it, and has a while left once the point
     assert.deepEqual(texts(), []);
 }));
 
-test("it stays while the focus is in it", (t) => mounted(t, async ({ slot, other, texts, show, pass }) => {
+test("a move over it holds it too: after a leave replayed for the page, the browser sends no enter on the way back", (t) => mounted(t, async ({ long, texts, show, pass, over }) => {
+    await show("one");
+    over("pointerenter");
+    over("pointerleave");
+    over("pointermove");
+    await long();
+    assert.deepEqual(texts(), ["one"]);
+    over("pointerleave");
+    await long();
+    assert.deepEqual(texts(), []);
+}));
+
+test("it stays while the focus is in it", (t) => mounted(t, async ({ long, slot, other, texts, show, pass }) => {
     await show("one");
     slot.querySelector('button[aria-label="Dismiss"]').focus();
-    await pass(GONE);
+    await long();
     assert.deepEqual(texts(), ["one"]);
     other.focus();
-    await pass(GONE); await pass(1000);
+    await long();
     assert.deepEqual(texts(), []);
 }));
 
@@ -155,4 +170,8 @@ test("with no room above the card it stands at the top edge of the transcript", 
 
 test("at the top edge it still leaves a button clear", async () => {
     assert.equal(await liftOver(card("0,50", "30,50") + card("60,600", "560,590")), `${FOOT - (50 + TALL)}px`);
+});
+
+test("a step that is waiting is cleared whole: the code above its approval box is what is being approved", async () => {
+    assert.equal(await liftOver(`<div class="astep tool" data-rect="300,600"><pre>os.remove(name)</pre>${card("480,590", "560,585")}</div>`), `${FOOT - 300}px`);
 });

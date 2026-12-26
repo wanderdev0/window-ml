@@ -85,7 +85,10 @@ export function useLeavingNote(ref: RefObject<HTMLElement>, opts: LeavingNote): 
             hold(over, true);
         };
         const focusOut = (e: FocusEvent) => { if (!el.contains(e.relatedTarget as Node | null)) hold(over, false); };
+        // A move holds it too. After the pointer has gone from the sidebar's frame to the page, the browser still has it
+        // where it was, so coming back to the same spot sends no enter (pointer-gone.ts replays only the leave).
         el.addEventListener("pointerenter", enter);
+        el.addEventListener("pointermove", enter);
         el.addEventListener("pointerleave", out);
         el.addEventListener("focusin", focusIn);
         el.addEventListener("focusout", focusOut);
@@ -102,6 +105,7 @@ export function useLeavingNote(ref: RefObject<HTMLElement>, opts: LeavingNote): 
             document.removeEventListener("visibilitychange", tick);
             watch?.disconnect();
             el.removeEventListener("pointerenter", enter);
+            el.removeEventListener("pointermove", enter);
             el.removeEventListener("pointerleave", out);
             el.removeEventListener("focusin", focusIn);
             el.removeEventListener("focusout", focusOut);

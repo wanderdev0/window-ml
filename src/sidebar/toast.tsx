@@ -53,7 +53,8 @@ const WAITING_CARD = ".astep-approve:not(.leaving):not(.closing):has(.appr-btn)"
 
 /**
  * Stand the toast where it covers no part of a waiting approval card, so what is being approved can be read: at the foot,
- * else raised above the card. With no room above it, at the top edge of the transcript, below any button that is there.
+ * else raised above the card. A card inside a step is the whole step, since the code above its buttons is part of what is
+ * approved. With no room above it, at the top edge of the transcript, below any button that is there.
  * @param slot the row the toast stands on, beside the view's `.view`
  */
 function clearOfApprovals(slot: HTMLElement): void {
@@ -62,10 +63,11 @@ function clearOfApprovals(slot: HTMLElement): void {
     if (!box || !toast || !view) return;
     const foot = slot.getBoundingClientRect().top, tall = toast.offsetHeight + 16, seen = view.getBoundingClientRect();
     /** What of each element the transcript shows. */
-    const shown = (selector: string) => [...view.querySelectorAll(selector)].map((el) => el.getBoundingClientRect())
+    const shown = (selector: string, whole?: string) => [...view.querySelectorAll(selector)]
+        .map((el) => ((whole && el.closest(whole)) || el).getBoundingClientRect())
         .map((r) => ({ top: Math.max(r.top, seen.top), bottom: Math.min(r.bottom, seen.bottom) })).filter((r) => r.bottom > r.top);
     const under = (rects: { top: number; bottom: number }[], top: number) => rects.filter((r) => r.bottom > top && r.top < top + tall);
-    const cards = shown(WAITING_CARD);
+    const cards = shown(WAITING_CARD, ".astep");
     let top = foot - tall;
     for (let hit = under(cards, top); hit.length && top > seen.top; hit = under(cards, top)) top = Math.min(...hit.map((r) => r.top)) - tall;
     if (top < seen.top) {

@@ -387,7 +387,8 @@ only after that; the worker refuses a widening removal without it. Nothing in th
   for a click that did not happen (today: a file that cannot be opened, `askFileOpen`, from an edits row and from a
   reply's link alike). `ToastSlot` is a row of NO HEIGHT just above the composer (`app.tsx`: the panel and the
   overlay) and the card stands on it, so nothing moves and the composer is never under it. It covers no part of a
-  waiting approval card (`clearOfApprovals`): it is raised above the card, and with no room there it stands at the
+  waiting approval card (`clearOfApprovals`): it is raised above the card (for a card inside a step, above the whole
+  step, its code included), and with no room there it stands at the
   top edge of the transcript, clear of the buttons. One at a time. It leaves after `TOAST_MS` through
   `useLeavingNote`, the same clock and collapse as the files panel's saved note. The chat page has no slot: its own
   files panel answers these clicks, so nothing is refused there.
