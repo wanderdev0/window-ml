@@ -284,3 +284,88 @@ test("with no chat page mounted, the service gets the hash and path; the chat pa
         render(null, root);
     } finally { installServices(before); reset(); }
 });
+
+// --- a refused open says so beside the name that was clicked ---
+
+/** Open the row over a service that gives `answer`, click agent/a.py, and give the file's row once the answer is in. */
+const clickedWithAnswer = async (answer) => {
+    reset();
+    const before = services(), asked = [];
+    installServices({ ...before, openChatAtFile: (hash, path) => { asked.push([hash, path]); return Promise.resolve(answer); } });
+    const root = await openedWith({ hash: "local:aaaa0001" });
+    modClick(nameOf(root, "agent/a.py"));
+    await flush(); await flush();
+    assert.equal(asked.length, 1, "the service was asked once");
+    const file = nameOf(root, "agent/a.py").closest(".stedits-file");
+    return { file, root, done: () => { render(null, root); installServices(before); reset(); } };
+};
+const statusText = (el) => [...el.querySelectorAll('[role="status"]')].map((n) => n.textContent.trim()).join("");
+
+const REFUSED = { ok: false, refused: true }, FAILED = { ok: false, refused: false };
+for (const [what, answer, sentence] of [
+    ["a refused open says the session was not saved or was deleted, in that file's row", REFUSED, "This file can't be opened: its session was not saved, or it was deleted."],
+    ["an open that failed any other way says to try again, in that file's row", FAILED, "This file can't be opened right now. Try again."],
+]) test(what, async () => {
+    const { file, done } = await clickedWithAnswer(answer);
+    try { assert.equal(statusText(file), sentence, "what stands beside the clicked name"); }
+    finally { done(); }
+});
+
+test("an accepted open shows no message", async () => {
+    const { root, done } = await clickedWithAnswer({ ok: true });
+    try { assert.equal(statusText(root), ""); }
+    finally { done(); }
+});
+
+test("the message goes when the click is tried again", async () => {
+    reset();
+    const before = services(), answers = [REFUSED, { ok: true }];
+    installServices({ ...before, openChatAtFile: () => Promise.resolve(answers.shift()) });
+    const root = await openedWith({ hash: "aaaa0001" });
+    try {
+        const file = () => nameOf(root, "agent/a.py").closest(".stedits-file");
+        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
+        assert.notEqual(statusText(file()), "");
+        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
+        assert.equal(statusText(file()), "");
+    } finally { render(null, root); installServices(before); reset(); }
+});
+
+test("in cards mode a refusal stays with its own file, not the card shown in its place", async () => {
+    const { root, done } = await clickedWithAnswer(REFUSED);
+    try {
+        seg(root, "Cards").click(); await flush();
+        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
+        assert.notEqual(statusText(root), "", "the card clicked says so");
+        root.querySelector('button[aria-label="Next file"]').click(); await flush();
+        assert.ok(nameOf(root, "agent/b.bin"));
+        assert.equal(statusText(root), "");
+    } finally { done(); }
+});
+
+test("an opener that answers nothing shows no message, and every file row holds its live region before any click", async () => {
+    reset();
+    const before = services();
+    installServices({ ...before, openChatAtFile: () => {} });
+    const root = await openedWith({ hash: "aaaa0001" });
+    try {
+        assert.equal(root.querySelectorAll('.stedits-file [role="status"]').length, EDITS.files.length);
+        modClick(nameOf(root, "agent/a.py")); await flush(); await flush();
+        assert.equal(statusText(root), "");
+    } finally { render(null, root); installServices(before); reset(); }
+});
+
+test("the extension's opener answers ok for the worker's data: true, refused for its refusal, and failed for anything else", async () => {
+    const { extensionServices } = await import("../src/sidebar/services-ext.ts");
+    const had = globalThis.chrome;
+    try {
+        for (const [reply, lastError, want] of [
+            [{ data: true }, undefined, { ok: true }], [{ error: "refused" }, undefined, REFUSED], [{ error: "No window" }, undefined, FAILED],
+            [undefined, { message: "no receiver" }, FAILED], [undefined, undefined, FAILED]]) {
+            globalThis.chrome = { runtime: { lastError, sendMessage: (_msg, cb) => cb(reply) } };
+            assert.deepEqual(await extensionServices.openChatAtFile("local:aaaa0001", "agent/a.py"), want, JSON.stringify({ reply, lastError }));
+        }
+        globalThis.chrome = { runtime: { sendMessage: () => { throw new Error("context invalidated"); } } };
+        assert.deepEqual(await extensionServices.openChatAtFile("aaaa0001", "agent/a.py"), FAILED);
+    } finally { globalThis.chrome = had; }
+});

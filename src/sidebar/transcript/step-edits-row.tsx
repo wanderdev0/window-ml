@@ -14,7 +14,7 @@ import { CardDeck, cursorTipPlain } from "../ui-kit";
 import { extOf, renderFile } from "./file-renderers";
 import { services } from "../services";
 import { RawToggle } from "./user-text";
-import { fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
+import { askFileOpen, fileGoToHere, hasGoToModifier, isMacPlatform, modHeld, requestFileGoTo, watchModifier } from "./file-goto";
 
 /** The highlighter's language for a file, from its name's extension, or plain text (no guessing over the rows). */
 const langOf = (path: string): string => languageOrText(extOf(path) || undefined);
@@ -47,7 +47,13 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
     const here = fileGoToHere.value, away = here ? null : services().openChatAtFile;
     const goto = !!hash && (here || !!away);
     useEffect(() => { if (goto) watchModifier(); }, [goto]);
-    const go = (e: Event) => { e.preventDefault(); e.stopPropagation(); (away ?? requestFileGoTo)(hash!, f.path); };
+    // Kept with its path: cards mode reuses this component from file to file.
+    const [notOpened, setNotOpened] = useState<{ path: string; why: string } | null>(null);   // state: ui — why the last open of a file did not happen, until the click is tried again
+    const go = (e: Event) => {
+        e.preventDefault(); e.stopPropagation();
+        setNotOpened(null);
+        askFileOpen(away ?? requestFileGoTo, hash!, f.path, (why) => setNotOpened({ path: f.path, why }));
+    };
     const key = isMacPlatform() ? "\u2318-click" : "Ctrl-click";
     const tip = <>/files/{f.path}<span class="tt-note">{goto ? `${key} or Enter: open in the ${here ? "" : "chat page's "}files panel` : "Open this session in the chat page to see the file in its files panel."}</span></>;
     const lines = f.rows?.length ? <DiffLines rows={f.rows} lang={langOf(f.path)} class="stedits-diff" /> : null;
@@ -57,7 +63,9 @@ function EditFile({ f, hash }: { f: StepEdits["files"][number]; hash?: string })
                 onClick={goto ? (e) => { if (hasGoToModifier(e)) go(e); } : undefined}
                 onKeyDown={goto ? (e) => { if (e.key === "Enter") go(e); } : undefined}>{f.path}</span>
                 <span class="stedits-note">{stepEditNote(f)}</span>
-                {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}</div>
+                {view ? <RawToggle raw={raw} onRaw={setRaw} tips={EDIT_RAW_TIPS} /> : null}
+                {/* Always mounted: a live region that appears already filled may not be read out. */}
+                <span class="stedits-refused" role="status">{notOpened?.path === f.path ? notOpened.why : ""}</span></div>
             {view ? (raw ? lines : <div class="stedits-view">{view}</div>) : lines}
         </div>
     );

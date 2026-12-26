@@ -1612,6 +1612,9 @@ html[data-calm] .appr-note svg { color: inherit; }
 .stedits-path { font-family: var(--mono); overflow-wrap: anywhere; }
 .stedits-link { text-decoration: underline; cursor: pointer; color: var(--accent); }
 .stedits-note { color: var(--fg-faint); }
+/* Why this file did not open: a line of its own under the name. Empty, it takes no room and stays in the page. */
+.stedits-refused { flex-basis: 100%; order: 1; color: var(--warn-text); }
+.stedits-refused:empty { position: absolute; }
 .stedits-diff { margin: 4px 0 0; max-height: 24em; overflow: auto; }
 /* A file whose type draws a view (csv-renderer.tsx): the grid of removed, added and replaced records, inside the table
    view's own `.r-df-scroll > .r-df-table` markup; the row's sign and the cells that differ in a replaced pair. */

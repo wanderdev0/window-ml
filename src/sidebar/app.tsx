@@ -20,6 +20,7 @@ import {
     vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
+import { holdWhilePressed, type PressHold } from "./press-hold";
 import { ContextMenu, CursorTipLayer, highlightPos, answerNotTaken } from "./ui-kit";
 import { Hash } from "./copy-hash";
 import { expireStartAsk, forgetSessionReduced, onDebug, maybeGenerateTitles, titleTried } from "./debug-reducer";
@@ -296,10 +297,18 @@ function App() {
     // the flag once we've actually reached the bottom. A real user gesture (wheel/touch) clears it too,
     // so they can always break away from the follow.
     const pinning = useRef(false);
+    // While a pointer is down in the view the follow does not scroll (press-hold.ts), and a scroll turns the follow off
+    // only if it went UP from where the press found it: stopping a smooth pin short of the bottom is not the reader leaving.
+    const hold = useRef<PressHold | null>(null);
     const onViewScroll = () => {
         const el = viewRef.current;
         if (!el) return;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const pressedAt = hold.current?.at() ?? null;
+        if (pressedAt !== null) {
+            if (dist < 40) atBottom.v = true; else if (el.scrollTop < pressedAt) atBottom.v = false;
+            return;
+        }
         if (pinning.current) { if (dist < 4) { pinning.current = false; atBottom.v = true; } return; }
         atBottom.v = dist < 40;
     };
@@ -343,6 +352,16 @@ function App() {
     const detailKey = v.name === "detail" ? v.hash : "";
     // Open/switch a detail → jump straight to the latest and re-stick.
     useEffect(() => { if (detailKey) { pinBottom(false); atBottom.v = true; } }, [detailKey]);
+    // A press holds the follow; the release pins what arrived meanwhile.
+    useEffect(() => {
+        const el = viewRef.current;
+        if (!detailKey || !el) return;
+        const h = hold.current = holdWhilePressed(el, () => {
+            pinning.current = false;
+            if (atBottom.v && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) pinBottom(true);
+        });
+        return () => { h.off(); hold.current = null; };
+    }, [detailKey]);
     // Re-pin (smoothly) whenever the content's HEIGHT changes while stuck — this is the key: a new
     // event, an approval prompt or its revealed Out, a screenshot finishing loading, or streaming all
     // grow the content AFTER the render commits, which a render-keyed effect would miss (it scrolled to
@@ -350,7 +369,7 @@ function App() {
     useEffect(() => {
         const content = contentRef.current;
         if (!detailKey || !content || typeof ResizeObserver === "undefined") return;
-        const ro = new ResizeObserver(() => { if (atBottom.v) pinBottom(true); });
+        const ro = new ResizeObserver(() => { if (atBottom.v && (hold.current?.at() ?? null) === null) pinBottom(true); });
         ro.observe(content);
         return () => ro.disconnect();
     }, [detailKey]);

@@ -6,7 +6,8 @@
 import type { MsgLinker } from "./msg-links";
 import { services } from "../services";
 import { INVISIBLE } from "../../agent/security";
-import { fileGoToHere, requestFileGoTo } from "./file-goto";
+import { cursorTipPlain } from "../ui-kit";
+import { askFileOpen, fileGoToHere, requestFileGoTo, type FileOpenResult } from "./file-goto";
 
 /** The longest target a file link may have, in UTF-16 code units (`length`) of the whole target as written, before decoding; a longer one stays the text it was written as. */
 export const FILE_LINK_MAX = 4096;
@@ -42,7 +43,7 @@ export function parseFileLink(target: string): FileLinkTarget | null {
 }
 
 /** What opens the files panel at a file from this surface: the chat page's own panel, else the service that opens the chat page at it; null where neither is. */
-const opener = (): ((hash: string, path: string) => void) | null =>
+const opener = (): ((hash: string, path: string) => Promise<FileOpenResult> | void) | null =>
     fileGoToHere.value ? requestFileGoTo : services().openChatAtFile ?? null;
 
 /**
@@ -56,6 +57,18 @@ export function fileOpt(l?: MsgLinker): ((target: string) => FileLinkTarget | "l
 }
 
 /**
+ * Say at the clicked link why its file did not open: the cursor tip, raised by code, since the link is drawn from HTML
+ * and has no handlers. Gone when the pointer leaves the link or at the next press.
+ */
+function sayAt(link: Element, at: { clientX?: number; clientY?: number }, why: string): void {
+    const box = link.getBoundingClientRect();
+    const tip = cursorTipPlain(why);
+    tip.onPointerMove({ currentTarget: link, clientX: at.clientX || box.left, clientY: at.clientY || box.bottom } as unknown as PointerEvent);
+    link.addEventListener("pointerleave", tip.onPointerLeave, { once: true });
+    window.addEventListener("pointerdown", tip.onPointerLeave, { once: true, capture: true });
+}
+
+/**
  * Open the files panel of the message's own session at the file a `span.md-file` names, for a click in a view drawn
  * from `markdown()`'s HTML. The path is checked again from the link's own attribute, which holds it decoded.
  * @param e the click
@@ -63,10 +76,11 @@ export function fileOpt(l?: MsgLinker): ((target: string) => FileLinkTarget | "l
  * @returns whether the click was on a file link this surface opened
  */
 export function onFileLinkClick(e: Event, l?: MsgLinker): boolean {
-    const written = l && (e.target as Element | null)?.closest?.("span.md-file")?.getAttribute("data-file");
+    const link = (e.target as Element | null)?.closest?.("span.md-file");
+    const written = l && link?.getAttribute("data-file");
     const f = written ? targetOf(written.split("/")) : null, open = f && opener();
     if (!l || !f || !open) return false;
     e.preventDefault();
-    open(l.key.slice(l.key.lastIndexOf(":") + 1), f.path);
+    askFileOpen(open, l.key.slice(l.key.lastIndexOf(":") + 1), f.path, (why) => sayAt(link!, e as MouseEvent, why));
     return true;
 }
