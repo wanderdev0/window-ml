@@ -148,6 +148,7 @@ const LISTS = [
     ["two dimensions", "np.arange(4).reshape(2, 2)", [[0, 1], [2, 3]]],
     ["an array in a list", "[np.arange(2), 1]", [[0, 1], 1]],
     ["dates", "np.array(['2020-01-02'], dtype='datetime64[D]')", ["2020-01-02"]],
+    ["dates numpy keeps in nanoseconds, which its own list gives as integers", "np.array(['2020-01-02'], dtype='datetime64[ns]')", ["2020-01-02T00:00:00.000000000"]],
     ["an Index", "pd.Index(['a', 'b'])", ["a", "b"]],
     ["a nested Series", "{'a': pd.Series([1, 2])}", { a: [1, 2] }],
     ["a nested Series whose labels repeat", "{'a': pd.Series([1, 2], index=['x', 'x'])}", { a: [["x", 1], ["x", 2]] }],
