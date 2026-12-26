@@ -692,6 +692,71 @@ test("the 60 s never run against the turn the held send starts: the queued move 
     assert.deepEqual(seen, { sent: true, has: [1, 1], movedToldIn: [1, 1], tab: 8, notMoved: 0 });
 });
 
+// --- an older move being made when a newer one is accepted ---
+
+test("a newer move made by the message's turn stands when the older one's tab read ends after it", T, async () => {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const making = holdMove(w, hash, 8);
+    const r = reader(w);
+    release();
+    assert.ok(await until(() => w.idle(hash)() && making.holding()));
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    assert.ok(await until(() => r.asked() > 0));
+    assert.ok((await move(w, hash, 10)).data?.queued);
+    const model = holdModel(w);
+    r.answer();
+    assert.ok(await until(model.asked));
+    const when = w.row(hash).page?.tabId;
+    making.release();
+    await ticks(100);
+    const queued = await queuedTab(w, hash);
+    model.release();
+    assert.ok((await answered(w, hash, sending)).sent);
+    assert.deepEqual({ when, queued, tab: w.row(hash).page?.tabId, dropped: await dropped(w, hash) }, { when: 10, queued: undefined, tab: 10, dropped: [] });
+});
+
+test("a newer move that waits on its tab while the older one is made goes on from the tab the older one reached", T, async () => {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const gates = { 8: held(), 10: held() }, holding = {};
+    w.hooks.onTabsGet = async (id) => { if (!gates[id] || holding[id] || w.state().controllers.includes(hash)) return; holding[id] = true; await gates[id].promise; };
+    release();
+    assert.ok(await until(() => holding[8]));
+    const newer = move(w, hash, 10);
+    assert.ok(await until(() => holding[10]));
+    gates[8].release();
+    await ticks(100);
+    assert.equal(w.row(hash).page?.tabId, 8, "the older one is made: the newer one is not accepted yet");
+    const mark = w.bg.tabMessages.length;
+    gates[10].release();
+    assert.equal((await newer).data, true);
+    await ticks(100);
+    const after = w.bg.tabMessages.slice(mark).filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.session?.hash === hash);
+    const left = after.filter(([, m]) => m.event.kind === "agent-note" && /was moved to another tab/.test(m.event.text)).map(([t]) => t);
+    const moves = (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.kind === "moved").map((e) => [e.detail.from, e.detail.to]);
+    const leftTabs = Array.from((await w.bg.send({ type: "DUMP_RUN_STATE", payload: { run: hash } }, hudOn(10))).data.entries.find((e) => e.id === "run.leftTabs")?.value ?? []);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, left, moves, leftTabs, replayed: after.some(([t, m]) => t === 10 && m.event.kind !== "agent-note") },
+        { tab: 10, left: [8], moves: [[7, 8], [8, 10]], leftTabs: [7, 8], replayed: true });
+});
+
+test("asked to stay on its tab, a run says nothing of the older move, however long the message takes", T, async () => {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const time = clock(w);
+    const making = holdMove(w, hash, 8);
+    const r = reader(w);
+    release();
+    assert.ok(await until(() => w.idle(hash)() && making.holding()));
+    const sending = chatSend(w, hash, TEXT, { files: [PDF] });
+    sending.catch(() => {});
+    assert.ok(await until(() => r.asked() > 0));
+    assert.equal((await move(w, hash, 7)).data, true);
+    making.release();
+    await ticks(100);
+    await time.advance(61000);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, notes: notes(w, hash).filter((n) => n.text === NOT_MOVED), dropped: await dropped(w, hash), queued: await queuedTab(w, hash) }, { tab: 7, notes: [], dropped: [], queued: undefined });
+    r.answer();
+    assert.ok((await answered(w, hash, sending)).sent);
+});
+
 // --- the move a run's own navigate queued from no tab ---
 
 for (const [how, reply] of [["is sent", { ok: true, doc: PDF_DOC }], ["is refused", UNREADABLE]]) {

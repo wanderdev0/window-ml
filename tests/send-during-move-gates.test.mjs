@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     T, TEXT, UNREADABLE, PDF, ticks, until, held, hudOn, pageOn, sessionOf, world, settled, move, chatSend, userCount, judge, pageBuilt,
-    holdModel, queuedOnLiveTurn, queuedUnderSend, queuedTab, movedNotes, reader, answered,
+    holdModel, queuedOnLiveTurn, queuedUnderSend, queuedTab, movedNotes, reader, answered, STEP, holdMove,
 } from "./send-during-move-world.mjs";
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
@@ -134,9 +134,9 @@ test("a page's move and detach messages are refused, and the person's waiting mo
 });
 
 /** A run started with no tab, its navigate approved. `hold` holds the new tab's first read while it loads. */
-async function noTabRun({ maxSteps = 5 } = {}) {
-    const w = world();
-    w.script.push({ name: "navigate", args: { url: "https://news.example/" } });
+async function noTabRun({ maxSteps = 5, over, first = { name: "navigate", args: { url: "https://news.example/" } } } = {}) {
+    const w = world(over);
+    w.script.push(first);
     const start = await w.command({ type: "agent.start", runtime: "local", task: "probe", maxSteps, target: { kind: "detached" } });
     assert.ok(start.ok, JSON.stringify(start));
     const hash = start.data.session.hash;
@@ -211,6 +211,23 @@ test("the run's own navigate opens no tab while the person's move waits, and the
     assert.doesNotMatch(result, / {2}/);
 });
 
+test("a second navigate in the same step is not told that the person asked for a move", T, async () => {
+    const go = (url) => ({ name: "navigate", args: { url } });
+    const { w, hash } = await noTabRun({ first: [go("https://news.example/"), go("https://news.example/two")] });
+    const done = new Set();
+    const cards = () => w.port.messages.filter((m) => m.type === "stream").map((m) => m.message?.event).filter((e) => e?.awaitingApproval && e.tool === "navigate" && !done.has(e.seq));
+    for (let i = 0; i < 2; i++) {
+        assert.ok(await until(() => cards().length), `card ${i + 1}`);
+        const { seq } = cards()[0];
+        done.add(seq);
+        assert.ok((await w.command({ type: "approval.answer", session: sessionOf(hash), seq, decision: "approve" })).ok);
+    }
+    assert.ok(await until(() => w.turns().length === 2 && w.idle(hash)()), "the turn ends");
+    const results = w.turns()[1].messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+    assert.equal(results.length, 2);
+    for (const r of results) { assert.match(r, /^Opened /); assert.ok(!r.includes(PERSON_MOVES), r); }
+});
+
 test("a move the person asks for while the navigate's tab loads is the one made, and the opened tab stays open with nothing of the run", T, async () => {
     const { w, hash, approve } = await noTabRun();
     const opened = holdOpened(w);
@@ -248,4 +265,135 @@ test("a detach still queued when the run's tab closed does not count as a waitin
     assert.ok(await until(() => w.idle(hash)() && w.row(hash)?.page?.tabId === 4243), "the run is on the opened tab");
     const { result } = nextRequest(w);
     assert.equal(result, `Opened ${NEWS} in a new tab. The run moves onto it before your next step, and you are told what is on it then.`);
+});
+
+// --- a queued move put back in the queue keeps every field ---
+
+const LANDED = "https://landed.example/home";
+/** A saved policy over fetch on landed.example, as the policy page stores one. */
+const onLanded = (effect) => ({ local: { ml_policies_global: [{ id: `p-${effect}`, scope: "global", consumer: "fetch", effect, source: '(c) => c.host === "landed.example"', label: "On landed.example", origin: "person", created: 1760000000000 }] } });
+/** Whether each move of the run was made by a live turn, at a step boundary. */
+const madeLive = async (w, hash) => (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === hash && e.kind === "moved").map((e) => e.detail.live === true);
+/** The notes on a move in the model's requests, from the `from`th on. */
+const moveNotes = (w, from) => [...new Set(w.turns().slice(from).flatMap((b) => b.messages).filter((m) => m.role === "system").map((m) => String(m.content)).filter((c) => /the person moved this run|its navigate opened the tab/.test(c)))];
+
+/**
+ * A move being made when a message's turn starts: it goes back in the queue of that turn, whose model has not answered.
+ * @param steps the tool calls that turn's model makes: with none, the turn ends with no step boundary
+ * @param landed the page the opened tab shows by the time the move is made
+ */
+async function navPutBack({ landed, over, steps = [] } = {}) {
+    const { w, hash, approve } = await noTabRun({ maxSteps: 1, over });
+    const gate = held();
+    let holding = false;
+    const page = { url: undefined };
+    w.hooks.onTabsGet = async (id, answer) => {
+        if (id !== 4243) return;
+        if (!holding && !w.state().controllers.includes(hash) && (await w.bg.context.__mlRunLog.all()).some((e) => e.run === hash && e.kind === "nav-opened")) { holding = true; await gate.promise; }
+        if (page.url) { answer.url = page.url; answer.title = "Landed"; }
+    };
+    await approve();
+    assert.ok(await until(() => holding), "the turn ended and the navigate's move is being made");
+    const before = w.turns().length;
+    const model = holdModel(w);
+    w.script.push(...steps);
+    // The first turn ended at its cap of one step; from here on a turn may take more.
+    const sending = w.bg.context.__mlUserRunActionForTest(hash, "send", { text: TEXT, maxSteps: 5 }).then((how) => ({ sent: how === "turn", said: how }));
+    assert.ok(await until(model.asked), "the message's turn asks the model");
+    page.url = landed;
+    gate.release();
+    await ticks(100);
+    assert.equal(await queuedTab(w, hash), 4243, "the move is in the queue of the turn");
+    return { w, hash, page, model, sending, before };
+}
+
+for (const [way, steps] of [["at the turn's step boundary", [STEP]], ["after the turn", []]]) {
+    test(`a navigate's move put back in the queue is still made as the navigate's, ${way}`, T, async () => {
+        const { w, hash, model, sending, before } = await navPutBack({ steps });
+        model.release();
+        assert.ok((await answered(w, hash, sending)).sent);
+        assert.equal(w.row(hash).page?.tabId, 4243);
+        assert.deepEqual(await madeLive(w, hash), [steps.length > 0], "control: when it was made");
+        assert.ok((await chatSend(w, hash, "next")).sent);
+        await until(w.idle(hash));
+        const notes = moveNotes(w, before);
+        assert.equal(notes.length, 1, notes.join("\n"));
+        assert.match(notes[0], /its navigate opened the tab at https:\/\/news\.example\//);
+    });
+
+    for (const effect of ["deny", "ask"]) {
+        test(`a navigate's move put back in the queue, its tab on a page a policy ${effect === "deny" ? "denies" : "asks about"}: the arrival is held, ${way}`, T, async () => {
+            const { w, hash, model, sending } = await navPutBack({ landed: LANDED, over: onLanded(effect), steps });
+            model.release();
+            assert.ok((await answered(w, hash, sending)).sent);
+            const reached = () => w.bg.tabMessages.filter(([t, m]) => t === 4243 && (m?.type === "ADOPT_RUN_NOW" || (m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.finish))).map(([, m]) => m.type);
+            assert.deepEqual({ reached: reached(), tab: w.row(hash).page?.tabId, live: await madeLive(w, hash) }, { reached: [], tab: 4243, live: [steps.length > 0] }, "the run is on the tab, and nothing of it reached the page");
+            // Its next page tool meets the arrival.
+            const asks = () => [...w.port.messages.filter((m) => m.type === "stream").map((m) => m.message?.event), ...w.bg.tabMessages.map(([, m]) => m?.event)].flatMap((e) => e?.asks ?? []).filter((x) => x.kind === "arrival" && /On landed\.example/.test(JSON.stringify(x)));
+            const told = () => w.turns().at(-1).messages.filter((m) => m.role === "tool").some((m) => /^The tab is now on https:\/\/landed\.example\/home, which the policy "On landed\.example" denies: no tool runs on this page\./.test(m.content));
+            w.script.push({ name: "scroll", args: {} });
+            const next = chatSend(w, hash, "go on");
+            next.catch(() => {});
+            assert.ok(await until(() => (effect === "deny" ? told() : asks().length > 0)), effect === "deny" ? "the model reads that the policy denies the page" : "the person is asked about the arrival");
+            assert.deepEqual(reached(), [], "still nothing of the run reached the page");
+            await w.bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, hudOn(8));
+            await until(w.idle(hash));
+        });
+    }
+
+    test(`a navigate's move put back in the queue grants the run nothing for the page its tab landed on, ${way}`, T, async () => {
+        const { w, hash, page, model, sending } = await navPutBack({ landed: LANDED, steps });
+        model.release();
+        assert.ok((await answered(w, hash, sending)).sent);
+        assert.deepEqual(await madeLive(w, hash), [steps.length > 0], "control: when it was made");
+        assert.equal(w.row(hash).page?.tabId, 4243, "control: no policy holds it, so the run moved onto the tab");
+        // Read once the tab has gone on: the page a run is on is free to read, whatever got it there.
+        page.url = "https://fourth.example/";
+        w.bg.commit(4243, { documentId: "doc-fourth", url: page.url });
+        const asks = (host) => w.port.messages.filter((m) => m.type === "stream").map((m) => m.message?.event).filter((e) => e?.awaitingApproval && e.tool === "fetch_url" && JSON.stringify(e.args ?? e).includes(host)).length;
+        w.script.push({ name: "fetch_url", args: { url: "https://news.example/data", credentials: true } }, { name: "fetch_url", args: { url: "https://landed.example/data", credentials: true } });
+        const turns = w.turns().length;
+        const next = chatSend(w, hash, "go on");
+        assert.ok(await until(() => asks("landed.example/data") > 0 || (w.turns().length > turns + 2 && w.idle(hash)())));
+        assert.deepEqual({ landed: asks("landed.example/data") > 0, named: asks("news.example/data") > 0 }, { landed: true, named: false }, "a credentialed read of the landed site asks, of the site the card named does not");
+        await w.bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, hudOn(8));
+        await next.catch(() => {});
+        await until(w.idle(hash));
+    });
+}
+
+/** A person's move to tab 8 being made when a message's turn starts, back in the queue of that turn. */
+async function personPutBack() {
+    const { w, hash, release } = await queuedOnLiveTurn();
+    const making = holdMove(w, hash, 8);
+    release();
+    assert.ok(await until(() => w.idle(hash)() && making.holding()));
+    const before = w.turns().length;
+    const model = holdModel(w);
+    w.script.push(STEP);
+    const sending = chatSend(w, hash, TEXT);
+    assert.ok(await until(model.asked), "the message's turn asks the model");
+    making.release();
+    await ticks(100);
+    assert.equal(await queuedTab(w, hash), 8, "the move is in the queue of the turn");
+    return { w, hash, model, sending, before };
+}
+
+test("a person's move put back in the queue is still made as the person's", T, async () => {
+    const { w, hash, model, sending, before } = await personPutBack();
+    model.release();
+    assert.ok((await answered(w, hash, sending)).sent);
+    const notes = moveNotes(w, before);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, notes: notes.length }, { tab: 8, notes: 1 });
+    assert.match(notes[0], /the person moved this run/);
+});
+
+test("a person's move put back in the queue is still for the site they asked for", T, async () => {
+    const { w, hash, model, sending } = await personPutBack();
+    const url = "https://elsewhere.example/";
+    w.tabs.find((t) => t.id === 8).url = url;
+    w.bg.commit(8, { documentId: "doc-8b", url });
+    model.release();
+    assert.ok((await answered(w, hash, sending)).sent);
+    assert.deepEqual({ tab: w.row(hash).page?.tabId, dropped: (await log(w, hash)).filter(([k]) => k === "move-dropped") }, { tab: 7, dropped: [["move-dropped", "other-site", 8]] });
 });

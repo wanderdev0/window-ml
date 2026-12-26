@@ -177,14 +177,17 @@ and is never sent to a tab the run has left.
 - A move or detach asked while the run is held is refused, as during a starting turn. One queued earlier, by a turn that
   ended, waits: the turn the message starts makes it at its first step boundary, before its first model call, or the end
   of the last hold makes it (`makeWaiting`). It meets the checks of a move when it is made, not only when it was asked.
-- A newer move or detach of the person's replaces the one that waits. When the older one has left the queue and its tab is
-  still being checked, the older one is not made; when it has been made, the newer one moves the run on from there. A
-  move is never left half made: the run is wholly on one tab or wholly on the other (the rows "a newer move to a third
-  tab, asked …, is the one made" in `tests/send-during-move.test.mjs`).
+- A newer move or detach, once accepted, replaces every older one that waits or is still being made: the older one is not
+  made, and nothing is said of it. An older one made before that stays made, and the newer one moves the run on from
+  there. Asking for the tab the run is on keeps it there. A move is never left half made: the run is wholly on one tab or
+  wholly on the other (the rows "a newer move to a third tab, asked …, is the one made" in
+  `tests/send-during-move.test.mjs`).
+- A queued move put back in the queue keeps every field.
 - It waits at most 60 s from the first time it was held back; later messages do not extend that. Then it is dropped,
   recorded (`tab/move-dropped`, reason `held`) and said on the run's tab. A move the run's own navigate queued has no
   such limit, since the model was told of it. The clock does not stop while a
-  turn runs, but reaching 60 s then drops nothing: the turn makes the move itself, so a long turn cannot lose it.
+  turn runs, but reaching 60 s then drops nothing: the turn makes the move itself, so a long turn cannot lose it. A turn
+  that ends with the move still queued makes it then; held back again, it waits a new 60 s.
 - The send asks again where the run is before it starts and before it hosts (`stillHere`, `sw-run-start.ts`). A tab the
   browser replaced under a new id is followed; any other change refuses the message with its reason.
 - The hold and the queue are worker memory. The call that took the hold ends with the worker, so no run comes back held.
