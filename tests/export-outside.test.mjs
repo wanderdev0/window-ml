@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 import { Marked } from "marked";
+import { sameNode } from "./same-node.mjs";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
 const { serializeSession, sessionToHtml } = await import("../src/sidebar/export/export.ts");
 const { withoutTags } = await import("../src/sidebar/export/export-text.ts");
@@ -115,7 +116,7 @@ test("a line of an export reads, once parsed, as the text it was given, and a fi
     }
     const { md } = serializeSession(step({ feedback: { via: "text", reason: "a_b_c.py" } }));
     assert.ok(md.includes("(a_b_c.py)"), "no backslash inside a word");
-    assert.equal(parse(serializeSession(step({ argIssues: ["a_b_c.py"] })).md).querySelector("blockquote em"), null);
+    sameNode(parse(serializeSession(step({ argIssues: ["a_b_c.py"] })).md).querySelector("blockquote em"), null);
 });
 
 test("a line break in a line of an export is shown as its code point, and a task of several lines is there whole", () => {
@@ -141,13 +142,13 @@ test("an answer's raw view is a code block, byte for byte, whatever fences it ho
     const said = "see ![x](@tool:abc1234:out)\n\n`````\na\n`````\n\n~~~~~\nb\n~~~~~\n\n</details> <b data-evil>x</b>";
     const doc = parse(serializeSession(run({ summary: said, steps: [{ step: 1, seq: 1, tool: "exec", token: "abc1234", arguments: {}, result: "1" }] })).md);
     assert.ok([...doc.querySelectorAll("pre code")].some((c) => c.textContent === `${said}\n`));
-    assert.equal(doc.querySelector("[data-evil]"), null);
+    sameNode(doc.querySelector("[data-evil]"), null);
 });
 
 test("an answer keeps its Markdown and its code, and its HTML tags are text; its headings are its own, a stated limit", () => {
     const said = "## Step 9\n\n**bold** <b data-evil>x</b> and `<i>` <https://a.example/>\n\n```html\n<p data-x>\n```\n\n<!-- c -->";
     const { md } = serializeSession(run({ summary: said })), doc = parse(md);
-    assert.equal(doc.querySelector("[data-evil]"), null);
+    sameNode(doc.querySelector("[data-evil]"), null);
     assert.ok(md.includes("```html\n<p data-x>\n```") && md.includes("`<i>`"), "code is byte for byte");
     assert.ok([...doc.querySelectorAll("strong")].some((e) => e.textContent === "bold"));
     assert.equal(doc.querySelector("a").getAttribute("href"), "https://a.example/");
