@@ -23,6 +23,7 @@ const FIELDS = [
     ["src/state-watch.ts", "WatchResult", ["error", "expr"]],
     ["src/contract/contract-render.ts", "RenderDescriptor", ["token", "error"], "exec-out"],
     ["src/contract/contract-render.ts", "RenderDescriptor", ["token", "error"], "python-out"],
+    ["src/sw/sw-policy-view.ts", "PolicyEntry", ["label", "source", "broken"]],
 ];
 
 /** Where the panel, the chat page and the popup draw. Code that only carries a value (the worker, the tools) is not listed. */
@@ -51,6 +52,9 @@ const READ_BY = {
     "RenderDescriptor(exec-out).error": { "src/sidebar/transcript/render-panel.tsx": 3, "src/sidebar/transcript/agent-detail.tsx": 1, "src/sidebar/export/export.ts": 3 },
     "RenderDescriptor(python-out).token": { "src/sidebar/transcript/render-panel.tsx": 5 },
     "RenderDescriptor(python-out).error": { "src/sidebar/transcript/render-panel.tsx": 4, "src/sidebar/transcript/agent-detail.tsx": 3 },
+    "PolicyEntry.label": { "src/chat/session-access.tsx": 1 },
+    "PolicyEntry.source": { "src/chat/session-access.tsx": 1 },
+    "PolicyEntry.broken": { "src/chat/session-access.tsx": 2 },
 };
 
 /** Fewer readers than this in all means the search broke, whatever the list above says. */
